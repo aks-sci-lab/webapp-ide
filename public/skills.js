@@ -465,13 +465,16 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
 const PRINT_RUNTIME = String.raw`(() => {
   const A = window.__ideApp;
   // app.print() 는 전체, app.print(['영역ID', ...]) 는 고른 영역만 인쇄
+  let pending = null; // 앞 인쇄의 뒷정리 (afterprint 가 안 오는 브라우저에서 처리기가 쌓이지 않게 새로 인쇄하기 전에 먼저 정리)
   A.print = (regionIds) => {
+    if (pending) pending();
     const ids = Array.isArray(regionIds) ? regionIds : regionIds ? [regionIds] : null;
     const hidden = [];
     if (ids) document.querySelectorAll('section[data-region]').forEach((el) => {
       if (!ids.includes(el.dataset.region) && !ids.some((id) => el.querySelector('section[data-region="' + id + '"]'))) { el.classList.add('ide-print-hide'); hidden.push(el); }
     });
-    const done = () => { hidden.forEach((el) => el.classList.remove('ide-print-hide')); window.removeEventListener('afterprint', done); };
+    const done = () => { hidden.forEach((el) => el.classList.remove('ide-print-hide')); window.removeEventListener('afterprint', done); if (pending === done) pending = null; };
+    pending = done;
     window.addEventListener('afterprint', done);
     A.emit('print:start', ids);
     window.print();
