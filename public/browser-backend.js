@@ -450,6 +450,7 @@ function scanConnectionsSimple(proj) {
     const d = { emits: new Set(), listens: new Set(), sets: new Set(), gets: new Set() };
     for (const m of js.matchAll(CALL_RE)) {
       const [, fn, , name] = m;
+      if (/:$/.test(name)) continue; // app.on('state:' + k) 처럼 이어 붙이는 이름은 알 수 없으니 건너뜀 (빈 이름 오류 막기)
       if (fn === 'emit') d.emits.add(name);
       else if (fn === 'on' || fn === 'off') (name.startsWith('state:') ? d.gets.add(name.slice(6)) : d.listens.add(name));
       else if (fn === 'set') d.sets.add(name);
