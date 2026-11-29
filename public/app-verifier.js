@@ -32,7 +32,9 @@ export function buildVerifyFixPrompt(report) {
     for (const v of r.reloadReverted || []) lines.push(`- [${r.id} 새로고침] ${v.message}`);
     for (const v of r.security || []) lines.push(`- [${r.id} 보안] ${v.message}`);
     for (const v of r.warnings || []) lines.push(`- [${r.id} 확인 필요] ${v.message}`);
+    for (const v of r.logic || []) lines.push(`- [${r.id} 계산${v.level === 'error' ? ' 오류' : ' 확인 필요'}] ${v.when}: ${v.message}`);
   }
+  for (const i of report.logicIssues || []) lines.push(`- [${i.region} / 계산 확인 필요] ${i.detail} — ${i.fix}`);
   for (const v of (report.viewport && !report.viewport.error ? report.viewport.issues : [])) {
     lines.push(`- [${v.region || '앱'} 화면 크기${v.size ? ' ' + v.size : ''}${v.screen ? ' · ' + v.screen + ' 탭' : ''} ${v.level === 'error' ? '오류' : '확인 필요'}] ${v.message}`);
   }
@@ -109,6 +111,7 @@ export function renderVerifyReport(report, esc, chip) {
             ...r.reloadReverted.map((v) => `<span class="err">❌ ${esc(v.message)} (${esc(v.when)} 뒤)</span>`),
             ...(r.security || []).map((v) => `<span class="err">🔒 보안: ${esc(v.message)}</span>`),
             ...(r.warnings || []).map((v) => `<span>⚠ ${esc(v.message)}</span>`),
+            ...(r.logic || []).map((v) => `<span class="${v.level === 'error' ? 'err' : ''}">🧮 ${v.level === 'error' ? '계산 오류' : '계산 확인'}: ${esc(v.when)} — ${esc(v.message)}</span>`),
             ...(r.deadButtons.length ? [`<span>⚠ 눌러도 반응 없음: ${r.deadButtons.map(esc).join(', ')}</span>`] : []),
             ...(r.reloadWarnings || []).map(() => '<span>⚠ 버튼으로 바꾼 화면이 새로고침하면 사라집니다 (일부러 저장하지 않는 거라면 괜찮음)</span>'),
           ];
@@ -141,6 +144,12 @@ export function renderVerifyReport(report, esc, chip) {
         <b>🔒 보안 · 저장 키 (${(report.securityIssues || []).length + (report.storeKeyIssues || []).length}건)</b>
         ${(report.securityIssues || []).map((i) => `<div class="q-item" style="flex-wrap:wrap">${chip(i.region)}<span class="err">❌ ${esc(i.detail)}</span><span class="muted">${esc(i.fix)}</span></div>`).join('')}
         ${(report.storeKeyIssues || []).map((i) => `<div class="q-item" style="flex-wrap:wrap">${i.regions.map(chip).join('')}<span>⚠ ${esc(i.text)}</span></div>`).join('')}
+      </div>` : ''}
+
+    ${report.logicIssues?.length ? `
+      <div class="q-group">
+        <b>🧮 계산 코드 확인 (${report.logicIssues.length}건)</b>
+        ${report.logicIssues.map((i) => `<div class="q-item" style="flex-wrap:wrap">${chip(i.region)}<span>⚠ ${esc(i.detail)}</span><span class="muted">${esc(i.fix)}</span></div>`).join('')}
       </div>` : ''}
 
     ${report.connectionIssues?.length ? `
@@ -209,6 +218,7 @@ export function buildVerifyFailureBriefing(report, checklist = [], rounds = 5) {
       for (const e of r.errors || []) reasons.push({ kind: '직접 조작 오류', text: `[${r.id}] ${e.when}: ${e.message}` });
       for (const v of r.reloadReverted || []) reasons.push({ kind: '새로고침 문제', text: `[${r.id}] ${v.message}` });
       for (const v of r.security || []) reasons.push({ kind: '보안', text: `[${r.id}] ${v.message}` });
+      for (const v of (r.logic || []).filter((x) => x.level === 'error')) reasons.push({ kind: '계산 오류', text: `[${r.id}] ${v.when}: ${v.message}` });
     }
     for (const e of report.fieldErrors || []) reasons.push({ kind: '실제 사용 오류', text: `${e.region ? `[${e.region}] ` : ''}${e.message} (${e.count || 1}회)` });
     for (const t of (report.browser?.testResults || []).filter((x) => !x.ok && !x.suspect)) {
