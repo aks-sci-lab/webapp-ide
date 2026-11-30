@@ -205,6 +205,15 @@ const RUNTIME = `window.__ideApp = (() => {
 })();
 if (!window.app || window.app instanceof Element) window.app = window.__ideApp;`;
 
+// 브라우저판 미리보기는 sandbox(IDE 와 다른 출처)로 열려 localStorage·sessionStorage 를 쓸 수 없다.
+// 앱이 오류 없이 돌도록 이 페이지가 열려 있는 동안만 기억하는 저장소로 바꿔 끼운다 (새로고침하면 비워진다)
+const PREVIEW_STORAGE_SHIM = `<script>(() => {
+  const mem = () => { const m = new Map(); return { get length() { return m.size; }, key: (i) => [...m.keys()][i] ?? null, getItem: (k) => (m.has(String(k)) ? m.get(String(k)) : null), setItem: (k, v) => { m.set(String(k), String(v)); }, removeItem: (k) => { m.delete(String(k)); }, clear: () => m.clear() }; };
+  for (const name of ['localStorage', 'sessionStorage']) {
+    try { window[name].getItem('__probe'); } catch { try { Object.defineProperty(window, name, { value: mem(), configurable: true }); } catch {} }
+  }
+})();<\/script>`;
+
 const PREVIEW_HELPER = `<style>
 body.show-regions [data-region] { outline: 1px dashed rgba(99,102,241,.6); outline-offset: -1px; }
 body.ide-inspect-on, body.ide-inspect-on * { cursor: crosshair !important; }
@@ -215,6 +224,7 @@ body.ide-inspect-on, body.ide-inspect-on * { cursor: crosshair !important; }
 window.addEventListener('error', (e) => { if (!/ResizeObserver loop/.test(e.message)) parent.postMessage({ type: 'preview-error', message: e.message, line: e.lineno }, '*'); });
 window.__ideRegionError = (id, e) => { console.error('[' + id + ']', e); parent.postMessage({ type: 'preview-error', region: id, message: e.message }, '*'); };
 window.addEventListener('message', (e) => { if (e.data?.type === 'toggle-regions') document.body.classList.toggle('show-regions', e.data.on); });
+window.addEventListener('message', (e) => { if (e.source !== parent || e.data?.type !== 'ide-run' || typeof e.data.src !== 'string') return; let out; try { out = { result: new Function('args', e.data.src)(e.data.args || {}) }; } catch (err) { out = { error: String(err && err.message || err) }; } try { parent.postMessage({ type: 'ide-run-result', id: e.data.id, ...out }, '*'); } catch (err) { parent.postMessage({ type: 'ide-run-result', id: e.data.id, error: String(err && err.message || err) }, '*'); } });
 (() => {
   let active = false, box, tip;
   const ensure = () => { if (!box) { box = document.createElement('div'); box.id = '__ideInspectBox'; tip = document.createElement('div'); tip.id = '__ideInspectTip'; document.body.append(box, tip); } };
@@ -320,7 +330,7 @@ function buildHtml(proj, { preview = false, candidate = '', testIndex = null } =
   const skillCss = skillsCss(proj.skills);
   const skillJs = skillsRuntime(proj.skills);
 
-  return `<!doctype html><html lang="${layout.lang || 'ko'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${layout.name || '내 웹앱'}</title>${proj.shared.head || ''}<style>${baseCss}</style><style>${proj.shared.css || ''}</style><style>${regionCss}</style>${skillCss ? `<style>${skillCss}</style>` : ''}${preview ? PREVIEW_HELPER : ''}${testInject}</head><body><div id="app">${render(layout)}</div><script>${RUNTIME}\ndocument.querySelectorAll('#app section[data-region]').forEach(el=>{__ideApp.regions[el.dataset.region]=el;});</script>${skillJs ? `<script>${skillJs}</script>` : ''}${proj.shared.js?.trim() ? `<script>${proj.shared.js}</script>` : ''}${scripts}<script>__ideApp.__markReady();</script></body></html>`;
+  return `<!doctype html><html lang="${layout.lang || 'ko'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${preview ? PREVIEW_STORAGE_SHIM : ''}<title>${String(layout.name || '내 웹앱').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])}</title>${proj.shared.head || ''}<style>${baseCss}</style><style>${proj.shared.css || ''}</style><style>${regionCss}</style>${skillCss ? `<style>${skillCss}</style>` : ''}${preview ? PREVIEW_HELPER : ''}${testInject}</head><body><div id="app">${render(layout)}</div><script>${RUNTIME}\ndocument.querySelectorAll('#app section[data-region]').forEach(el=>{__ideApp.regions[el.dataset.region]=el;});</script>${skillJs ? `<script>${skillJs}</script>` : ''}${proj.shared.js?.trim() ? `<script>${proj.shared.js}</script>` : ''}${scripts}<script>__ideApp.__markReady();</script></body></html>`;
 }
 
 // ── 브라우저 직접 AI API 호출 (Gemini / Claude / OpenAI 호환) ──
@@ -483,14 +493,18 @@ function jsonResp(data, status = 200) {
 
 // Preview Blob URL 리졸버 (editor.js 가 iframe.src 설정 시 호출)
 const previewBlobs = [];
-window.__resolvePreviewUrl = async (pathAndQuery) => {
+window.__resolvePreviewUrl = async (pathAndQuery, { tab = false } = {}) => {
   const u = new URL(pathAndQuery, location.origin);
   const store = loadStore();
   const proj = curProj(store);
   const candidate = u.searchParams.get('candidate') || '';
   const testParam = u.searchParams.get('test');
   const html = buildHtml(proj, { preview: true, candidate, testIndex: testParam !== null ? Number(testParam) : null });
-  const blobUrl = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+  // 새 탭: blob 페이지를 바로 열면 IDE 와 같은 출처가 되므로, sandbox iframe 하나를 감싼 페이지를 연다
+  const page = tab
+    ? `<!doctype html><html><head><meta charset="utf-8"><title>미리보기</title><style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style></head><body><iframe sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" srcdoc="${html.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe></body></html>`
+    : html;
+  const blobUrl = URL.createObjectURL(new Blob([page], { type: 'text/html;charset=utf-8' }));
   previewBlobs.push(blobUrl);
   if (previewBlobs.length > 8) URL.revokeObjectURL(previewBlobs.shift());
   return blobUrl;
