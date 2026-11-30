@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Project, FILES, PROJECT_RE, ID_RE } from './lib/project.js';
 import { buildApp, testRunnerScript } from './lib/build.js';
 import { importHtml } from './lib/importer.js';
+import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
 import { find, flatten, ancestors, isContainer, getScreens } from './public/tree.js';
 import { generate, parseFiles, parseMemo, normalizeFiles, buildPrompt, relatedCode, errorMessage, MODELS, SYSTEM } from './lib/ai.js';
@@ -850,7 +851,10 @@ app.post('/api/import', wrap(async (req, res) => {
   await project.saveLayout({ ...(await project.getLayout()), regions });
   for (const r of result.regions) await project.writeRegion(r.id, { html: r.html }, { backup: false });
   for (const key of ['css', 'js', 'head']) await project.writeShared(key, result.shared[key]);
-  res.json({ ok: true, regions: regions.length });
+  // 가져온 앱도 바로 보안 점검 (원본 파일 그대로)
+  let security = null;
+  try { security = checkHtmlSecurity(String(req.body.html || ''), req.body.fileName || 'index.html'); } catch (e) { security = { error: e.message }; }
+  res.json({ ok: true, regions: regions.length, security });
 }));
 
 // 입력한(또는 저장된) 키로 Gemini 모델 목록 조회
@@ -2126,6 +2130,18 @@ app.get('/preview', wrap(async (req, res) => {
   res.type('html').send(await buildApp(targetProject, { preview: true, overrides, inject }));
 }));
 
+// 🛡 보안 점검: 지금 프로젝트 (?built=1 이면 완성본의 바깥 자원까지)
+app.get('/api/security-check', wrap(async (req, res) => {
+  const builtHtml = req.query.built === '1' ? await buildApp(project) : '';
+  res.json(await checkProjectSecurity(project, { builtHtml }));
+}));
+// 🛡 보안 점검: 아무 HTML 파일 (예전에 만든 앱 · 받은 앱). 실행하지 않고 코드만 읽는다
+app.post('/api/security-check/html', wrap(async (req, res) => {
+  const html = String(req.body?.html || '');
+  if (!html.trim()) throw new Error('HTML 내용이 비어 있습니다');
+  res.json(checkHtmlSecurity(html, path.basename(String(req.body?.fileName || 'index.html'))));
+}));
+
 // 로컬 단독 실행 호환성 사전 점검 (내보내기 모달용)
 app.get('/api/export/check', wrap(async (req, res) => {
   res.json(await checkLocalCompatibility(project));
@@ -2181,6 +2197,10 @@ app.post('/api/export', wrap(async (req, res) => {
   let html = await buildApp(project);
 
   const customBase = String(req.body?.fileName || '').trim();
+  // 🛡 내보낼 때마다 보안 점검: 영역 코드 + 완성본의 바깥 자원 (오프라인이면 받아 넣은 뒤의 파일 기준)
+  const securityOf = async (finalHtml) => {
+    try { return await checkProjectSecurity(project, { builtHtml: finalHtml }); } catch (e) { return { error: e.message }; }
+  };
 
   if (req.body?.mode === 'electron' || req.body?.electron) {
     let report = null;
@@ -2207,6 +2227,7 @@ app.post('/api/export', wrap(async (req, res) => {
       exeOutDir: el.exeOutDir,
       report,
       localCompatibility,
+      security: await securityOf(html),
     });
   }
 
@@ -2214,14 +2235,14 @@ app.post('/api/export', wrap(async (req, res) => {
     const file = customBase ? `${sanitizeExportBase(customBase, 'index')}.html` : 'index.html';
     const out = path.join(dist, file);
     await fs.writeFile(out, html, 'utf8');
-    return res.json({ mode: 'online', outputDir: dist, path: out, file, downloadUrl: `/api/export/download?file=${encodeURIComponent(file)}&dir=${encodeURIComponent(dist)}`, bytes: Buffer.byteLength(html), localCompatibility });
+    return res.json({ mode: 'online', outputDir: dist, path: out, file, downloadUrl: `/api/export/download?file=${encodeURIComponent(file)}&dir=${encodeURIComponent(dist)}`, bytes: Buffer.byteLength(html), localCompatibility, security: await securityOf(html) });
   }
   const { html: offline, report } = await makeOffline(html);
   const file = customBase ? `${sanitizeExportBase(customBase, 'index-offline')}.html` : 'index-offline.html';
   const out = path.join(dist, file);
   await fs.writeFile(out, offline, 'utf8');
   logger.event('export-offline', { bytes: Buffer.byteLength(offline), downloaded: report.downloaded.length, failed: report.failed, outputDir: dist, file });
-  res.json({ mode: 'offline', outputDir: dist, path: out, file, downloadUrl: `/api/export/download?file=${encodeURIComponent(file)}&dir=${encodeURIComponent(dist)}`, bytes: Buffer.byteLength(offline), report, localCompatibility });
+  res.json({ mode: 'offline', outputDir: dist, path: out, file, downloadUrl: `/api/export/download?file=${encodeURIComponent(file)}&dir=${encodeURIComponent(dist)}`, bytes: Buffer.byteLength(offline), report, localCompatibility, security: await securityOf(offline) });
 }));
 
 // 단일 인스턴스 보장: 같은 포트에서 2개 이상 동시 실행 방지
