@@ -12,6 +12,7 @@ export function buildVerifyFixPrompt(report) {
     lines.push(`- [영역 연결 ${c.level === 'error' ? '오류' : '경고'}] ${c.text}${c.similar?.length ? ` (후보: ${c.similar.join(', ')})` : ''}`);
   }
   for (const i of report.securityIssues || []) lines.push(`- [${i.region} / 보안] ${i.detail} — ${i.fix}`);
+  for (const f of securityToFix(report)) lines.push(`- [${f.region || f.source} / 보안 점검] ${f.title}${f.snippet ? ` (코드: ${f.snippet.slice(0, 100)})` : ''} — ${f.fix}`);
   for (const i of report.storeKeyIssues || []) lines.push(`- [저장 키 겹침 경고] ${i.text}`);
   for (const l of (report.localCompatibility?.issues || []).filter((i) => i.level === 'error')) {
     lines.push(`- [${l.region} / 로컬 실행 불가] ${l.detail} — ${l.fix}`);
@@ -67,6 +68,11 @@ export function countVerifyIssues(report) {
   const storeWarn = (report.storeKeyIssues || []).length;
   const totalErrors = syntax + connErr + localErr + runtime + blankScreens + testFail + exploreErr + fieldErr + security + viewportErr;
   return { viewportErr, viewportWarn, viewportRan: Boolean(vp), syntax, connErr, connWarn, localErr, localWarn, runtime, blankScreens, testsTotal: tests.length, testPass, testFail, testSuspect, exploreErr, exploreWarn, exploreRan: Boolean(ex), fieldErr, security, storeWarn, totalErrors };
+}
+
+// 🛡 보안 점검 중 선생님 코드(영역)의 🔴 항목. 코드에 적힌 키는 securityIssues 에 이미 있으므로 뺀다
+function securityToFix(report) {
+  return (report.security?.findings || []).filter((f) => f.level === 'high' && !f.builtin && f.category !== 'secret');
 }
 
 export function renderVerifyReport(report, esc, chip) {
@@ -144,6 +150,13 @@ export function renderVerifyReport(report, esc, chip) {
         <b>🔒 보안 · 저장 키 (${(report.securityIssues || []).length + (report.storeKeyIssues || []).length}건)</b>
         ${(report.securityIssues || []).map((i) => `<div class="q-item" style="flex-wrap:wrap">${chip(i.region)}<span class="err">❌ ${esc(i.detail)}</span><span class="muted">${esc(i.fix)}</span></div>`).join('')}
         ${(report.storeKeyIssues || []).map((i) => `<div class="q-item" style="flex-wrap:wrap">${i.regions.map(chip).join('')}<span>⚠ ${esc(i.text)}</span></div>`).join('')}
+      </div>` : ''}
+
+    ${report.security?.findings?.some((f) => f.level !== 'low' && f.category !== 'secret') ? `
+      <div class="q-group ${report.security.counts.high ? 'error' : ''}">
+        <b>🛡 보안 점검: ${esc(report.security.label)}</b>
+        ${report.security.findings.filter((f) => f.level !== 'low' && f.category !== 'secret').map((f) => `<div class="q-item" style="flex-wrap:wrap">${f.region ? chip(f.region) : `<span class="mono">${esc(f.source || '')}</span>`}<span class="${f.level === 'high' ? 'err' : ''}">${f.level === 'high' ? '🔴' : '🟠'} ${esc(f.title)}</span><span class="muted">${esc(f.fix)}</span></div>`).join('')}
+        <div class="muted small-note">자세한 설명과 AI 고치기는 🛠 도구 → 🛡 보안 점검에서 볼 수 있습니다.</div>
       </div>` : ''}
 
     ${report.logicIssues?.length ? `

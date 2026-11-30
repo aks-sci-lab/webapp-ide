@@ -497,6 +497,25 @@ window.__resolvePreviewUrl = async (pathAndQuery) => {
 };
 
 // /api/* fetch 인터셉터 설치
+// 🛡 보안 점검: 파서(acorn)는 처음 쓸 때만 불러온다 (scripts/build-web.js 가 vendor/acorn 에 복사)
+let securityCheckerPromise = null;
+function browserSecurityChecker() {
+  securityCheckerPromise ||= Promise.all([import('./vendor/acorn/acorn.mjs'), import('./security-check.js')])
+    .then(([acorn, m]) => m.createSecurityChecker(acorn));
+  return securityCheckerPromise;
+}
+function browserSecuritySources(proj) {
+  const out = [];
+  for (const { region: r } of flatten(proj.layout).filter((e) => !isContainer(e.region))) {
+    const f = proj.regions[r.id] || {};
+    out.push({ name: `영역 ${r.id}`, region: r.id, kind: 'js', code: f.js || '' });
+    out.push({ name: `영역 ${r.id} 화면`, region: r.id, kind: 'html', code: f.html || '' });
+  }
+  out.push({ name: '공통 app.js', kind: 'js', code: proj.shared.js || '' });
+  out.push({ name: '공통 head.html', kind: 'html', code: proj.shared.head || '' });
+  return out;
+}
+
 export function installBrowserBackend() {
   if (!window.__WEB_STANDALONE__) return;
   window.fetch = async (input, init = {}) => {
@@ -836,6 +855,11 @@ export function installBrowserBackend() {
         saveStore(store);
         return jsonResp({ restored: snap });
       }
+      if (p === '/api/security-check' || p === '/api/security-check/html') {
+        const checker = await browserSecurityChecker();
+        if (p === '/api/security-check/html') return jsonResp(checker.check({ html: String(body.html || ''), fileName: body.fileName || 'index.html' }));
+        return jsonResp(checker.check({ sources: browserSecuritySources(proj), resourceHtml: buildHtml(proj, { preview: false }) }));
+      }
       if (p === '/api/export') {
         const html = buildHtml(proj, { preview: false });
         const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
@@ -844,7 +868,9 @@ export function installBrowserBackend() {
         a.download = `${(proj.layout.name || 'webapp').replace(/[^\p{L}\p{N}_-]+/gu, '-')}.html`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-        return jsonResp({ path: `${a.download} (브라우저 다운로드)`, bytes: blob.size });
+        let security = null;
+        try { security = (await browserSecurityChecker()).check({ sources: browserSecuritySources(proj), resourceHtml: html }); } catch (e) { security = { error: e.message }; }
+        return jsonResp({ path: `${a.download} (브라우저 다운로드)`, bytes: blob.size, security });
       }
       if (p === '/api/logs') return jsonResp({ dir: 'localStorage', enabled: true, keepDays: 30, days: [todayStr()] });
       if (p.startsWith('/api/logs/day/')) {
