@@ -979,3 +979,6 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 #btnFieldErrors.has-errors { color: var(--danger); border-color: var(--danger); font-weight: 700; }
 .log-row.fe-row { display: flex; gap: 10px; align-items: flex-start; }
 .fe-row .log-text { flex: 1; min-width: 0; word-break: break-word; }
+
+/* 🧭 길잡이 버튼 */
+.guide-btn { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); font-weight: 700; }

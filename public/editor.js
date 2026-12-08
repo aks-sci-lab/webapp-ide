@@ -15,6 +15,7 @@ import { $, api, esc, toast, clientLog, setToastContext, dialog, confirmBox, pro
 import { initHistoryPanels } from './history-panels.js';
 import { initSkillsPanel } from './skills-panel.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
+import { initGuide, openGuide, refineVagueRequest, updateStartCard } from './guide-ui.js';
 
 // 미리보기 주소. localhost 와 127.0.0.1 은 브라우저에서 서로 다른 출처라 저장소(IndexedDB·localStorage)가 따로다.
 // 미리보기를 반대쪽 주소로 열어 미리보기 속 앱의 데이터가 IDE 와 섞이지 않게 한다 (⚙️ 설정에서 끌 수 있음)
@@ -4961,6 +4962,7 @@ function renderAll() {
   renderList();
   renderInspector();
   syncPreviewBusy();
+  updateStartCard();
 }
 
 // ───────────── 내장 AI 검증 봇 (실시간 진행 로그 · 빠른 검증 · 2회 자가치유 · 에이전트용 리포트 복사) ─────────────
@@ -5365,9 +5367,18 @@ $('#btnCompactPr')?.addEventListener('click', async (ev) => {
 async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const inp = $('#previewPromptInput');
   const btn = $('#btnPreviewPromptRun');
-  const text = (overrideText || inp?.value || '').trim();
+  let text = (overrideText || inp?.value || '').trim();
   if (!text) return toast('질문하거나 수정할 내용을 아래 입력창에 적어 주세요', true);
   const forceMode = overrideMode || previewPromptMode;
+  // 🧭 "예쁘게", "안 돼" 같은 막연한 요청은 보내기 전에 눌러서 고르게 한다 (선택지·질문 모드·요소 찍기는 그대로)
+  if (!overrideText && forceMode !== 'question' && !state.inspected) {
+    const refined = await refineVagueRequest(text);
+    if (refined === null) return;
+    if (refined !== text) {
+      text = refined;
+      if (inp) inp.value = '';
+    }
+  }
   const route = classifySmartRequest(text, { hasInspected: Boolean(state.inspected), forceMode });
   const screenId = activeScreenOf(state.layout, state.activeScreenId).id;
   btn.disabled = true;
@@ -5511,8 +5522,51 @@ function setProMode(on) {
 }
 $('#btnProMode')?.addEventListener('click', () => setProMode(!document.body.classList.contains('pro-mode')));
 
+// 🧭 길잡이 요청서로 만들기: ② 레이아웃 추천 → 캔버스 반영 → 원클릭 자동 제작(분배·제작·점검·고치기)
+async function guideBuild(workload, onStage) {
+  if (!proj.loaded) await loadProject();
+  proj.wf.workload = workload;
+  proj.wfBusy = true;
+  startWfProgress('화면을 설계하는 중… (AI 가 화면과 기능을 나누고 있어요)');
+  onStage?.(proj.wfProgress.label);
+  try {
+    proj.wf = await api('POST', '/api/workflow/propose-layout', { workload }, proj.wfAbortCtrl?.signal);
+    if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
+    proj.wfProgress.label = '화면을 배치하는 중…';
+    const r = await api('POST', '/api/workflow/apply-layout', { proposed: proj.wf.proposed }, proj.wfAbortCtrl?.signal);
+    state.layout = r.layout;
+    state.activeScreenId = activeScreenOf(state.layout).id;
+    proj.wf = r.workflow;
+    state.path = [];
+    await Promise.all([...allRegions().map((x) => loadRegion(x.id, true)), refreshSessions()]);
+  } finally {
+    stopWfProgress();
+    proj.wfBusy = false;
+  }
+  renderAll();
+  await runWfAutopilot({ skipDistribute: false });
+  if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
+  setView('preview');
+  reloadPreview();
+}
+
 async function boot() {
   setToastContext(() => ({ selected: state.selected }));
+  initGuide({
+    hasRegions: () => allRegions().some((r) => !isContainer(r)),
+    appName: () => state.layout?.name || '',
+    build: guideBuild,
+    progress: () => proj.wfProgress,
+    abort: () => {
+      proj.wfAborted = true;
+      try { proj.wfAbortCtrl?.abort(); } catch {}
+    },
+    reloadPreview: () => reloadPreview(),
+    afterDesign: () => api('GET', '/api/project').then((p) => { proj.decisions = p.decisions || ''; }).catch(() => {}),
+    startInspect: () => { if (!state.inspectOn) $('#btnInspect')?.click(); },
+    sendEdit: (text) => runPreviewPrompt({ overrideText: text, overrideMode: 'edit' }),
+  });
+  $('#btnGuide')?.addEventListener('click', () => openGuide());
   initHistoryPanels();
   initFieldErrorsPanel({
     // 실사용 오류 → 검증 세션에서 다시 검증(오류 목록 포함) → 실패 영역 자동 수정 루프

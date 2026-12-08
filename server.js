@@ -23,7 +23,11 @@ import { Snapshots } from './lib/snapshots.js';
 import { checkRegionOutput, jsSyntaxError } from './lib/validate.js';
 import { scanConnections, analyzeAppJs, extractFunction } from './lib/analysis.js';
 import vm from 'node:vm';
-import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS } from './lib/chat-harness.js';
+import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS, extractJson } from './lib/chat-harness.js';
+import {
+  APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions,
+  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions,
+} from './public/guide.js';
 import { makeOffline } from './lib/offline.js';
 import { exportElectronProject, buildElectronExe } from './lib/electron-export.js';
 import { shoot, onlyRegionStyle, findBrowser } from './lib/shot.js';
@@ -1947,6 +1951,102 @@ const chatReply = (r, saved) => ({
   memory: saved?.state || null,
   compactedPr: saved?.compactedPr || null,
 });
+
+// ── 🧭 초보 길잡이: 눌러서 고르는 질문 → 요청서 → 만들기 (.sessions/guide.json) ──
+const GUIDE_FILE = '.sessions/guide.json';
+const readGuide = async () => {
+  const g = await readProjectJson(GUIDE_FILE, null);
+  return g && typeof g === 'object' ? { ...g, spec: g.spec ? normalizeSpec(g.spec) : null } : { spec: null };
+};
+
+app.get('/api/guide', wrap(async (req, res) => {
+  const s = await getSettings();
+  res.json({ ...(await readGuide()), aiReady: Boolean(PROVIDER_READY[s.provider]?.(s)) });
+}));
+
+// 질문 만들기: 정해 둔 종류는 질문 모음을 쓰고, 직접 적은 말이 있으면 AI 에게 그 앱에 맞는 질문을 더 받는다.
+// AI 답은 하네스로 검사(형식·보기 수·코딩 용어)하고 틀리면 한 번 다시 묻는다. AI 가 없거나 실패하면 질문 모음만.
+app.post('/api/guide/questions', wrap(async (req, res) => {
+  const kind = APP_KINDS.some((k) => k.id === req.body?.kind) ? req.body.kind : 'custom';
+  const oneLiner = String(req.body?.oneLiner || '').trim().slice(0, 600);
+  const bank = questionsFor(kind);
+  const settings = await getSettings();
+  const ready = Boolean(PROVIDER_READY[settings.provider]?.(settings));
+  if (!oneLiner || !ready) {
+    return res.json({ source: 'bank', questions: bank, checks: [], note: !oneLiner ? '' : 'AI 가 연결되지 않아 기본 질문으로 물어요' });
+  }
+  const prompt0 = buildGuideQuestionPrompt({ oneLiner, kind });
+  let prompt = prompt0;
+  let got = null;
+  const raws = [];
+  try {
+    for (let attempt = 0; attempt <= 1; attempt++) {
+      let text = '';
+      for await (const ev of runProvider(settings, { prompt, system: GUIDE_QUESTION_SYSTEM }, { purpose: attempt ? 'guide-repair' : 'guide-questions' })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+      raws.push(text);
+      got = checkGuideQuestions(extractJson(text)?.value);
+      if (!got.repair.length) break;
+      prompt = `${prompt0}\n\n# 앞 응답의 문제 (하네스 검사 결과)\n${got.repair.map((p) => `- ${p}`).join('\n')}\n\n같은 내용으로, 위 형식에 맞는 JSON 하나만 다시 출력하세요.`;
+    }
+  } catch (err) {
+    logger.event('guide-questions', { kind, error: errorMessage(err) });
+    return res.json({ source: 'bank', questions: bank, checks: [], note: `AI 질문을 받지 못해 기본 질문으로 물어요 (${errorMessage(err).slice(0, 80)})` });
+  }
+  const v = got?.value;
+  const aiQs = v?.questions || [];
+  logger.event('guide-questions', { kind, attempts: raws.length, questions: aiQs.length, problems: (got?.checks || []).filter((c) => c.status !== 'ok').map((c) => `${c.id}:${c.status}`) });
+  if (!aiQs.length) return res.json({ source: 'bank', questions: bank, checks: got?.checks || [], attempts: raws.length, note: 'AI 질문이 쓸 만하지 않아 기본 질문으로 물어요' });
+  // 정해 둔 종류: 질문 모음 + AI 질문 2개까지(겹치는 질문 빼고). 직접 적기: AI 질문 + 공통 질문
+  const kindQs = kind === 'custom' ? [] : bank.filter((q) => !COMMON_QUESTIONS.some((c) => c.id === q.id));
+  const extra = kind === 'custom' ? aiQs : aiQs.filter((q) => !kindQs.some((k) => k.q === q.q || k.id === q.id)).slice(0, 2);
+  res.json({
+    source: 'ai',
+    title: v.title,
+    purpose: v.purpose,
+    screens: kind === 'custom' && v.screens.length ? v.screens : null,
+    questions: [...kindQs, ...extra, ...questionsFor('custom').filter((q) => COMMON_QUESTIONS.some((c) => c.id === q.id))],
+    checks: got.checks,
+    attempts: raws.length,
+  });
+}));
+
+app.put('/api/guide', wrap(async (req, res) => {
+  const cur = await readGuide();
+  const spec = normalizeSpec(req.body?.spec);
+  await writeProjectJson(GUIDE_FILE, { ...cur, spec, updatedAt: new Date().toISOString() });
+  res.json({ spec });
+}));
+
+// 요청서 적용: 앱 요구사항(①)·디자인 규칙(결정 메모)·공통 CSS 디자인 블록·스킬을 한 번에 넣는다.
+// designOnly 면 디자인(공통 CSS·결정 메모)만 바꾼다 — 만든 뒤 분위기만 바꿀 때 AI 없이 바로 바뀐다.
+app.post('/api/guide/apply', wrap(async (req, res) => {
+  const spec = normalizeSpec(req.body?.spec);
+  const designOnly = Boolean(req.body?.designOnly);
+  const cur = await readGuide();
+  await project.writeShared('css', upsertDesignCss(await project.readShared('css'), spec.design));
+  const decisions = upsertDesignDecisions(await project.readDecisions(), spec.design);
+  await project.writeDecisions(decisions);
+  let workload = '';
+  let skills = null;
+  if (!designOnly) {
+    workload = specToWorkload(spec);
+    await workflowStore().write({ step: 1, workload });
+    const sk = await project.readSkills();
+    const known = new Set(SKILLS.map((x) => x.id));
+    const add = spec.skills.filter((id) => known.has(id) && !sk.enabled.includes(id));
+    if (add.length) await project.writeSkills({ ...sk, enabled: [...sk.enabled, ...add] });
+    skills = add;
+    const layout = await project.getLayout();
+    if (spec.title && (!layout.name || layout.name === '내 웹앱')) await project.saveLayout({ ...layout, name: spec.title });
+    // 처음 쓰는 사람: AI 대화도 쉬운 말로 (하네스 설정을 따로 저장한 적이 없을 때만)
+    if (!(await readProjectJson(HARNESS_FILE, null))) await writeProjectJson(HARNESS_FILE, normalizeHarness({ tone: 'easy' }));
+  }
+  await writeProjectJson(GUIDE_FILE, { ...cur, spec, ...(designOnly ? {} : { startedAt: new Date().toISOString() }), updatedAt: new Date().toISOString() });
+  logger.event('guide-apply', { designOnly, kind: spec.kind, screens: spec.screens.length, items: spec.screens.reduce((n, s) => n + s.items.length, 0), skills, design: spec.design });
+  res.json({ spec, workload, decisions, skillsAdded: skills || [] });
+}));
 
 // 미리보기 아래 입력창 (한 번에 JSON 으로)
 app.post('/api/chat/ask', wrap(async (req, res) => {
