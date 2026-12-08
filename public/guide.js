@@ -69,10 +69,19 @@ export const APP_KINDS = [
     ],
   },
   {
-    id: 'custom', icon: '✏️', title: '직접 적을래요', example: '',
+    id: 'custom', icon: '✏️', title: '직접 적을래요', example: '가게·가계부·모임 예약 등 무엇이든',
     purpose: '',
     screens: [{ id: 'main', title: '메인 화면', items: [] }],
   },
+];
+
+// "직접 적을래요"에서 눌러 바로 채우는 예시 (학교 밖 앱도 된다는 것을 보여 줌). 누른 뒤 고쳐 써도 된다
+export const IDEA_EXAMPLES = [
+  { icon: '☕', label: '가게 주문·재고', text: '작은 가게에서 주문을 받아 금액을 계산하고, 하루 매출과 재료 재고를 관리하기. 재고가 모자라면 알려 주기' },
+  { icon: '💰', label: '가계부', text: '집 수입·지출을 적고 분류별로 얼마 썼는지 그래프로 보고, 예산을 넘으면 알려 주기' },
+  { icon: '🏸', label: '모임·예약', text: '동호회 회원 명단과 회비 납부를 체크하고, 날짜·시간별 장소 예약이 겹치지 않게 받기' },
+  { icon: '📦', label: '물품 대여', text: '물품을 누가 언제 빌려 갔는지 적고, 반납 날짜가 지나면 빨갛게 보여 주기' },
+  { icon: '🧪', label: '실험 기록', text: '실험 결과를 모둠별로 적고 그래프로 비교하기' },
 ];
 
 // ───────────── 질문 모음 ─────────────
@@ -215,16 +224,18 @@ export const KIND_QUESTIONS = {
 
 // 모든 앱에 공통으로 묻는 것 (종류별 질문 뒤에)
 export const COMMON_QUESTIONS = [
+  // 학교 밖(가게·가계부·모임)에서도 맞는 말로. id 는 예전 요청서와 맞추려고 그대로 둔다
   Q('who', '누가 쓰나요?', 'one', [
-    { id: 'me', label: '나(선생님)만', icon: '🧑‍🏫', text: '선생님 한 명이 쓰는 앱' },
-    { id: 'both', label: '학생도 같이', icon: '👩‍🎓', text: '선생님과 학생이 함께 쓰는 앱. 학생이 선생님 기능(설정·지우기)을 실수로 누르지 않게 숨기거나 잠금' },
-    { id: 'students', label: '학생만', icon: '🧒', text: '학생이 쓰는 앱. 글은 짧고 쉽게, 버튼은 크게' , design: 'big' },
+    { id: 'me', label: '나만 써요', icon: '🙋', desc: '선생님·사장님·총무 혼자', text: '한 사람이 관리하며 쓰는 앱' },
+    { id: 'team', label: '여럿이 같이', icon: '👥', desc: '가족·동료·운영진', text: '여러 사람이 함께 적고 보는 앱. 누가 적었는지 고를 수 있게' },
+    { id: 'both', label: '관리자와 쓰는 사람', icon: '🧑‍🏫', desc: '선생님과 학생, 가게와 손님', text: '관리하는 사람과 쓰는 사람(학생·손님·회원)이 함께 쓰는 앱. 쓰는 사람이 관리 기능(설정·지우기)을 실수로 누르지 않게 숨기거나 잠금' },
+    { id: 'students', label: '쓰는 사람만', icon: '🧒', desc: '학생·손님이 직접', text: '관리자 없이 쓰는 사람(학생·손님·회원)이 직접 쓰는 앱. 글은 짧고 쉽게, 버튼은 크게', design: 'big' },
   ], ['me']),
   Q('device', '주로 어디서 열까요?', 'many', [
     { id: 'phone', label: '휴대폰', icon: '📱', text: '휴대폰 세로 화면에서 한 손으로 쓰기 쉽게(버튼 높이 44px 이상, 옆으로 밀리는 화면 없이)', design: 'phone' },
     { id: 'tablet', label: '태블릿', icon: '📟', text: '태블릿 가로·세로 화면 모두에서 보기 좋게' },
     { id: 'pc', label: '컴퓨터', icon: '💻', text: '컴퓨터 화면에서 넓게 보기' },
-    { id: 'tv', label: '교실 TV·칠판', icon: '📺', text: '교실 TV·전자칠판에 띄워 멀리서도 보이게(글씨 크게)', design: 'big' },
+    { id: 'tv', label: '큰 화면(TV·칠판)', icon: '📺', text: 'TV·전자칠판·매장 모니터에 띄워 멀리서도 보이게(글씨 크게)', design: 'big' },
   ], ['pc', 'phone']),
   Q('save', '적은 자료는 어떻게 남길까요?', 'one', [
     { id: 'local', label: '이 기기에 자동 저장', icon: '💾', desc: '추천 · 백업 파일로 옮길 수 있어요', text: '적은 자료는 이 기기에 자동 저장하고, 백업 파일로 내려받기·불러오기', skills: ['backup'] },
@@ -251,7 +262,7 @@ export const DESIGN_MOODS = [
 export const DESIGN_SIZES = [
   { id: 'normal', label: '보통', px: 15 },
   { id: 'big', label: '크게', px: 18 },
-  { id: 'huge', label: '아주 크게(칠판)', px: 22 },
+  { id: 'huge', label: '아주 크게(TV·칠판)', px: 22 },
 ];
 export const DESIGN_CORNERS = [
   { id: 'round', label: '둥글게', px: 16 },
@@ -557,7 +568,8 @@ export function plainWords(text) {
 }
 
 // ───────────── AI 가 만든 질문 검사 (하네스) ─────────────
-export const GUIDE_QUESTION_SYSTEM = `당신은 코딩을 모르는 교사가 원하는 웹앱을 정확히 얻도록 돕는 기획 도우미입니다.
+export const GUIDE_QUESTION_SYSTEM = `당신은 코딩을 모르는 사람(교사, 가게 주인, 동호회 총무, 집안 살림 등)이 원하는 웹앱을 정확히 얻도록 돕는 기획 도우미입니다.
+학교 앱이 아니면 학교 말(학생·반·선생님)을 쓰지 말고 그 분야의 말(손님·회원·메뉴·지출 등)로 물으세요.
 사용자가 짧게 적은 아이디어를 보고, 무엇을 만들지 정하는 데 꼭 필요한 질문 2~4개를 만드세요.
 - 질문은 글로 답하는 것이 아니라 "눌러서 고르는" 질문입니다. 질문마다 보기 2~6개.
 - 보기는 화면에서 눈으로 확인할 수 있는 구체적인 것(예: "월별 표", "막대그래프", "엑셀 파일 올리기")으로, 18자 이내 쉬운 우리말.

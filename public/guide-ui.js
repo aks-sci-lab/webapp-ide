@@ -3,7 +3,7 @@
 // 대화창의 막연한 요청도 같은 모양의 작은 팝업으로 구체화한다. 순수 로직은 guide.js.
 import { $, api, esc, toast } from './ui-core.js';
 import {
-  APP_KINDS, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
+  APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
   buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
   recommendModules, applyModulesToSpec,
 } from './guide.js';
@@ -192,7 +192,8 @@ function renderKind() {
       <div class="gd-kinds">${APP_KINDS.map((x) => `<button type="button" class="gd-kind ${x.id === G.kind ? 'on' : ''}" data-kind="${x.id}">
         <span class="gd-kind-ic">${x.icon}</span><b>${esc(x.title)}</b>${x.example ? `<small>${esc(x.example)}</small>` : '<small>한 줄로 적어 주면 AI 가 질문을 골라요</small>'}</button>`).join('')}</div>
       <label class="gd-field"><span>${G.kind === 'custom' ? '어떤 앱인지 한 줄로 적어 주세요' : '덧붙일 말 (안 적어도 돼요)'}</span>
-        <textarea data-gd-in="oneLiner" rows="2" maxlength="400" placeholder="${esc(k?.example || '예) 실험 결과를 모둠별로 적고 그래프로 비교하기')}">${esc(G.oneLiner)}</textarea></label>`,
+        <textarea data-gd-in="oneLiner" rows="2" maxlength="400" placeholder="${esc(G.kind === 'custom' ? '예) 작은 카페 주문과 재고 관리, 우리 집 가계부, 동호회 예약…' : k?.example || '')}">${esc(G.oneLiner)}</textarea></label>
+      ${G.kind === 'custom' ? `<div class="gd-ideas"><span>눌러서 채우기</span>${IDEA_EXAMPLES.map((x, i) => `<button type="button" class="gd-idea" data-idea="${i}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>` : ''}`,
     foot: `<button type="button" class="gd-btn primary wide" data-gd="toQuestions" ${!G.kind || (G.kind === 'custom' && !G.oneLiner.trim()) ? 'disabled' : ''}>다음</button>`,
   };
 }
@@ -445,6 +446,14 @@ async function startBuild() {
 }
 
 async function onClick(ev) {
+  const idea = ev.target.closest('[data-idea]');
+  if (idea) {
+    G.oneLiner = IDEA_EXAMPLES[Number(idea.dataset.idea)]?.text || G.oneLiner;
+    render();
+    const ta = sheet.querySelector('[data-gd-in="oneLiner"]');
+    if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    return;
+  }
   const b = ev.target.closest('[data-gd], [data-kind], [data-opt], [data-mod], [data-design], [data-vote], [data-item]');
   if (!b || ev.target.closest('.gd-pop')) return;
   if (b.dataset.item && !b.dataset.vote) return itemMenu(b.dataset.item);
@@ -744,8 +753,11 @@ export function updateStartCard() {
         <h2>어떤 앱을 만들까요?</h2>
         <p>코딩을 몰라도 괜찮아요. 몇 가지만 눌러서 고르면 요청서를 만들어 드려요.</p>
         <div class="gd-kinds">${APP_KINDS.map((x) => `<button type="button" class="gd-kind" data-start-kind="${x.id}"><span class="gd-kind-ic">${x.icon}</span><b>${esc(x.title)}</b></button>`).join('')}</div>
+        <div class="gd-ideas gd-start-ideas"><span>학교 밖 앱도 돼요</span>${IDEA_EXAMPLES.slice(0, 4).map((x, i) => `<button type="button" class="gd-idea" data-start-idea="${i}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>
       </div>`;
     card.addEventListener('click', (ev) => {
+      const idea = ev.target.closest('[data-start-idea]');
+      if (idea) return openGuide({ kind: 'custom', oneLiner: IDEA_EXAMPLES[Number(idea.dataset.startIdea)]?.text || '' });
       const b = ev.target.closest('[data-start-kind]');
       if (!b) return;
       openGuide({ kind: b.dataset.startKind });
@@ -772,6 +784,7 @@ export async function openGuide(opts = {}) {
     G.step = 'design';
   } else if (opts.kind) {
     G.kind = opts.kind;
+    if (typeof opts.oneLiner === 'string') G.oneLiner = opts.oneLiner;
     G.step = 'kind';
     G.designOnly = false;
   } else if (G.spec && hooks.hasRegions?.() && !G.building) {

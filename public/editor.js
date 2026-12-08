@@ -3738,7 +3738,17 @@ async function measureRegion(id) {
     if (w.getComputedStyle(s).display === 'contents') {
       lines.push('- 이 영역은 칸 없이 문서 흐름으로 표시됩니다');
     } else {
-      const r = s.getBoundingClientRect();
+      let r = s.getBoundingClientRect();
+      // 다른 화면(탭)에 있는 영역은 숨어 있어 0×0 으로 재진다 → 그 화면으로 옮겨 다시 잰다
+      if (!r.width && !r.height) {
+        const sid = getScreens(state.layout).find((sc) => flatten(sc).some((e) => e.region.id === id))?.id;
+        try { if (sid && w.__ideApp?.navigate) { w.__ideApp.navigate(sid, { silentHash: true }); await new Promise((res) => setTimeout(res, 300)); } } catch {}
+        r = s.getBoundingClientRect();
+      }
+      if (!r.width && !r.height) {
+        lines.push('- 이 영역은 미리보기에서 숨어 있어(다른 화면·접힌 칸) 크기를 재지 못했습니다');
+        return { text: lines.join('\n'), cell: null };
+      }
       cell = { w: Math.round(r.width), h: Math.round(r.height) };
       lines.push(`- 칸 크기: ${px(r.width)} × ${px(r.height)}`);
       const overY = s.scrollHeight - s.clientHeight;
@@ -5688,7 +5698,7 @@ async function guideBuild(workload, onStage) {
     proj.wf = await api('POST', '/api/workflow/propose-layout', { workload }, proj.wfAbortCtrl?.signal);
     if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
     proj.wfProgress.label = '화면을 배치하는 중…';
-    const r = await api('POST', '/api/workflow/apply-layout', { proposed: proj.wf.proposed }, proj.wfAbortCtrl?.signal);
+    const r = await api('POST', '/api/workflow/apply-layout', { proposed: proj.wf.proposed, keepSkills: true }, proj.wfAbortCtrl?.signal);
     state.layout = r.layout;
     state.activeScreenId = activeScreenOf(state.layout).id;
     proj.wf = r.workflow;

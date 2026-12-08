@@ -53,7 +53,7 @@ export function renderSecurityReport(report) {
     ${builtin.length ? `<h4 class="sec-sub">웹앱제작기 기본 코드에서 찾은 것 (${builtin.length}건)</h4>
       <p class="muted small-note">선생님이 만든 부분이 아니라 웹앱제작기가 넣은 공통 코드(백업·명단 같은 스킬)입니다. 웹앱제작기를 최신으로 바꾼 뒤 다시 내보내면 고쳐집니다.</p>
       ${builtin.map((f) => card(f, all.indexOf(f))).join('')}` : ''}
-    <p class="muted small-note" style="margin-top:10px">점검 항목: ① 입력·불러온 내용을 화면에 HTML 로 넣는 곳 ② 백업·자료 파일을 확인 없이 불러오는 곳 ③ 인터넷에서 코드를 받거나 바깥으로 정보를 보내는 곳 ④ API 키·학생 개인정보가 파일·브라우저에 그대로 남는 곳</p>`;
+    <p class="muted small-note" style="margin-top:10px">점검 항목: ① 입력·불러온 내용을 화면에 HTML 로 넣는 곳 ② 백업·자료 파일을 확인 없이 불러오는 곳 ③ 인터넷에서 코드를 받거나 바깥으로 정보를 보내는 곳 ④ API 키·개인정보(이름·전화번호)가 파일·브라우저에 그대로 남는 곳</p>`;
 }
 
 export async function showSecurityDialog(report, title = '🛡 보안 점검') {

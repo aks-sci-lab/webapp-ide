@@ -16,7 +16,7 @@ export const CATEGORIES = {
   import: '파일 불러오기 확인 부족',
   external: '인터넷 연결 · 바깥으로 보내기',
   secret: 'API 키 · 비밀번호',
-  privacy: '학생 개인정보',
+  privacy: '개인정보',
   parse: '점검하지 못한 코드',
 };
 
@@ -604,6 +604,9 @@ const SENSITIVE_KEY = /(api[-_ ]?key|apikey|secret|token|password|passwd|\bpw\b|
 const PERSONAL_KEY = /(주민|resident|rrn|phone|전화|연락처|휴대|주소|address|birth|생년|생일|건강|health|상담|counsel|장애|가정환경|family|parent.?phone|보호자)/i;
 const STUDENT_KEY = /(student|roster|명단|학생|이름|name|score|점수|성적|grade|출결|attend)/i;
 const KOREAN_NAME = /^[가-힣]{2,4}$/;
+// 사람 이름은 대부분 흔한 성으로 시작한다 ("식비·교통·통신" 같은 분류·메뉴 이름을 명단으로 잘못 보지 않게)
+const SURNAMES = new Set([...'김이박최정강조윤장임한오서신권황안송전홍유고문양손배백허남심노하곽성차주우구민류나진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용봉예경봉사부가복태목형계피두감음빈동온호범좌팽승간상갈시화견당']);
+const looksLikePerson = (v) => KOREAN_NAME.test(v) && SURNAMES.has(v[0]) && !NOT_NAME.has(v);
 const NOT_NAME = new Set(['저장', '삭제', '취소', '확인', '추가', '수정', '시작', '멈춤', '다시', '닫기', '열기', '이름', '번호', '학번', '점수', '합계', '평균', '순위', '등급', '국어', '수학', '영어', '과학', '사회', '역사', '도덕', '음악', '미술', '체육', '기술', '가정', '정보', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일', '오전', '오후', '출석', '결석', '지각', '조퇴', '남자', '여자', '전체', '선택', '없음', '완료', '진행', '대기', '오늘', '내일', '어제', '이번주', '다음', '이전', '처음', '마지막', '불러오기', '내보내기', '설정', '도움말', '모둠', '자리', '타이머', '메모', '학년', '반']);
 
 export function createSecurityChecker(acorn) {
@@ -642,7 +645,7 @@ export function createSecurityChecker(acorn) {
       if (r.risk === 'data') {
         push({
           level: 'high', category: 'xss', line: lineOf(at), snippet: (deep ? around(at) : snip(at)) + via,
-          title: `${how}에 학생 이름·입력값 같은 데이터(${culprit})를 그대로 넣습니다`,
+          title: `${how}에 이름·입력값 같은 데이터(${culprit})를 그대로 넣습니다`,
           detail: `이 값에 < > 같은 글자가 들어 있으면 화면 글자가 아니라 HTML·코드로 실행됩니다. 가져온 명단·백업 파일·입력칸 내용에 <img src=x onerror=…> 같은 글이 섞여 오면 앱 안에서 다른 사람의 코드가 돌아 학생 정보가 새거나 바뀔 수 있습니다.`,
           fix: `값을 esc(…) 처럼 < > & " 를 바꾸는 함수로 감싸 넣거나, 글자는 textContent 로 넣으세요. AI 에게 "innerHTML 에 넣는 ${culprit} 를 이스케이프해 줘" 라고 하면 됩니다.`,
         });
@@ -650,7 +653,7 @@ export function createSecurityChecker(acorn) {
         push({
           level: 'medium', category: 'xss', line: lineOf(at), snippet: snip(at) + via,
           title: `${how}에 넣는 값(${culprit})이 안전한지 코드만 보고는 알 수 없습니다`,
-          detail: '다른 함수가 만든 HTML 을 그대로 넣고 있습니다. 그 안에 학생 이름·입력값이 이스케이프 없이 들어가면 위와 같은 위험이 있습니다.',
+          detail: '다른 함수가 만든 HTML 을 그대로 넣고 있습니다. 그 안에 이름·입력값이 이스케이프 없이 들어가면 위와 같은 위험이 있습니다.',
           fix: '그 함수가 데이터를 esc(…) 로 감싸는지 확인하세요. 잘 모르겠으면 AI 에게 "이 innerHTML 을 textContent·createElement 로 바꿔 줘" 라고 하세요.',
         });
       }
@@ -736,7 +739,7 @@ export function createSecurityChecker(acorn) {
       // 이름 목록·전화번호가 코드에 그대로
       if (n.type === 'ArrayExpression' && n.elements.length >= 5) {
         const vals = n.elements.map((e) => (e && e.type === 'Literal' && typeof e.value === 'string' ? e.value.trim() : e && e.type === 'ObjectExpression' ? nameField(e) : null));
-        const names = vals.filter((v) => v && KOREAN_NAME.test(v) && !NOT_NAME.has(v));
+        const names = vals.filter((v) => v && looksLikePerson(v));
         if (names.length >= 5 && names.length >= vals.length * 0.6) ctx.nameLists.push({ count: names.length, sample: names.slice(0, 2), line: lineOf(n), source: ctx.name });
       }
     });
@@ -882,7 +885,7 @@ export function createSecurityChecker(acorn) {
       if (r.tag === 'script') {
         findings.push({ ...base, level: h.scheme === 'http' ? 'high' : 'medium', category: 'external',
           title: `인터넷(${h.host})에서 코드를 불러와 실행합니다${h.scheme === 'http' ? ' — 암호화되지 않은 http 주소' : ''}`,
-          detail: `앱을 열 때마다 ${h.host} 에 있는 코드를 받아 실행합니다. 그 사이트가 해킹되거나 내용이 바뀌면 이 앱의 학생 자료를 마음대로 읽고 보낼 수 있고, 인터넷이 없으면 앱이 동작하지 않습니다.${r.integrity ? '' : ' 받은 코드가 바뀌지 않았는지 확인하는 integrity 표시도 없습니다.'}`,
+          detail: `앱을 열 때마다 ${h.host} 에 있는 코드를 받아 실행합니다. 그 사이트가 해킹되거나 내용이 바뀌면 이 앱의 자료(이름·기록)를 마음대로 읽고 보낼 수 있고, 인터넷이 없으면 앱이 동작하지 않습니다.${r.integrity ? '' : ' 받은 코드가 바뀌지 않았는지 확인하는 integrity 표시도 없습니다.'}`,
           fix: '📦 내보내기에서 "오프라인" 을 고르면 이 코드를 파일 안에 넣어 인터넷에서 받지 않습니다.' });
       } else if (r.tag === 'link' && /stylesheet|preload|modulepreload|import/.test(r.rel)) {
         if (/modulepreload|import/.test(r.rel) || /\.m?js(\?|$)/.test(r.url)) findings.push({ ...base, level: 'medium', category: 'external', title: `인터넷(${h.host})에서 코드를 미리 불러옵니다`, detail: '그 사이트의 코드가 바뀌면 앱이 그대로 실행합니다.', fix: '📦 오프라인 내보내기를 쓰세요.' });
@@ -905,10 +908,10 @@ export function createSecurityChecker(acorn) {
       const unit = units.find((u) => u.name === n.source);
       if (unit) { base.region = unit.region || ''; base.line = n.line + unit.lineOffset; base.builtin = Boolean(unit.builtin); }
       if (unit?.builtin && !/스크립트/.test(n.how)) continue;
-      if (/스크립트/.test(n.how)) findings.push({ ...base, level: n.scheme === 'http' ? 'high' : 'medium', category: 'external', title: `실행 중에 인터넷(${n.host})에서 코드를 불러옵니다`, detail: '그 사이트의 코드가 바뀌거나 해킹되면 이 앱의 학생 자료를 마음대로 읽고 보낼 수 있습니다.', fix: '필요한 코드는 파일 안에 넣으세요 (📦 오프라인 내보내기는 <script src> 만 넣어 줍니다).' });
-      else if (GOOGLE_SHEETS.test(n.host)) findings.push({ ...base, level: 'low', category: 'external', title: `구글 시트(${n.host})와 자료를 주고받습니다`, detail: '보낸 학생 이름·점수는 선생님 구글 계정의 시트에 저장됩니다. 시트를 "링크가 있는 모든 사용자" 로 공유하면 링크를 아는 누구나 볼 수 있습니다.', fix: '읽기용 시트에는 꼭 필요한 열만 두고, 공유 범위를 학교 계정으로 좁히세요.' });
-      else if (AI_HOSTS.test(n.host)) findings.push({ ...base, level: 'medium', category: 'external', title: `AI 회사(${n.host})로 내용을 보냅니다`, detail: '보내는 글에 학생 이름·성적·상담 내용이 들어가면 학교 밖 회사 서버로 나갑니다.', fix: '학생 이름은 번호로 바꾸는 등 개인정보를 빼고 보내세요. API 키가 코드에 적혀 있지 않은지도 확인하세요.' });
-      else findings.push({ ...base, level: n.scheme === 'http' || n.scheme === 'ws' ? 'high' : 'medium', category: 'external', title: `바깥 사이트(${n.host})로 ${n.sendsBody ? '정보를 보냅니다' : '접속합니다'}${n.scheme === 'http' || n.scheme === 'ws' ? ' — 암호화되지 않은 주소' : ''}`, detail: n.sendsBody ? '학생 이름·점수가 들어 있으면 학교 밖으로 나갑니다.' : '앱을 쓸 때 이 사이트에 접속 기록이 남습니다.', fix: '어떤 정보가 어디로 가는지 확인하고, 필요 없으면 지우세요.' });
+      if (/스크립트/.test(n.how)) findings.push({ ...base, level: n.scheme === 'http' ? 'high' : 'medium', category: 'external', title: `실행 중에 인터넷(${n.host})에서 코드를 불러옵니다`, detail: '그 사이트의 코드가 바뀌거나 해킹되면 이 앱의 자료(이름·기록)를 마음대로 읽고 보낼 수 있습니다.', fix: '필요한 코드는 파일 안에 넣으세요 (📦 오프라인 내보내기는 <script src> 만 넣어 줍니다).' });
+      else if (GOOGLE_SHEETS.test(n.host)) findings.push({ ...base, level: 'low', category: 'external', title: `구글 시트(${n.host})와 자료를 주고받습니다`, detail: '보낸 이름·점수는 내 구글 계정의 시트에 저장됩니다. 시트를 "링크가 있는 모든 사용자" 로 공유하면 링크를 아는 누구나 볼 수 있습니다.', fix: '읽기용 시트에는 꼭 필요한 열만 두고, 공유 범위를 학교 계정으로 좁히세요.' });
+      else if (AI_HOSTS.test(n.host)) findings.push({ ...base, level: 'medium', category: 'external', title: `AI 회사(${n.host})로 내용을 보냅니다`, detail: '보내는 글에 사람 이름·전화번호·성적·상담 내용이 들어가면 바깥 회사 서버로 나갑니다.', fix: '이름은 번호로 바꾸는 등 개인정보를 빼고 보내세요. API 키가 코드에 적혀 있지 않은지도 확인하세요.' });
+      else findings.push({ ...base, level: n.scheme === 'http' || n.scheme === 'ws' ? 'high' : 'medium', category: 'external', title: `바깥 사이트(${n.host})로 ${n.sendsBody ? '정보를 보냅니다' : '접속합니다'}${n.scheme === 'http' || n.scheme === 'ws' ? ' — 암호화되지 않은 주소' : ''}`, detail: n.sendsBody ? '이름·전화번호·점수가 들어 있으면 밖으로 나갑니다.' : '앱을 쓸 때 이 사이트에 접속 기록이 남습니다.', fix: '어떤 정보가 어디로 가는지 확인하고, 필요 없으면 지우세요.' });
     }
 
     // 4) 키·개인정보가 파일에 그대로
@@ -932,17 +935,17 @@ export function createSecurityChecker(acorn) {
     for (const l of ctx.nameLists) {
       const unit = units.find((u) => u.name === l.source);
       findings.push({ level: 'medium', category: 'privacy', source: l.source, region: unit?.region || '', builtin: Boolean(unit?.builtin), line: l.line + (unit?.lineOffset || 0), snippet: l.sample.join(', ') + ' …',
-        title: `학생 이름으로 보이는 목록(${l.count}명)이 코드 안에 그대로 들어 있습니다`,
-        detail: '이 HTML 파일을 받거나 열어 본 사람은 누구나 명단을 볼 수 있습니다. 앱을 다른 반·다른 선생님과 나누면 명단도 함께 나갑니다.',
-        fix: '명단은 코드에서 빼고 앱 화면에서 불러오게 하세요 (🧩 스킬 "명단 업로드" 를 켜면 엑셀·붙여넣기로 받을 수 있습니다). 예시가 필요하면 "학생1, 학생2" 처럼 가짜 이름을 쓰세요.' });
+        title: `사람 이름으로 보이는 목록(${l.count}명)이 코드 안에 그대로 들어 있습니다`,
+        detail: '이 HTML 파일을 받거나 열어 본 사람은 누구나 명단을 볼 수 있습니다. 앱을 다른 사람(다른 반·다른 가게·다른 모임)과 나누면 명단도 함께 나갑니다.',
+        fix: '명단은 코드에서 빼고 앱 화면에서 불러오게 하세요 (🧩 스킬 "명단 업로드" 를 켜면 엑셀·붙여넣기로 받을 수 있습니다). 예시가 필요하면 "회원1, 회원2" 처럼 가짜 이름을 쓰세요.' });
     }
     if (ctx.studentStore.length) {
       const w = ctx.studentStore[0];
       const keys = [...new Set(ctx.studentStore.map((x) => x.key).filter(Boolean))].slice(0, 5);
       findings.push({ level: 'low', category: 'privacy', source: units.find((u) => w.snippet && u.code.includes(w.snippet.slice(0, 30)))?.name || '', region: '', line: 0, snippet: keys.join(', '),
-        title: `학생 정보(${keys.join(', ') || '명단·점수'})를 이 컴퓨터 브라우저에 저장합니다`,
+        title: `사람 정보(${keys.join(', ') || '명단·점수'})를 이 컴퓨터 브라우저에 저장합니다`,
         detail: '브라우저 저장소는 암호가 없어 같은 컴퓨터·같은 브라우저를 쓰는 사람이 볼 수 있고, 백업 파일에도 그대로 들어갑니다.',
-        fix: '학생이 함께 쓰는 PC 에서는 쓰지 않거나 쓴 뒤 브라우저 기록을 지우세요. 백업 파일은 학교 PC·개인 USB 등 안전한 곳에만 두세요.' });
+        fix: '여러 사람이 함께 쓰는 PC 에서는 쓰지 않거나 쓴 뒤 브라우저 기록을 지우세요. 백업 파일은 내 PC·개인 USB 등 안전한 곳에만 두세요.' });
     }
 
     // 파일 전체에서 찾은 것(키·전화번호)은 그 줄이 들어 있는 스크립트(영역) 이름으로 바꿔 보여 준다

@@ -92,6 +92,10 @@ const tel = '010-1234-5678';`);
   assert.ok(r.some((f) => f.category === 'privacy' && /휴대전화/.test(f.title)));
   // 버튼 이름 같은 낱말 목록은 명단이 아님
   assert.ok(!js(`const tabs = ['저장', '삭제', '취소', '확인', '추가', '수정'];`).some((f) => f.category === 'privacy'));
+  // 학교 밖 앱: 가계부 분류·카페 메뉴·재료 이름은 사람 명단이 아니다
+  assert.ok(!js(`const CATS = ['식비', '교통', '통신', '주거', '의료', '문화생활', '쇼핑'];`).some((f) => f.category === 'privacy'));
+  assert.ok(!js(`const MENU = [{ name: '아메리카노' }, { name: '카페라떼' }, { name: '바닐라라떼' }, { name: '녹차' }, { name: '초코' }];`).some((f) => f.category === 'privacy'));
+  assert.ok(js(`const MEMBERS = [{ name: '김민준' }, { name: '이서연' }, { name: '박도윤' }, { name: '최하은' }, { name: '정우진' }];`).some((f) => f.category === 'privacy' && /사람 이름/.test(f.title)));
 });
 
 test('우리반 운영판(고친판): 알려진 두 문제(1297줄 innerHTML 날짜, 백업 키 무검사)를 찾는다', async () => {

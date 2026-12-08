@@ -778,8 +778,9 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
     .filter((f) => f && f.enabled !== false && String(f.name || '').trim())
     .map((f) => ({ ...f, region: activeIds.has(f.region) ? f.region : activeRegions[0].id }));
   // 요구사항에 명단·양식·저장·인쇄 같은 말이 있으면 맞는 스킬을 켜 둔다 (🧩 스킬에서 끌 수 있음)
+  // 🧭 길잡이에서 사용자가 넣을 기능을 직접 고른 경우(keepSkills)에는 낱말로 더 켜지 않는다 ("합계"·"이름" 만으로 성적·명단이 켜지던 문제)
   const skillsNow = await project.readSkills();
-  const addSkills = recommendSkills(wf.workload).filter((id) => !skillsNow.enabled.includes(id));
+  const addSkills = req.body?.keepSkills ? [] : recommendSkills(wf.workload).filter((id) => !skillsNow.enabled.includes(id));
   if (addSkills.length) await project.writeSkills({ ...skillsNow, enabled: [...skillsNow.enabled, ...addSkills] });
   const updated = await workflowStore().write({ step: 3, proposed: prop, checklist: nextChecklist, deployReady: false });
   await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `③ 추천 레이아웃을 캔버스에 반영 (${builtScreens.length}개 화면, ${activeRegions.length}개 영역, 기능 ${nextChecklist.length}개)` }).catch(() => {});
@@ -1726,7 +1727,7 @@ app.post('/api/regions/:id/generate', async (req, res) => {
       }
       const parsed = normalizeFiles(parseFiles(text));
       const candidate = { ...pick(base || saved), ...parsed };
-      const problems = checkRegionOutput({ before: saved, parsed, appJs });
+      const problems = checkRegionOutput({ before: saved, parsed, appJs, raw: text });
       if (!problems.length) {
         result = { candidate, parsed, usage, attempt, memo: parseMemo(text) };
         break;
@@ -2196,11 +2197,12 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
   if (!designOnly) {
     workload = specToWorkload(spec);
     await workflowStore().write({ step: 1, workload });
+    // 넣을 기능은 사용자가 길잡이에서 고른 그대로 (기본으로 켜져 있던 것도 고르지 않았으면 끈다)
     const sk = await project.readSkills();
     const known = new Set(SKILLS.map((x) => x.id));
-    const add = spec.skills.filter((id) => known.has(id) && !sk.enabled.includes(id));
-    if (add.length) await project.writeSkills({ ...sk, enabled: [...sk.enabled, ...add] });
-    skills = add;
+    const picked = [...new Set(spec.skills.filter((id) => known.has(id)))];
+    if (picked.join() !== sk.enabled.join()) await project.writeSkills({ ...sk, enabled: picked });
+    skills = picked.filter((id) => !sk.enabled.includes(id));
     const layout = await project.getLayout();
     if (spec.title && (!layout.name || layout.name === '내 웹앱')) await project.saveLayout({ ...layout, name: spec.title });
     // 처음 쓰는 사람: AI 대화도 쉬운 말로 (하네스 설정을 따로 저장한 적이 없을 때만)
