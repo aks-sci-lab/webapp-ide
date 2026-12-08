@@ -142,6 +142,7 @@ root.querySelector('#sendSheet').addEventListener('click', async () => {
 };
 
 // AI 가 만든 시나리오 테스트 (실제 AI 처럼 좋은 것·틀린 것이 섞임)
+// 테스트는 하나씩 깨끗한 앱에서 돈다 → 자료가 필요한 테스트는 명단부터 넣는다
 export const AI_TESTS = [
   { name: '명단 붙여넣기 → 목록 표시', steps: [
     { action: 'type', selector: '#rosterText', value: '김민수\n이지영\n박하준' },
@@ -149,11 +150,15 @@ export const AI_TESTS = [
     { action: 'expectCount', selector: '#rosterList li', value: '3' },
   ] },
   { name: '점수 입력 → 합계 계산', steps: [
+    { action: 'type', selector: '#rosterText', value: '김민수\n이지영\n박하준' },
+    { action: 'click', selector: '#applyRoster', value: '' },
     { action: 'type', selector: '#scoreTable tbody tr:first-child input[data-k="발표"]', value: '80' },
     { action: 'type', selector: '#scoreTable tbody tr:first-child input[data-k="보고서"]', value: '90' },
     { action: 'expectText', selector: '#scoreTable tbody tr:first-child .total', value: '170' },
   ] },
   { name: '석차 계산', steps: [
+    { action: 'type', selector: '#rosterText', value: '김민수\n이지영\n박하준' },
+    { action: 'click', selector: '#applyRoster', value: '' },
     { action: 'click', selector: '#rankBtn', value: '' },
     { action: 'expectText', selector: '#scoreTable tbody tr:first-child .rank', value: '등' },
   ] },
@@ -162,6 +167,8 @@ export const AI_TESTS = [
     { action: 'expectVisible', selector: '#scoreTable', value: '' },
   ] },
   { name: '모둠 만들기', steps: [
+    { action: 'type', selector: '#rosterText', value: '김민수\n이지영\n박하준' },
+    { action: 'click', selector: '#applyRoster', value: '' },
     { action: 'type', selector: '#groupCount', value: '2' },
     { action: 'click', selector: '#makeGroups', value: '' },
     { action: 'expectCount', selector: '#groupOut group-card', value: '2' },

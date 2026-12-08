@@ -364,3 +364,25 @@ test('서버: 🗺 기능 지도 — 코드에서 이어짐을 읽고, 대화·�
     ai.server.close();
   }
 });
+
+test('검증: AI 시나리오 테스트는 테스트마다 깨끗한 저장 공간에서 앱을 새로 열어 돌린다 (서로 자료를 섞지 않음)', async () => {
+  const srv = await startServer();
+  try {
+    const cur = await srv.api('GET', '/api/layout');
+    await srv.api('PUT', '/api/layout', { ...cur, regions: [{ id: 'counter', title: '세기', x: 0, y: 0, w: 12, h: 4 }] });
+    await srv.api('PUT', '/api/regions/counter', {
+      html: '<div><button id="add">하나 더</button> <b id="n">0</b></div>',
+      js: "const el = document.getElementById('n');\nlet n = Number(localStorage.getItem('cnt') || 0);\nel.textContent = String(n);\ndocument.getElementById('add').addEventListener('click', () => { n += 1; localStorage.setItem('cnt', String(n)); el.textContent = String(n); });",
+    });
+    const t = (name) => ({ name, steps: [{ action: 'click', selector: '#add' }, { action: 'expectText', selector: '#n', value: '1' }] });
+    await srv.api('PUT', '/api/tests', { tests: [t('처음 누르면 1'), t('다시 처음 누르면 1'), t('또 처음 누르면 1')] });
+    const r = await srv.api('POST', '/api/verify', { runBrowser: true });
+    if (!r.browser) { console.log('# 브라우저 없음: 건너뜀'); return; }
+    const results = r.browser.testResults;
+    assert.equal(results.length, 3);
+    assert.deepEqual(results.map((x) => x.ok), [true, true, true], JSON.stringify(results.map((x) => x.steps.at(-1)?.msg)));
+    assert.ok(results.every((x) => x.isolated));
+  } finally {
+    srv.stop();
+  }
+});

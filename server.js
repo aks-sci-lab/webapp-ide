@@ -2354,7 +2354,8 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
 반드시 HTML 에 실제로 존재하는 CSS 선택자(#id, .class, [data-...], section[data-region="..."] 등)만 사용하세요.
 중요 규칙:
 - HTML 에 \`hidden\` 속성이나 \`display:none\` 으로 처음부터 숨겨진 요소(닫힌 모달, 조건부 타이머, 오류 배너 등)에는 사전 동작(클릭·입력) 없이 \`expectVisible\` 을 걸지 마세요.
-- 화면에 즉시 표시되는 요소이거나, 앞선 \`click\`/\`type\` 동작으로 표시되는 요소만 \`expectVisible\` 로 검증하세요.${screenGuide}${depthGuide}
+- 화면에 즉시 표시되는 요소이거나, 앞선 \`click\`/\`type\` 동작으로 표시되는 요소만 \`expectVisible\` 로 검증하세요.
+- 테스트는 하나씩 따로, 저장된 자료가 하나도 없는 처음 연 앱에서 시작합니다(앞 테스트가 넣은 자료는 남지 않음). 자료가 필요하면 그 테스트 안에서 먼저 넣으세요.${screenGuide}${depthGuide}
 
 사용 가능한 action:
 - "navigate": 다중 화면 앱에서 value 에 적힌 화면 ID 로 이동 (selector: "", value: "화면ID")

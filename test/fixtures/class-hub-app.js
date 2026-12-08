@@ -274,7 +274,7 @@ export const CLEAN_LAYOUT = {
 
 export const SKILLS = ['print', 'backup', 'roster', 'groups', 'sheets', 'qr'];
 
-// AI 가 만든 시나리오 테스트 (좋은 것·틀린 것 섞임)
+// AI 가 만든 시나리오 테스트 (좋은 것·틀린 것 섞임). 테스트는 하나씩 깨끗한 앱에서 돈다 → 자료가 필요하면 그 안에서 먼저 넣는다
 export const AI_TESTS = [
   { name: '명단 저장 → 이름 표시', steps: [
     { action: 'navigate', selector: '', value: 'setup' },
@@ -283,6 +283,9 @@ export const AI_TESTS = [
     { action: 'expectCount', selector: '#rosterChips .chip', value: '3' },
   ] },
   { name: '성적 탭에서 점수 입력', steps: [
+    { action: 'navigate', selector: '', value: 'setup' },
+    { action: 'type', selector: '#rosterInput', value: '김민수\n이지영\n박하준' },
+    { action: 'click', selector: '#saveRoster', value: '' },
     { action: 'navigate', selector: '', value: 'grade' },
     { action: 'type', selector: '#sbTable tbody input', value: '90' },
     { action: 'expectText', selector: '#avgText', value: '90.0' },
