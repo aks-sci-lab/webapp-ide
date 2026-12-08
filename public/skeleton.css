@@ -140,3 +140,41 @@ body.sk-dragging, body.sk-dragging * { cursor: grabbing !important; }
 .sk-kindpick { display: flex; flex-wrap: wrap; gap: 4px; }
 .sk-kindpick button { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 999px; padding: 3px 9px; font-size: 11px; cursor: pointer; }
 .sk-kindpick button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* ⭐ 공통 부품: 원본 한 곳 → 여러 영역에서 가져다 씀 (보라 점선 테두리 + 이름표) */
+.sk-part.sk-inst { --cmp: #7048e8; border: 1.5px dashed color-mix(in srgb, var(--cmp) 70%, transparent); border-radius: 7px; padding: 9px 5px 4px; margin-top: 5px; background: color-mix(in srgb, var(--cmp) 5%, transparent); }
+.sk-part.sk-inst.grow { display: flex; flex-direction: column; }
+.sk-part.sk-inst.on { box-shadow: 0 0 0 2px var(--cmp); }
+.sk-part.sk-inst.missing { border-color: var(--sk2); color: var(--muted); }
+.sk-inst-tag { position: absolute; left: 6px; top: -8px; display: inline-flex; align-items: center; gap: 3px; height: 15px; padding: 0 6px; border-radius: 999px; background: var(--cmp); color: #fff; font-size: 9.5px; font-weight: 700; white-space: nowrap; max-width: calc(100% - 12px); overflow: hidden; }
+.sk-part.sk-inst.missing .sk-inst-tag { background: var(--sk2); color: var(--sk-ink); }
+.sk-inst-over, .sk-inst-stale { font-weight: 400; }
+.sk-inst-body { display: flex; flex-direction: column; gap: 5px; flex: 1; min-height: 0; pointer-events: none; }
+.sk-inst-body > .sk-part { cursor: inherit; }
+.sk-inst-body > .sk-part:hover { box-shadow: none; }
+
+.sk-tiles-head { padding: 6px 10px 4px; font-size: 11px; font-weight: 700; color: var(--sk-ink); }
+.sk-tiles-head .muted { display: block; font-weight: 400; font-size: 10px; }
+.sk-comps { max-height: 42%; overflow: auto; flex: none; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.sk-comp-empty { margin: 0 10px 4px; padding: 8px; border: 1.5px dashed color-mix(in srgb, #7048e8 45%, var(--line)); border-radius: 9px; font-size: 10.5px; color: var(--muted); line-height: 1.5; }
+.sk-comp-tiles { display: flex; flex-direction: column; gap: 6px; padding: 0 10px; }
+.sk-comp-tile { border-color: color-mix(in srgb, #7048e8 45%, var(--line)); border-style: dashed; }
+.sk-comp-tile .ic { height: 42px; }
+.sk-comp-tile .ic > div { width: 300px; transform: scale(.6); }
+.sk-comp-tile .nm { text-align: left; color: #7048e8; }
+.sk-comp-tile .nm .muted { color: var(--muted); font-weight: 400; }
+
+.sk-sheet .sk-sub-h { font-weight: 700; font-size: 12px; color: var(--sk-ink); margin: 4px 0 6px; }
+.sk-comp-pre { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 10px; margin-bottom: 12px; max-height: 180px; overflow: hidden; }
+.sk-comp-pre .sk-parts { font-size: 12px; }
+.sk-comp-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.sk-comp-row { display: flex; align-items: center; gap: 4px; }
+.sk-comp-row.on .sk-comp-name { border-color: #7048e8; background: color-mix(in srgb, #7048e8 8%, var(--panel)); }
+.sk-comp-name { flex: 1; min-height: 40px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; text-align: left; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 600; padding: 4px 10px; cursor: pointer; }
+.sk-comp-name small { font-weight: 400; color: var(--muted); font-size: 11px; }
+.sk-comp-row .btn.tiny { min-width: 32px; min-height: 32px; }
+.sk-comp-fields { padding: 8px 4px 2px 14px; border-left: 3px solid color-mix(in srgb, #7048e8 40%, transparent); margin: 2px 0 6px 6px; }
+.sk-comp-add { margin-bottom: 10px; }
+.sk-sheet [data-skc="add"] { margin-bottom: 12px; }
+.sk-comp-uses { margin-bottom: 10px; }
+.sk-comp-uses .sk-pill { border: 1px solid var(--line); cursor: pointer; height: 28px; font-size: 12px; }

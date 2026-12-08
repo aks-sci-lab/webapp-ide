@@ -17,7 +17,8 @@ function closing(masked, open) {
   return -1;
 }
 
-// :root 블록들의 위치. kind: 'light'(최상위) | 'dark'(prefers-color-scheme: dark 안)
+// :root 블록들의 위치 (문서 순서). kind: 'light'(최상위) | 'dark'(prefers-color-scheme: dark 안)
+// 같은 종류의 블록이 여러 개면(템플릿 테마 + 🧭 길잡이 + 🎨 디자인) 뒤의 값이 이긴다 — CSS 와 똑같이.
 function rootBlocks(css) {
   const masked = mask(css);
   const out = [];
@@ -40,31 +41,55 @@ function rootBlocks(css) {
       const head = masked.slice(masked.lastIndexOf('}', parentOpen) + 1, parentOpen);
       if (/prefers-color-scheme\s*:\s*dark/.test(head)) kind = 'dark';
     }
-    if (kind && !out.some((b) => b.kind === kind)) out.push({ kind, start: open + 1, end: close });
+    if (kind) out.push({ kind, start: open + 1, end: close });
   }
   return out;
 }
 
 const DECL = /(--[\w-]+)\s*:\s*([^;}]+?)\s*(;|(?=\}|$))/g;
+const declRe = (name) => new RegExp(`(^|[\\s;{])(${name.replace(/[-]/g, '\\-')})\\s*:\\s*([^;}]+?)\\s*(;|(?=\\}|$))`);
+
+// 🎨 디자인 창이 관리하는 블록 (design-tokens.js). 새 토큰은 이 블록이 있으면 여기에 넣는다
+export const DESIGN_START = '/* @design-tokens:start';
+export const DESIGN_END = '@design-tokens:end */';
 
 export function readTokens(css) {
   const tokens = new Map();
-  for (const b of rootBlocks(css)) {
+  const blocks = rootBlocks(css);
+  for (const b of blocks) {
     for (const m of css.slice(b.start, b.end).matchAll(DECL)) {
       const t = tokens.get(m[1]) || { name: m[1], light: '', dark: '' };
       t[b.kind] = m[2].trim();
       tokens.set(m[1], t);
     }
   }
-  return { tokens: [...tokens.values()], hasDark: rootBlocks(css).some((b) => b.kind === 'dark') };
+  return { tokens: [...tokens.values()], hasDark: blocks.some((b) => b.kind === 'dark') };
 }
 
-// 토큰 하나의 값을 바꾼다 (없으면 그 블록 끝에 추가, 블록이 없으면 만든다). value 가 '' 면 지운다
+// 토큰 하나의 값을 바꾼다. 이미 있으면 "이기는"(마지막) 선언을 고치고, 없으면 🎨 디자인 블록(없으면 첫 블록) 끝에 추가,
+// 블록이 아예 없으면 만든다. value 가 '' 면 그 종류의 모든 블록에서 지운다
 export function setToken(css, kind, name, value) {
-  let blocks = rootBlocks(css);
-  let b = blocks.find((x) => x.kind === kind);
+  const re = declRe(name);
+  const ofKind = () => rootBlocks(css).filter((x) => x.kind === kind);
+  if (!value) {
+    for (let guard = 0; guard < 20; guard++) {
+      const b = ofKind().filter((x) => re.test(css.slice(x.start, x.end))).pop();
+      if (!b) break;
+      const body = css.slice(b.start, b.end);
+      const m = body.match(re);
+      const at = m.index + m[1].length;
+      css = css.slice(0, b.start) + body.slice(0, at) + body.slice(at + m[0].length - m[1].length).replace(/^\s*\n/, '') + css.slice(b.end);
+    }
+    return css;
+  }
+  let blocks = ofKind();
+  let b = blocks.filter((x) => re.test(css.slice(x.start, x.end))).pop();
   if (!b) {
-    if (!value) return css;
+    const ds = css.indexOf(DESIGN_START);
+    const de = ds >= 0 ? css.indexOf(DESIGN_END, ds) : -1;
+    b = blocks.find((x) => ds >= 0 && x.start > ds && x.end < de) || blocks[0];
+  }
+  if (!b) {
     css = kind === 'light'
       ? `:root {\n}\n${css}`
       : `${css.trimEnd()}\n\n@media (prefers-color-scheme: dark) {\n  :root {\n  }\n}\n`;
@@ -72,16 +97,12 @@ export function setToken(css, kind, name, value) {
     b = blocks.find((x) => x.kind === kind);
   }
   const body = css.slice(b.start, b.end);
-  const re = new RegExp(`(^|[\\s;{])(${name.replace(/[-]/g, '\\-')})\\s*:\\s*([^;}]+?)\\s*(;|(?=\\}|$))`);
   const m = body.match(re);
   let next;
   if (m) {
     const at = m.index + m[1].length;
-    next = value
-      ? body.slice(0, at) + `${name}: ${value};` + body.slice(at + m[0].length - m[1].length)
-      : body.slice(0, at) + body.slice(at + m[0].length - m[1].length).replace(/^\s*\n/, '');
+    next = body.slice(0, at) + `${name}: ${value};` + body.slice(at + m[0].length - m[1].length);
   } else {
-    if (!value) return css;
     const indent = kind === 'dark' ? '    ' : '  ';
     const trimmed = body.replace(/\s*$/, '');
     // 마지막 선언에 ; 이 없으면 붙여 준다 (아니면 새 줄이 앞 값에 이어져 버린다)

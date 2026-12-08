@@ -36,7 +36,7 @@ const FIELD_LABEL = { text: '글자', sub: '작은 설명', items: '항목', act
 export { FIELD_LABEL };
 
 export const newPartKey = () => Math.random().toString(36).slice(2, 9);
-export const partName = (p) => PART_KINDS[p?.t]?.name || '부품';
+export const partName = (p) => (p?.t === 'use' ? '⭐ 공통 부품' : PART_KINDS[p?.t]?.name || '부품');
 
 // 저장·AI 응답에서 온 값을 안전한 모양으로 (모르는 종류는 버림)
 const str = (v, max = 60) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -50,6 +50,7 @@ const num = (v, lo, hi, dflt) => {
 export function normalizePart(raw, src = 'me') {
   if (!raw || typeof raw !== 'object') return null;
   const t = String(raw.t || raw.type || raw.kind || '').trim();
+  if (t === 'use') return normalizeInstance(raw, src);
   if (!PART_KINDS[t]) return null;
   const p = { t, k: typeof raw.k === 'string' && /^[a-z0-9]{3,12}$/.test(raw.k) ? raw.k : newPartKey(), src: PART_SOURCES[raw.src] ? raw.src : src };
   const d = PART_KINDS[t].d();
@@ -73,13 +74,13 @@ export function normalizePart(raw, src = 'me') {
   return p;
 }
 
-export function normalizeParts(list, src = 'me') {
+export function normalizeParts(list, src = 'me', { noUse = false } = {}) {
   if (!Array.isArray(list)) return [];
   const seen = new Set();
   const out = [];
   for (const raw of list.slice(0, 20)) {
     const p = normalizePart(raw, src);
-    if (!p) continue;
+    if (!p || (noUse && p.t === 'use')) continue;
     while (seen.has(p.k)) p.k = newPartKey();
     seen.add(p.k);
     out.push(p);
@@ -133,8 +134,17 @@ export function partHtml(p) {
 }
 
 // 영역 하나의 뼈대. interactive 면 부품마다 끌기·누르기용 data- 속성을 붙인다
-export function partsHtml(parts, { regionId = '', interactive = false, selectedKey = '' } = {}) {
+export function partsHtml(parts, { regionId = '', interactive = false, selectedKey = '', components = [], stale = null } = {}) {
   return parts.map((p) => {
+    if (p.t === 'use') {
+      const c = components.find((x) => x.id === p.ref);
+      const inner = c ? instanceParts(c, p.over) : [];
+      const attrs = interactive ? ` data-pk="${esc(p.k)}" data-prid="${esc(regionId)}" title="⭐ 공통 부품 ${esc(c?.name || '')} · 누르면 고치기, 끌면 옮기기"` : '';
+      const grow = inner.some((x) => GROW.has(x.t));
+      const over = p.over && Object.keys(p.over).length ? '<span class="sk-inst-over" title="이 곳만 글자를 바꿨어요">✎</span>' : '';
+      const old = c && stale?.(c) ? '<span class="sk-inst-stale" title="원본을 고친 뒤 아직 이 영역 코드에 반영하지 않았어요">🔄</span>' : '';
+      return `<div class="sk-part sk-inst${grow ? ' grow' : ''}${p.k === selectedKey ? ' on' : ''}${c ? '' : ' missing'}"${attrs}><span class="sk-inst-tag">⭐ ${esc(c?.name || '지운 공통 부품')}${over}${old}</span><div class="sk-inst-body">${inner.map((x) => `<div class="sk-part${GROW.has(x.t) ? ' grow' : ''}">${partHtml(x)}</div>`).join('')}</div></div>`;
+    }
     const attrs = interactive ? ` data-pk="${esc(p.k)}" data-prid="${esc(regionId)}" title="${esc(partName(p))} · 누르면 고치기, 끌면 옮기기"` : '';
     return `<div class="sk-part${GROW.has(p.t) ? ' grow' : ''}${p.k === selectedKey ? ' on' : ''}${p.src === 'code' ? ' from-code' : ''}"${attrs}>${partHtml(p)}</div>`;
   }).join('');
@@ -170,15 +180,100 @@ function describe(p) {
   }
 }
 
-export function skeletonSpec(parts) {
-  return (parts || []).map((p, i) => `${i + 1}. ${describe(p)}${p.note ? `  ※ ${p.note}` : ''}`).join('\n');
+export function skeletonSpec(parts, components = []) {
+  return (parts || []).map((p, i) => {
+    if (p.t === 'use') {
+      const c = components.find((x) => x.id === p.ref);
+      if (!c) return `${i + 1}. (지운 공통 부품 — 무시)`;
+      const inner = instanceParts(c, p.over).map((x) => describe(x)).join(' / ');
+      return `${i + 1}. ⭐ 공통 부품 "${c.name}" — 바깥 요소에 class="${cmpClass(c.id)}" · 안에: ${inner}${c.note ? `  ※ ${c.note}` : ''}${p.note ? `  ※ ${p.note}` : ''}`;
+    }
+    return `${i + 1}. ${describe(p)}${p.note ? `  ※ ${p.note}` : ''}`;
+  }).join('\n');
 }
 
-// AI 프롬프트에 붙일 절 (부품이 없으면 빈 문자열)
-export function skeletonPromptSection(region) {
+// AI 프롬프트에 붙일 절 (부품이 없으면 빈 문자열). components: layout.components (공통 부품 원본)
+export function skeletonPromptSection(region, components = []) {
   const parts = normalizeParts(region?.parts);
   if (!parts.length) return '';
-  return `\n## 화면 뼈대 (사용자가 레이아웃에서 그린 모양)\n위에서 아래 순서대로 이 부품들이 화면에 보이게 만드세요. 글자는 예시이므로 요구사항에 맞게 다듬어도 되지만, 부품의 종류·순서·개수는 지켜 주세요.\n${skeletonSpec(parts)}\n`;
+  const comps = normalizeComponents(components);
+  const used = parts.some((p) => p.t === 'use' && comps.some((c) => c.id === p.ref));
+  const rule = used
+    ? `\n⭐ 공통 부품은 여러 영역(화면)이 함께 쓰는 같은 부품입니다. 어느 영역에서 보든 똑같은 모양·같은 마크업 구조가 되도록,
+- 부품 바깥 요소에 적힌 class(cmp-…)를 꼭 붙이고, 안쪽 모양은 디자인 토큰(var(--…))과 공통 모양 클래스(.ui-…)로만 만드세요.
+- 아래 "같은 공통 부품의 기존 코드"가 있으면 그 마크업·class 를 그대로 따라 하고, 글자만 이 영역에 맞게 바꾸세요.\n`
+    : '';
+  return `\n## 화면 뼈대 (사용자가 레이아웃에서 그린 모양)\n위에서 아래 순서대로 이 부품들이 화면에 보이게 만드세요. 글자는 예시이므로 요구사항에 맞게 다듬어도 되지만, 부품의 종류·순서·개수는 지켜 주세요.\n${skeletonSpec(parts, comps)}\n${rule}`;
+}
+
+// ───────────── ⭐ 공통 부품 (피그마의 컴포넌트처럼) ─────────────
+// layout.components = [{ id, name, parts: [...], rev, note }] — 원본은 한곳에, 영역에는 { t: 'use', ref, over } 로 "가져다 씀".
+// 원본을 고치면 쓰는 곳이 모두 바뀐다. over: { 원본 부품 k: { text, sub, items } } — 이 곳만 글자 바꾸기.
+export const MAX_COMPONENTS = 20;
+export const cmpClass = (id) => `cmp-${id}`;
+export const newComponentId = () => `c${Math.random().toString(36).slice(2, 8)}`;
+const OVER_FIELDS = ['text', 'sub', 'items', 'actions', 'btn', 'link'];
+
+function normalizeInstance(raw, src) {
+  const ref = String(raw.ref || '');
+  if (!/^c[a-z0-9]{3,12}$/.test(ref)) return null;
+  const p = { t: 'use', ref, k: typeof raw.k === 'string' && /^[a-z0-9]{3,12}$/.test(raw.k) ? raw.k : newPartKey(), src: PART_SOURCES[raw.src] ? raw.src : src };
+  const over = {};
+  if (raw.over && typeof raw.over === 'object') {
+    for (const [k, o] of Object.entries(raw.over).slice(0, 20)) {
+      if (!/^[a-z0-9]{3,12}$/.test(k) || !o || typeof o !== 'object') continue;
+      const one = {};
+      for (const f of OVER_FIELDS) {
+        if (Array.isArray(o[f])) { const l = strList(o[f]); if (l.length) one[f] = l; }
+        else if (o[f] != null) { const v = str(o[f], 60); if (v) one[f] = v; }
+      }
+      if (Object.keys(one).length) over[k] = one;
+    }
+  }
+  if (Object.keys(over).length) p.over = over;
+  const note = str(raw.note, 200);
+  if (note) p.note = note;
+  return p;
+}
+
+export function normalizeComponents(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const c of list.slice(0, MAX_COMPONENTS)) {
+    if (!c || typeof c !== 'object' || !/^c[a-z0-9]{3,12}$/.test(String(c.id || '')) || seen.has(c.id)) continue;
+    seen.add(c.id);
+    const parts = normalizeParts(c.parts, 'me', { noUse: true });
+    if (!parts.length) continue;
+    const comp = { id: c.id, name: str(c.name, 30) || '공통 부품', parts, rev: Math.max(1, Math.round(Number(c.rev)) || 1) };
+    const note = str(c.note, 200);
+    if (note) comp.note = note;
+    out.push(comp);
+  }
+  return out;
+}
+
+// 원본 부품 + 이 곳만 바꾼 글자 → 그릴 부품 목록 (복사본)
+export function instanceParts(comp, over = {}) {
+  return (comp?.parts || []).map((x) => {
+    const o = over?.[x.k] || {};
+    const p = { ...x, items: x.items && [...x.items], cols: x.cols && [...x.cols], actions: x.actions && [...x.actions] };
+    for (const f of OVER_FIELDS) if (o[f] != null && PART_KINDS[x.t]?.fields.includes(f)) p[f] = Array.isArray(o[f]) ? [...o[f]] : o[f];
+    return p;
+  });
+}
+
+// 이 공통 부품을 쓰는 곳 [{ region, screen }] — layout 은 tree.js flatten 결과를 넘긴다 (순환 import 를 피하려고)
+export function componentUsages(flatList, cid) {
+  return flatList.filter(({ region: r }) => (r.parts || []).some((p) => p?.t === 'use' && p.ref === cid));
+}
+
+// 영역 코드가 원본의 지금 모양(rev)으로 만들어졌는지. region.cmpBuilt = { 공통부품id: rev }
+export const isStale = (region, comp, hasCode = true) => Boolean(hasCode) && (region?.cmpBuilt?.[comp.id] || 0) !== comp.rev;
+
+// 연결 끊기: 공통 부품 자리를 그 안의 부품들(이 곳 글자 그대로)로 바꾼다
+export function detachParts(comp, inst) {
+  return instanceParts(comp, inst?.over).map((x) => ({ ...x, k: newPartKey(), src: 'me' }));
 }
 
 // ── 요구사항 글에서 뼈대 짐작하기 (AI 가 없거나 실패했을 때) ──

@@ -40,6 +40,8 @@ import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProv
 import { runModuleEdit } from './lib/module-edit.js';
 import { buildFeatureMap, relatedRegions, regionLinksText, mapText } from './lib/feature-map.js';
 import { SKELETON_SYSTEM, parsePartsResponse, guessPartsFromText, normalizeParts } from './public/skeleton.js';
+import { designPromptSection } from './public/design-tokens.js';
+import { componentRefSection } from './lib/component-ref.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
   DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist,
@@ -1032,10 +1034,13 @@ async function regionPrompt(regionId, request, projectRequest = '', override = n
   const current = String(request || '').split('\n\n# 고쳐야 할 문제')[0].trim();
   if (history.at(-1)?.text === current) history = history.slice(0, -1);
   history = history.slice(-n);
-  const skillNote = skillsPromptSection(await project.readSkills());
+  // 켜 둔 스킬 사용법 + 🎨 디자인 토큰 + ⭐ 같은 공통 부품의 기존 코드
+  const skillNote = skillsPromptSection(await project.readSkills())
+    + designPromptSection(shared.css ?? await project.readShared('css').catch(() => ''))
+    + await componentRefSection(project, layout, region.id).catch(() => '');
   const links = await featureMap().then((m) => regionLinksText(m, region.id)).catch(() => '');
   const prompt = buildPrompt({ layout, region, files, request: request || files.prompt, shared, inherited, projectRequest, measured, decisions, history, links });
-  // 켜 둔 스킬 사용법은 "# 요청" 바로 앞에 넣어 AI 가 직접 다시 만들지 않게 한다
+  // 위 덧붙임은 "# 요청" 바로 앞에 넣는다 (스킬은 AI 가 직접 다시 만들지 않게, 토큰·공통 부품은 늘 지키게)
   const at = prompt.lastIndexOf('\n# 요청\n');
   return { region, files, prompt: skillNote ? (at >= 0 ? prompt.slice(0, at) + skillNote + prompt.slice(at) : prompt + skillNote) : prompt };
 }

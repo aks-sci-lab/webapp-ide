@@ -18,6 +18,8 @@ import { SKILLS } from './skills.js';
 import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
 import { initGuide, openGuide, refineVagueRequest, updateStartCard } from './guide-ui.js';
+import { initDesignUi } from './design-ui.js';
+import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 
 // 미리보기 주소. localhost 와 127.0.0.1 은 브라우저에서 서로 다른 출처라 저장소(IndexedDB·localStorage)가 따로다.
@@ -204,6 +206,16 @@ function goTo(depth) {
   state.multi.clear();
   renderAll();
   fitCanvas();
+}
+
+// ⭐ 공통 부품: 이 영역 코드가 원본의 지금 모양(rev)으로 만들어졌다고 적어 둔다 (🔄 반영 필요 표시용)
+function stampComponents(id) {
+  const r = region(id);
+  const used = [...new Set((r?.parts || []).filter((p) => p?.t === 'use').map((p) => p.ref))];
+  if (!r || !used.length) return;
+  const comps = normalizeComponents(state.layout.components);
+  r.cmpBuilt = Object.fromEntries(used.map((cid) => [cid, comps.find((c) => c.id === cid)?.rev || 1]));
+  saveLayout();
 }
 
 function hasCode(id) {
@@ -3368,6 +3380,7 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
             state.files[id] = ev.files;
             if (state.drafts[id]) state.drafts[id] = {};
             await loadRegion(id, true);
+            stampComponents(id);
             appendLog(`\n<span class="ok">✓ 저장됨: ${ev.updated.join(', ') || '변경 없음'}${tokens}${tries}</span>`);
             reloadPreview();
           }
@@ -3504,6 +3517,7 @@ async function applyPending(id) {
     const { files } = await api('POST', `/api/regions/${id}/pending/apply`);
     state.files[id] = files;
     delete state.pending[id];
+    stampComponents(id);
     await loadRegion(id, true);
     toast('적용했습니다 (이전 버전은 "기록" 탭에)');
     reloadPreview();
@@ -5752,6 +5766,34 @@ async function boot() {
     save: () => saveLayout(),
     rerender: () => { renderCanvas(); renderScreenBar(); },
     fit: () => fitCanvas(),
+    // ⭐ 공통 부품
+    components: () => (state.layout.components ||= []),
+    layout: () => state.layout,
+    hasCode: (id) => Boolean(hasCode(id)),
+    regenerate: (id, request) => generateRegion(id, request, '', { review: false }),
+    goScreen: (sid) => {
+      if (!sid || sid === state.activeScreenId || !state.layout.screens?.length) return;
+      state.activeScreenId = sid;
+      state.layout.activeScreen = sid;
+      state.path = [];
+      state.multi.clear();
+      preview.contentWindow?.postMessage({ type: 'switch-screen', screen: sid }, '*');
+      renderAll();
+      fitCanvas();
+    },
+    confirm: (msg, ok) => confirmBox(msg, ok),
+  });
+  initDesignUi({
+    api,
+    toast,
+    confirm: (msg, ok) => confirmBox(msg, ok),
+    isFlow: () => state.layout?.mode === 'flow',
+    regionIds: () => allRegions().filter((r) => !isContainer(r)).map((r) => r.id),
+    // 편집기에 아직 안 불러온 영역은 빈 자리표시라서 늘 서버에서 읽는다
+    regionCss: async (id) => (await api('GET', `/api/regions/${id}`)).files?.css || '',
+    saveRegionCss: async (id, css) => { await api('PUT', `/api/regions/${id}`, { css }); await loadRegion(id, true); },
+    reloadPreview: () => reloadPreview(),
+    onSaved: () => reloadPreview(),
   });
   let view = 'preview';
   try { view = localStorage.getItem('ide-view') || 'preview'; } catch {}
