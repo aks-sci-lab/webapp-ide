@@ -2538,7 +2538,7 @@ inspector.addEventListener('click', async (ev) => {
     try {
       if (offline) toast('오프라인 파일 생성 중…');
       const r = await api('POST', '/api/export', { offline });
-      toast(`배포 파일 생성 완료: ${r.path}`);
+      toast(`배포 파일 생성 완료: ${r.path}${r.security?.label ? ` · 🛡 ${r.security.label}` : ''}`, r.security?.status === 'danger');
     } catch (e) { toast(e.message, true); }
     return;
   }
@@ -4532,6 +4532,21 @@ $('#btnNewProject').addEventListener('click', async () => {
   }
 });
 
+// 🛡 보안 점검 (도구 메뉴 · 내보내기 · 가져오기)
+import { initSecurityPanel, showSecurityDialog, securitySummaryHtml, bindSummary } from './security-panel.js';
+// 🧪 점검용 예시 자료 (도구 메뉴 · 점검 결과 화면)
+import { initSeedPanel } from './seed-panel.js';
+initSeedPanel();
+initSecurityPanel({
+  fixRegion: async (id, request) => {
+    if (!region(id)) return toast(`영역 ${id} 을(를) 찾지 못했습니다`, true);
+    try { await select(id); } catch {}
+    await generateRegion(id, request, '🛡 보안 점검 자동 수정', { review: state.reviewMode });
+    reloadPreview();
+  },
+  regionName: (id) => (region(id) ? regionName(id) : id),
+});
+
 $('#btnImport').addEventListener('click', () => $('#importFile').click());
 $('#importFile').addEventListener('change', async (ev) => {
   const file = ev.target.files[0];
@@ -4542,9 +4557,11 @@ $('#importFile').addEventListener('change', async (ev) => {
   if (!name?.trim()) return;
   try {
     const html = await file.text();
-    const { regions } = await api('POST', '/api/import', { name: name.trim(), fileName: file.name, html });
+    const { regions, security } = await api('POST', '/api/import', { name: name.trim(), fileName: file.name, html });
     try { localStorage.setItem('ide-view', 'preview'); } catch {}
     toast(`${regions}개 영역으로 가져왔습니다`);
+    // 가져온 앱에 보안 문제가 있으면 새로고침 전에 먼저 알려 준다
+    if (security && !security.error && security.status !== 'ok') await showSecurityDialog(security, `🛡 가져온 앱 보안 점검 · ${file.name}`);
     setTimeout(() => location.reload(), 600);
   } catch (e) {
     toast(e.message, true);
@@ -4702,7 +4719,8 @@ $('#btnExport').addEventListener('click', async () => {
               <button type="button" class="btn small" id="btnExpOpenElectron">📂 저장 폴더 열기</button>
             </div>
             <div id="expExeResult" class="small-note" style="margin-top:8px"></div>
-          </div>`;
+          </div>${securitySummaryHtml(r.security)}`;
+          bindSummary(doneBox, r.security);
           $('#btnExpOpenElectron')?.addEventListener('click', () => api('POST', '/api/open-folder', { target: 'electron', dir: r.path }).catch((e) => toast(e.message, true)));
           $('#btnExpBuildExe')?.addEventListener('click', async (ev2) => {
             const eb = ev2.currentTarget;
@@ -4739,7 +4757,8 @@ $('#btnExport').addEventListener('click', async () => {
               <button type="button" class="btn small" id="btnExpOpenFolder">📂 저장 폴더 열기</button>
               <a class="btn small" href="/preview" target="_blank" rel="noopener">🌐 새 탭에서 실행</a>
             </div>
-          </div>`;
+          </div>${securitySummaryHtml(r.security)}`;
+          bindSummary(doneBox, r.security);
           $('#btnExpOpenFolder')?.addEventListener('click', () => api('POST', '/api/open-folder', { target: 'dist', dir: r.outputDir }).catch((e) => toast(e.message, true)));
         }
       }

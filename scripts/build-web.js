@@ -31,6 +31,10 @@ import('./editor.js');
 html = html.replace('<script src="editor.js" type="module"></script>', bootstrap);
 await fs.writeFile(idxPath, html, 'utf8');
 
+// 🛡 보안 점검용 자바스크립트 파서 (acorn ES 모듈 하나)
+await fs.mkdir(path.join(outDir, 'vendor', 'acorn'), { recursive: true });
+await fs.copyFile(path.join(root, 'node_modules', 'acorn', 'dist', 'acorn.mjs'), path.join(outDir, 'vendor', 'acorn', 'acorn.mjs'));
+
 // CodeMirror 필수 파일만 dist-web/vendor/codemirror 로 복사
 const cmFiles = [
   'lib/codemirror.css',
