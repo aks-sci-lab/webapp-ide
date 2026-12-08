@@ -62,6 +62,25 @@ async function openSkills() {
   let bridge = null;
   let bridgeBusy = '';
   const bridgeTests = {};
+  const bridgeLoginWait = {};
+  const bridgeLoginDone = {};
+  let bridgePoll = null;
+  // 설치 중이거나 로그인을 기다리는 동안 몇 초마다 상태를 다시 읽는다 (로그인은 10분까지)
+  const pollBridge = () => {
+    clearTimeout(bridgePoll);
+    const now = Date.now();
+    for (const [id, t0] of Object.entries(bridgeLoginWait)) if (now - t0 > 600000) delete bridgeLoginWait[id];
+    const busy = bridge && bridge.clis && bridge.clis.some((c) => (c.job && c.job.state === 'running') || (bridgeLoginWait[c.id] && !c.loggedIn));
+    if (!busy || !bridgeOpen || !$('#bridgePanel')) return;
+    bridgePoll = setTimeout(async () => {
+      try {
+        bridge = await api('GET', '/api/ai-bridge');
+        for (const c of bridge.clis) if (bridgeLoginWait[c.id] && c.loggedIn) { delete bridgeLoginWait[c.id]; bridgeLoginDone[c.id] = true; }
+        drawBridge();
+      } catch {}
+      pollBridge();
+    }, 2500);
+  };
   const drawBridge = () => {
     const box = $('#bridgePanel');
     if (!box) return;
@@ -79,10 +98,26 @@ async function openSkills() {
       <div class="bridge-code"><code>${esc(b.code)}</code>
         <button type="button" class="btn small" data-bridge-copy>복사</button>
         <button type="button" class="btn small" data-bridge="new-code" title="코드가 새어 나갔을 때. 이미 연결한 앱은 새 코드를 다시 넣어야 합니다">새 코드</button></div>
+      <p class="muted small-note">쓸 AI 를 골라 <b>① 설치 → ② 로그인 → ③ 시험</b> 순서로 눌러 주세요. 하나만 준비해도 됩니다. 관리자 권한 없이 사용자 폴더(.webapp-ide)에 설치합니다.</p>
       <ul class="bridge-clis">${b.clis.map((c) => {
         const t = bridgeTests[c.id];
-        return `<li class="${c.installed ? 'ok' : 'no'}"><span>${c.installed ? '✓' : '✗'} <b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}</span></span>
-          ${c.installed ? `<button type="button" class="btn small" data-bridge-test="${c.id}" ${bridgeBusy ? 'disabled' : ''}>${bridgeBusy === 'test:' + c.id ? '시험 중…' : '시험'}</button>` : '<span class="muted">설치되어 있지 않음</span>'}
+        const job = c.job && c.job.state === 'running';
+        const waiting = bridgeLoginWait[c.id] && !c.loggedIn;
+        const step = !c.installed ? 1 : !c.loggedIn ? 2 : 3;
+        const btn = job ? '<button type="button" class="btn small" disabled><span class="bridge-spin"></span>설치 중…</button>'
+          : !c.installed ? `<button type="button" class="btn small primary" data-bridge-step="install" data-cli="${c.id}" ${bridgeBusy ? 'disabled' : ''}>설치</button>`
+          : !c.loggedIn ? (waiting ? '<button type="button" class="btn small" disabled><span class="bridge-spin"></span>기다리는 중…</button>' : `<button type="button" class="btn small primary" data-bridge-step="login" data-cli="${c.id}" ${bridgeBusy ? 'disabled' : ''}>로그인</button>`)
+          : `<button type="button" class="btn small" data-bridge-test="${c.id}" ${bridgeBusy ? 'disabled' : ''}>${bridgeBusy === 'test:' + c.id ? '시험 중…' : '시험'}</button>`;
+        const note = job ? `인터넷에서 내려받는 중입니다 (${esc(c.size)}, 1~5분). 창을 닫아도 설치는 계속됩니다.`
+          : c.job && c.job.state === 'error' ? `✗ ${esc(c.job.error)}`
+          : waiting ? '검은 창과 브라우저가 열려요. 브라우저에서 계정으로 로그인하고 [허용] 을 누르세요. 다 되면 여기가 저절로 바뀝니다.'
+          : bridgeLoginDone[c.id] && c.loggedIn && !t ? '로그인됐어요 ✓ 이제 [시험] 을 눌러 보세요. 열린 검은 창은 닫아도 됩니다.'
+          : c.installed && c.loggedIn === false && !t ? (c.source === 'system' ? '이 컴퓨터에 이미 설치되어 있어요. 로그인만 하면 됩니다.' : '설치됐어요 ✓ 이제 [로그인] 을 눌러 주세요.') : '';
+        return `<li class="${c.installed && c.loggedIn ? 'ok' : ''}">
+          <span class="bridge-cli-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}</span></span>
+          ${btn}
+          <span class="bridge-steps"><span class="${step > 1 ? 'done' : 'now'}">① 설치${step > 1 ? ' ✓' : ''}</span><span class="${step > 2 ? 'done' : step === 2 ? 'now' : ''}">② 로그인${step > 2 ? ' ✓' : ''}</span><span class="${step === 3 ? 'now' : ''}">③ 시험${t && t.ok ? ' ✓' : ''}</span></span>
+          ${note ? `<div class="bridge-test ${c.job && c.job.state === 'error' ? 'no' : bridgeLoginDone[c.id] && c.loggedIn ? 'ok' : ''}">${note}</div>` : ''}
           ${t ? `<div class="bridge-test ${t.ok ? 'ok' : 'no'}">${t.ok ? `✓ 답함 (${(t.ms / 1000).toFixed(1)}초): ${esc(t.text)}` : `✗ ${esc(t.error)}`}</div>` : ''}</li>`;
       }).join('')}</ul>
       <label class="skill-opt"><input type="checkbox" data-bridge-auto ${b.autoStart ? 'checked' : ''}> 제작기를 켤 때 연결 다리도 같이 켜기</label>
@@ -99,11 +134,14 @@ async function openSkills() {
     try {
       bridge = await api('POST', '/api/ai-bridge', body);
       if (bridge.test) { bridgeTests[bridge.test.cli] = bridge.test; }
+      if (body.action === 'login') bridgeLoginWait[body.cli] = Date.now();
+      if (body.action === 'install') delete bridgeTests[body.cli];
     } catch (e) {
       toast(e.message, true);
     } finally {
       bridgeBusy = '';
       drawBridge();
+      pollBridge();
     }
   };
   const openBridge = async () => {
@@ -150,6 +188,7 @@ async function openSkills() {
     const t = ev.target;
     if (t.closest('[data-bridge-open]')) { ev.preventDefault(); openBridge(); return; }
     if (t.closest('[data-bridge]')) { ev.preventDefault(); bridgeCall({ action: t.closest('[data-bridge]').dataset.bridge }); return; }
+    if (t.closest('[data-bridge-step]')) { ev.preventDefault(); const el = t.closest('[data-bridge-step]'); bridgeCall({ action: el.dataset.bridgeStep, cli: el.dataset.cli }, el.dataset.bridgeStep + ':' + el.dataset.cli); return; }
     if (t.closest('[data-bridge-test]')) { ev.preventDefault(); const id = t.closest('[data-bridge-test]').dataset.bridgeTest; bridgeCall({ action: 'test', cli: id }, 'test:' + id); return; }
     if (t.closest('[data-bridge-copy]')) {
       ev.preventDefault();

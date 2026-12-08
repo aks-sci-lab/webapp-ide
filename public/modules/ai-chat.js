@@ -476,8 +476,9 @@ const RUNTIME = String.raw`(() => {
         const st = found && found.find((x) => x.id === b.dataset.cli);
         b.classList.toggle('on', b.dataset.cli === cliKind);
         b.classList.toggle('missing', !!st && !st.installed);
+        b.classList.toggle('needs-login', !!st && st.installed && st.loggedIn === false);
         b.setAttribute('aria-checked', String(b.dataset.cli === cliKind));
-        b.title = st ? (st.installed ? '이 컴퓨터에 설치됨' : '이 컴퓨터에 설치되어 있지 않음') : '';
+        b.title = st ? (!st.installed ? '이 컴퓨터에 설치되어 있지 않음' : st.loggedIn === false ? '설치됨 · 로그인 필요' : '준비됨') : '';
       });
       cliSeg.style.display = isCli ? '' : 'none';
       const P = PROVIDERS[provider];
@@ -524,15 +525,24 @@ const RUNTIME = String.raw`(() => {
           const u = fields.url.i.value.trim().replace(/\/+$/, '');
           if (!localUrl(u)) throw new Error('연결 다리 주소는 이 컴퓨터(http://127.0.0.1:…)여야 합니다');
           let r;
-          try { r = await fetch(u + '/v1/status', { headers: key ? { Authorization: 'Bearer ' + key } : {} }); }
+          try { r = await fetch(u + '/v1/status?login=1', { headers: key ? { Authorization: 'Bearer ' + key } : {} }); }
           catch { throw new Error('연결 다리를 찾지 못했습니다. 이 컴퓨터에서 연결 다리를 켜 주세요 (웹앱제작기 🧩 스킬 → 💬 AI 채팅 → 💻 연결 다리).'); }
           const j = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(j.error || '연결 다리 오류 (' + r.status + ')');
           if (!j.paired) { msg.textContent = '연결 다리를 찾았습니다 ✓ 이제 연결 다리에 보이는 연결 코드를 넣고 다시 눌러 주세요.'; return; }
           found = j.clis || [];
-          const mine = found.find((x) => x.id === cliKind);
+          const mine = (j.clis || []).find((x) => x.id === cliKind);
           paint();
-          msg.textContent = '연결됨 ✓ — ' + found.map((x) => (x.installed ? '✓ ' : '✗ ') + x.label).join(' · ') + (mine && !mine.installed ? ' — 고른 CLI 가 이 컴퓨터에 없습니다. 다른 것을 고르세요.' : mine ? ' — 처음 쓰는 CLI 라면 ' + mine.login : '');
+          const word = (x) => !x.installed ? '✗ ' + x.label + '(설치 필요)' : x.loggedIn === false ? '△ ' + x.label + '(로그인 필요)' : '✓ ' + x.label;
+          msg.textContent = '연결됨 ✓ — ' + (j.clis || []).map(word).join(' · ');
+          if (mine && (!mine.installed || mine.loggedIn === false)) {
+            msg.textContent += ' — 고른 ' + mine.label + ' 는 아직 준비되지 않았어요. 아래 버튼으로 연결 다리 창을 열어 ' + (!mine.installed ? '[설치] 와 [로그인]' : '[로그인]') + ' 을 눌러 주세요.';
+            const a = el('a', 'ide-ai-chip', '💻 연결 다리 창 열기');
+            a.href = u + '/';
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            msg.append(document.createElement('br'), a);
+          }
           return;
         }
         if (provider === 'gemini') {
@@ -636,7 +646,9 @@ const CSS = `.ide-ai { display: flex; flex-direction: column; height: 100%; min-
 .ide-ai-cli { margin-top: 8px; padding: 8px; background: #f6f6fd; border-radius: 12px; }
 .ide-ai-cli button { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 52px; gap: 1px; }
 .ide-ai-cli button small { font-size: 11px; opacity: .8; }
-.ide-ai-cli button.missing { opacity: .45; text-decoration: line-through; }
+.ide-ai-cli button.missing { opacity: .45; }
+.ide-ai-cli button.missing small::after { content: ' · 설치 필요'; }
+.ide-ai-cli button.needs-login small::after { content: ' · 로그인 필요'; }
 .ide-ai-dlg menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 12px 0 0; }
 .ide-ai-dlg menu button { min-height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid #d5d9e0; background: #fff; cursor: pointer; }
 .ide-ai-dlg menu button.primary { background: #5b5bd6; color: #fff; border-color: #5b5bd6; }

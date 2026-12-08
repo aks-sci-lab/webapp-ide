@@ -81,7 +81,10 @@ npm run verify-app # 만든 웹앱을 헤드리스 브라우저로 통합 검증
 
 브라우저 앱은 컴퓨터 프로그램을 실행할 수 없어서, 선생님 컴퓨터에서 작은 **AI 연결 다리**(`lib/ai-bridge.js`, `http://127.0.0.1:47815`)가 앱의 질문을 받아 CLI 를 대화 전용으로 실행합니다.
 
-1. 켜기: 🧩 스킬 → 💬 AI 채팅 → **💻 내 컴퓨터 AI (CLI) 연결 다리** → 켜기 (또는 `AI 연결 다리 실행.bat`, `node scripts/ai-bridge.js --open`). 설치된 CLI 와 **연결 코드**가 보이고, CLI 마다 "시험" 버튼이 있습니다.
+1. 켜기: 🧩 스킬 → 💬 AI 채팅 → **💻 내 컴퓨터 AI (CLI) 연결 다리** → 켜기 (또는 `AI 연결 다리 실행.bat`, `node scripts/ai-bridge.js --open` → 같은 내용의 연결 다리 창). **연결 코드**와 CLI 마다 **① 설치 → ② 로그인 → ③ 시험** 버튼이 보입니다 (`lib/cli-setup.js`).
+   - 설치: 관리자 권한 없이 `~/.webapp-ide/cli-tools` 에 npm 으로 (`@google/gemini-cli`, `@anthropic-ai/claude-code`, `@openai/codex`). 이미 컴퓨터에 깔린 CLI 도 그대로 씁니다. 설치한 것은 셸 없이 node 로 바로 실행합니다.
+   - 로그인: 그 CLI 의 공식 로그인 명령(`claude auth login`, `codex login`, Gemini 는 Google 로그인을 미리 골라 둔 뒤 `gemini`)을 새 창으로 띄우면 브라우저가 열립니다. 화면이 `claude auth status`·`codex login status`·`~/.gemini/oauth_creds.json` 으로 로그인 됐는지 확인해 다음 단계로 넘어갑니다.
+   - 연결 다리 창의 버튼은 그 창에서만 됩니다 (같은 주소 + 페이지에 심은 일회용 값).
 2. 앱에서: ⚙ AI 연결 → 💻 내 컴퓨터 AI → Gemini CLI / Claude Code / Codex 고르기 → 연결 코드 붙여 넣기 → 🔍 연결 확인 → 저장. 하네스(이름 가리기·규칙·검사)는 그대로 적용됩니다.
 3. 지키는 것: 127.0.0.1 에서만 받고 Host 머리글 검사(DNS 리바인딩), 연결 코드(80비트·틀리면 잠금), 받는 곳은 파일로 연 앱·localhost·허락한 https 주소만, 1분 횟수·동시 실행·글자 수·시간 한도, 답에서 비밀값·연결 코드 가리기.
    CLI 는 **도구를 모두 끈 채** 빈 임시 폴더에서 실행하고, 사용자 글은 명령 인자에 넣지 않습니다 (표준입력·임시 파일).

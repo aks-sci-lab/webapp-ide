@@ -19,6 +19,7 @@ import * as gemini from './lib/gemini.js';
 import * as local from './lib/local.js';
 import * as cli from './lib/cli.js';
 import * as aiBridge from './lib/ai-bridge.js';
+import * as cliSetup from './lib/cli-setup.js';
 import { Logger, requestContext, redact } from './lib/logger.js';
 import { Snapshots } from './lib/snapshots.js';
 import { checkRegionOutput, jsSyntaxError } from './lib/validate.js';
@@ -887,7 +888,7 @@ app.get('/api/cli/detect', wrap(async (req, res) => {
 // ── 💻 AI 연결 다리: 만든 앱(💬 AI 채팅 모듈)이 이 컴퓨터의 Gemini CLI · Claude Code · Codex 를 부르게 하는 작은 서버 ──
 // IDE 가 켜고 끈다 (혼자 켜려면 'AI 연결 다리 실행.bat'). 설정·연결 코드는 ~/.webapp-ide/ai-bridge.json
 let bridge = null;
-const bridgeStatus = async () => {
+const bridgeStatus = async (withLogin = true) => {
   const cfg = aiBridge.loadConfig();
   return {
     running: Boolean(bridge),
@@ -895,7 +896,7 @@ const bridgeStatus = async () => {
     code: bridge ? bridge.code : cfg.code,
     autoStart: Boolean(cfg.autoStart),
     allowOrigins: bridge ? bridge.allowOrigins : cfg.allowOrigins || [],
-    clis: bridge ? await bridge.clis() : await aiBridge.detectClis(),
+    clis: bridge ? await bridge.clis(withLogin) : await aiBridge.detectClis({}, undefined, { withLogin }),
     log: bridge ? bridge.log().slice(-20) : [],
   };
 };
@@ -908,9 +909,21 @@ async function startAiBridge() {
   }
   return bridge;
 }
-app.get('/api/ai-bridge', wrap(async (req, res) => res.json(await bridgeStatus())));
+app.get('/api/ai-bridge', wrap(async (req, res) => res.json(await bridgeStatus(req.query.login !== '0'))));
 app.post('/api/ai-bridge', wrap(async (req, res) => {
   const action = String(req.body?.action || '');
+  const cliId = String(req.body?.cli || '');
+  if ((action === 'install' || action === 'login') && !aiBridge.CLIS[cliId]) return res.status(400).json({ error: '모르는 CLI' });
+  if (action === 'install') {
+    // 관리자 권한 없이 ~/.webapp-ide/cli-tools 에 npm 으로 설치 (몇 분 걸림 → 화면이 상태를 다시 읽어 진행을 보여 줌)
+    cliSetup.startInstall(cliId);
+    return res.json(await bridgeStatus());
+  }
+  if (action === 'login') {
+    // 그 CLI 의 공식 로그인 명령을 새 창으로 띄움 → 브라우저에서 계정 고르기 → 화면이 로그인 됐는지 다시 확인
+    await cliSetup.openLogin(cliId);
+    return res.json(await bridgeStatus());
+  }
   if (action === 'start') await startAiBridge();
   else if (action === 'stop') { if (bridge) { await bridge.close(); bridge = null; } }
   else if (action === 'new-code') {

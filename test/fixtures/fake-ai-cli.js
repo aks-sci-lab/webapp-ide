@@ -7,6 +7,16 @@ import path from 'node:path';
 const [kind, ...args] = process.argv.slice(2);
 // node --test 가 test/ 아래 파일을 모두 실행하므로, CLI 이름 없이 불리면 바로 끝낸다 (표준입력을 기다리며 멈추지 않게)
 if (!['gemini', 'claude', 'codex'].includes(kind)) process.exit(0);
+// 로그인 상태 묻기: FAKE_LOGIN_DIR 이 있으면 그 폴더에 <kind> 파일이 있을 때만 로그인된 것으로
+const loggedIn = !process.env.FAKE_LOGIN_DIR || fs.existsSync(path.join(process.env.FAKE_LOGIN_DIR, kind));
+if (kind === 'claude' && args[0] === 'auth' && args[1] === 'status') {
+  process.stdout.write(JSON.stringify({ loggedIn, authMethod: loggedIn ? 'claude.ai' : 'none' }, null, 2));
+  process.exit(loggedIn ? 0 : 1);
+}
+if (kind === 'codex' && args[0] === 'login' && args[1] === 'status') {
+  process.stderr.write(loggedIn ? 'Logged in using ChatGPT\n' : 'Not logged in\n');
+  process.exit(loggedIn ? 0 : 1);
+}
 let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (d) => (input += d));
@@ -23,7 +33,7 @@ process.stdin.on('end', async () => {
   let answer = /EMPTY/.test(input) ? '' : `${kind} 답: ${input.split('\n').filter(Boolean).at(-1) || ''}`;
   if (/LEAK/.test(input)) answer += '\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n키 sk-ant-api03-abcdefghijklmnop';
   if (/CODE/.test(input)) answer += ' 코드 ' + (process.env.FAKE_ECHO_CODE || '');
-  const noLogin = /NOLOGIN/.test(input);
+  const noLogin = /NOLOGIN/.test(input) || !loggedIn;
   if (kind === 'claude') {
     process.stdout.write(JSON.stringify(noLogin ? { type: 'result', is_error: true, result: 'Not logged in · Please run /login' } : { type: 'result', is_error: false, result: answer }));
   } else if (kind === 'gemini') {

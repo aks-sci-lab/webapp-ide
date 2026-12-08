@@ -28,7 +28,7 @@ async function withBridge(opts, fn) {
   const cfg = tmp();
   const logDir = tmp();
   process.env.FAKE_LOG_DIR = logDir;
-  const b = await startBridge({ port: 0, configDir: cfg, commands, ...opts });
+  const b = await startBridge({ port: 0, configDir: cfg, toolsDir: tmp(), commands, ...opts });
   process.env.FAKE_ECHO_CODE = b.code;
   try {
     await fn(b, () => fs.readdirSync(logDir).sort().map((f) => JSON.parse(fs.readFileSync(path.join(logDir, f), 'utf8'))));
