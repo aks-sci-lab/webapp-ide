@@ -68,3 +68,10 @@ test('기능 지도가 계획·대화 AI 에게 간다: 고른 곳과 이어진 
   assert.deepEqual(out.targets, ['check']);
   assert.ok(out.checks.some((c) => c.id === 'focus'));
 });
+
+test('다시 점검할 곳은 고친 곳이 보내는 쪽만 (값을 주는 쪽은 그대로)', () => {
+  const map = buildFeatureMap({ layout, files, modules, spec });
+  assert.deepEqual(relatedRegions(map, ['table'], { direction: 'out' }), ['table'], 'table 은 받기만 하므로 자기만');
+  assert.deepEqual(relatedRegions(map, ['table']).sort(), ['check', 'table'], 'AI 에게는 주고받는 곳 모두');
+  assert.deepEqual(relatedRegions(map, ['check'], { direction: 'out' }).sort(), ['check', 'table']);
+});

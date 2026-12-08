@@ -216,7 +216,7 @@ function drawLines() {
     paths.push({ d, lx: mx, ly: my + 4, label: kinds.length === 1 ? `${KIND[kinds[0]].icon} ${KIND[kinds[0]].word}` : kinds.map((k) => KIND[k].icon).join(''), kind: kinds.length === 1 ? kinds[0] : 'many' });
   }
   svg.innerHTML = `<defs><marker id="fmArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
-    ${paths.map((p) => `<path class="fm-line ${p.kind}" d="${p.d}" marker-end="url(#fmArrow)"/><text class="fm-line-label" x="${p.lx}" y="${p.ly}" text-anchor="middle">${esc(p.label)}</text>`).join('')}`;
+    ${paths.map((p) => `<path class="fm-line ${p.kind}" d="${p.d}" marker-end="url(#fmArrow)"/>${paths.length <= 3 ? `<text class="fm-line-label" x="${p.lx}" y="${p.ly}" text-anchor="middle">${esc(p.label)}</text>` : ''}`).join('')}`;
 }
 
 // ── 누르기 ─────────────────────────────────────────

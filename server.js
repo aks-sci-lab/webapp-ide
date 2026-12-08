@@ -690,6 +690,7 @@ app.post('/api/workflow/propose-layout', wrap(async (req, res) => {
     decisions: await project.readDecisions(),
     feedback,
     currentProposed: feedback ? (req.body.currentProposed || curWf.proposed) : null,
+    skills: ((await project.readSkills().catch(() => null))?.enabled || []).map((id) => SKILLS.find((k) => k.id === id)).filter(Boolean),
   });
   let text = '';
   for await (const ev of runProvider(await getSettings(), { prompt, system: PROPOSE_LAYOUT_SYSTEM }, { purpose: 'plan' })) {
@@ -788,7 +789,7 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const layout = await project.getLayout();
   const leaves = flatten(layout).filter((e) => !isContainer(e.region)).map((e) => e.region);
   if (!leaves.length) throw new Error('캔버스에 영역이 없습니다. 먼저 영역을 배치하세요');
-  const prompt = buildDistributePrompt({ workload, layout, existingChecklist: wf.checklist || [], decisions: await project.readDecisions() });
+  const prompt = buildDistributePrompt({ workload, layout, existingChecklist: wf.checklist || [], decisions: await project.readDecisions(), skillsSection: skillsPromptSection(await project.readSkills().catch(() => null)) });
   let text = '';
   for await (const ev of runProvider(await getSettings(), { prompt, system: DISTRIBUTE_PROMPTS_SYSTEM }, { purpose: 'plan' })) {
     if (ev.type === 'final') text = ev.text;
@@ -2344,7 +2345,7 @@ app.post('/api/verify', wrap(async (req, res) => {
   let focus = null;
   if (f.regions.length || f.modules.length) {
     const map = await featureMap();
-    focus = { changed: f.regions, modules: f.modules, regions: relatedRegions(map, f.regions, { modules: f.modules }), total: Object.keys(map.regions).length };
+    focus = { changed: f.regions, modules: f.modules, regions: relatedRegions(map, f.regions, { modules: f.modules, direction: 'out' }), total: Object.keys(map.regions).length };
     if (!focus.regions.length) focus = null;
   }
   const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, ...(focus ? { focus: focus.regions, viewports: false } : {}) });
