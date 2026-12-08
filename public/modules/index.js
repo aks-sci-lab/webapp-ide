@@ -1,0 +1,12 @@
+// 모듈 목록: 파일 하나로 된 끼워 넣는 기능. 새 모듈은 이 폴더에 파일을 만들고 아래 목록에 한 줄 더하면 된다.
+// 모듈 모양 (모두 선택, id·title·runtime 은 필수):
+//   { id, icon, title, desc, keywords: [...], default: false,
+//     runtime: '앱에 붙는 코드' 또는 (options) => '코드',   // window.__ideApp 에 기능을 붙이는 즉시 실행 함수
+//     css: '앱에 붙는 CSS',
+//     needsFiles: true,                                      // app.files (파일 고르기·표 읽기)가 먼저 있어야 하면
+//     provides: { events: [...], states: [...] },           // 연결 분석이 "보내는 곳 없음" 으로 보지 않게
+//     guide: '영역을 만드는 AI 에게 줄 사용법 한 단락',
+//     options: (raw) => ({ 저장해도 되는 옵션만 골라 돌려줌 }) }
+import bluetooth from './bluetooth.js';
+
+export const MODULES = [bluetooth];
