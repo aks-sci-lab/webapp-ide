@@ -507,22 +507,37 @@ export const PRINT_CSS = `@media print {
 .print-only { display: none; }`;
 
 // 빌드할 때 런타임 뒤에 붙일 코드 (켜 둔 스킬만)
-export function skillsRuntime(skills) {
+// 켜진 스킬·모듈의 런타임 조각 [{ id, js }] (순서대로). '_files' 는 공용 파일 읽기 도우미
+export function skillParts(skills) {
   const s = normalizeSkills(skills);
   const on = new Set(s.enabled);
   const parts = [];
-  if (on.has('backup')) parts.push(BACKUP_RUNTIME(s.options.backupButton));
-  if (on.has('roster') || on.has('formScan') || on.has('grades') || on.has('sheets') || MODULES.some((m) => m.needsFiles && on.has(m.id))) parts.push(FILES_RUNTIME);
-  if (on.has('roster')) parts.push(ROSTER_RUNTIME);
-  if (on.has('formScan')) parts.push(FORM_RUNTIME);
-  if (on.has('grades')) parts.push(GRADES_RUNTIME);
-  if (on.has('groups')) parts.push(GROUPS_RUNTIME);
-  if (on.has('timer')) parts.push(TIMER_RUNTIME);
-  if (on.has('sheets')) parts.push(SHEETS_RUNTIME(s.options));
-  if (on.has('qr')) parts.push(QR_RUNTIME);
-  for (const m of MODULES) if (on.has(m.id) && m.runtime) parts.push(typeof m.runtime === 'function' ? m.runtime(s.options) : m.runtime);
-  if (on.has('print')) parts.push(PRINT_RUNTIME);
-  return parts.join('\n');
+  const add = (id, js) => parts.push({ id, js });
+  if (on.has('backup')) add('backup', BACKUP_RUNTIME(s.options.backupButton));
+  if (on.has('roster') || on.has('formScan') || on.has('grades') || on.has('sheets') || MODULES.some((m) => m.needsFiles && on.has(m.id))) add('_files', FILES_RUNTIME);
+  if (on.has('roster')) add('roster', ROSTER_RUNTIME);
+  if (on.has('formScan')) add('formScan', FORM_RUNTIME);
+  if (on.has('grades')) add('grades', GRADES_RUNTIME);
+  if (on.has('groups')) add('groups', GROUPS_RUNTIME);
+  if (on.has('timer')) add('timer', TIMER_RUNTIME);
+  if (on.has('sheets')) add('sheets', SHEETS_RUNTIME(s.options));
+  if (on.has('qr')) add('qr', QR_RUNTIME);
+  for (const m of MODULES) if (on.has(m.id) && m.runtime) add(m.id, typeof m.runtime === 'function' ? m.runtime(s.options) : m.runtime);
+  if (on.has('print')) add('print', PRINT_RUNTIME);
+  return parts;
+}
+
+// moduleOverrides: { id: { js, css } } — 이 프로젝트에서 제작기 AI 가 고친 모듈 (projects/<이름>/module-overrides/)
+export function skillsRuntime(skills, moduleOverrides = {}) {
+  return skillParts(skills).map((p) => moduleOverrides?.[p.id]?.js || p.js).join('\n');
+}
+
+// 스킬·모듈 하나의 원래 코드 (고치기 전 바탕). 없는 것은 null
+export function skillSource(id, skills = null) {
+  const s = normalizeSkills({ ...(skills || {}), enabled: [id] });
+  const js = skillParts(s).find((p) => p.id === id)?.js || '';
+  const css = skillCssParts(s).find((p) => p.id === id)?.css || '';
+  return js ? { js, css } : null;
 }
 
 // 앱 런타임과 켜 둔 스킬이 스스로 보내는 이벤트·공유 상태 (연결 분석에서 "보내는 곳 없음" 오류로 보지 않게)
@@ -542,9 +557,20 @@ export function skillsProvides(skills) {
   return { events, states };
 }
 
-export function skillsCss(skills) {
+export function skillCssParts(skills) {
   const on = new Set(normalizeSkills(skills).enabled);
-  return [on.has('groups') && GROUPS_CSS, on.has('timer') && TIMER_CSS, on.has('sheets') && SHEETS_CSS, on.has('qr') && QR_CSS, ...MODULES.map((m) => on.has(m.id) && m.css), on.has('print') && PRINT_CSS].filter(Boolean).join('\n');
+  return [
+    ['groups', GROUPS_CSS], ['timer', TIMER_CSS], ['sheets', SHEETS_CSS], ['qr', QR_CSS],
+    ...MODULES.map((m) => [m.id, m.css]),
+    ['print', PRINT_CSS],
+  ].filter(([id, css]) => on.has(id) && css).map(([id, css]) => ({ id, css }));
+}
+
+export function skillsCss(skills, moduleOverrides = {}) {
+  const parts = skillCssParts(skills);
+  const ids = new Set(parts.map((p) => p.id));
+  const extra = Object.entries(moduleOverrides || {}).filter(([id, o]) => o?.css && !ids.has(id) && normalizeSkills(skills).enabled.includes(id)).map(([, o]) => o.css);
+  return [...parts.map((p) => (moduleOverrides?.[p.id]?.css ?? p.css)), ...extra].filter(Boolean).join('\n');
 }
 
 // 영역을 만드는 AI 에게 줄 사용법 (켜 둔 스킬만)
@@ -559,6 +585,9 @@ const GUIDE = {
   sheets: `- 🟩 구글 시트: 시트 주소를 코드에 적지 말고 app.sheets 를 쓰세요. 불러오기: const d = await app.sheets.read() → { rows: [[...]], objects: [{열: 값}] } (app.set('sheet', d) + 'sheets:loaded' 자동). 저장: await app.sheets.append([{ 이름, 점수 }, ...]) (실패하면 오류를 던지고 자동으로 모아 두었다가 다시 보냄, app.sheets.pending() 건수). 시트 주소가 아직 없으면(app.sheets.configured.read/.write 가 false) 교사용 '⚙ 시트 연결' 버튼을 두고 app.sheets.setup() 을 부르세요(주소 입력·Apps Script 코드 복사 창). 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음).`,
   qr: `- 🔳 QR 코드: 외부 QR 라이브러리·API 를 쓰지 말고 app.qr.render('#칸', 주소, { size: 200, caption: true }) 로 그리세요. SVG 글자: app.qr.svg(글, { size }), 캔버스: app.qr.canvas(글, { size }), PNG 저장 버튼: app.qr.download(글, '파일이름.png'). 오류 정정 { ecc: 'L'|'M'|'Q'|'H' } (기본 M). 인터넷 없이 됩니다.`,
 };
+
+// 스킬·모듈 하나의 사용법 (채팅 AI 가 모듈로 넣은 기능을 고칠 때 씀)
+export const skillGuide = (id) => GUIDE[id] || moduleOf(id)?.guide || '';
 
 export function skillsPromptSection(skills) {
   const s = normalizeSkills(skills);

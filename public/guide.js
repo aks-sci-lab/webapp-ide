@@ -373,7 +373,8 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
       if (o.text) notes.push(o.text);
       if (o.feature && !q.merge) {
         const sc = screens.find((x) => x.id === o.screen) || screens[0];
-        if (!sc.items.some((it) => it.text === o.feature)) sc.items.push({ id: fid(), text: o.feature });
+        const mod = (o.skills || []).find((x) => MODULE_FEATURES[x]);
+        if (!sc.items.some((it) => it.text === o.feature)) sc.items.push({ id: fid(), text: o.feature, ...(mod ? { module: mod } : {}) });
       }
     }
   }
@@ -400,6 +401,8 @@ export function normalizeSpec(raw) {
       text: String(it?.text ?? it ?? '').trim().slice(0, 200),
       ...(it?.vote === 'up' || it?.vote === 'down' ? { vote: it.vote } : {}),
       ...(it?.fix ? { fix: String(it.fix).slice(0, 300) } : {}),
+      ...(it?.reason ? { reason: String(it.reason).slice(0, 20) } : {}),
+      ...(typeof it?.module === 'string' && /^[a-zA-Z]{2,20}$/.test(it.module) ? { module: it.module } : {}),
     })).filter((it) => it.text),
   })).filter((sc) => sc.items.length || sc.title);
   return {
@@ -657,4 +660,68 @@ export function checkGuideQuestions(obj) {
     checks,
     repair,
   };
+}
+
+// ───────────── 넣을 기능(모듈·스킬) ─────────────
+// 앱 코드에서 그 모듈을 쓰는지 알아보는 표시 (app.ai.mount → aiChat 을 쓰는 영역)
+export const SKILL_API = {
+  print: /\bapp\.print\s*\(/,
+  backup: /\bapp\.(?:store|persist|backup)\b/,
+  roster: /\bapp\.roster\b/,
+  formScan: /\bapp\.form\b/,
+  grades: /\bapp\.grades\b/,
+  groups: /\bapp\.groups\b/,
+  timer: /\bapp\.timer\b/,
+  sheets: /\bapp\.sheets\b/,
+  qr: /\bapp\.qr\b/,
+  bluetooth: /\bapp\.ble\b/,
+  aiChat: /\bapp\.ai\b/,
+};
+
+// 앱 종류마다 먼저 추천하는 것
+export const KIND_MODULES = {
+  attendance: ['backup', 'roster', 'print'],
+  grades: ['backup', 'grades', 'print'],
+  quiz: ['backup', 'timer', 'aiChat'],
+  poll: ['backup', 'qr'],
+  classtools: ['timer', 'groups', 'roster', 'qr'],
+  schedule: ['backup', 'print'],
+  record: ['backup', 'print'],
+  custom: ['backup'],
+};
+
+// 화면에 보이는 모듈은 요청서에 기능 한 줄로도 넣는다 (어느 화면에 둘지 사용자가 옮길 수 있게)
+export const MODULE_FEATURES = {
+  aiChat: '💬 AI 에게 물어보는 채팅 창',
+  bluetooth: '📶 블루투스 장치 연결과 받은 값 보기',
+  timer: '⏱ 큰 숫자 타이머',
+  qr: '🔳 QR 코드 크게 띄우기',
+  groups: '🎲 모둠·자리 나누기',
+  sheets: '🟩 구글 시트에 저장하기',
+};
+
+// kind·답·한 줄 설명(키워드 추천 결과 kw)으로 추천할 것 → id 목록 (known 에 있는 것만)
+export function recommendModules({ kind = 'custom', answers = {}, questions = null, kw = [], known = null } = {}) {
+  const out = new Set(KIND_MODULES[kind] || KIND_MODULES.custom);
+  const qs = Array.isArray(questions) && questions.length ? questions : questionsFor(kind);
+  for (const q of qs) {
+    const ids = answers[q.id]?.length ? answers[q.id] : q.default || [];
+    for (const id of ids) for (const s of q.options.find((o) => o.id === id)?.skills || []) out.add(s);
+  }
+  for (const s of kw) out.add(s);
+  const list = [...out];
+  return known ? list.filter((id) => known.includes(id)) : list;
+}
+
+// 고른 모듈을 요청서에 반영: skills 를 바꾸고, 화면에 보이는 모듈은 기능 줄이 없으면 첫 화면에 더한다
+export function applyModulesToSpec(spec, modules = []) {
+  const s = spec;
+  s.skills = [...new Set(modules)];
+  const all = () => s.screens.flatMap((sc) => sc.items);
+  for (const [id, text] of Object.entries(MODULE_FEATURES)) {
+    const has = all().find((it) => it.module === id);
+    if (s.skills.includes(id) && !has) s.screens[0].items.push({ id: fid(), text, module: id });
+    if (!s.skills.includes(id) && has) for (const sc of s.screens) sc.items = sc.items.filter((it) => it.module !== id);
+  }
+  return s;
 }

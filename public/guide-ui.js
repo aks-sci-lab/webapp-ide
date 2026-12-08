@@ -5,13 +5,18 @@ import { $, api, esc, toast } from './ui-core.js';
 import {
   APP_KINDS, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
   buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
+  recommendModules, applyModulesToSpec,
 } from './guide.js';
+import { SKILLS, recommendSkills } from './skills.js';
 
 let hooks = {};
 const G = {
   step: 'kind', kind: '', oneLiner: '', questions: [], qi: 0, answers: {}, ai: null, source: '',
   design: null, spec: null, specSig: '', loading: false, building: false, buildErr: '', designOnly: false, aiReady: false,
+  modules: null, recommended: [],
 };
+const skillOf = (id) => SKILLS.find((k) => k.id === id);
+const shortDesc = (d) => String(d || '').split(/(?<=[.。])\s|(?<=니다\.)/)[0].slice(0, 70);
 let sheet = null;
 let progTimer = null;
 
@@ -150,8 +155,8 @@ function closePop(result = null) {
 // ───────────── 화면 그리기 ─────────────
 const STEP_ORDER = ['kind', 'q', 'design', 'spec', 'build', 'check'];
 function dots() {
-  const total = 3 + G.questions.length;
-  const at = G.step === 'kind' ? 0 : G.step === 'q' ? 1 + G.qi : G.step === 'design' ? 1 + G.questions.length : total - 1;
+  const total = 4 + G.questions.length;
+  const at = G.step === 'kind' ? 0 : G.step === 'q' ? 1 + G.qi : G.step === 'modules' ? 1 + G.questions.length : G.step === 'design' ? 2 + G.questions.length : total - 1;
   if (['build', 'check'].includes(G.step)) return '';
   return `<div class="gd-progress" aria-label="${at + 1}/${total}단계"><i style="width:${Math.round(((at + 1) / total) * 100)}%"></i></div>`;
 }
@@ -163,13 +168,13 @@ function render() {
   const foot = sheet.querySelector('.gd-foot');
   sheet.classList.toggle('dock', G.step === 'check');
   const canBack = !G.building && !['kind', 'check'].includes(G.step) && !(G.designOnly && G.step === 'design');
-  const titles = { kind: '무엇을 만들까요?', q: '골라 주세요', design: G.designOnly ? '디자인 바꾸기' : '어떤 모습이 좋아요?', spec: '이렇게 만들까요?', build: '만드는 중', check: '원하는 대로 됐나요?' };
+  const titles = { kind: '무엇을 만들까요?', q: '골라 주세요', modules: '이런 기능도 넣을까요?', design: G.designOnly ? '디자인 바꾸기' : '어떤 모습이 좋아요?', spec: '이렇게 만들까요?', build: '만드는 중', check: '원하는 대로 됐나요?' };
   head.innerHTML = `${canBack ? '<button type="button" class="gd-icon-btn" data-gd="back" aria-label="뒤로">‹</button>' : '<span class="gd-icon-sp"></span>'}
     <b class="gd-title">🧭 ${esc(titles[G.step] || '')}</b>
     ${G.building ? '<span class="gd-icon-sp"></span>' : '<button type="button" class="gd-icon-btn" data-gd="close" aria-label="닫기">✕</button>'}
     ${dots()}`;
   body.scrollTop = 0;
-  const r = { kind: renderKind, q: renderQuestion, design: renderDesign, spec: renderSpec, build: renderBuild, check: renderCheck }[G.step];
+  const r = { kind: renderKind, q: renderQuestion, modules: renderModules, design: renderDesign, spec: renderSpec, build: renderBuild, check: renderCheck }[G.step];
   const out = r();
   body.innerHTML = out.body;
   foot.innerHTML = out.foot || '';
@@ -209,6 +214,21 @@ function renderQuestion() {
       </div>
       <p class="gd-swipe-hint">옆으로 밀어서 넘길 수도 있어요</p>`,
     foot: many || sel.size ? `<button type="button" class="gd-btn primary wide" data-gd="next" ${many && !sel.size ? 'disabled' : ''}>다음</button>` : '',
+  };
+}
+
+function renderModules() {
+  const rec = new Set(G.recommended);
+  const on = new Set(G.modules || []);
+  const list = [...SKILLS].sort((a, b) => Number(rec.has(b.id)) - Number(rec.has(a.id)));
+  return {
+    body: `<p class="gd-lead">앱에 바로 끼워 넣을 수 있는 기능이에요. <b>추천</b>은 미리 골라 두었어요. 눌러서 더하거나 빼 주세요. 나중에 대화창에서 "AI 채팅 빼 줘"처럼 말해도 돼요.</p>
+      <div class="gd-mods">${list.map((k) => `<button type="button" class="gd-mod ${on.has(k.id) ? 'on' : ''}" data-mod="${esc(k.id)}" aria-pressed="${on.has(k.id)}">
+        <span class="gd-mod-ic">${esc(k.icon)}</span>
+        <span class="gd-mod-t"><b>${esc(k.title)}</b>${rec.has(k.id) ? '<em>추천</em>' : ''}<small>${esc(shortDesc(k.desc))}</small></span>
+        <span class="gd-mod-check">${on.has(k.id) ? '✓' : '＋'}</span>
+      </button>`).join('')}</div>`,
+    foot: `<span class="gd-foot-note">${on.size}개 넣기</span><button type="button" class="gd-btn primary wide" data-gd="toDesign">다음: 디자인</button>`,
   };
 }
 
@@ -330,7 +350,8 @@ function back() {
     G.step = 'kind';
     return render();
   }
-  if (G.step === 'design') { G.step = 'q'; G.qi = G.questions.length - 1; return render(); }
+  if (G.step === 'modules') { G.step = 'q'; G.qi = G.questions.length - 1; return render(); }
+  if (G.step === 'design') { G.step = 'modules'; return render(); }
   if (G.step === 'spec') { G.step = 'design'; return render(); }
 }
 
@@ -340,7 +361,10 @@ function nextQuestion() {
   if (!G.answers[q.id]?.length) G.answers[q.id] = [...(q.default || [])];
   if (G.qi < G.questions.length - 1) { G.qi++; return render(); }
   if (!G.design) G.design = suggestDesign(G.answers, G.kind);
-  G.step = 'design';
+  // 넣을 기능 추천: 앱 종류 + 고른 답 + 적어 준 말의 낱말. 사용자가 한 번 고친 뒤에는 그대로 둔다
+  G.recommended = recommendModules({ kind: G.kind, answers: G.answers, questions: G.questions, kw: recommendSkills(G.oneLiner), known: SKILLS.map((k) => k.id) });
+  if (!G.modulesTouched) G.modules = [...G.recommended];
+  G.step = 'modules';
   render();
 }
 
@@ -371,9 +395,11 @@ function ensureSpec() {
   const sig = answersSig();
   if (G.spec && G.specSig === sig) {
     G.spec.design = normalizeDesign(G.design);
+    if (G.modules) applyModulesToSpec(G.spec, G.modules);
     return;
   }
   G.spec = buildSpec({ kind: G.kind, oneLiner: G.oneLiner, answers: G.answers, questions: G.questions, design: G.design, title: G.ai?.title, screens: G.ai?.screens, purpose: G.ai?.purpose });
+  if (G.modules) applyModulesToSpec(G.spec, G.modules);
   G.specSig = sig;
 }
 
@@ -419,7 +445,7 @@ async function startBuild() {
 }
 
 async function onClick(ev) {
-  const b = ev.target.closest('[data-gd], [data-kind], [data-opt], [data-design], [data-vote], [data-item]');
+  const b = ev.target.closest('[data-gd], [data-kind], [data-opt], [data-mod], [data-design], [data-vote], [data-item]');
   if (!b || ev.target.closest('.gd-pop')) return;
   if (b.dataset.item && !b.dataset.vote) return itemMenu(b.dataset.item);
   if (b.dataset.kind) {
@@ -445,6 +471,14 @@ async function onClick(ev) {
     G.answers[q.id] = [b.dataset.opt];
     render();
     return setTimeout(nextQuestion, 220);
+  }
+  if (b.dataset.mod) {
+    const set = new Set(G.modules || []);
+    if (set.has(b.dataset.mod)) set.delete(b.dataset.mod);
+    else set.add(b.dataset.mod);
+    G.modules = [...set];
+    G.modulesTouched = true;
+    return render();
   }
   if (b.dataset.design) {
     const [k, v] = b.dataset.design.split(':');
@@ -478,6 +512,7 @@ async function onClick(ev) {
   if (a === 'back') return back();
   if (a === 'toQuestions') return loadQuestions();
   if (a === 'next') return nextQuestion();
+  if (a === 'toDesign') { G.step = 'design'; return render(); }
   if (a === 'toSpec') { ensureSpec(); G.step = 'spec'; saveSpec(); return render(); }
   if (a === 'editDesign') { G.step = 'design'; return render(); }
   if (a === 'build') return startBuild();

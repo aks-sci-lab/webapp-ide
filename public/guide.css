@@ -201,3 +201,15 @@
   .gd-start .gd-kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gd-start .gd-kind { min-height: 76px; }
 }
+
+/* 넣을 기능(모듈) 고르기 */
+.gd-mods { display: grid; gap: 8px; }
+.gd-mod { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 12px; text-align: left; border: 1.5px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
+.gd-mod.on { border-color: var(--accent); background: var(--accent-soft); }
+.gd-mod-ic { font-size: 24px; width: 32px; text-align: center; flex: none; }
+.gd-mod-t { flex: 1; display: grid; grid-template-columns: auto 1fr; column-gap: 6px; row-gap: 1px; }
+.gd-mod-t em { justify-self: start; font-style: normal; font-size: 11px; font-weight: 700; color: #fff; background: var(--accent); border-radius: 8px; padding: 0 7px; grid-row: 1; grid-column: 2; align-self: center; }
+.gd-mod-t b { grid-column: 1; }
+.gd-mod-t small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.gd-mod-check { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--line); color: var(--muted); flex: none; }
+.gd-mod.on .gd-mod-check { background: var(--accent); border-color: var(--accent); color: #fff; }

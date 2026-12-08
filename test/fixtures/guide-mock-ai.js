@@ -17,6 +17,7 @@ function regionCode(id) {
 export function startGuideMockAi({ jargonFirst = true } = {}) {
   const calls = [];
   let guideAsked = 0;
+  let moduleAsked = 0;
   const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url.endsWith('/models')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -29,7 +30,17 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
     const user = (body.messages || []).filter((m) => m.role === 'user').map((m) => (Array.isArray(m.content) ? m.content.map((p) => p.text || '').join('\n') : String(m.content))).join('\n');
     let kind = 'other';
     let reply = '{}';
-    if (/기획 도우미/.test(sys) && /눌러서 고르는/.test(sys)) {
+    if (/모듈 개발자/.test(sys)) {
+      // 모듈 고치기: 첫 답은 없는 글을 찾게 해서 하네스가 다시 묻는지 본다
+      kind = 'module';
+      moduleAsked++;
+      reply = JSON.stringify(moduleAsked % 2 === 1
+        ? { summary: '틀린 답', edits: [{ file: 'js', find: '이런 글은 코드에 없음', replace: 'x' }] }
+        : { summary: '채팅 창 테두리를 초록색으로, 제목 줄에 표시를 붙였어요', edits: [
+          { file: 'css', find: 'border: 1px solid #dfe3ea; border-radius: 14px;', replace: 'border: 3px solid #0f9d6b; border-radius: 14px;' },
+          { file: 'js', find: "const APP = (document.title || 'app').trim();", replace: "const APP = (document.title || 'app').trim(); // 이 프로젝트용으로 고침" },
+        ] });
+    } else if (/기획 도우미/.test(sys) && /눌러서 고르는/.test(sys)) {
       kind = 'guide';
       guideAsked++;
       const bad = jargonFirst && guideAsked === 1;
@@ -83,7 +94,11 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
       reply = `${id} 영역을 만들었습니다.\n\`\`\`html\n${f.html}\n\`\`\`\n\`\`\`css\n${f.css}\n\`\`\`\n\`\`\`js\n${f.js}\n\`\`\``;
     } else if (/replyType/.test(sys)) {
       kind = 'chat';
-      reply = JSON.stringify({ replyType: 'answer', answer: '출결은 localStorage 에 저장됩니다. DOM 을 다시 그립니다.', options: [] });
+      const q = user.split('# 사용자 입력').pop();
+      if (/채팅 창.*(테두리|초록)/.test(q)) reply = JSON.stringify({ replyType: 'execute', answer: 'AI 채팅 창 모양을 바꿀게요.', executeAction: 'module', executePrompt: '채팅 창 테두리를 초록색으로', targets: ['aiChat'] });
+      else if (/블루투스.*(빼|꺼)/.test(q)) reply = JSON.stringify({ replyType: 'answer', answer: '블루투스를 뺄게요.', modules: [{ id: 'bluetooth', on: false }] });
+      else if (/타이머.*(넣|켜)/.test(q)) reply = JSON.stringify({ replyType: 'answer', answer: '타이머를 켰어요.', modules: [{ id: 'timer', on: true }, { id: 'nope', on: true }] });
+      else reply = JSON.stringify({ replyType: 'answer', answer: '출결은 localStorage 에 저장됩니다. DOM 을 다시 그립니다.', options: [] });
     }
     calls.push(kind);
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });

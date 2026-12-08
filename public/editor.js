@@ -14,6 +14,7 @@ import { classifySmartRequest } from './smart-router.js';
 import { $, api, esc, toast, clientLog, setToastContext, dialog, confirmBox, promptBox } from './ui-core.js';
 import { initHistoryPanels } from './history-panels.js';
 import { initSkillsPanel } from './skills-panel.js';
+import { SKILLS } from './skills.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
 import { initGuide, openGuide, refineVagueRequest, updateStartCard } from './guide-ui.js';
 
@@ -1629,6 +1630,7 @@ window.addEventListener('beforeunload', () => flushAllPromptSaves(true));
 
 function stepTarget(s) {
   if (s.target === 'shared:css') return '🎨 공통 CSS';
+  if (String(s.target).startsWith('module:')) return `🧩 ${s.target.slice(7)} 모듈`;
   const r = region(s.target);
   const n = proj.plan?.newRegions?.find((x) => x.id === s.target);
   return r ? `${r.title || r.id}` : n ? `${n.title} (새 영역)` : `${s.target} (없는 영역)`;
@@ -1801,7 +1803,17 @@ async function runPlan() {
   // 1) 공통 CSS 단계는 먼저 순차 적용
   const activeSteps = plan.steps.map((s, i) => ({ s, i })).filter(({ s }) => s.enabled && s.valid);
   const cssSteps = activeSteps.filter(({ s }) => s.target === 'shared:css');
-  const regionSteps = activeSteps.filter(({ s }) => s.target !== 'shared:css');
+  const moduleSteps = activeSteps.filter(({ s }) => String(s.target).startsWith('module:'));
+  const regionSteps = activeSteps.filter(({ s }) => s.target !== 'shared:css' && !String(s.target).startsWith('module:'));
+  // 모듈 단계: 모듈 자체를 이 프로젝트용으로 고친다 (영역보다 먼저 — 영역이 새 옵션을 쓸 수 있게)
+  for (const { s, i } of moduleSteps) {
+    proj.status[i] = 'running';
+    projLog(`⏳ ${esc(stepTarget(s))} …\n`);
+    const res = await editModule(s.target.slice(7), s.prompt);
+    proj.status[i] = res.ok ? 'done' : 'error';
+    if (res.ok) ok++;
+    projLog(res.ok ? `<span class="ok">✓ ${esc(stepTarget(s))} 완료</span>\n` : `<span class="err">✗ ${esc(stepTarget(s))}: ${esc(res.error)}</span>\n`);
+  }
 
   for (const { s, i } of cssSteps) {
     proj.status[i] = 'running';
@@ -5306,6 +5318,13 @@ document.addEventListener('click', (ev) => {
     const [aiIdx, optIdx] = optBtn.dataset.plOpt.split(':').map(Number);
     const opt = liveActivities[aiIdx]?.options?.[optIdx];
     if (!opt) return;
+    if (opt.action === 'module' && opt.module) return applyModuleChanges([opt.module]);
+    if (opt.action === 'module-reset' && opt.moduleId) {
+      return api('DELETE', `/api/modules/${encodeURIComponent(opt.moduleId)}/override`).then(() => {
+        pushLiveActivity('ok', `↩ ${opt.moduleId} 모듈을 원래대로 되돌렸습니다`);
+        reloadPreview();
+      }).catch((e) => toast(e.message, true));
+    }
     if (opt.action === 'verify') return $('#btnAiQaBot')?.click();
     if (opt.action === 'export') return $('#btnExport')?.click();
     if (opt.action === 'run-plan') {
@@ -5364,6 +5383,47 @@ $('#btnCompactPr')?.addEventListener('click', async (ev) => {
   b.textContent = '📦 PR 요약';
 });
 
+// 🧩 제작기 AI 가 모듈 자체를 이 프로젝트용으로 고친다 (원래 모듈은 그대로, ↩ 로 되돌리기)
+async function editModule(id, request) {
+  const name = SKILLS.find((k) => k.id === id);
+  const label = name ? `${name.icon} ${name.title}` : id;
+  pushLiveActivity('run', `🧩 넣은 기능 '${label}' 을(를) 고치는 중… (고친 뒤 원래 쓰던 방법이 그대로인지 검사)`, { session: 'integrated' });
+  try {
+    const r = await api('POST', `/api/modules/${encodeURIComponent(id)}/edit`, { request });
+    pushLiveActivity('ai', `✓ '${r.title || label}' 을(를) 이 앱에 맞게 고쳤어요${r.summary ? `: ${r.summary}` : ''}${r.attempts > 1 ? ` (검사에서 문제가 있어 ${r.attempts - 1}번 다시 물었어요)` : ''}`, {
+      session: 'integrated',
+      replyType: 'answer',
+      options: [{ title: '↩ 원래대로 되돌리기', desc: '이 앱에서 고친 내용을 지우고 처음 넣은 모양으로 돌아갑니다.', action: 'module-reset', moduleId: id, prompt: '' }],
+    });
+    reloadPreview();
+    return { ok: true };
+  } catch (e) {
+    pushLiveActivity('err', `✗ '${label}' 고치기 실패: ${e.message}`);
+    return { ok: false, error: e.message };
+  }
+}
+
+// 🧩 대화창 AI 가 고른 모듈 켜기·끄기를 적용 (skills.json → 미리보기 다시 그림)
+async function applyModuleChanges(changes = []) {
+  try {
+    const cur = await api('GET', '/api/skills');
+    const enabled = new Set(cur.enabled || []);
+    const done = [];
+    for (const c of changes) {
+      if (!c?.id) continue;
+      if (c.on && !enabled.has(c.id)) { enabled.add(c.id); done.push(`켬: ${c.id}`); }
+      if (!c.on && enabled.has(c.id)) { enabled.delete(c.id); done.push(`끔: ${c.id}`); }
+    }
+    if (!done.length) return;
+    const next = await api('PUT', '/api/skills', { enabled: [...enabled] });
+    const name = (id) => { const k = (next.catalog || next.skills || []).find?.((x) => x.id === id); return k ? `${k.icon} ${k.title}` : id; };
+    pushLiveActivity('ok', `🧩 넣은 기능 ${changes.map((c) => `${c.on ? '켬' : '끔'}: ${name(c.id)}`).join(', ')}`);
+    reloadPreview();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
 async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const inp = $('#previewPromptInput');
   const btn = $('#btnPreviewPromptRun');
@@ -5383,8 +5443,12 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const screenId = activeScreenOf(state.layout, state.activeScreenId).id;
   btn.disabled = true;
 
-  const executeEdit = async (execKind, execText) => {
+  const executeEdit = async (execKind, execText, targets = []) => {
     setLiveState('수정 중…', true);
+    if (execKind === 'module') {
+      for (const mid of targets) await editModule(mid, execText);
+      return;
+    }
     if (execKind === 'inspect' && state.inspected?.region) {
       const rid = state.inspected.region;
       const fullReq = buildElementPrompt(state.inspected, execText);
@@ -5409,7 +5473,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         proj.plan?.summary ? `요약: ${proj.plan.summary}` : '다음 순서로 수정을 진행할 계획입니다:',
         ...steps.map((st, i) => {
           const rid = st.target || st.region || st.id || st.regionId || '';
-          const label = rid === 'shared:css' ? '공통 스타일' : rid ? (region(rid)?.title || rid) : '전체 화면';
+          const label = rid === 'shared:css' ? '공통 스타일' : String(rid).startsWith('module:') ? `🧩 ${rid.slice(7)} 모듈` : rid ? (region(rid)?.title || rid) : '전체 화면';
           return `${i + 1}. [${label}] ${cleanDesc(st)}`;
         }),
       ];
@@ -5448,8 +5512,9 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       if (r.memory) applyChatMemory(r.memory);
       else pushLiveActivity('ai', r.answer, { replyType: r.replyType, options: r.options || [], skipPersist: true });
       if (r.compactedPr) toast(`📦 대화가 상한선을 넘어 ${r.compactedPr.id}로 요약·아카이브되었습니다`);
+      if (r.modules?.length) await applyModuleChanges(r.modules);
       if (r.replyType === 'execute' && forceMode === 'auto') {
-        await executeEdit(r.executeAction === 'layout' ? 'layout' : 'feature', r.executePrompt || text);
+        await executeEdit(r.executeAction === 'layout' ? 'layout' : r.executeAction === 'module' ? 'module' : 'feature', r.executePrompt || text, r.targets || []);
       }
     } else {
       pushLiveActivity('run', `▶ [${route.label}] ${text}`);

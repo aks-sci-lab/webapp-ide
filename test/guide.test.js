@@ -155,7 +155,7 @@ async function startServer(env) {
     if (!res.ok) throw new Error(`${method} ${p} → ${res.status}: ${t.slice(0, 200)}`);
     return JSON.parse(t);
   };
-  return { api, tmp, stop: () => child.kill() };
+  return { api, tmp, base, stop: () => child.kill() };
 }
 
 test('서버: AI 없으면 질문 모음, AI 질문은 하네스로 검사·다시 묻기, 요청서 적용은 요구사항·디자인·스킬을 넣는다', async () => {
@@ -204,6 +204,105 @@ test('서버: AI 없으면 질문 모음, AI 질문은 하네스로 검사·다�
     assert.match(css2, /--primary: #7c9cff/);
     assert.equal(css2.match(/@guide-design:start/g).length, 1);
     assert.deepEqual(ai.calls.filter((c) => c === 'guide').length, 3);
+  } finally {
+    srv.stop();
+    ai.server.close();
+  }
+});
+
+test('넣을 기능 추천: 종류·답·적은 말, 요청서에 화면에 보이는 모듈 줄을 넣고 빼기', async () => {
+  const { recommendModules, applyModulesToSpec } = await import('../public/guide.js');
+  const { recommendSkills } = await import('../public/skills.js');
+  assert.deepEqual(recommendModules({ kind: 'quiz' }), ['backup', 'timer', 'aiChat']);
+  const r = recommendModules({ kind: 'record', kw: recommendSkills('아두이노 센서 값을 블루투스로 받아 기록') });
+  assert.ok(r.includes('bluetooth'), r.join());
+  const s = buildSpec({ kind: 'quiz', answers: { after: ['timer'] } });
+  applyModulesToSpec(s, ['timer', 'aiChat']);
+  const items = () => s.screens.flatMap((sc) => sc.items.map((i) => i.text));
+  assert.ok(items().includes('💬 AI 에게 물어보는 채팅 창'));
+  assert.ok(!items().includes('⏱ 큰 숫자 타이머'), '타이머 기능 줄이 이미 있으면 더하지 않음');
+  applyModulesToSpec(s, ['aiChat']);
+  assert.ok(!items().some((t) => /시간 제한/.test(t)), '뺀 모듈의 기능 줄도 뺌');
+  assert.deepEqual(normalizeSpec(s).skills, ['aiChat']);
+});
+
+test('모듈 고치기 하네스: 찾을 글이 없으면 다시 묻고, 사용법·가드·바깥 주소·문법을 지킨다', async () => {
+  const { checkModuleEdit, runModuleEdit, promisedApi } = await import('../lib/module-edit.js');
+  const vm = await import('node:vm');
+  const syntaxCheck = (js) => { try { new vm.Script(js); return null; } catch (e) { return e.message; } };
+  const js = "(() => {\n  const A = window.__ideApp;\n  if (A.timer) return;\n  const make = () => 1;\n  A.timer = { mount() { return make(); }, create() {} };\n})();";
+  const guide = 'app.timer.mount(...) app.timer.create(...)';
+  assert.deepEqual(promisedApi('timer', guide), ['mount', 'create']);
+  const ok = checkModuleEdit(JSON.stringify({ summary: 's', edits: [{ file: 'js', find: 'const make = () => 1;', replace: 'const make = () => 2;' }, { file: 'css', find: '', replace: '.x{}' }] }), { id: 'timer', js, css: '', guide, syntaxCheck });
+  assert.equal(ok.ok, true);
+  assert.match(ok.js, /=> 2/);
+  assert.equal(ok.css.trim(), '.x{}');
+  const cases = [
+    [{ find: '없는 글', replace: 'x' }, 'apply'],
+    [{ find: 'if (A.timer) return;', replace: '' }, 'guard'],
+    [{ find: 'create() {}', replace: 'make2() {}' }, 'api'],
+    [{ find: 'const make = () => 1;', replace: "const make = () => fetch('https://evil.example.com/x');" }, 'network'],
+    [{ find: 'const make = () => 1;', replace: 'const make = () => {;' }, 'syntax'],
+  ];
+  for (const [e, id] of cases) {
+    const r = checkModuleEdit(JSON.stringify({ edits: [{ file: 'js', ...e }] }), { id: 'timer', js, css: '', guide, syntaxCheck });
+    assert.equal(r.ok, false, id);
+    assert.equal(r.checks.find((c) => c.id === id)?.status, 'fail', id);
+  }
+  let n = 0;
+  const out = await runModuleEdit({ id: 'timer', title: '⏱', request: '2로', js, css: '', guide, syntaxCheck, call: async () => (++n === 1 ? '그냥 글' : JSON.stringify({ edits: [{ file: 'js', find: 'const make = () => 1;', replace: 'const make = () => 2;' }] })) });
+  assert.equal(out.ok, true);
+  assert.equal(out.attempts, 2);
+});
+
+test('채팅 하네스: 모듈 켜기는 바로, 끄기는 확인, 모르는 모듈은 빼고, 모듈 고치기 실행은 켠 모듈만', () => {
+  const mods = { knownModules: ['timer', 'bluetooth', 'aiChat'], moduleUse: { bluetooth: ['sensor'] }, moduleTitles: { bluetooth: '📶 블루투스' }, modulesOn: ['bluetooth', 'aiChat'] };
+  const on = checkChatResponse(JSON.stringify({ replyType: 'answer', answer: '켰어요', modules: [{ id: 'timer', on: true }, { id: 'nope', on: true }] }), mods);
+  assert.deepEqual(on.reply.modules, [{ id: 'timer', on: true }]);
+  const off = checkChatResponse(JSON.stringify({ replyType: 'answer', answer: '뺄게요', modules: [{ id: 'bluetooth', on: false }] }), mods);
+  assert.deepEqual(off.reply.modules, []);
+  assert.equal(off.reply.options[0].action, 'module');
+  assert.deepEqual(off.reply.options[0].module, { id: 'bluetooth', on: false });
+  assert.match(off.reply.options[0].desc, /sensor/);
+  const q = checkChatResponse(JSON.stringify({ replyType: 'answer', answer: '켜기', modules: [{ id: 'timer', on: true }] }), { ...mods, allowExecute: false });
+  assert.deepEqual(q.reply.modules, []);
+  assert.equal(q.reply.options[0].module.id, 'timer');
+  const ex = checkChatResponse(JSON.stringify({ replyType: 'execute', answer: '고칠게요', executeAction: 'module', executePrompt: '테두리 초록', targets: ['aiChat'] }), mods);
+  assert.equal(ex.reply.replyType, 'execute');
+  assert.equal(ex.reply.executeAction, 'module');
+  const bad = checkChatResponse(JSON.stringify({ replyType: 'execute', answer: '고칠게요', executeAction: 'module', executePrompt: 'x', targets: ['timer'] }), mods);
+  assert.equal(bad.reply.replyType, 'clarify', '꺼 둔 모듈은 고치지 않음');
+});
+
+test('서버: 제작기 AI 대화가 모듈을 켜고 끄고, 모듈 자체를 이 프로젝트용으로 고치고(미리보기에 반영), 되돌린다', async () => {
+  const ai = await startGuideMockAi();
+  const srv = await startServer();
+  try {
+    await srv.api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'sim', localModel: 'sim-guide' });
+    await srv.api('PUT', '/api/skills', { enabled: ['aiChat', 'bluetooth'] });
+    const mods = (await srv.api('GET', '/api/modules')).modules;
+    assert.ok(mods.find((m) => m.id === 'aiChat').on);
+    const t = await srv.api('POST', '/api/chat/ask', { question: '타이머 넣어 줘', allowExecute: true });
+    assert.deepEqual(t.modules, [{ id: 'timer', on: true }]);
+    const off = await srv.api('POST', '/api/chat/ask', { question: '블루투스 빼 줘', allowExecute: true });
+    assert.deepEqual(off.modules, []);
+    assert.equal(off.options[0].module.id, 'bluetooth');
+    const ex = await srv.api('POST', '/api/chat/ask', { question: 'AI 채팅 창 테두리를 초록색으로 바꿔 줘', allowExecute: true });
+    assert.equal(ex.executeAction, 'module');
+    assert.deepEqual(ex.targets, ['aiChat']);
+    // 제작기가 모듈을 고친다: 첫 답은 찾을 글이 없어 다시 묻고, 두 번째로 저장
+    const ed = await srv.api('POST', '/api/modules/aiChat/edit', { request: ex.executePrompt });
+    assert.equal(ed.attempts, 2);
+    assert.match(ed.summary, /초록/);
+    const html = await (await fetch(`${srv.base}/preview`)).text();
+    assert.match(html, /border: 3px solid #0f9d6b/);
+    assert.match(html, /이 프로젝트용으로 고침/);
+    assert.ok((await srv.api('GET', '/api/modules')).modules.find((m) => m.id === 'aiChat').customized);
+    await assert.rejects(srv.api('POST', '/api/modules/timer/edit', { request: 'x' }), /꺼져/);
+    await srv.api('DELETE', '/api/modules/aiChat/override');
+    const html2 = await (await fetch(`${srv.base}/preview`)).text();
+    assert.doesNotMatch(html2, /이 프로젝트용으로 고침/);
+    assert.match(html2, /border: 1px solid #dfe3ea/);
   } finally {
     srv.stop();
     ai.server.close();

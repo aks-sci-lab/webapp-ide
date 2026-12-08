@@ -26,7 +26,7 @@ import vm from 'node:vm';
 import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS, extractJson } from './lib/chat-harness.js';
 import {
   APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions,
-  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions,
+  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API,
 } from './public/guide.js';
 import { makeOffline } from './lib/offline.js';
 import { exportElectronProject, buildElectronExe } from './lib/electron-export.js';
@@ -36,7 +36,8 @@ import { SessionStore } from './lib/sessions.js';
 import { ChatMemoryStore } from './lib/chat-memory.js';
 import { QuotaGuard, DEFAULT_FREE_MODE, normalizeFreeMode, isRateOrOverloadError, buildFallbackOrder } from './lib/quota-guard.js';
 import { spawn } from 'node:child_process';
-import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides } from './public/skills.js';
+import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
+import { runModuleEdit } from './lib/module-edit.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
   DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist,
@@ -1098,6 +1099,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
   const userImages = normalizeUserImages(req.body.images);
   const prCtx = await new ChatMemoryStore(project).buildPrContext(4);
   const reqWithCtx = `${request}${userImages.length ? `\n\n(참고 이미지 ${userImages.length}장이 첨부되었습니다. 이미지의 레이아웃 구조·구성 요소를 참고해 영역과 배치를 계획하세요.)` : ''}${prCtx}`;
+  const planModules = (await moduleInfo()).filter((m) => m.on && m.editable);
   const prompt = buildPlanPrompt({
     layout,
     regions,
@@ -1106,6 +1108,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     hasAppJs: Boolean((await project.readShared('js')).trim()),
     overlays,
     decisions: await project.readDecisions(),
+    modules: planModules,
   });
   let text = '';
   try {
@@ -1115,7 +1118,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
   } catch (err) {
     throw new Error(errorMessage(err));
   }
-  const valid = new Set(['shared:css', ...Object.keys(regions)]);
+  const valid = new Set(['shared:css', ...Object.keys(regions), ...planModules.map((m) => `module:${m.id}`)]);
   const { rawLayout, ...parsed } = parsePlan(text, valid, { layout, overlays, features });
   const plan = { request, createdAt: new Date().toISOString(), ...parsed };
   // 배치가 잘못됐으면(영역 빠짐·겹침 등) 오류를 알려 주고 한 번 더 고치게 한다
@@ -1856,6 +1859,7 @@ async function chatContext(screenId, inspected) {
   const wf = await new WorkflowStore(project).read().catch(() => null);
   const skills = await project.readSkills().catch(() => null);
   const skillNames = (skills?.enabled || []).map((id) => SKILLS.find((s) => s.id === id)?.title || id);
+  const modules = (await moduleInfo()).map(({ editable, ...m }) => m);
   const verify = await sessionStore().read('verify').catch(() => null);
   const lastVerify = verify?.entries?.at(-1);
   let regionCode = null;
@@ -1873,6 +1877,7 @@ async function chatContext(screenId, inspected) {
       workload: [wf?.workload || '', layout.appPrompt || ''].filter((s) => s.trim()).join('\n\n'),
       decisions: await project.readDecisions(),
       skills: skillNames,
+      modules,
       fieldErrors: await project.activeFieldErrors().catch(() => []),
       prContext: await chatMemory().buildPrContext(5),
       verifySummary: lastVerify?.summary ? `${lastVerify.summary}${lastVerify.ts ? ` (${String(lastVerify.ts).slice(0, 16).replace('T', ' ')})` : ''}` : '',
@@ -1944,6 +1949,7 @@ const chatReply = (r, saved) => ({
   executePrompt: r.executePrompt,
   targets: r.targets,
   options: r.options,
+  modules: r.modules || [],
   checks: r.checks,
   counts: r.counts,
   attempts: r.attempts,
@@ -1951,6 +1957,67 @@ const chatReply = (r, saved) => ({
   memory: saved?.state || null,
   compactedPr: saved?.compactedPr || null,
 });
+
+// ── 🧩 모듈 고치기: 제작기 AI 가 켜 둔 모듈 자체를 이 프로젝트용으로 고친다 (module-overrides/) ──
+// 켜짐 여부, 그 기능을 쓰는 영역(코드에 app.ai. 같은 것), 사용법, 이 프로젝트에서 고쳤는지
+async function moduleInfo() {
+  const layout = await project.getLayout();
+  const skills = await project.readSkills().catch(() => null);
+  const overrides = await project.readModuleOverrides().catch(() => ({}));
+  const leafIds = flatten(layout).filter((e) => !isContainer(e.region)).map((e) => e.region.id);
+  const codes = await Promise.all(leafIds.map((id) => project.readRegion(id).then((f) => [id, `${f.html}\n${f.js}`]).catch(() => [id, ''])));
+  return SKILLS.map((k) => {
+    const on = Boolean(skills?.enabled?.includes(k.id));
+    const re = SKILL_API[k.id];
+    return {
+      id: k.id, icon: k.icon, title: k.title, on,
+      usedIn: re ? codes.filter(([, c]) => re.test(c)).map(([id]) => id) : [],
+      guide: on ? skillGuide(k.id) : '',
+      customized: Boolean(overrides[k.id]),
+      editable: Boolean(skillSource(k.id)),
+    };
+  });
+}
+
+app.get('/api/modules', wrap(async (req, res) => res.json({ modules: await moduleInfo() })));
+
+app.post('/api/modules/:id/edit', wrap(async (req, res) => {
+  const id = String(req.params.id);
+  const request = String(req.body?.request || '').trim().slice(0, 2000);
+  if (!request) throw new Error('모듈을 어떻게 고칠지 적어 주세요');
+  const info = (await moduleInfo()).find((m) => m.id === id);
+  if (!info) throw new Error(`없는 모듈입니다: ${id}`);
+  if (!info.on) throw new Error(`${info.icon} ${info.title} 이(가) 꺼져 있어 고칠 수 없습니다. 먼저 켜 주세요`);
+  const src = skillSource(id, await project.readSkills());
+  if (!src) throw new Error('이 기능은 고칠 수 있는 모듈 코드가 없습니다');
+  const ov = (await project.readModuleOverrides())[id] || {};
+  const cur = { js: ov.js || src.js, css: ov.css ?? src.css };
+  const settings = await getSettings();
+  const out = await runModuleEdit({
+    id, title: `${info.icon} ${info.title}`, request, js: cur.js, css: cur.css, guide: skillGuide(id), usedIn: info.usedIn,
+    syntaxCheck: (js) => { try { new vm.Script(js); return null; } catch (e) { return e.message; } },
+    call: async ({ system, prompt, attempt }) => {
+      let text = '';
+      for await (const ev of runProvider(settings, { prompt, system }, { purpose: attempt ? 'module-edit-repair' : 'module-edit', region: `module-${id}` })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+      return text;
+    },
+  });
+  logger.event('module-edit', { module: id, ok: out.ok, attempts: out.attempts, problems: out.checks.filter((c) => c.status !== 'ok').map((c) => `${c.id}:${c.status}`) });
+  if (!out.ok) {
+    const e = new Error(`모듈을 고치지 못했습니다 (검사 통과 못 함: ${out.checks.filter((c) => c.status === 'fail').map((c) => `${c.label} — ${c.note || ''}`).join(' / ')})`);
+    throw e;
+  }
+  await project.writeModuleOverride(id, { js: out.js, css: out.css }, request);
+  res.json({ ok: true, module: id, title: `${info.icon} ${info.title}`, summary: out.summary, checks: out.checks, attempts: out.attempts });
+}));
+
+// 이 프로젝트에서 고친 모듈을 원래대로
+app.delete('/api/modules/:id/override', wrap(async (req, res) => {
+  const had = await project.clearModuleOverride(String(req.params.id));
+  res.json({ ok: true, cleared: had });
+}));
 
 // ── 🧭 초보 길잡이: 눌러서 고르는 질문 → 요청서 → 만들기 (.sessions/guide.json) ──
 const GUIDE_FILE = '.sessions/guide.json';
