@@ -826,6 +826,8 @@ export function installBrowserBackend() {
       }
       if (p === '/api/analysis/connections') return jsonResp(scanConnectionsSimple(proj));
       if (p === '/api/analysis/appjs') return jsonResp({ functions: [], empty: true });
+      // 브라우저 전용 판에는 직접 조작 점검이 없어 점검용 예시 자료를 쓰지 않는다
+      if (p === '/api/seed') return jsonResp({ seed: null, unsupported: true });
       if (p === '/api/verify') {
         const conn = scanConnectionsSimple(proj);
         const leaves = flatten(proj.layout).filter((e) => !isContainer(e.region));

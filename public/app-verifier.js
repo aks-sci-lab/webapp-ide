@@ -110,6 +110,8 @@ export function renderVerifyReport(report, esc, chip) {
     ${report.explore ? (report.explore.error ? `<div class="q-group"><b>🖱 직접 조작 점검을 끝내지 못했습니다</b><div class="q-item"><span class="muted">${esc(report.explore.error)}</span></div></div>` : `
       <div class="q-group ${report.explore.errorCount ? 'error' : ''}">
         <b>🖱 직접 조작 점검 — AI 테스트와 별개로 영역마다 입력·클릭·새로고침 (${report.explore.clicks}번 눌러 봄)</b>
+        ${(report.explore.notes || []).map((n) => `<div class="q-item"><span class="muted">ℹ ${esc(n)}</span></div>`).join('')}
+        <div class="q-item"><span class="muted">🧪 ${report.explore.seed ? (report.explore.seed.how === 'file' ? '정해 둔 점검용 예시 자료로 점검했습니다.' : `앱의 "${esc(report.explore.seed.label)}" 버튼으로 자료를 넣고 점검했습니다.`) : '빈 자료로만 점검했습니다. 자료가 있어야 보이는 화면도 보려면 예시 자료를 정해 두세요.'}</span><button type="button" class="btn small" data-open-seed>🧪 예시 자료 ${report.explore.seed?.how === 'file' ? '바꾸기' : '정하기'}</button></div>
         ${report.explore.pageErrors.map((e) => `<div class="q-item"><span class="err">❌ ${esc(e.when)}: ${esc(e.message)}</span></div>`).join('')}
         ${report.explore.regions.map((r) => {
           const bad = [
@@ -128,7 +130,7 @@ export function renderVerifyReport(report, esc, chip) {
     ${report.viewport ? (report.viewport.error ? `<div class="q-group"><b>🖥 화면 크기별 점검을 끝내지 못했습니다</b><div class="q-item"><span class="muted">${esc(report.viewport.error)}</span></div></div>` : `
       <div class="q-group ${report.viewport.errorCount ? 'error' : ''}">
         <b>🖥 화면 크기별 점검 — ${report.viewport.sizes.map((v) => `${esc(v.label)} ${v.width}×${v.height}`).join(' · ')}, 모든 탭</b>
-        ${report.viewport.issues.map((v) => `<div class="q-item" style="flex-wrap:wrap">${v.region ? chip(v.region) : ''}<span class="muted">${esc([v.size, v.screen && v.screen + ' 탭'].filter(Boolean).join(' · ') || '모든 크기')}</span><span class="${v.level === 'error' ? 'err' : ''}">${v.level === 'error' ? '❌' : '⚠'} ${esc(v.message)}</span></div>`).join('') || '<div class="q-item"><span class="ok">✓ 가로 스크롤·넘침·잘림·안 그려지는 그림·작은 버튼·빈 칸·경계·탭 표시 모두 문제 없음</span></div>'}
+        ${report.viewport.issues.map((v) => `<div class="q-item" style="flex-wrap:wrap">${v.region ? chip(v.region) : ''}<span class="muted">${esc([v.size, v.screen && (/탭$/.test(v.screen) ? v.screen : v.screen + ' 탭')].filter(Boolean).join(' · ') || '모든 크기')}</span><span class="${v.level === 'error' ? 'err' : ''}">${v.level === 'error' ? '❌' : '⚠'} ${esc(v.message)}</span></div>`).join('') || '<div class="q-item"><span class="ok">✓ 가로 스크롤·넘침·잘림·안 그려지는 그림·작은 버튼·빈 칸·경계·탭 표시 모두 문제 없음</span></div>'}
         ${report.viewport.shots?.length ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">${report.viewport.shots.map((s) => `<a href="/api/verify-shot?file=${encodeURIComponent(s.file)}" target="_blank" title="${esc(s.size)} · ${esc(s.screen)}" style="text-align:center;font-size:11px"><img src="/api/verify-shot?file=${encodeURIComponent(s.file)}" alt="${esc(s.size)} ${esc(s.screen)} 화면" loading="lazy" style="width:160px;height:110px;object-fit:cover;object-position:top;border:1px solid #ccc;border-radius:6px;display:block"><span class="muted">${esc(s.size.split(' ').slice(0, -1).join(' '))} · ${esc(s.screen || '')}</span></a>`).join('')}</div>` : ''}
       </div>`) : ''}
 

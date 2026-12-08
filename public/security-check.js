@@ -156,7 +156,19 @@ function makeAnalyzer(ast, code) {
     const map = new Map();
     const add = (name, d) => { if (!map.has(name)) map.set(name, []); map.get(name).push(d); };
     if (FN_TYPES.has(scope.type)) {
-      scope.params.forEach((p, i) => patternNames(p).forEach((nm) => add(nm, { kind: 'param', fn: scope, index: i, simple: p.type === 'Identifier' || (p.type === 'AssignmentPattern' && p.left.type === 'Identifier') })));
+      scope.params.forEach((p, i) => {
+        // ({ title, html }) 처럼 풀어 받은 매개변수는 어느 속성에서 왔는지(key) 기억해 둔다 (부르는 곳에서 그 속성 값을 보려고)
+        const keys = new Map();
+        const op = p.type === 'AssignmentPattern' ? p.left : p;
+        if (op.type === 'ObjectPattern') {
+          for (const q of op.properties) {
+            if (q.type !== 'Property' || q.computed) continue;
+            const v = q.value.type === 'AssignmentPattern' ? q.value.left : q.value;
+            if (v.type === 'Identifier') keys.set(v.name, q.key.name ?? String(q.key.value));
+          }
+        }
+        patternNames(p).forEach((nm) => add(nm, { kind: 'param', fn: scope, index: i, simple: p.type === 'Identifier' || (p.type === 'AssignmentPattern' && p.left.type === 'Identifier'), key: keys.get(nm) }));
+      });
       if (scope.type === 'FunctionExpression' && scope.id) add(scope.id.name, { kind: 'fn', node: scope });
     }
     const body = scope.type === 'Program' ? scope : scope.body;
@@ -214,6 +226,192 @@ function makeAnalyzer(ast, code) {
 
   // 식이 HTML 에 넣어도 안전한지: { risk: 'safe' | 'unknown' | 'data', culprit }
   const SAFE = { risk: 'safe' };
+  const fnNodeOf = (d) => (d?.kind === 'fn' ? d.node : d?.kind === 'var' && d.init && FN_TYPES.has(d.init.type) ? d.init : null);
+
+  // 넘긴 값에서 속성 하나 꺼내기: { html: … } → … . 못 찾으면(없는 속성) SAFE, 알 수 없으면 unknown
+  function propOf(arg, key) {
+    const a = unchain(arg);
+    if (a.type === 'ObjectExpression') {
+      let found = null;
+      for (const q of a.properties) {
+        if (q.type === 'SpreadElement') return { risk: 'unknown', culprit: q };
+        const k = q.computed ? null : q.key.name ?? String(q.key.value);
+        if (q.computed) return { risk: 'unknown', culprit: q };
+        if (k === key) found = q.value;
+      }
+      return found ? { node: found } : SAFE;
+    }
+    if (a.type === 'Identifier') {
+      const r = resolve(a);
+      const d = r?.decls[r.decls.length - 1];
+      if (d?.kind === 'var' && d.init && unchain(d.init).type === 'ObjectExpression' && !assignmentsTo(a.name, r.scope).length && !memberAssigns(a).length) return propOf(d.init, key);
+    }
+    return { risk: 'unknown', culprit: a };
+  }
+
+  // 이름(같은 선언)을 가리키는 모든 곳
+  const allIds = [];
+  walk(ast, (n) => { if (n.type === 'Identifier') allIds.push(n); });
+  const sameDecl = (idNode, decl) => { const r = resolve(idNode); return !!r && r.decls.includes(decl); };
+  const isRef = (id) => {
+    const p = parent.get(id);
+    if (!p) return false;
+    if (p.type === 'MemberExpression' && p.property === id && !p.computed) return false;
+    if (p.type === 'Property' && p.key === id && !p.shorthand) return false;
+    if ((p.type === 'FunctionDeclaration' || p.type === 'FunctionExpression' || p.type === 'ClassDeclaration') && p.id === id) return false;
+    if (p.type === 'VariableDeclarator' && p.id === id) return false;
+    if (FN_TYPES.has(p.type) && p.params.includes(id)) return false;
+    return true;
+  };
+  function refsOf(idNode) {
+    const r = resolve(idNode);
+    if (!r) return null;
+    const decl = r.decls[r.decls.length - 1];
+    return allIds.filter((x) => x.name === idNode.name && isRef(x) && sameDecl(x, decl));
+  }
+  // X.k = … · X['k'] = … 로 표에 넣는 곳
+  function memberAssigns(idNode) {
+    const refs = refsOf(idNode) || [];
+    return refs.map((x) => parent.get(x)).filter((m) => m && m.type === 'MemberExpression' && m.object === unchain(m.object) && parent.get(m)?.type === 'AssignmentExpression' && parent.get(m).left === m).map((m) => parent.get(m));
+  }
+  // 함수 모음표: var T = { a: function…, b: () => … } 와 T.c = function… 로 넣은 것이 모두 함수일 때 그 함수들
+  function tableFunctions(idNode) {
+    const r = resolve(idNode);
+    const d = r?.decls[r.decls.length - 1];
+    if (d?.kind !== 'var' || !d.init || unchain(d.init).type !== 'ObjectExpression' || assignmentsTo(idNode.name, r.scope).length) return null;
+    const vals = [];
+    for (const q of unchain(d.init).properties) { if (q.type !== 'Property') return null; vals.push(q.value); }
+    for (const a of memberAssigns(idNode)) { if (a.operator !== '=') return null; vals.push(a.right); }
+    const fns = [];
+    for (const v0 of vals) {
+      const v = unchain(v0);
+      if (FN_TYPES.has(v.type)) { fns.push(v); continue; }
+      if (v.type === 'Identifier') { const f = fnNodeOf(resolve(v)?.decls.at(-1)); if (f) { fns.push(f); continue; } }
+      return null;
+    }
+    return fns.length ? fns : null;
+  }
+  // 함수를 부르는 모든 곳. 함수를 값으로 넘기거나(콜백·표에 넣기) 부르는 곳이 없으면 null (부르는 쪽을 다 알 수 없음)
+  function callSitesOf(fn) {
+    const p = parent.get(fn);
+    const nameNode = fn.type === 'FunctionDeclaration' ? fn.id : p?.type === 'VariableDeclarator' && p.init === fn && p.id.type === 'Identifier' ? p.id : null;
+    if (!nameNode) return null;
+    const refs = refsOf(nameNode);
+    if (!refs || !refs.length) return null;
+    const calls = [];
+    for (const ref of refs) {
+      const c = parent.get(ref);
+      if (!c || c.type !== 'CallExpression' || c.callee !== ref) return null;
+      calls.push(c);
+    }
+    return calls;
+  }
+  // 이름이 같은 칸(속성)에 값을 넣는 모든 곳: { trials: … } · x.trials = …
+  let fieldMap = null;
+  function fieldWrites(name) {
+    if (!fieldMap) {
+      fieldMap = new Map();
+      const add = (k, v) => { if (!fieldMap.has(k)) fieldMap.set(k, []); fieldMap.get(k).push(v); };
+      walk(ast, (n) => {
+        if (n.type === 'Property' && !n.computed && n.kind === 'init' && parent.get(n)?.type === 'ObjectExpression') add(n.key.name ?? String(n.key.value), n.value);
+        if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' && !n.left.computed) add(propName(n.left), n.operator === '=' ? n.right : n);
+      });
+    }
+    return fieldMap.get(name) || [];
+  }
+  const fieldStack = new Set();
+
+  // 글자·숫자만 든 고정 표 (const STATUS = [{ id: 'ready', icon: '⏳', label: '준비' }, …]): 앱이 바꾸지 않으면 그 안의 값은 안전하다
+  const constLike = (v) => {
+    v = unchain(v);
+    if (v.type === 'Literal' || (v.type === 'TemplateLiteral' && !v.expressions.length)) return true;
+    if (v.type === 'UnaryExpression') return constLike(v.argument);
+    if (v.type === 'ArrayExpression') return v.elements.every((e) => e && constLike(e));
+    if (v.type === 'ObjectExpression') return v.properties.every((q) => q.type === 'Property' && !q.computed && constLike(q.value));
+    return false;
+  };
+  const MUTATORS = new Set(['push', 'unshift', 'splice', 'fill', 'copyWithin', 'set']);
+  function mutated(idNode) {
+    const refs = refsOf(idNode);
+    if (!refs) return true;
+    for (const ref of refs) {
+      let cur = ref, climbed = 0;
+      while (parent.get(cur)?.type === 'MemberExpression' && parent.get(cur).object === cur) { cur = parent.get(cur); climbed++; }
+      const p = parent.get(cur);
+      if (!climbed) continue;
+      if (p?.type === 'AssignmentExpression' && p.left === cur) return true;
+      if (p?.type === 'UpdateExpression' || (p?.type === 'UnaryExpression' && p.operator === 'delete')) return true;
+      if (p?.type === 'CallExpression' && p.callee === cur && climbed === 1 && MUTATORS.has(propName(cur))) return true;
+    }
+    return false;
+  }
+  function isConstTable(node, depth = 0) {
+    node = unchain(node);
+    if (!node || depth > 5) return false;
+    if (node.type === 'ArrayExpression' || node.type === 'ObjectExpression') return constLike(node);
+    if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && ['filter', 'slice', 'concat', 'toSorted', 'toReversed', 'sort', 'reverse'].includes(propName(node.callee))) return isConstTable(node.callee.object, depth + 1);
+    if (node.type === 'Identifier') {
+      const r = resolve(node);
+      const d = r?.decls[r.decls.length - 1];
+      // 도우미 함수의 매개변수로 받은 표: 부르는 곳마다 고정 표를 넘기면 고정 표 (opt(FITS, …))
+      if (d?.kind === 'param' && d.simple && !assignmentsTo(node.name, r.scope).length) {
+        const calls = callSitesOf(d.fn);
+        return !!calls && calls.every((c) => c.arguments[d.index] && isConstTable(c.arguments[d.index], depth + 1));
+      }
+      return d?.kind === 'var' && !!d.init && !d.destructured && !assignmentsTo(node.name, r.scope).length && isConstTable(d.init, depth + 1) && !mutated(node);
+    }
+    return false;
+  }
+  // 고정 표에서 꺼낸 한 줄인지: STATUS.map(function (st) {…}) 의 st, FITS.filter(…)[0], TABLE[k], for (const t of TABLE)
+  const EACH = { map: 0, forEach: 0, filter: 0, find: 0, findLast: 0, some: 0, every: 0, flatMap: 0, reduce: 1 };
+  function isConstElem(node, depth = 0) {
+    node = unchain(node);
+    if (!node || depth > 5) return false;
+    if (node.type === 'Identifier') {
+      const r = resolve(node);
+      const d = r?.decls[r.decls.length - 1];
+      if (!d) return false;
+      if (d.kind === 'param') {
+        const call = parent.get(d.fn);
+        if (!d.simple || !call || call.type !== 'CallExpression' || call.arguments[0] !== d.fn || call.callee.type !== 'MemberExpression') return false;
+        const m = propName(call.callee);
+        return EACH[m] === d.index && isConstTable(call.callee.object, depth + 1);
+      }
+      if (d.kind === 'loop') return d.loop.type === 'ForOfStatement' && isConstTable(d.loop.right, depth + 1);
+      if (d.kind === 'var' && d.init && !d.destructured && !assignmentsTo(node.name, r.scope).length) return isConstElem(d.init, depth + 1);
+      return false;
+    }
+    if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && ['find', 'findLast', 'at'].includes(propName(node.callee))) return isConstTable(node.callee.object, depth + 1);
+    if (node.type === 'MemberExpression' && node.computed) return isConstTable(node.object, depth + 1);
+    if (node.type === 'LogicalExpression') return isConstElem(node.left, depth + 1) && (isConstElem(node.right, depth + 1) || constLike(node.right));
+    if (node.type === 'ConditionalExpression') return isConstElem(node.consequent, depth + 1) && isConstElem(node.alternate, depth + 1);
+    return false;
+  }
+
+  // "부르는 쪽에 달림" 인 결과를 부르는 곳마다 넘긴 값을 보고 정한다 (도우미 함수 openSheet({ html }) · setTopActions(html) 등)
+  // 모든 곳이 안전하면 safe, 한 곳이라도 데이터를 그대로 넘기면 그곳을 알려 준다
+  function settle(res, depth = 0, seen = new Set()) {
+    if (res.risk !== 'unknown' || !res.param || depth > 3) return res;
+    const pd = res.param;
+    if (seen.has(pd.fn)) return res;
+    if (!pd.simple && !res.key) return res;
+    const calls = callSitesOf(pd.fn);
+    if (!calls) return res;
+    seen.add(pd.fn);
+    const out = calls.map((call) => {
+      const arg = call.arguments[pd.index];
+      if (!arg) return SAFE;
+      if (arg.type === 'SpreadElement' || call.arguments.slice(0, pd.index).some((a) => a.type === 'SpreadElement')) return { risk: 'unknown', culprit: call };
+      let r;
+      if (res.key) { const v = propOf(arg, res.key); r = v === SAFE ? SAFE : v.node ? classify(v.node) : v; }
+      else r = classify(arg);
+      r = settle(r, depth + 1, seen);
+      return r.risk === 'safe' ? SAFE : { ...r, site: r.site || call };
+    });
+    seen.delete(pd.fn);
+    const w = worst(out);
+    return w.risk === 'safe' ? { risk: 'safe', settled: calls.length } : w;
+  }
   const worst = (list) => list.find((r) => r.risk === 'data') || list.find((r) => r.risk === 'unknown') || SAFE;
   // depth 는 이름·함수를 따라 들어갈 때만 늘린다 (긴 + 연결은 깊이로 치지 않음). stack 은 순환 방지
   function classify(n, depth = 0, stack = new Set()) {
@@ -247,13 +445,15 @@ function makeAnalyzer(ast, code) {
         const r = resolve(n);
         if (!r) return { risk: 'unknown', culprit: n };
         const d = r.decls[r.decls.length - 1];
+        // [1, 2, 3].map(function (n) {…}) 의 n 처럼 고정 표의 값
+        if ((d.kind === 'param' || d.kind === 'loop') && isConstElem(n)) return SAFE;
         if (d.kind === 'param') {
           const call = parent.get(d.fn);
           const isCallback = call && (call.type === 'CallExpression' || call.type === 'NewExpression') && call.arguments.includes(d.fn);
           const method = isCallback ? calleeName(call.callee) : '';
           if (d.simple && ITER_INDEX[method] !== undefined && d.index === ITER_INDEX[method]) return SAFE; // 순번(index)
           // 배열 메서드·이벤트 콜백의 값(학생 한 명, 이벤트)은 데이터, 그냥 함수의 매개변수는 부르는 쪽에 달림
-          return { risk: isCallback ? 'data' : 'unknown', culprit: n, param: d };
+          return { risk: isCallback ? 'data' : 'unknown', culprit: n, param: d, key: d.key };
         }
         if (d.kind === 'loop') {
           const right = d.loop.right;
@@ -274,20 +474,52 @@ function makeAnalyzer(ast, code) {
         if (SAFE_PROPS.has(p)) return SAFE;
         const obj = unchain(n.object);
         if (obj.type === 'Identifier' && obj.name === 'Math') return SAFE;
+        // 고정 표에서 꺼낸 줄의 값 (st.icon, fit.eq) 은 앱이 정한 글자라 안전하다
+        if ((!n.computed || unchain(n.property).type === 'Literal') && isConstElem(obj)) return SAFE;
+        // 함수가 돌려준 묶음의 값: seatPos(room, i).c → seatPos 가 돌려주는 { r: …, c: … } 의 c 를 본다
+        if (!n.computed && obj.type === 'CallExpression' && unchain(obj.callee).type === 'Identifier') {
+          const f = fnNodeOf(resolve(unchain(obj.callee))?.decls.at(-1));
+          const rets = f ? returnsOf(f) : [];
+          if (rets.length && rets.every((r) => unchain(r).type === 'ObjectExpression')) {
+            return follow(f, (cc) => worst(rets.map((r) => { const v = propOf(r, p); return v === SAFE ? SAFE : v.node ? cc(v.node) : v; })));
+          }
+        }
         if (obj.type === 'Identifier') {
           const r = resolve(obj);
           const d = r?.decls[r.decls.length - 1];
           if (d?.kind === 'var' && d.init && constObject(d.init) && !assignmentsTo(obj.name, r.scope).length) return SAFE;
         }
         if (obj.type === 'ObjectExpression' || obj.type === 'ArrayExpression') return constObject(obj) ? SAFE : c(obj);
-        // 이름이 숫자 자리(순위·번호·점수)로 보이는 값은 대개 계산한 숫자라 '확인하기' 로 낮춘다
-        if (NUMERIC_FIELD.test(p)) return { risk: 'unknown', culprit: n };
+        // 앱이 이 칸을 숫자로 다듬어 넣고(불러온 자료도 { trials: int(e.trials, 1, 5, 3) } 처럼 다시 다듬음),
+        // 이 칸에 넣는 다른 값도 모두 숫자·고정 글자뿐이면 안전하다. 다듬는 곳이 없으면(불러온 자료 그대로 씀) 데이터로 본다
+        if (!n.computed && p && fieldStack.has(p)) return SAFE; // 같은 칸을 다시 읽음: 다른 넣는 곳이 모두 안전하면 이것도 안전
+        if (!n.computed && p) {
+          const writes = fieldWrites(p);
+          const readsSelf = (w) => { let hit = false; walk(w, (x) => { if (x.type === 'MemberExpression' && !x.computed && propName(x) === p) hit = true; }); return hit; };
+          const normalizes = (w) => { const u = unchain(w); return u.type === 'CallExpression' && u.arguments.some(readsSelf); };
+          if (writes.length && writes.length <= 40 && writes.some(normalizes)) {
+            fieldStack.add(p);
+            let ok = false;
+            try { ok = writes.every((w) => w.type !== 'AssignmentExpression' && classify(w, depth + 1, stack).risk === 'safe'); } finally { fieldStack.delete(p); }
+            if (ok) return SAFE;
+          }
+        }
+        // 그냥 함수의 매개변수 속성(opts.max)은 부르는 곳에서 넘긴 값을 볼 수 있게 매개변수 정보를 남긴다
+        if (NUMERIC_FIELD.test(p)) {
+          let root0 = obj;
+          while (root0.type === 'MemberExpression') root0 = unchain(root0.object);
+          const r0 = root0.type === 'Identifier' ? classify(root0, depth, stack) : null;
+          if (r0 && r0.param && r0.risk === 'unknown') return { ...r0, culprit: n, key: obj === root0 && r0.param.simple ? p : r0.key };
+          // 이름이 숫자 자리(순위·번호·점수)로 보이는 값은 대개 계산한 숫자라 '확인하기' 로 낮춘다
+          return { risk: 'unknown', culprit: n };
+        }
         // 맨 앞 이름이 매개변수면 그 매개변수의 위험을 따른다 (opts.color 등)
         let root = obj;
         while (root.type === 'MemberExpression') root = unchain(root.object);
         if (root.type === 'Identifier') {
           const r0 = classify(root, depth, stack);
-          if (r0.param) return { ...r0, culprit: n };
+          // o.html 처럼 매개변수의 속성 하나면 그 이름을 기억해 둔다 (부르는 곳에서 { html: … } 만 보려고)
+          if (r0.param) return { ...r0, culprit: n, key: obj === root && r0.param.simple ? p : r0.key };
         }
         return { risk: 'data', culprit: n };
       }
@@ -303,6 +535,11 @@ function makeAnalyzer(ast, code) {
             const fn = n.arguments[0];
             if (fn && FN_TYPES.has(fn.type)) return worst(returnsOf(fn).map(c));
             if (fn?.type === 'Identifier' && ESC_RE.test(fn.name)) return SAFE;
+            // list.map(roomPrintHtml): 그 함수가 돌려주는 값을 본다. 매개변수(목록의 한 줄)를 그대로 넣으면 데이터
+            if (fn?.type === 'Identifier') {
+              const f = fnNodeOf(resolve(fn)?.decls.at(-1));
+              if (f) return follow(f, (cc) => { const res = worst(returnsOf(f).map(cc)); return res.param && res.param.fn === f ? { risk: 'data', culprit: res.culprit } : res; });
+            }
             return { risk: 'unknown', culprit: n };
           }
           if (name === 'from' && recv.type === 'Identifier' && recv.name === 'Array') {
@@ -313,6 +550,21 @@ function makeAnalyzer(ast, code) {
           if (name === 'stringify' && recv.type === 'Identifier' && recv.name === 'JSON') return c(n.arguments[0]);
           if (name === 'String' ) return c(n.arguments[0]);
           if (PASS_RECEIVER.has(name)) return worst([c(recv), ...(name === 'concat' ? n.arguments.map(c) : [])]);
+          // SCREENS[지금탭]() · RENDER.list() 처럼 함수 모음표에서 골라 부르기: 표에 든 함수들이 돌려주는 값을 모두 본다
+          if (recv.type === 'Identifier') {
+            const fns = tableFunctions(recv);
+            if (fns) {
+              return follow(recv.name + '[]', (cc) => worst(fns.map((fn) => {
+                const res = worst(returnsOf(fn).map(cc));
+                const pd = res.param;
+                if (res.risk === 'safe' || !pd || pd.fn !== fn) return res;
+                const arg = n.arguments[pd.index];
+                if (!arg) return SAFE;
+                if (res.key) { const v = propOf(arg, res.key); return v === SAFE ? SAFE : v.node ? cc(v.node) : v; }
+                return pd.simple ? cc(arg) : res;
+              })));
+            }
+          }
           return { risk: 'unknown', culprit: n };
         }
         if (callee.type === 'Identifier') {
@@ -325,9 +577,10 @@ function makeAnalyzer(ast, code) {
               const res = worst(returnsOf(fn).map(cc));
               // 함수 안의 매개변수가 원인이면 부르는 곳에서 넘긴 값을 본다
               const pd = res.param;
-              if (res.risk !== 'safe' && pd && pd.fn === fn && pd.simple) {
+              if (res.risk !== 'safe' && pd && pd.fn === fn && (pd.simple || res.key)) {
                 const arg = n.arguments[pd.index];
                 if (!arg) return SAFE;
+                if (res.key) { const v = propOf(arg, res.key); return v === SAFE ? SAFE : v.node ? cc(v.node) : v; }
                 const a = unchain(arg);
                 if (a.type === 'ObjectExpression') return worst(a.properties.map((q) => cc(q.type === 'SpreadElement' ? q.argument : q.value)));
                 const ar = cc(arg);
@@ -342,7 +595,7 @@ function makeAnalyzer(ast, code) {
       default: return { risk: 'unknown', culprit: n };
     }
   }
-  return { parent, text, fnOf, resolve, classify, assignmentsTo, returnsOf };
+  return { parent, text, fnOf, resolve, classify, settle, assignmentsTo, returnsOf };
 }
 
 // 파일에서 읽은 내용인지 (FileReader · file.text() · 끌어 놓기)
@@ -372,23 +625,30 @@ export function createSecurityChecker(acorn) {
     const A = makeAnalyzer(ast, code);
     const lineOf = (n) => (n.loc?.start.line || 1);
     const snip = (n) => A.text(n).replace(/\s+/g, ' ').slice(0, 140);
+    // 값 하나가 들어 있는 줄 둘레 (긴 HTML 글자 사이의 한 값을 가리킬 때)
+    const around = (n) => '…' + code.slice(Math.max(0, n.start - 60), Math.min(code.length, n.end + 30)).replace(/\s+/g, ' ').trim() + '…';
     const storageWrites = [];
 
     // 1) 화면에 HTML 로 넣는 곳
     const sinkRisk = (sinkNode, value, how) => {
-      const r = A.classify(value);
+      // 도우미 함수의 매개변수라서 모르면, 그 함수를 부르는 곳을 모두 찾아 넘긴 값을 본다
+      const r = A.settle(A.classify(value));
       if (r.risk === 'safe') return;
       const culprit = r.culprit ? snip(r.culprit).slice(0, 60) : '';
+      // 부르는 곳에서 데이터를 넘기면 그 부르는 곳을, 다른 함수 안에서 이스케이프 없이 넣은 값이면 그 값이 있는 줄을 알려 준다 (고칠 곳이 거기라서)
+      const deep = r.culprit && !r.site && A.fnOf(r.culprit) !== A.fnOf(sinkNode) && r.risk === 'data';
+      const at = r.site || (deep ? r.culprit : sinkNode);
+      const via = r.site || deep ? ` (${snip(sinkNode).slice(0, 50)} 로 들어감)` : '';
       if (r.risk === 'data') {
         push({
-          level: 'high', category: 'xss', line: lineOf(sinkNode), snippet: snip(sinkNode),
+          level: 'high', category: 'xss', line: lineOf(at), snippet: (deep ? around(at) : snip(at)) + via,
           title: `${how}에 학생 이름·입력값 같은 데이터(${culprit})를 그대로 넣습니다`,
           detail: `이 값에 < > 같은 글자가 들어 있으면 화면 글자가 아니라 HTML·코드로 실행됩니다. 가져온 명단·백업 파일·입력칸 내용에 <img src=x onerror=…> 같은 글이 섞여 오면 앱 안에서 다른 사람의 코드가 돌아 학생 정보가 새거나 바뀔 수 있습니다.`,
           fix: `값을 esc(…) 처럼 < > & " 를 바꾸는 함수로 감싸 넣거나, 글자는 textContent 로 넣으세요. AI 에게 "innerHTML 에 넣는 ${culprit} 를 이스케이프해 줘" 라고 하면 됩니다.`,
         });
       } else {
         push({
-          level: 'medium', category: 'xss', line: lineOf(sinkNode), snippet: snip(sinkNode),
+          level: 'medium', category: 'xss', line: lineOf(at), snippet: snip(at) + via,
           title: `${how}에 넣는 값(${culprit})이 안전한지 코드만 보고는 알 수 없습니다`,
           detail: '다른 함수가 만든 HTML 을 그대로 넣고 있습니다. 그 안에 학생 이름·입력값이 이스케이프 없이 들어가면 위와 같은 위험이 있습니다.',
           fix: '그 함수가 데이터를 esc(…) 로 감싸는지 확인하세요. 잘 모르겠으면 AI 에게 "이 innerHTML 을 textContent·createElement 로 바꿔 줘" 라고 하세요.',

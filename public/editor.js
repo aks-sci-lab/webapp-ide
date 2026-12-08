@@ -4487,6 +4487,9 @@ $('#btnNewProject').addEventListener('click', async () => {
 
 // 🛡 보안 점검 (도구 메뉴 · 내보내기 · 가져오기)
 import { initSecurityPanel, showSecurityDialog, securitySummaryHtml, bindSummary } from './security-panel.js';
+// 🧪 점검용 예시 자료 (도구 메뉴 · 점검 결과 화면)
+import { initSeedPanel } from './seed-panel.js';
+initSeedPanel();
 initSecurityPanel({
   fixRegion: async (id, request) => {
     if (!region(id)) return toast(`영역 ${id} 을(를) 찾지 못했습니다`, true);

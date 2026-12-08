@@ -1015,6 +1015,12 @@ async function skillsState() {
   };
 }
 app.get('/api/skills', wrap(async (req, res) => res.json(await skillsState())));
+
+// 점검용 예시 자료 (seed.json): 직접 조작 점검·화면 크기 점검이 빈 앱 대신 이 자료로 시작한다
+const seedSummary = (seed) => (seed ? { keys: Object.keys(seed.localStorage), bytes: Object.entries(seed.localStorage).reduce((n, [k, v]) => n + k.length + v.length, 0), savedAt: seed.savedAt || '' } : null);
+app.get('/api/seed', wrap(async (req, res) => res.json({ seed: seedSummary(await project.readSeed()) })));
+app.put('/api/seed', wrap(async (req, res) => res.json({ seed: seedSummary(await project.writeSeed(req.body?.localStorage || null)) })));
+app.delete('/api/seed', wrap(async (req, res) => { await project.writeSeed(null); res.json({ seed: null }); }));
 // 편집기에서 양식 파일을 미리 분석할 때 쓰는 스킬 런타임 코드 (앱에 들어가는 것과 같은 코드)
 app.get('/api/skills/runtime.js', (req, res) => {
   const ids = String(req.query.ids || '').split(',').filter(Boolean);
@@ -2082,7 +2088,8 @@ app.get('/api/watch', (req, res) => {
   let timer = null;
   let lastFile = '';
   let watcher = null;
-  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs)|\.tmp$/i.test(f);
+  // seed.json(점검용 예시 자료)·verify-shots(점검 화면 그림)는 앱 코드가 아니라 미리보기를 새로 그릴 필요가 없다
+  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs|seed\.json|verify-shots)|\.tmp$/i.test(f);
   try {
     watcher = fsWatch(rootDir, { recursive: true }, (_ev, filename) => {
       const f = String(filename || '').replace(/\\/g, '/');
