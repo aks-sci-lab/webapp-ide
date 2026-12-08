@@ -1,0 +1,232 @@
+// 화면 뼈대(스켈레톤): 영역 안에 "실제로 보일 모양"을 부품 목록으로 적어 둔다.
+// 영역마다 region.parts = [{ t: 부품 종류, text, sub, items, rows, n, cols, ... , src, k }]
+// - 레이아웃 캔버스에 회색 뼈대로 그리고 (editor.js)
+// - 영역을 만들 때 AI 에게 설계도로 넘긴다 (lib/ai.js buildPrompt)
+// 서버(Node)와 브라우저가 함께 쓰는 순수 모듈이라 DOM 을 쓰지 않는다.
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// 부품 종류. fields: 팝업에서 고칠 수 있는 값
+export const PART_KINDS = {
+  title: { name: '제목줄', fields: ['text', 'sub', 'actions'], d: () => ({ text: '제목', sub: '설명 한 줄' }) },
+  sec: { name: '소제목', fields: ['text', 'link'], d: () => ({ text: '소제목' }) },
+  text: { name: '글', fields: ['n'], d: () => ({ n: 3 }) },
+  buttons: { name: '버튼', fields: ['items'], d: () => ({ items: ['확인', '취소'] }) },
+  input: { name: '입력칸', fields: ['text'], d: () => ({ text: '입력하세요' }) },
+  chips: { name: '칩 묶음', fields: ['items'], d: () => ({ items: ['하나', '둘', '셋'] }) },
+  seg: { name: '토글 탭', fields: ['items'], d: () => ({ items: ['보기1', '보기2'] }) },
+  stats: { name: '숫자 요약', fields: ['items'], d: () => ({ items: ['합계', '평균', '최고'] }) },
+  list: { name: '목록', fields: ['rows', 'lead'], d: () => ({ rows: 4 }) },
+  table: { name: '표', fields: ['cols', 'rows'], d: () => ({ cols: ['이름', '항목1', '항목2', '합계'], rows: 5 }) },
+  cards: { name: '카드 격자', fields: ['n', 'per'], d: () => ({ n: 8, per: 4 }) },
+  grid: { name: '칸 표(시간표)', fields: ['cols', 'rows'], d: () => ({ cols: ['월', '화', '수', '목', '금'], rows: 5 }) },
+  kanban: { name: '단계 보드', fields: ['items'], d: () => ({ items: ['할 일', '하는 중', '끝'] }) },
+  form: { name: '입력 양식', fields: ['items'], d: () => ({ items: ['항목1', '항목2'] }) },
+  toggles: { name: '켜고 끄기', fields: ['items'], d: () => ({ items: ['설정1', '설정2'] }) },
+  chart: { name: '그래프', fields: ['text'], d: () => ({ text: '그래프' }) },
+  image: { name: '그림', fields: ['text'], d: () => ({ text: '그림' }) },
+  banner: { name: '알림 띠', fields: ['text', 'btn'], d: () => ({ text: '알림 문구', btn: '확인' }) },
+  hero: { name: '강조 카드', fields: ['text', 'sub', 'items'], d: () => ({ text: '큰 글씨', sub: '작은 설명', items: ['바로가기'] }) },
+  appbar: { name: '상단 바', fields: ['text', 'items'], d: () => ({ text: '앱 이름', items: ['메뉴'] }) },
+  tabbar: { name: '아래 탭 바', fields: ['items'], d: () => ({ items: ['홈', '목록', '설정'] }) },
+};
+export const DRAWER_KINDS = ['title', 'sec', 'text', 'buttons', 'input', 'chips', 'seg', 'stats', 'list', 'table', 'cards', 'grid', 'kanban', 'form', 'toggles', 'chart', 'image', 'banner', 'hero', 'appbar', 'tabbar'];
+export const PART_SOURCES = { ai: '✨ AI 제안', code: '🔍 코드에서 읽음', me: '✋ 직접 넣음' };
+const FIELD_LABEL = { text: '글자', sub: '작은 설명', items: '항목', actions: '오른쪽 버튼', link: '오른쪽 링크', btn: '버튼 글자', cols: '열 이름', rows: '줄 수', n: '개수', per: '한 줄에', lead: '줄 앞 글자' };
+export { FIELD_LABEL };
+
+export const newPartKey = () => Math.random().toString(36).slice(2, 9);
+export const partName = (p) => PART_KINDS[p?.t]?.name || '부품';
+
+// 저장·AI 응답에서 온 값을 안전한 모양으로 (모르는 종류는 버림)
+const str = (v, max = 60) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const strList = (v, maxItems = 12, max = 30) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[,，、/]/) : [])
+  .map((x) => str(x, max)).filter(Boolean).slice(0, maxItems);
+const num = (v, lo, hi, dflt) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt;
+};
+
+export function normalizePart(raw, src = 'me') {
+  if (!raw || typeof raw !== 'object') return null;
+  const t = String(raw.t || raw.type || raw.kind || '').trim();
+  if (!PART_KINDS[t]) return null;
+  const p = { t, k: typeof raw.k === 'string' && /^[a-z0-9]{3,12}$/.test(raw.k) ? raw.k : newPartKey(), src: PART_SOURCES[raw.src] ? raw.src : src };
+  const d = PART_KINDS[t].d();
+  for (const f of PART_KINDS[t].fields) {
+    const v = raw[f] ?? (f === 'items' ? raw.labels : undefined);
+    if (f === 'rows') p.rows = num(v, 1, 30, d.rows ?? 4);
+    else if (f === 'n') p.n = num(v, 1, 60, d.n ?? 3);
+    else if (f === 'per') p.per = num(v, 1, 12, d.per ?? 4);
+    else if (f === 'items' || f === 'actions' || f === 'cols') {
+      const list = strList(v);
+      if (list.length) p[f] = list;
+      else if (d[f]) p[f] = d[f];
+    } else {
+      const s = str(v, f === 'text' ? 60 : 40);
+      if (s) p[f] = s;
+      else if (d[f] && f === 'text') p[f] = d[f];
+    }
+  }
+  const note = str(raw.note, 200);
+  if (note) p.note = note;
+  return p;
+}
+
+export function normalizeParts(list, src = 'me') {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of list.slice(0, 20)) {
+    const p = normalizePart(raw, src);
+    if (!p) continue;
+    while (seen.has(p.k)) p.k = newPartKey();
+    seen.add(p.k);
+    out.push(p);
+  }
+  return out;
+}
+
+// ── 그리기 ──
+const skl = (w, h = 7) => `<i class="skl" style="width:${w}%;height:${h}px"></i>`;
+const lines = (n, ws = [92, 74, 84, 58]) => Array.from({ length: n }, (_, i) => skl(ws[i % ws.length])).join('');
+const pill = (s) => `<span class="sk-pill">${esc(s)}</span>`;
+const sbtn = (s, primary) => `<span class="sk-btn${primary ? ' p' : ''}">${esc(s)}</span>`;
+const GROW = new Set(['table', 'cards', 'grid', 'kanban', 'chart', 'image']);
+
+export function partHtml(p) {
+  const it = p.items || [];
+  switch (p.t) {
+    case 'appbar': return `<div class="sk-appbar"><i class="sk-logo"></i><b>${esc(p.text)}</b><span class="sk-sp"></span>${it.map((x) => `<span class="sk-muted">${esc(x)}</span>`).join('')}</div>`;
+    case 'tabbar': return `<div class="sk-tabbar">${it.map((x, i) => `<span class="${i ? '' : 'on'}"><i></i>${esc(x)}</span>`).join('')}</div>`;
+    case 'title': return `<div class="sk-title"><div><b>${esc(p.text)}</b>${p.sub ? `<small>${esc(p.sub)}</small>` : ''}</div><span class="sk-sp"></span>${(p.actions || []).map((x, i, a) => sbtn(x, i === a.length - 1)).join('')}</div>`;
+    case 'sec': return `<div class="sk-sec"><b>${esc(p.text)}</b>${p.link ? `<span class="sk-link">${esc(p.link)}</span>` : ''}</div>`;
+    case 'text': return `<div class="sk-col">${lines(p.n || 2)}</div>`;
+    case 'buttons': return `<div class="sk-row">${it.map((x, i) => sbtn(x, i === 0)).join('')}</div>`;
+    case 'input': return `<div class="sk-input">${esc(p.text || '')}</div>`;
+    case 'chips': return `<div class="sk-row wrap">${it.map(pill).join('')}</div>`;
+    case 'seg': return `<div><span class="sk-seg">${it.map((x, i) => `<span class="${i ? '' : 'on'}">${esc(x)}</span>`).join('')}</span></div>`;
+    case 'stats': return `<div class="sk-stats" style="grid-template-columns:repeat(${Math.max(1, it.length)},1fr)">${it.map((x, i) => `<div><b>${[24, 3, 1, 0, 12, 7][i % 6]}</b><small>${esc(x)}</small></div>`).join('')}</div>`;
+    case 'list': return `<div class="sk-list">${Array.from({ length: p.rows || 3 }, (_, i) => `<div class="sk-li">${p.lead ? `<span class="sk-lead">${i + 1}${esc(p.lead)}</span>` : '<i class="sk-dot"></i>'}<div class="sk-col">${skl(62)}${skl(38, 5)}</div></div>`).join('')}</div>`;
+    case 'table': {
+      const cols = p.cols?.length ? p.cols : ['열1', '열2'];
+      const tpl = `grid-template-columns:1.5fr repeat(${Math.max(1, cols.length - 1)},1fr)`;
+      const row = (i) => `<div class="sk-tr" style="${tpl}"><span>${i + 1} ${skl(50, 6)}</span>${cols.slice(1).map(() => `<span>${skl(70, 10)}</span>`).join('')}</div>`;
+      return `<div class="sk-table"><div class="sk-tr th" style="${tpl}">${cols.map((c) => `<span>${esc(c)}</span>`).join('')}</div>${Array.from({ length: p.rows || 3 }, (_, i) => row(i)).join('')}</div>`;
+    }
+    case 'cards': return `<div class="sk-cards" style="grid-template-columns:repeat(${p.per || 4},1fr)">${Array.from({ length: p.n || 4 }, (_, i) => `<div class="sk-card"><small>${i + 1}</small>${skl(70, 7)}${skl(100, 8)}</div>`).join('')}</div>`;
+    case 'grid': {
+      const cols = p.cols?.length ? p.cols : ['월', '화', '수'];
+      let body = '';
+      for (let i = 0; i < (p.rows || 4); i++) body += `<span class="sk-gl">${i + 1}</span>${cols.map((_, j) => `<span class="sk-gc" style="--k:${(i * 3 + j * 5) % 6}"></span>`).join('')}`;
+      return `<div class="sk-grid" style="grid-template-columns:24px repeat(${cols.length},1fr)"><span></span>${cols.map((c) => `<span class="sk-gh">${esc(c)}</span>`).join('')}${body}</div>`;
+    }
+    case 'kanban': return `<div class="sk-kanban" style="grid-template-columns:repeat(${Math.max(1, it.length)},1fr)">${it.map((x, i) => `<div class="sk-kcol"><b>${esc(x)}</b>${Array.from({ length: [3, 2, 1, 2][i % 4] }, () => `<div class="sk-kc">${skl(80)}${skl(45, 5)}</div>`).join('')}</div>`).join('')}</div>`;
+    case 'form': return `<div class="sk-form">${it.map((x) => `<label><small>${esc(x)}</small><span class="sk-input"></span></label>`).join('')}</div>`;
+    case 'toggles': return `<div class="sk-toggles">${it.map((x, i) => `<div>${esc(x)}<i class="sk-sw${i % 2 ? ' off' : ''}"></i></div>`).join('')}</div>`;
+    case 'chart': return `<div class="sk-chart"><small>${esc(p.text || '')}</small><div>${[55, 80, 40, 92, 66, 50, 74].map((h) => `<i style="height:${h}%"></i>`).join('')}</div></div>`;
+    case 'image': return `<div class="sk-image">🖼 ${esc(p.text || '')}</div>`;
+    case 'banner': return `<div class="sk-banner">${esc(p.text)}<span class="sk-sp"></span>${p.btn ? sbtn(p.btn) : ''}</div>`;
+    case 'hero': return `<div class="sk-hero"><b>${esc(p.text)}</b><small>${esc(p.sub || '')}</small><div class="sk-row">${it.map((x) => sbtn(x)).join('')}</div></div>`;
+    default: return `<div class="sk-col">${lines(2)}</div>`;
+  }
+}
+
+// 영역 하나의 뼈대. interactive 면 부품마다 끌기·누르기용 data- 속성을 붙인다
+export function partsHtml(parts, { regionId = '', interactive = false, selectedKey = '' } = {}) {
+  return parts.map((p) => {
+    const attrs = interactive ? ` data-pk="${esc(p.k)}" data-prid="${esc(regionId)}" title="${esc(partName(p))} · 누르면 고치기, 끌면 옮기기"` : '';
+    return `<div class="sk-part${GROW.has(p.t) ? ' grow' : ''}${p.k === selectedKey ? ' on' : ''}${p.src === 'code' ? ' from-code' : ''}"${attrs}>${partHtml(p)}</div>`;
+  }).join('');
+}
+
+// ── AI 에게 넘길 설계도 ──
+function describe(p) {
+  const it = (p.items || []).join(' / ');
+  const q = (s) => `"${s}"`;
+  switch (p.t) {
+    case 'title': return `제목줄 ${q(p.text)}${p.sub ? ` + 설명 ${q(p.sub)}` : ''}${p.actions?.length ? ` + 오른쪽 버튼 [${p.actions.join(', ')}]` : ''}`;
+    case 'sec': return `소제목 ${q(p.text)}${p.link ? ` + 오른쪽 링크 ${q(p.link)}` : ''}`;
+    case 'text': return `설명 글 ${p.n || 2}줄`;
+    case 'buttons': return `버튼 [${it}] (첫 버튼이 주 버튼)`;
+    case 'input': return `입력칸 (안내 글: ${q(p.text || '')})`;
+    case 'chips': return `칩(작은 둥근 꼬리표) [${it}]`;
+    case 'seg': return `하나만 고르는 토글 탭 [${it}]`;
+    case 'stats': return `큰 숫자 요약 [${it}]`;
+    case 'list': return `목록 ${p.rows || 3}줄${p.lead ? ` (줄 앞에 "1${p.lead}" 처럼 번호)` : ''}`;
+    case 'table': return `표: 열 [${(p.cols || []).join(', ')}], 약 ${p.rows || 3}줄`;
+    case 'cards': return `카드 격자: 카드 ${p.n || 4}개, 한 줄에 ${p.per || 4}개`;
+    case 'grid': return `칸 표(시간표처럼): 열 [${(p.cols || []).join(', ')}] × ${p.rows || 4}줄`;
+    case 'kanban': return `단계별 칸 보드 [${it}] (카드를 끌어 단계 옮기기)`;
+    case 'form': return `입력 양식: [${it}]`;
+    case 'toggles': return `켜고 끄는 스위치 [${it}]`;
+    case 'chart': return `그래프${p.text ? ` (${p.text})` : ''}`;
+    case 'image': return `그림 자리${p.text ? ` (${p.text})` : ''}`;
+    case 'banner': return `알림 띠 ${q(p.text)}${p.btn ? ` + 버튼 ${q(p.btn)}` : ''}`;
+    case 'hero': return `강조 카드: 큰 글씨 ${q(p.text)}, 작은 글씨 ${q(p.sub || '')}${it ? `, 버튼 [${it}]` : ''}`;
+    case 'appbar': return `상단 바: 앱 이름 ${q(p.text)}${it ? ` + 오른쪽 [${it}]` : ''}`;
+    case 'tabbar': return `아래 탭 바 [${it}]`;
+    default: return partName(p);
+  }
+}
+
+export function skeletonSpec(parts) {
+  return (parts || []).map((p, i) => `${i + 1}. ${describe(p)}${p.note ? `  ※ ${p.note}` : ''}`).join('\n');
+}
+
+// AI 프롬프트에 붙일 절 (부품이 없으면 빈 문자열)
+export function skeletonPromptSection(region) {
+  const parts = normalizeParts(region?.parts);
+  if (!parts.length) return '';
+  return `\n## 화면 뼈대 (사용자가 레이아웃에서 그린 모양)\n위에서 아래 순서대로 이 부품들이 화면에 보이게 만드세요. 글자는 예시이므로 요구사항에 맞게 다듬어도 되지만, 부품의 종류·순서·개수는 지켜 주세요.\n${skeletonSpec(parts)}\n`;
+}
+
+// ── 요구사항 글에서 뼈대 짐작하기 (AI 가 없거나 실패했을 때) ──
+const RULES = [
+  [/시간표|요일별|교시별|주간/, () => ({ t: 'grid', cols: ['월', '화', '수', '목', '금'], rows: 6 })],
+  [/칸반|단계|보드|진행 상황/, () => ({ t: 'kanban', items: ['할 일', '하는 중', '끝'] })],
+  [/(?<!시간)표|성적|점수|명렬|엑셀/, () => ({ t: 'table', cols: ['번호 이름', '항목1', '항목2', '합계'], rows: 6 })],
+  [/카드|자리|좌석|학생별|모둠/, () => ({ t: 'cards', n: 12, per: 6 })],
+  [/목록|리스트|명단|기록|내역|순위/, () => ({ t: 'list', rows: 5 })],
+  [/그래프|차트|통계|추이/, () => ({ t: 'chart', text: '그래프' })],
+  [/요약|합계|평균|현황|숫자/, () => ({ t: 'stats', items: ['합계', '평균', '최고'] })],
+  [/검색|찾기/, () => ({ t: 'input', text: '🔍 찾기' })],
+  [/입력|등록|작성|양식|폼/, () => ({ t: 'form', items: ['이름', '내용'] })],
+  [/탭|전환|보기 방식|일별|월별/, () => ({ t: 'seg', items: ['보기1', '보기2'] })],
+  [/필터|분류|태그|칩/, () => ({ t: 'chips', items: ['전체', '분류1', '분류2'] })],
+  [/설정|켜고|끄기|스위치/, () => ({ t: 'toggles', items: ['설정1', '설정2'] })],
+  [/알림|경고|안내 띠|배너/, () => ({ t: 'banner', text: '알림 문구', btn: '확인' })],
+  [/사진|그림|이미지|미리보기/, () => ({ t: 'image', text: '그림' })],
+];
+export function guessPartsFromText(text = '', title = '') {
+  const s = `${title} ${text}`;
+  const parts = [];
+  if (/헤더|상단|머리/.test(title) && !/탭/.test(s)) {
+    const btns = [...s.matchAll(/([가-힣A-Za-z0-9]{1,8})\s*버튼/g)].map((m) => m[1]).slice(0, 3);
+    return normalizeParts([{ t: 'appbar', text: title.replace(/헤더|상단|바/g, '').trim() || '앱 이름', items: btns.length ? btns : ['메뉴'] }], 'ai');
+  }
+  if (/탭 ?바|하단 ?메뉴|내비/.test(s)) return normalizeParts([{ t: 'tabbar', items: ['홈', '목록', '설정'] }], 'ai');
+  // 영역 이름표가 이미 보이므로 제목은 넣지 않고, 글에 나온 말로 부품을 고른다 (최대 2개 + 버튼)
+  for (const [re, make] of RULES) if (re.test(text || title) && parts.length < 2) parts.push(make());
+  const btns = [...s.matchAll(/([가-힣A-Za-z0-9]{1,8})\s*버튼/g)].map((m) => m[1]).slice(0, 3);
+  if (btns.length) parts.push({ t: 'buttons', items: btns });
+  if (!parts.length) parts.push({ t: 'text', n: 2 });
+  return normalizeParts(parts, 'ai');
+}
+
+// AI 에게 뼈대를 물을 때 쓰는 안내
+export const SKELETON_KINDS_HELP = Object.entries(PART_KINDS)
+  .map(([t, k]) => `- ${t} (${k.name}): ${k.fields.join(', ')}`).join('\n');
+export const SKELETON_SYSTEM = `당신은 UI 와이어프레임 디자이너입니다. 웹앱 영역 하나에 들어갈 화면 부품을 위에서 아래 순서로 고릅니다.
+쓸 수 있는 부품 종류(t)와 값:
+${SKELETON_KINDS_HELP}
+items·actions·cols 는 짧은 한국어 글자 배열, rows·n·per 는 숫자입니다. 3~7개 부품을 고르고, 글자는 실제 앱에 보일 말로 쓰세요.
+반드시 JSON 배열만 출력하세요. 예: [{"t":"sec","text":"오늘 출결"},{"t":"stats","items":["출석","결석","지각"]}]`;
+
+export function parsePartsResponse(text) {
+  const s = String(text || '');
+  const i = s.indexOf('[');
+  const j = s.lastIndexOf(']');
+  if (i < 0 || j <= i) throw new Error('AI 응답에서 뼈대 목록을 찾지 못했습니다');
+  return normalizeParts(JSON.parse(s.slice(i, j + 1)), 'ai');
+}

@@ -39,6 +39,7 @@ import { spawn } from 'node:child_process';
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
 import { buildFeatureMap, relatedRegions, regionLinksText, mapText } from './lib/feature-map.js';
+import { SKELETON_SYSTEM, parsePartsResponse, guessPartsFromText, normalizeParts } from './public/skeleton.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
   DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist,
@@ -732,8 +733,10 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
     for (const p of sc.layout?.regions || []) maxBottom = Math.max(maxBottom, (p.y || 0) + (p.h || 1));
     const placedRegs = scRegs.map((r) => {
       const pos = sc.layout?.regions?.find((p) => p.id === r.id);
-      if (pos) return { id: r.id, title: r.title, color: r.color, x: pos.x, y: pos.y, w: pos.w, h: pos.h, summary: r.purpose };
-      const placed = { id: r.id, title: r.title, color: r.color || '#5b5bd6', x: 0, y: maxBottom, w: cols, h: 2, summary: r.purpose };
+      const parts = normalizeParts(r.parts, 'ai');
+      const extra = parts.length ? { parts } : {};
+      if (pos) return { id: r.id, title: r.title, color: r.color, x: pos.x, y: pos.y, w: pos.w, h: pos.h, summary: r.purpose, ...extra };
+      const placed = { id: r.id, title: r.title, color: r.color || '#5b5bd6', x: 0, y: maxBottom, w: cols, h: 2, summary: r.purpose, ...extra };
       maxBottom += 2;
       return placed;
     });
@@ -922,6 +925,34 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   await project.saveLayout(layout);
   logger.event('layout-ai-adjust', { screen: screenId || 'main', instruction });
   res.json({ layout, summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
+}));
+
+// ── 화면 뼈대: 요구사항을 보고 영역에 들어갈 부품을 제안 (AI 가 없거나 실패하면 글에서 짐작) ──
+app.post('/api/regions/:id/skeleton', wrap(async (req, res) => {
+  const layout = await project.getLayout();
+  const hit = find(layout, req.params.id);
+  if (!hit) throw new Error('없는 영역입니다');
+  const r = hit.region;
+  const files = await project.readRegion(r.id);
+  const text = String(req.body?.prompt ?? files.prompt ?? '').trim() || String(r.summary || '');
+  const guess = () => guessPartsFromText(text, r.title || '');
+  // 요구사항이 없으면 코드(가져온 앱이면 app.js 의 관련 부분까지)를 보고 짐작하게 한다
+  const shared = text ? null : { js: await project.readShared('js').catch(() => '') };
+  const code = text ? '' : `${files.html || ''}\n${relatedCode(files.html || '', shared.js || '', 6000)}\n${files.js || ''}`.trim().slice(0, 9000);
+  if (!text && !code) return res.json({ parts: guess(), source: 'guess' });
+  const g = hit.parent?.grid || layout.grid || { cols: 12, rows: 12 };
+  const prompt = `# 앱\n${layout.name || ''}${layout.appPrompt ? `\n${String(layout.appPrompt).slice(0, 800)}` : ''}\n\n# 영역\n이름: ${r.title || r.id}\n크기: ${g.cols}열 중 ${r.w}칸 너비, ${g.rows}행 중 ${r.h}칸 높이 (${r.h <= 1 ? '한 줄짜리 띠' : r.w <= g.cols / 3 ? '좁은 세로 칸' : '넓은 칸'})\n\n${text ? `# 요구사항\n${text.slice(0, 1500)}` : `# 이 영역의 지금 코드 (이 코드가 화면에 그리는 모양을 부품으로 옮기세요)\n${code}`}\n\n이 영역에 들어갈 부품을 JSON 배열로만 답하세요.`;
+  try {
+    let out = '';
+    for await (const ev of runProvider(await getSettings(), { prompt, system: SKELETON_SYSTEM }, { purpose: 'describe' })) {
+      if (ev.type === 'final') out = ev.text;
+    }
+    const parts = parsePartsResponse(out);
+    if (!parts.length) throw new Error('빈 뼈대');
+    res.json({ parts, source: 'ai' });
+  } catch (e) {
+    res.json({ parts: guess(), source: 'guess', warn: errorMessage(e) });
+  }
 }));
 
 // ── 영역 파일 ──

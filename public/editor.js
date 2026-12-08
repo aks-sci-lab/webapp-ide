@@ -18,6 +18,7 @@ import { SKILLS } from './skills.js';
 import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
 import { initGuide, openGuide, refineVagueRequest, updateStartCard } from './guide-ui.js';
+import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 
 // 미리보기 주소. localhost 와 127.0.0.1 은 브라우저에서 서로 다른 출처라 저장소(IndexedDB·localStorage)가 따로다.
 // 미리보기를 반대쪽 주소로 열어 미리보기 속 앱의 데이터가 IDE 와 섞이지 않게 한다 (⚙️ 설정에서 끌 수 있음)
@@ -285,13 +286,14 @@ function renderCanvas() {
         ${multiScreens && atRoot() ? `<button type="button" data-rcmd="move-screen" title="다른 화면(페이지)으로 이동">↗</button>` : ''}
         <button type="button" class="del" data-rcmd="delete" title="영역 삭제">🗑</button>
       </div>` : '';
-    return `<div class="region${sel}${isSwapTarget ? ' swap-target' : ''}${container ? ' container' : ''}${invalid ? ' invalid' : ''}${state.busy.has(r.id) ? ' busy' : ''}"
+    const skel = !container && skelView() === 'skel';
+    return `<div class="region${sel}${skel ? ' skel' : ''}${isSwapTarget ? ' swap-target' : ''}${container ? ' container' : ''}${invalid ? ' invalid' : ''}${state.busy.has(r.id) ? ' busy' : ''}"
         data-id="${r.id}" style="--c:${r.color};${placeStyle(live)}">
       ${toolbar}
       ${state.busy.has(r.id) ? '<span class="busy-pill r-busy-tag">⚡ 작업 중</span>' : ''}
       <div class="r-title" data-rtitle="${r.id}" title="더블클릭해 이름 변경">${esc(r.title || r.id)}</div>
       <div class="r-id">#${esc(r.id)}${container ? ` · ▦ 안쪽 ${r.regions.length}개` : hasCode(r.id) ? ' · ✓ 구현됨' : ''}${isSwapTarget ? ' · 🔄 놓으면 자리 바꿈' : ''}</div>
-      ${container ? miniature(r) : featureChips(r.id) || `<div class="r-prompt">${esc(prompt)}</div>`}
+      ${container ? miniature(r) : skel ? regionSkeletonHtml(r, state.files[r.id]?.html || '') : featureChips(r.id) || `<div class="r-prompt">${esc(prompt)}</div>`}
       <div class="r-size">${live.w}×${live.h}</div>
       <div class="handle" data-handle="1"></div>
     </div>`;
@@ -314,6 +316,7 @@ function renderCanvas() {
       <div class="r-size">${state.drag.rect.w}×${state.drag.rect.h}</div></div>`;
   }
   canvas.innerHTML = lines + items.join('') + gutters + ghost;
+  markOverflow(canvas);
   renderCrumbs();
 }
 
@@ -390,7 +393,7 @@ canvas.addEventListener('click', async (ev) => {
 
 canvas.addEventListener('pointerdown', (ev) => {
   if (ev.button !== 0) return;
-  if (ev.target.closest('[data-drag-fid], [data-rcmd], .r-toolbar')) return;
+  if (ev.target.closest('[data-drag-fid], [data-rcmd], .r-toolbar, [data-skfill], [data-pk]')) return;
   const gut = ev.target.closest('[data-splitter]');
   if (gut) {
     const idx = Number(gut.dataset.splitter);
@@ -609,7 +612,7 @@ function fitCanvas() {
   if (!state.layout) return;
   const wrap = $('#canvasWrap');
   const { grid } = state.layout;
-  const W = wrap.clientWidth - 32;
+  const W = wrap.clientWidth - 32 - skelDrawerSpace();
   const H = wrap.clientHeight - 32;
   if (bpActive()) {
     // 태블릿·모바일: 기기 비율의 캔버스 (화면 채우기면 세로로 긴 화면, 아니면 행 수만큼)
@@ -787,6 +790,7 @@ function renderScreenBar() {
         <span class="muted" style="font-size:10px">${(sc.regions || []).length}</span>
         ${depth > 0 ? `<button type="button" class="sc-del" data-detach-screen="${esc(sc.id)}" title="하위 연결 해제 (독립 페이지로)">↗</button>` : ''}
         ${screens.length > 1 ? `<button type="button" class="sc-del" data-del-screen="${esc(sc.id)}" title="이 화면 삭제">✕</button>` : ''}
+        ${skelView() === 'skel' && screens.length <= 12 ? screenShotHtml(sc, sc.grid || state.layout.grid) : ''}
       </div>`;
     }).join('');
   }
@@ -1498,6 +1502,12 @@ async function loadProject() {
 
 // 계획의 새 배치를 축소 그림으로
 function layoutPreview(lp, newRegions = []) {
+  if (skelView() === 'skel') {
+    return proposalShotHtml(lp, newRegions, (id) => {
+      const r = region(id);
+      return r ? { ...r, parts: effectiveParts(r, state.files[id]?.html || '') } : null;
+    });
+  }
   const boxes = lp.regions
     .map((p) => {
       const r = region(p.id);
@@ -3552,6 +3562,8 @@ $('#btnInspect')?.addEventListener('click', () => {
 });
 preview.addEventListener('load', () => {
   previewLoaded = true;
+  // 스크립트가 그린 뒤의 실제 모양을 뼈대로 읽어 둔다 (코드만으로 모양을 알 수 없는 가져온 앱용)
+  setTimeout(() => { if (captureLive(preview.contentWindow) && skelView() === 'skel') { renderCanvas(); renderScreenBar(); } }, 900);
   preview.contentWindow?.postMessage({ type: 'toggle-regions', on: $('#showBounds').checked }, '*');
   if (state.activeScreenId) preview.contentWindow?.postMessage({ type: 'switch-screen', screen: state.activeScreenId }, '*');
   if (state.inspectOn) preview.contentWindow?.postMessage({ type: 'toggle-inspect', on: true }, '*');
@@ -5726,6 +5738,21 @@ async function boot() {
   state.layout = await api('GET', '/api/layout');
   state.activeScreenId = activeScreenOf(state.layout).id;
   await Promise.all([...allRegions().map((r) => loadRegion(r.id)), refreshSessions(), loadChatMemory()]);
+  // 화면 뼈대: 영역 안에 실제로 보일 부품을 그리고 끌어 놓는다 (skeleton-ui.js)
+  initSkeletonUi({
+    api,
+    toast,
+    getRegion: (id) => region(id),
+    selected: () => state.selected,
+    select: (id) => { if (state.selected !== id) select(id); },
+    canEdit: () => true,
+    htmlOf: (id) => state.files[id]?.html || '',
+    promptOf: (id) => state.files[id]?.prompt || region(id)?.summary || '',
+    currentRegions: () => flatten(currentScreen()).map((e) => e.region).filter((r) => !isContainer(r)),
+    save: () => saveLayout(),
+    rerender: () => { renderCanvas(); renderScreenBar(); },
+    fit: () => fitCanvas(),
+  });
   let view = 'preview';
   try { view = localStorage.getItem('ide-view') || 'preview'; } catch {}
   if (!document.body.classList.contains('pro-mode') && !['design', 'preview'].includes(view)) view = 'preview';
