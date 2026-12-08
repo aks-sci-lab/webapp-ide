@@ -308,3 +308,59 @@ test('서버: 제작기 AI 대화가 모듈을 켜고 끄고, 모듈 자체를 �
     ai.server.close();
   }
 });
+
+test('서버: 🗺 기능 지도 — 코드에서 이어짐을 읽고, 대화·영역 AI 에게 주고, 고친 곳과 이어진 곳만 다시 점검', async () => {
+  const ai = await startGuideMockAi();
+  const srv = await startServer();
+  try {
+    await srv.api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'sim', localModel: 'sim-guide' });
+    const cur = await srv.api('GET', '/api/layout');
+    await srv.api('PUT', '/api/layout', {
+      ...cur,
+      screens: [
+        { id: 'today', title: '오늘 출결', grid: cur.grid, regions: [{ id: 'check', title: '오늘 출결 체크', x: 0, y: 0, w: 12, h: 6 }, { id: 'clock', title: '수업 타이머', x: 0, y: 6, w: 12, h: 6 }] },
+        { id: 'sum', title: '모아 보기', grid: cur.grid, regions: [{ id: 'table', title: '월별 출결표', x: 0, y: 0, w: 12, h: 12 }] },
+      ],
+      regions: [],
+    });
+    await srv.api('PUT', '/api/regions/check', { html: '<div><h2>오늘 출결</h2><ul id="att-list"></ul><button id="save">저장</button></div>', js: "app.store.set('attendance', []);\napp.emit('att:changed', []);" });
+    await srv.api('PUT', '/api/regions/clock', { html: '<div id="timer"></div>', js: "app.timer.mount('#timer', { seconds: 60 });" });
+    await srv.api('PUT', '/api/regions/table', { html: '<table id="month"></table>', js: "app.on('att:changed', () => {});\napp.store.get('attendance', []);" });
+    await srv.api('PUT', '/api/skills', { enabled: ['backup', 'timer'] });
+
+    const map = await srv.api('GET', '/api/feature-map');
+    assert.deepEqual(map.screens.map((s) => s.regions), [['check', 'clock'], ['table']]);
+    assert.ok(map.edges.some((e) => e.from === 'check' && e.to === 'table' && e.kind === 'event'));
+    assert.ok(map.edges.some((e) => e.from === 'check' && e.to === 'table' && e.kind === 'store' && e.name === 'attendance'));
+    assert.ok(map.regions.check.blocks.some((b) => b.fid), '작은 기능에 끌어 옮길 ID 가 붙음');
+    assert.deepEqual(map.modules.find((m) => m.id === 'timer').usedIn, ['clock']);
+    const rel = await srv.api('POST', '/api/feature-map/related', { regions: ['check'] });
+    assert.deepEqual(rel.regions.sort(), ['check', 'table']);
+    assert.equal(rel.total, 3);
+
+    // 대화: 지도에서 누른 곳이 프롬프트에 가고, 실행 대상이 비면 그 곳으로
+    const r = await srv.api('POST', '/api/chat/ask', { question: '버튼 크게 해 줘', allowExecute: true, focus: { regions: ['check'] } });
+    assert.equal(r.replyType, 'execute');
+    assert.deepEqual(r.targets, ['check']);
+    const chatPrompt = ai.prompts.filter((p) => p.kind === 'chat').at(-1).user;
+    assert.match(chatPrompt, /기능 지도에서 누른 곳: 영역 check/);
+    assert.match(chatPrompt, /🗺 기능 지도/);
+
+    // 고친 곳만 주면 이어진 곳까지 넓혀 그곳만 점검
+    const vr = await srv.api('POST', '/api/verify', { runBrowser: false, focus: { regions: ['clock'] } });
+    assert.deepEqual(vr.focus.regions, ['clock']);
+    assert.equal(vr.focus.total, 3);
+    const vr2 = await srv.api('POST', '/api/verify', { runBrowser: false, focus: { modules: ['backup'] } });
+    assert.deepEqual(vr2.focus.regions.sort(), ['check', 'table']);
+    // 영역 AI: 이 영역과 이어진 곳(약속)을 받는다
+    const gen = await fetch(`${srv.base}/api/regions/table/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request: '표 머리줄 색을 바꿔 줘' }) });
+    await gen.text();
+    const regionPrompt = ai.prompts.filter((p) => p.kind === 'region').at(-1).user;
+    assert.match(regionPrompt, /기능 지도: 이 영역과 이어진 곳/);
+    assert.match(regionPrompt, /이벤트 "att:changed"/);
+
+  } finally {
+    srv.stop();
+    ai.server.close();
+  }
+});

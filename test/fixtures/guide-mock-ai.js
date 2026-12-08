@@ -16,6 +16,7 @@ function regionCode(id) {
 
 export function startGuideMockAi({ jargonFirst = true } = {}) {
   const calls = [];
+  const prompts = [];
   let guideAsked = 0;
   let moduleAsked = 0;
   const server = http.createServer(async (req, res) => {
@@ -30,7 +31,7 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
     const user = (body.messages || []).filter((m) => m.role === 'user').map((m) => (Array.isArray(m.content) ? m.content.map((p) => p.text || '').join('\n') : String(m.content))).join('\n');
     let kind = 'other';
     let reply = '{}';
-    if (/모듈 개발자/.test(sys)) {
+    if (/웹앱제작기의 모듈 개발자/.test(sys)) {
       // 모듈 고치기: 첫 답은 없는 글을 찾게 해서 하네스가 다시 묻는지 본다
       kind = 'module';
       moduleAsked++;
@@ -96,15 +97,17 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
       kind = 'chat';
       const q = user.split('# 사용자 입력').pop();
       if (/채팅 창.*(테두리|초록)/.test(q)) reply = JSON.stringify({ replyType: 'execute', answer: 'AI 채팅 창 모양을 바꿀게요.', executeAction: 'module', executePrompt: '채팅 창 테두리를 초록색으로', targets: ['aiChat'] });
+      else if (/버튼.*크게/.test(q)) reply = JSON.stringify({ replyType: 'execute', answer: '버튼을 크게 할게요.', executeAction: 'edit', executePrompt: '버튼을 크게', targets: [] });
       else if (/블루투스.*(빼|꺼)/.test(q)) reply = JSON.stringify({ replyType: 'answer', answer: '블루투스를 뺄게요.', modules: [{ id: 'bluetooth', on: false }] });
       else if (/타이머.*(넣|켜)/.test(q)) reply = JSON.stringify({ replyType: 'answer', answer: '타이머를 켰어요.', modules: [{ id: 'timer', on: true }, { id: 'nope', on: true }] });
       else reply = JSON.stringify({ replyType: 'answer', answer: '출결은 localStorage 에 저장됩니다. DOM 을 다시 그립니다.', options: [] });
     }
     calls.push(kind);
+    prompts.push({ kind, system: sys, user });
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
     res.write(sse({ choices: [{ delta: { content: reply }, finish_reason: 'stop' }] }));
     res.write(sse({ choices: [], usage: { prompt_tokens: Math.round(user.length / 3), completion_tokens: Math.round(reply.length / 3) } }));
     res.end('data: [DONE]\n\n');
   });
-  return new Promise((r) => server.listen(0, '127.0.0.1', () => r({ server, url: `http://127.0.0.1:${server.address().port}/v1`, calls })));
+  return new Promise((r) => server.listen(0, '127.0.0.1', () => r({ server, url: `http://127.0.0.1:${server.address().port}/v1`, calls, prompts })));
 }

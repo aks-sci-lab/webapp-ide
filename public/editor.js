@@ -15,6 +15,7 @@ import { $, api, esc, toast, clientLog, setToastContext, dialog, confirmBox, pro
 import { initHistoryPanels } from './history-panels.js';
 import { initSkillsPanel } from './skills-panel.js';
 import { SKILLS } from './skills.js';
+import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
 import { initGuide, openGuide, refineVagueRequest, updateStartCard } from './guide-ui.js';
 
@@ -1139,12 +1140,12 @@ async function switchSessionMode(mode) {
   renderAll();
 }
 
-async function runVerifySession() {
+async function runVerifySession({ focus = null } = {}) {
   if (state.verify.running) return state.verify.report;
   state.verify.running = true;
   renderInspector();
   try {
-    state.verify.report = await api('POST', '/api/verify', { runBrowser: true });
+    state.verify.report = await api('POST', '/api/verify', { runBrowser: true, ...(focus ? { focus } : {}) });
     const s = await api('GET', '/api/sessions/verify').catch(() => ({ entries: [] }));
     state.verify.history = s.entries || [];
   } catch (e) {
@@ -1858,9 +1859,16 @@ async function runPlan() {
     layout: plan.layout?.enabled ? proj.status.layout : 'skipped',
     steps: plan.steps.map((s, i) => ({ target: s.target, result: proj.status[i] || 'skipped' })),
   });
-  projLog(`\n${ok}단계 완료. 🧪 검증 세션으로 바통을 넘겨 통합 검증을 실행합니다…\n`);
+  // 🗺 화면 구조가 그대로면 고친 곳과 이어진 곳만 다시 점검한다 (기능 지도)
+  const reorganized = Boolean(reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.layout);
+  const changed = { regions: [...new Set(regionSteps.map(({ s }) => s.target))], modules: moduleSteps.map(({ s }) => s.target.slice(7)) };
+  const focus = !reorganized && !cssSteps.length && (changed.regions.length || changed.modules.length) ? changed : null;
+  projLog(focus
+    ? `\n${ok}단계 완료. 🗺 기능 지도로 고친 곳과 이어진 곳만 다시 점검합니다…\n`
+    : `\n${ok}단계 완료. 🧪 검증 세션으로 바통을 넘겨 통합 검증을 실행합니다…\n`);
   try {
-    const vr = await runVerifySession();
+    const vr = await runVerifySession({ focus });
+    if (vr?.focus) projLog(`🗺 점검한 곳 ${vr.focus.regions.length}/${vr.focus.total}개: ${vr.focus.regions.map((id) => esc(region(id)?.title || id)).join(', ')}\n`);
     const vc = vr ? countVerifyIssues(vr) : null;
     if (vc && vc.totalErrors === 0) {
       projLog(`<span class="ok">✅ 검증 세션 통과 (문법·연결·런타임 오류 0건, 테스트 ${vc.testPass}/${vc.testsTotal} 통과)</span>\n`);
@@ -5383,6 +5391,32 @@ $('#btnCompactPr')?.addEventListener('click', async (ev) => {
   b.textContent = '📦 PR 요약';
 });
 
+// 🗺 고친 곳과 기능 지도로 이어진 곳만 다시 점검하고 결과를 대화 기록에 남긴다
+async function recheckConnected(focus) {
+  pushLiveActivity('run', '🗺 고친 곳과 이어진 곳만 다시 점검하는 중…', { session: 'integrated' });
+  const vr = await runVerifySession({ focus });
+  if (!vr) return null;
+  const vc = countVerifyIssues(vr);
+  const where = vr.focus ? `${vr.focus.regions.map((id) => region(id)?.title || id).join(', ')} (${vr.focus.regions.length}/${vr.focus.total}곳)` : '전체';
+  pushLiveActivity(vc.totalErrors ? 'err' : 'ok', vc.totalErrors
+    ? `⚠ 다시 점검(${where})에서 문제 ${vc.totalErrors}건 — 상단 "🤖 AI 검증 봇"에서 자동으로 고칠 수 있어요`
+    : `✅ 다시 점검(${where}): 문제 없음`, { session: 'integrated' });
+  return vr;
+}
+
+// 🗺 기능 지도에서 누른 곳: 입력창 위에 "📍 고칠 곳" 칩으로 보여 주고, 다음 대화에 함께 보낸다
+function renderMapFocus() {
+  const box = $('#mapFocusChip');
+  const f = state.mapFocus;
+  if (!f || (!f.regions?.length && !f.modules?.length)) { box?.remove(); return; }
+  const host = $('#previewPromptInput')?.parentElement;
+  if (!host) return;
+  const el = box || Object.assign(document.createElement('div'), { id: 'mapFocusChip', className: 'map-focus-chip' });
+  el.innerHTML = `<span>📍 고칠 곳: ${esc(f.label || [...(f.regions || []), ...(f.modules || [])].join(', '))}</span><button type="button" aria-label="고칠 곳 지우기">✕</button>`;
+  el.querySelector('button').onclick = () => { state.mapFocus = null; renderMapFocus(); };
+  if (!box) host.insertBefore(el, $('#ppModeSeg') || host.firstChild);
+}
+
 // 🧩 제작기 AI 가 모듈 자체를 이 프로젝트용으로 고친다 (원래 모듈은 그대로, ↩ 로 되돌리기)
 async function editModule(id, request) {
   const name = SKILLS.find((k) => k.id === id);
@@ -5446,7 +5480,9 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const executeEdit = async (execKind, execText, targets = []) => {
     setLiveState('수정 중…', true);
     if (execKind === 'module') {
-      for (const mid of targets) await editModule(mid, execText);
+      let any = false;
+      for (const mid of targets) any = (await editModule(mid, execText)).ok || any;
+      if (any) await recheckConnected({ modules: targets });
       return;
     }
     if (execKind === 'inspect' && state.inspected?.region) {
@@ -5463,7 +5499,9 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
     } else {
       proj.request = execText;
       pushLiveActivity('run', '🧭 통합 세션에서 수정 계획 방향성을 정리하는 중…', { session: 'integrated' });
-      proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images) });
+      const focus = { regions: targets.filter((t) => region(t)), modules: [] };
+      if (focus.regions.length) pushLiveActivity('run', `🗺 기능 지도: ${focus.regions.map((t) => region(t)?.title || t).join(', ')} 와(과) 이어진 곳만 보고 계획합니다`, { session: 'integrated' });
+      proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}) });
       const steps = proj.plan?.steps || [];
       const cleanDesc = (st) => {
         const raw = String(st.why || st.summary || st.prompt || '').split('\n')[0].trim();
@@ -5505,6 +5543,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         question: text,
         screenId,
         inspected: state.inspected,
+        focus: state.mapFocus || undefined,
         allowExecute: forceMode === 'auto',
         history: chatHistory.slice(-8),
       });
@@ -5513,12 +5552,18 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       else pushLiveActivity('ai', r.answer, { replyType: r.replyType, options: r.options || [], skipPersist: true });
       if (r.compactedPr) toast(`📦 대화가 상한선을 넘어 ${r.compactedPr.id}로 요약·아카이브되었습니다`);
       if (r.modules?.length) await applyModuleChanges(r.modules);
+      state.mapFocus = null;
+      renderMapFocus();
       if (r.replyType === 'execute' && forceMode === 'auto') {
         await executeEdit(r.executeAction === 'layout' ? 'layout' : r.executeAction === 'module' ? 'module' : 'feature', r.executePrompt || text, r.targets || []);
       }
     } else {
       pushLiveActivity('run', `▶ [${route.label}] ${text}`);
-      await executeEdit(route.kind, text);
+      const mf = state.mapFocus;
+      state.mapFocus = null;
+      renderMapFocus();
+      if (mf?.modules?.length) await executeEdit('module', text, mf.modules);
+      else await executeEdit(route.kind, text, mf?.regions || []);
     }
   } catch (e) {
     pushLiveActivity('err', `✗ 오류: ${e.message}`);
@@ -5632,6 +5677,25 @@ async function boot() {
     sendEdit: (text) => runPreviewPrompt({ overrideText: text, overrideMode: 'edit' }),
   });
   $('#btnGuide')?.addEventListener('click', () => openGuide());
+  // 🗺 기능 지도: 눌러서 이어진 곳 보기 → "이거 고쳐 줘"는 그 곳만 제작기 AI 에게
+  initFeatureMap({
+    api,
+    showRegion: (rid, sid) => {
+      setView('preview');
+      if (sid && sid !== state.activeScreenId) $(`#previewScreenBar [data-preview-screen="${CSS.escape(sid)}"]`)?.click();
+      setTimeout(() => preview.contentWindow?.postMessage({ type: 'highlight', region: rid }, '*'), 350);
+    },
+    sendFix: (text, focus) => {
+      setView('preview');
+      state.mapFocus = focus;
+      renderMapFocus();
+      runPreviewPrompt({ overrideText: text, overrideMode: 'auto' });
+    },
+    moveFeature: async (fid, from, to) => {
+      try { await moveFeature(fid, from, to); } catch (e) { toast(e.message, true); }
+    },
+  });
+  $('#btnFeatureMap')?.addEventListener('click', () => openFeatureMap());
   initHistoryPanels();
   initFieldErrorsPanel({
     // 실사용 오류 → 검증 세션에서 다시 검증(오류 목록 포함) → 실패 영역 자동 수정 루프

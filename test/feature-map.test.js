@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildFeatureMap, relatedRegions, regionLinksText, mapText, scanStorage, words } from '../lib/feature-map.js';
+import { buildPlanPrompt } from '../lib/planner.js';
+import { buildChatPrompt, runChatHarness } from '../lib/chat-harness.js';
+
+const layout = {
+  name: '우리 반',
+  screens: [
+    { id: 'today', title: '오늘 출결', grid: { cols: 12, rows: 12 }, regions: [{ id: 'check', title: '오늘 출결 체크', x: 0, y: 0, w: 12, h: 6 }, { id: 'clock', title: '수업 타이머', x: 0, y: 6, w: 12, h: 6 }] },
+    { id: 'sum', title: '모아 보기', grid: { cols: 12, rows: 12 }, regions: [{ id: 'table', title: '월별 출결표', x: 0, y: 0, w: 12, h: 12 }] },
+  ],
+};
+const files = {
+  check: { html: '<div><h2>오늘 출결</h2><ul id="att-list"></ul><button id="save">저장</button></div>', js: "const KEY = 'att:changed';\napp.store.set('attendance', list);\napp.emit(KEY, list);\napp.set('today', d);", css: '' },
+  clock: { html: '<div id="timer"></div>', js: "app.timer.mount('#timer', { seconds: 60 });", css: '' },
+  table: { html: '<table id="month"></table>', js: "app.on('att:changed', draw);\nconst rows = app.store.get('attendance', []);\nlocalStorage.getItem('memo');", css: '' },
+};
+const modules = [{ id: 'timer', icon: '⏱', title: '타이머', on: true, usedIn: ['clock'] }, { id: 'qr', icon: '🔳', title: 'QR', on: false, usedIn: [] }];
+const spec = { screens: [{ title: '오늘 출결', items: [{ id: 'a', text: '오늘 출결 체크하기' }, { id: 'b', text: '월별 출결표 보기' }, { id: 'c', text: '⏱ 큰 숫자 타이머', module: 'timer' }, { id: 'd', text: '학부모 문자 보내기' }] }] };
+
+test('기능 지도: 화면·영역·작은 기능·저장 키·이벤트·모듈을 코드에서 읽어 잇는다', () => {
+  assert.deepEqual(scanStorage(files.table.js), { writes: [], reads: ['attendance', 'memo'] });
+  assert.ok(words('출결을 저장하기').includes('출결'));
+  const map = buildFeatureMap({ layout, files, modules, spec });
+  assert.deepEqual(map.screens.map((s) => s.regions), [['check', 'clock'], ['table']]);
+  assert.equal(map.regions.table.screen, 'sum');
+  assert.ok(map.regions.check.blocks.length >= 1);
+  const kinds = map.edges.filter((e) => e.from === 'check' && e.to === 'table').map((e) => `${e.kind}:${e.name}`).sort();
+  assert.deepEqual(kinds, ['event:att:changed', 'store:attendance']);
+  assert.deepEqual(map.regions.clock.modules, ['timer']);
+  assert.deepEqual(map.modules.map((m) => m.id), ['timer'], '꺼 둔 모듈은 지도에 없음');
+  // 요청서 항목이 맞는 영역에 붙고, 못 찾은 것은 따로
+  assert.deepEqual(map.regions.check.items.map((i) => i.id), ['a']);
+  assert.deepEqual(map.regions.table.items.map((i) => i.id), ['b']);
+  assert.deepEqual(map.regions.clock.items.map((i) => i.id), ['c']);
+  assert.deepEqual(map.unmatched.map((u) => u.id), ['d']);
+});
+
+test('기능 지도: 고친 곳 → 이어진 곳, 영역 AI 에게 줄 약속, 짧은 지도 글', () => {
+  const map = buildFeatureMap({ layout, files, modules, spec });
+  assert.deepEqual(relatedRegions(map, ['check']).sort(), ['check', 'table']);
+  assert.deepEqual(relatedRegions(map, ['clock']), ['clock'], '이어진 곳이 없으면 자기만');
+  assert.deepEqual(relatedRegions(map, [], { modules: ['timer'] }), ['clock'], '모듈을 고치면 그 모듈을 쓰는 곳');
+  const links = regionLinksText(map, 'table');
+  assert.match(links, /check\(오늘 출결 체크\) 의 이벤트 "att:changed"/);
+  assert.match(links, /저장 키 "attendance"/);
+  assert.equal(regionLinksText(map, 'nope'), '');
+  const all = mapText(map);
+  assert.match(all, /\[화면 오늘 출결\]/);
+  assert.match(all, /이벤트 att:changed→table/);
+  const focused = mapText(map, { focus: ['clock'] });
+  assert.match(focused, /clock "수업 타이머" ★/);
+  assert.doesNotMatch(focused, /table/, '초점이 있으면 이어진 곳만');
+});
+
+test('기능 지도가 계획·대화 AI 에게 간다: 고른 곳과 이어진 곳, 실행 대상이 비면 고른 곳으로', async () => {
+  const map = buildFeatureMap({ layout, files, modules, spec });
+  const p = buildPlanPrompt({ layout: { ...layout, grid: { cols: 12, rows: 12 } }, regions: {}, request: '출결 저장 방식 바꿔', sharedCss: '', featureMap: mapText(map, { focus: ['check'] }), focus: { regions: ['check'], modules: [], related: relatedRegions(map, ['check']) } });
+  assert.match(p, /# 🗺 기능 지도/);
+  assert.match(p, /고른 곳: check/);
+  assert.match(p, /이어진 곳: table/);
+  const ctx = { projectName: 'x', screens: [], featureMap: mapText(map), focus: { regions: [{ id: 'check', title: '오늘 출결 체크' }], modules: [], related: ['table'] } };
+  const built = buildChatPrompt({ question: '버튼 크게', ctx });
+  assert.match(built.prompt, /기능 지도에서 누른 곳: 영역 check/);
+  assert.ok(built.parts.some((x) => x.key === 'map'));
+  const out = await runChatHarness({ question: '버튼 크게', ctx, regionIds: ['check', 'clock', 'table'], call: async () => JSON.stringify({ replyType: 'execute', answer: '크게 할게요', executeAction: 'edit', executePrompt: '버튼을 크게', targets: [] }) });
+  assert.deepEqual(out.targets, ['check']);
+  assert.ok(out.checks.some((c) => c.id === 'focus'));
+});

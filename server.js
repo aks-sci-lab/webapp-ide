@@ -38,6 +38,7 @@ import { QuotaGuard, DEFAULT_FREE_MODE, normalizeFreeMode, isRateOrOverloadError
 import { spawn } from 'node:child_process';
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
+import { buildFeatureMap, relatedRegions, regionLinksText, mapText } from './lib/feature-map.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
   DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist,
@@ -1000,7 +1001,8 @@ async function regionPrompt(regionId, request, projectRequest = '', override = n
   if (history.at(-1)?.text === current) history = history.slice(0, -1);
   history = history.slice(-n);
   const skillNote = skillsPromptSection(await project.readSkills());
-  const prompt = buildPrompt({ layout, region, files, request: request || files.prompt, shared, inherited, projectRequest, measured, decisions, history });
+  const links = await featureMap().then((m) => regionLinksText(m, region.id)).catch(() => '');
+  const prompt = buildPrompt({ layout, region, files, request: request || files.prompt, shared, inherited, projectRequest, measured, decisions, history, links });
   // 켜 둔 스킬 사용법은 "# 요청" 바로 앞에 넣어 AI 가 직접 다시 만들지 않게 한다
   const at = prompt.lastIndexOf('\n# 요청\n');
   return { region, files, prompt: skillNote ? (at >= 0 ? prompt.slice(0, at) + skillNote + prompt.slice(at) : prompt + skillNote) : prompt };
@@ -1100,7 +1102,11 @@ app.post('/api/project/plan', wrap(async (req, res) => {
   const prCtx = await new ChatMemoryStore(project).buildPrContext(4);
   const reqWithCtx = `${request}${userImages.length ? `\n\n(참고 이미지 ${userImages.length}장이 첨부되었습니다. 이미지의 레이아웃 구조·구성 요소를 참고해 영역과 배치를 계획하세요.)` : ''}${prCtx}`;
   const planModules = (await moduleInfo()).filter((m) => m.on && m.editable);
+  const focus = focusBody(req.body.focus);
+  const fmap = await featureMap().catch(() => null);
   const prompt = buildPlanPrompt({
+    featureMap: fmap ? mapText(fmap, { focus: focus.regions, max: 2500 }) : '',
+    focus: fmap && (focus.regions.length || focus.modules.length) ? { ...focus, related: relatedRegions(fmap, focus.regions, { modules: focus.modules }) } : null,
     layout,
     regions,
     request: reqWithCtx,
@@ -1848,7 +1854,7 @@ const readHarnessTests = async () => {
 };
 
 // 채팅 AI 에게 줄 프로젝트 맥락 (하네스가 글자 예산 안에서 골라 넣는다)
-async function chatContext(screenId, inspected) {
+async function chatContext(screenId, inspected, focus = null) {
   const layout = await project.getLayout();
   const screens = getScreens(layout).map((sc) => ({
     id: sc.id,
@@ -1867,9 +1873,18 @@ async function chatContext(screenId, inspected) {
     const f = await project.readRegion(inspected.region).catch(() => null);
     if (f) regionCode = { id: inspected.region, html: f.html.slice(0, 4000), css: f.css.slice(0, 2500), js: f.js.slice(0, 5000) };
   }
+  const fmap = await featureMap().catch(() => null);
+  const focusRegions = (focus?.regions || []).filter((id) => regionIds.includes(id));
+  const focusModules = (focus?.modules || []).filter((id) => modules.some((m) => m.id === id && m.on));
   return {
     regionIds,
     ctx: {
+      featureMap: fmap ? mapText(fmap, { focus: focusRegions, max: 2000 }) : '',
+      focus: focusRegions.length || focusModules.length ? {
+        regions: focusRegions.map((id) => ({ id, title: fmap?.regions[id]?.title || id })),
+        modules: focusModules.map((id) => { const m = modules.find((x) => x.id === id); return { id, title: `${m.icon} ${m.title}` }; }),
+        related: fmap ? relatedRegions(fmap, focusRegions, { modules: focusModules }).filter((id) => !focusRegions.includes(id)) : [],
+      } : null,
       projectName: layout.name || path.basename(project.root),
       screenId: screenId || screens[0]?.id || 'main',
       screens,
@@ -1886,9 +1901,9 @@ async function chatContext(screenId, inspected) {
 }
 
 // 질문 하나를 하네스로 돌린다. save=false 면 대화 기록에 남기지 않는다 (하네스 시험용)
-async function runChat({ question, screenId = '', inspected = null, allowExecute = true, history = [], save = true, onStage = () => {} }) {
+async function runChat({ question, screenId = '', inspected = null, focus = null, allowExecute = true, history = [], save = true, onStage = () => {} }) {
   const harness = await readHarness();
-  const { ctx, regionIds } = await chatContext(screenId, inspected);
+  const { ctx, regionIds } = await chatContext(screenId, inspected, focus);
   const settings = await getSettings();
   const out = await runChatHarness({
     question,
@@ -1938,6 +1953,7 @@ const chatBody = (b = {}) => {
     question,
     screenId: String(b.screenId || '').trim().slice(0, 60),
     inspected: b.inspected && typeof b.inspected === 'object' ? b.inspected : null,
+    focus: focusBody(b.focus),
     allowExecute: Boolean(b.allowExecute),
     history: Array.isArray(b.history) ? b.history.slice(-20).map((h) => ({ role: h?.role === 'user' ? 'user' : 'assistant', text: String(h?.text || '').slice(0, 1000) })) : [],
   };
@@ -1980,6 +1996,39 @@ async function moduleInfo() {
 }
 
 app.get('/api/modules', wrap(async (req, res) => res.json({ modules: await moduleInfo() })));
+
+// 🗺 기능 지도 (코드에서 그대로 읽음, AI 안 씀)
+async function featureMap() {
+  const layout = await project.getLayout();
+  const leafIds = flatten(layout).filter((e) => !isContainer(e.region)).map((e) => e.region.id);
+  const files = {};
+  const notes = {};
+  for (const id of leafIds) {
+    // 작은 기능(블록)에 기능 ID 를 붙여 둔다 → 지도에서 끌어 옮길 수 있게 (이미 있으면 그대로)
+    files[id] = await ensureFeatureIds(id).catch(() => project.readRegion(id)).catch(() => ({ html: '', css: '', js: '', prompt: '' }));
+    notes[id] = await project.readFeatureNotes(id).catch(() => ({}));
+  }
+  const guide = await readProjectJson(GUIDE_FILE, null).catch(() => null);
+  return buildFeatureMap({
+    layout, files, notes, noteOf,
+    modules: await moduleInfo(),
+    provided: skillsProvides(await project.readSkills().catch(() => null)),
+    spec: guide?.spec || null,
+  });
+}
+const focusBody = (f) => ({
+  regions: (Array.isArray(f?.regions) ? f.regions : []).map(String).filter((x) => /^[a-z][a-z0-9-]{0,39}$/.test(x)).slice(0, 12),
+  modules: (Array.isArray(f?.modules) ? f.modules : []).map(String).filter((x) => /^[a-zA-Z]{2,20}$/.test(x)).slice(0, 6),
+});
+
+app.get('/api/feature-map', wrap(async (req, res) => res.json(await featureMap())));
+
+// 고친 곳 → 다시 점검할 곳 (고친 곳 + 이어진 곳)
+app.post('/api/feature-map/related', wrap(async (req, res) => {
+  const f = focusBody(req.body);
+  const map = await featureMap();
+  res.json({ regions: relatedRegions(map, f.regions, { modules: f.modules }), total: Object.keys(map.regions).length });
+}));
 
 app.post('/api/modules/:id/edit', wrap(async (req, res) => {
   const id = String(req.params.id);
@@ -2290,7 +2339,16 @@ ${regions.join('\n\n')}
 }));
 
 app.post('/api/verify', wrap(async (req, res) => {
-  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false });
+  // focus: 고친 곳만 주면 기능 지도로 이어진 곳까지 넓혀 그곳만 다시 점검 (화면 크기 점검은 건너뜀)
+  const f = focusBody(req.body?.focus);
+  let focus = null;
+  if (f.regions.length || f.modules.length) {
+    const map = await featureMap();
+    focus = { changed: f.regions, modules: f.modules, regions: relatedRegions(map, f.regions, { modules: f.modules }), total: Object.keys(map.regions).length };
+    if (!focus.regions.length) focus = null;
+  }
+  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, ...(focus ? { focus: focus.regions, viewports: false } : {}) });
+  if (focus) report.focus = focus;
   await attachFieldErrors(report);
   logger.event('verify', { ok: report.ok, syntaxErrors: report.syntaxErrors.length, connectionIssues: report.connectionIssues.length, runtimeErrors: report.browser?.runtimeErrors?.length || 0 });
   const tests = report.browser?.testResults || [];
@@ -2299,7 +2357,7 @@ app.post('/api/verify', wrap(async (req, res) => {
     role: 'verify',
     status: report.ok ? 'ok' : 'error',
     summary: report.ok
-      ? `통합 검증 통과 (테스트 ${passed}/${tests.length}, 오류 0건)`
+      ? `${focus ? `🗺 이어진 곳만(${focus.regions.length}/${focus.total}) ` : ''}통합 검증 통과 (테스트 ${passed}/${tests.length}, 오류 0건)`
       : `검증 문제 발견 (문법 ${report.syntaxErrors.length}, 연결 ${report.connectionIssues.length}, 런타임 ${report.browser?.runtimeErrors?.length || 0}, 테스트 ${passed}/${tests.length})`,
   }).catch(() => {});
   res.json(report);

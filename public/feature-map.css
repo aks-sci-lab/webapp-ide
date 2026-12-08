@@ -1,0 +1,62 @@
+/* 🗺 기능 지도 — 길잡이 시트(guide.css)와 같은 모양, 더 넓게 */
+.fm-root { z-index: 905; }
+.fm-sheet { width: min(1120px, 100vw); height: min(90vh, 900px); max-height: none; }
+.fm-body { position: relative; padding-left: 22px; }
+.fm-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 10px; scrollbar-width: none; }
+.fm-tab { flex: none; min-height: 38px; padding: 0 14px; border-radius: 19px; border: 1.5px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.fm-tab.on { border-color: var(--accent); background: var(--accent); color: #fff; }
+.fm-board { position: relative; }
+.fm-lines { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 6; overflow: visible; color: var(--accent); }
+.fm-line { fill: none; stroke: currentColor; stroke-width: 3; stroke-dasharray: 7 5; animation: fm-dash 1s linear infinite; opacity: .9; }
+.fm-line.store { color: #0f9d6b; stroke: #0f9d6b; }
+.fm-line.state { stroke: #c27c0e; }
+.fm-line.module { stroke: #8a63d2; }
+.fm-line-label { font-size: 12px; font-weight: 700; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 5px; }
+@keyframes fm-dash { to { stroke-dashoffset: -24; } }
+.fm-screen { margin: 0 0 16px; }
+.fm-screen h4 { margin: 4px 0 8px; font-size: 14px; color: var(--muted); }
+.fm-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.fm-card { position: relative; z-index: 1; padding: 12px; border: 1.5px solid var(--line); border-radius: 16px; background: var(--panel); cursor: pointer; transition: opacity .15s, border-color .15s, transform .08s, box-shadow .15s; outline: none; }
+.fm-card:active { transform: scale(.985); }
+.fm-card:focus-visible { border-color: var(--accent); }
+.fm-card header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.fm-card header b { flex: 1; font-size: 15px; }
+.fm-card.sel { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); z-index: 4; }
+.fm-card.near { border-color: var(--accent); border-style: dashed; z-index: 4; }
+.fm-card.dim { opacity: .38; }
+.fm-card.drop { border-color: #0f9d6b; background: rgba(15, 157, 107, .08); border-style: solid; }
+.fm-card.empty { border-style: dashed; }
+.fm-link-n { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.fm-empty { margin: 0; color: var(--muted); font-size: 13px; }
+.fm-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.fm-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 30px; padding: 4px 10px; border-radius: 15px; background: var(--bg); border: 1px solid var(--line); font-size: 13px; line-height: 1.3; color: var(--text); overflow: hidden; text-overflow: ellipsis; touch-action: pan-y; user-select: none; }
+.fm-chip.on { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.fm-chip.bad { border-color: #d14343; }
+.fm-chip.todo { cursor: pointer; font: inherit; font-size: 13px; border-style: dashed; }
+.fm-chip[data-fm-fid] { cursor: grab; }
+.fm-grip { font-style: normal; color: var(--muted); font-size: 12px; }
+.fm-more { font-size: 12px; color: var(--muted); align-self: center; }
+.fm-mods { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.fm-mod-badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: rgba(138, 99, 210, .12); color: var(--text); }
+.fm-mod { background: rgba(138, 99, 210, .05); }
+.fm-warn { margin: 8px 0 0; padding: 10px 12px; border-radius: 12px; background: rgba(209, 67, 67, .08); color: #b33; font-size: 13px; }
+.fm-foot { flex-wrap: wrap; }
+.fm-foot .gd-btn { white-space: nowrap; }
+.fm-picked { flex: 1 1 220px; display: grid; gap: 2px; min-width: 0; }
+.fm-picked b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fm-picked small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fm-dragging { cursor: grabbing; }
+.fm-ghost { position: fixed; z-index: 2000; pointer-events: none; transform: translate(-50%, -120%) rotate(-2deg); box-shadow: 0 10px 24px rgba(0, 0, 0, .22); background: var(--panel); border-color: var(--accent); }
+@media (max-width: 600px) {
+  .fm-sheet { height: 92vh; border-radius: 20px 20px 0 0; }
+  .fm-cards { grid-template-columns: 1fr; }
+  .fm-picked { flex-basis: 100%; }
+  .fm-foot .gd-btn { flex: 1 1 0; }
+}
+/* 대화창 위 "📍 고칠 곳" 칩 */
+.map-focus-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border-radius: 14px; background: var(--accent-soft); border: 1px solid var(--accent); font-size: 12px; white-space: nowrap; max-width: 260px; overflow: hidden; }
+.map-focus-chip span { overflow: hidden; text-overflow: ellipsis; }
+.map-focus-chip button { border: 0; background: transparent; cursor: pointer; font-size: 12px; color: var(--text); }
+.fm-sub { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.fm-sub small { display: block; color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+.fm-chip.small { min-height: 26px; font-size: 12px; }
