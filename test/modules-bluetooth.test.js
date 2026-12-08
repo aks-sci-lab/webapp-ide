@@ -100,7 +100,7 @@ test('unsupported browsers get a plain reason, never a crash', async () => {
   const http = sandbox({ secure: false, navigator: { bluetooth: {} } });
   assert.equal(http.app.ble.support().bleReason, 'insecure');
   await assert.rejects(http.app.ble.add({ via: 'serial' }), /https/);
-  const framed = sandbox({ navigator: { bluetooth: {} }, policy: { allowsFeature: (f) => f !== 'bluetooth' } });
+  const framed = sandbox({ navigator: { bluetooth: {} }, policy: { features: () => ['bluetooth', 'serial'], allowsFeature: (f) => f !== 'bluetooth' } });
   assert.equal(framed.app.ble.support().bleReason, 'frame');
   const ff = sandbox({ navigator: { userAgent: 'Firefox/130' } });
   await assert.rejects(ff.app.ble.add(), /크롬이나 엣지/);

@@ -27,7 +27,8 @@ const RUNTIME = String.raw`(() => {
   // ── 이 브라우저에서 되는지 ──
   const isIOS = /iPad|iPhone|iPod/.test(ua) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
   const isMobile = isIOS || /Android/i.test(ua);
-  const policyAllows = (f) => { try { const p = document.permissionsPolicy || document.featurePolicy; return !p || !p.allowsFeature || p.allowsFeature(f); } catch { return true; } };
+  // 브라우저가 모르는 기능 이름이면 allowsFeature 가 false 를 주므로, 아는 이름일 때만 막힘으로 본다
+  const policyAllows = (f) => { try { const p = document.permissionsPolicy || document.featurePolicy; if (!p || !p.allowsFeature) return true; if (p.features && !p.features().includes(f)) return true; return p.allowsFeature(f); } catch { return true; } };
   const REASON = {
     insecure: '블루투스·시리얼 연결은 https:// 주소나 이 컴퓨터(localhost)에서 연 화면에서만 됩니다. 지금 주소(' + ((window.location && location.protocol) || '') + '//)에서는 브라우저가 막아요.',
     ios: '아이폰·아이패드의 사파리·크롬은 블루투스 연결을 지원하지 않아요. App Store 의 "Bluefy" 브라우저로 이 주소를 열거나, 안드로이드 폰·PC 의 크롬/엣지를 쓰세요.',
@@ -43,7 +44,7 @@ const RUNTIME = String.raw`(() => {
     if (!nav.bluetooth) out.bleReason = isIOS ? 'ios' : 'browser';
     else if (!policyAllows('bluetooth')) out.bleReason = 'frame';
     else out.ble = true;
-    if (!nav.serial) out.serialReason = isMobile ? 'mobile' : 'serialBrowser';
+    if (!nav.serial || isIOS) out.serialReason = isMobile ? 'mobile' : 'serialBrowser';
     else if (!policyAllows('serial')) out.serialReason = 'frame';
     else out.serial = true;
     return out;
@@ -126,7 +127,7 @@ const RUNTIME = String.raw`(() => {
   const bytes = (v) => (v instanceof Uint8Array ? v : v && v.buffer ? new Uint8Array(v.buffer, v.byteOffset || 0, v.byteLength) : new Uint8Array(0));
 
   const make = (o) => {
-    const r = { id: o.id, name: o.name, via: o.via, profile: o.profile || o.via, status: 'off', color: o.color || nextColor(), last: null, count: 0, history: [], buf: '', dec: new TextDecoder(), retryN: 0, seq: ++seq, bt: o.bt || null, port: o.port || null, custom: o.custom || null, baud: o.baudRate || null, sent: [], error: '' };
+    const r = { id: o.id, name: o.name, via: o.via, profile: o.profile || o.via, status: 'off', color: o.color || nextColor(), last: null, count: 0, history: [], buf: '', dec: new TextDecoder(), retryN: 0, seq: ++seq, bt: o.bt || null, port: o.port || null, custom: o.custom || null, baud: o.baudRate || null, sent: [], outLog: [], error: '' };
     r.onValue = (ev) => feed(r, r.dec.decode(bytes(ev.target.value), { stream: true }));
     if (r.bt && r.bt.addEventListener) r.bt.addEventListener('gattserverdisconnected', () => lost(r));
     devs.set(r.id, r);
@@ -324,6 +325,8 @@ const RUNTIME = String.raw`(() => {
       if (r.status !== 'connected') return Promise.reject(fail(new Error(label(r) + ' 은(는) 지금 연결되어 있지 않아요'), r));
       const data = new TextEncoder().encode(String(text == null ? '' : text));
       r.q = (r.q || Promise.resolve()).catch(() => {}).then(async () => {
+        r.outLog.push({ at: Date.now(), line: String(text).replace(/\r?\n$/, '') });
+        if (r.outLog.length > 50) r.outLog.shift();
         if (r.via === 'fake') { r.sent.push(String(text)); return; }
         if (r.via === 'serial') { if (!r.writer) throw new Error('이 포트에는 보낼 수 없어요'); await r.writer.write(data); return; }
         const c = r.tx;
@@ -436,13 +439,15 @@ const RUNTIME = String.raw`(() => {
     const p = pts.map((y, i) => (i * 100 / (pts.length - 1)).toFixed(1) + ',' + (22 - (y - lo) / span * 20).toFixed(1)).join(' ');
     return '<svg class="ide-ble-spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polyline points="' + p + '"/></svg>';
   };
-  const sheet = (html, cls) => {
+  // 팝업은 한 번에 하나: 새로 열면 앞 것은 닫는다. 처리기는 요소마다 종류별로 하나만 붙인다
+  const sheet = (html, cls, onClick, onClose) => {
+    document.querySelectorAll('dialog.ide-ble-sheet').forEach((x) => x.close());
     const d = document.createElement('dialog');
     d.className = 'ide-ble-sheet ' + (cls || '');
     d.innerHTML = html;
     document.body.appendChild(d);
-    d.addEventListener('close', () => d.remove());
-    d.addEventListener('click', (e) => { if (e.target === d) d.close(); }); // 바깥(어두운 곳)을 누르면 닫기
+    d.addEventListener('close', () => { if (onClose) onClose(); d.remove(); });
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); else if (onClick) onClick(e); }); // 바깥(어두운 곳)을 누르면 닫기
     if (d.showModal) d.showModal(); else d.setAttribute('open', '');
     return d;
   };
@@ -485,7 +490,7 @@ const RUNTIME = String.raw`(() => {
               '<span class="ide-ble-state">' + esc(v.statusText) + (v.profileText ? ' · ' + esc(v.profileText) : '') + '</span>' +
               '<span class="ide-ble-val">' + esc(fmtVal(r.last)) + '</span>' + spark(r) +
             '</button>' +
-            (r.status === 'lost' || r.status === 'off' ? '<button type="button" class="ide-ble-quick" data-ble="reconnect" title="다시 연결">↻</button>' : '') +
+            (r.status === 'lost' || r.status === 'off' ? '<button type="button" class="ide-ble-quick" data-ble="reconnect"><span>↻</span>다시<br>연결</button>' : '') +
           '</li>';
         }).join('');
       }
@@ -507,8 +512,7 @@ const RUNTIME = String.raw`(() => {
         choice('serial', '🔌', '시리얼 (HC-05·HC-06 / USB)', 'HC-06 은 먼저 PC 블루투스 설정에서 페어링하세요', st.serial, reasonText(st.serialReason)) +
         (allowFake ? choice('fake', '🧪', '연습용 가짜 장치', '장치 없이 화면과 그래프를 시험해 봅니다', true, '') : '') +
         '<p class="ide-ble-tip">장치를 하나 고르면 목록에 올라가요. 모둠 수만큼 <b>＋ 장치 추가</b>를 반복하세요 (최대 ' + opts.max + '개).</p>' +
-        '<menu><button value="cancel">닫기</button></menu></form>', 'ide-ble-addsheet');
-      d.addEventListener('click', (e) => {
+        '<menu><button value="cancel" autofocus>닫기</button></menu></form>', 'ide-ble-addsheet', (e) => {
         const b = e.target.closest('[data-add]');
         if (!b || b.disabled) return;
         d.close();
@@ -524,7 +528,7 @@ const RUNTIME = String.raw`(() => {
         '<div class="ide-ble-btns"><button type="button" data-d="reconnect">↻ 다시 연결</button><button type="button" data-d="disconnect">연결 끊기</button><button type="button" data-d="remove" class="danger">목록에서 빼기</button></div>' +
         '<pre class="ide-ble-log" aria-label="받은 글"></pre>' +
         '<div class="ide-ble-send"><input placeholder="장치로 보낼 글 (예: LED ON)" aria-label="장치로 보낼 글"><button type="button" data-d="send">보내기</button></div>' +
-        '<menu><button value="cancel">닫기</button></menu></form>', 'ide-ble-devsheet');
+        '<menu><button value="cancel" autofocus>닫기</button></menu></form>', 'ide-ble-devsheet', (e) => onClick(e), () => { if (devSheet && devSheet.d === d) devSheet = null; });
       d.style.setProperty('--ble-c', r.color);
       const nick = d.querySelector('.ide-ble-nick');
       nick.value = label(r);
@@ -543,11 +547,12 @@ const RUNTIME = String.raw`(() => {
         d.querySelector('.ide-ble-send').hidden = r.status !== 'connected' || (r.via === 'ble' && !r.tx);
         const log = d.querySelector('.ide-ble-log');
         const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
-        log.textContent = r.history.slice(-30).map((x) => new Date(x.at).toLocaleTimeString('ko-KR', { hour12: false }) + '  ' + x.line).join('\n') || '(아직 받은 글이 없어요)';
+        const rows = r.history.slice(-30).map((x) => ({ at: x.at, t: '  ' + x.line })).concat(r.outLog.slice(-10).map((x) => ({ at: x.at, t: ' → ' + x.line }))).sort((a, b) => a.at - b.at).slice(-30);
+        log.textContent = rows.map((x) => new Date(x.at).toLocaleTimeString('ko-KR', { hour12: false }) + x.t).join('\n') || '(아직 받은 글이 없어요)';
         if (atEnd) log.scrollTop = log.scrollHeight;
       };
       let confirmT = null;
-      d.addEventListener('click', async (e) => {
+      const onClick = async (e) => {
         const b = e.target.closest('[data-d]');
         if (!b) return;
         const k = b.dataset.d;
@@ -563,9 +568,8 @@ const RUNTIME = String.raw`(() => {
             await B.sendLine(r.id, inp.value); inp.value = ''; inp.focus();
           }
         } catch (err) { if (!err.cancelled) toast(err.message, true); }
-      });
+      };
       d.querySelector('.ide-ble-send input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('[data-d=send]').click(); } });
-      d.addEventListener('close', () => { if (devSheet && devSheet.d === d) devSheet = null; });
       devSheet = { d, refresh };
       refresh();
     };
@@ -656,10 +660,11 @@ const CSS = `.ide-ble { position: relative; display: flex; flex-direction: colum
 .ide-ble-val { color: #222; font-variant-numeric: tabular-nums; font-size: 14px; }
 .ide-ble-spark { grid-column: 1 / -1; width: 100%; height: 22px; margin-top: 2px; }
 .ide-ble-spark polyline { fill: none; stroke: var(--ble-c, #1c7ed6); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.ide-ble-quick { border: 0; background: #fff4e6; color: #d9480f; font-size: 20px; width: 48px; cursor: pointer; }
+.ide-ble-quick { border: 0; background: #fff4e6; color: #d9480f; font: 600 12px/1.3 system-ui, "Malgun Gothic", sans-serif; width: 58px; cursor: pointer; }
+.ide-ble-quick span { display: block; font-size: 20px; }
 .ide-ble-toast { position: sticky; bottom: 8px; align-self: center; max-width: 100%; padding: 8px 14px; border-radius: 18px; background: #212529; color: #fff; font-size: 14px; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
 .ide-ble-toast.bad { background: #c92a2a; }
-.ide-ble-sheet { border: 0; border-radius: 18px; padding: 18px; width: min(460px, calc(100% - 24px)); max-height: 86vh; box-shadow: 0 10px 40px rgba(0,0,0,.25); font: 15px system-ui, "Malgun Gothic", sans-serif; color: #222; }
+.ide-ble-sheet { box-sizing: border-box; border: 0; border-radius: 18px; padding: 18px; width: min(460px, calc(100% - 24px)); max-height: 86vh; box-shadow: 0 10px 40px rgba(0,0,0,.25); font: 15px system-ui, "Malgun Gothic", sans-serif; color: #222; }
 .ide-ble-sheet::backdrop { background: rgba(0,0,0,.35); }
 .ide-ble-sheet h3 { margin: 0 0 12px; font-size: 18px; }
 .ide-ble-sheet menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 14px 0 0; }
