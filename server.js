@@ -23,6 +23,7 @@ import { Snapshots } from './lib/snapshots.js';
 import { checkRegionOutput, jsSyntaxError } from './lib/validate.js';
 import { scanConnections, analyzeAppJs, extractFunction } from './lib/analysis.js';
 import vm from 'node:vm';
+import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS } from './lib/chat-harness.js';
 import { makeOffline } from './lib/offline.js';
 import { exportElectronProject, buildElectronExe } from './lib/electron-export.js';
 import { shoot, onlyRegionStyle, findBrowser } from './lib/shot.js';
@@ -1820,102 +1821,207 @@ app.get('/api/chat/memory/archive', wrap(async (req, res) => {
   res.json({ prId, entries: await chatMemory().readArchive(prId, limit) });
 }));
 
-// ── 미리보기 하단 프롬프트 양방향 의사소통 (질문 응답 · AI가 의견 묻기 · 명확하면 즉시 실행 판정) ──
-app.post('/api/chat/ask', wrap(async (req, res) => {
-  const question = String(req.body?.question || '').trim();
-  if (!question) throw new Error('내용을 입력하세요');
-  const screenId = String(req.body?.screenId || '').trim();
-  const inspected = req.body?.inspected || null;
-  const allowExecute = Boolean(req.body?.allowExecute);
-  const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
+// ── AI 채팅 (미리보기 아래 입력창 · 💬 AI 채팅 창 공통): 하네스가 프롬프트를 조립하고 응답을 검사한다 ──
+// .sessions/ 에 둔다: 파일 감시(미리보기 자동 새로고침)가 건너뛰는 폴더라 대화할 때마다 미리보기가 다시 뜨지 않는다
+const HARNESS_FILE = '.sessions/chat-harness.json';
+const HARNESS_TESTS_FILE = '.sessions/chat-harness-tests.json';
+const TRACES_FILE = '.sessions/chat-traces.json';
+const readProjectJson = async (name, fallback) => {
+  try { return JSON.parse(await fs.readFile(path.join(project.root, name), 'utf8')); } catch { return fallback; }
+};
+const writeProjectJson = async (name, data) => {
+  const p = path.join(project.root, name);
+  await fs.mkdir(path.dirname(p), { recursive: true });
+  await fs.writeFile(p, JSON.stringify(data, null, 2) + '\n', 'utf8');
+};
+const readHarness = async () => normalizeHarness(await readProjectJson(HARNESS_FILE, {}));
+const readHarnessTests = async () => {
+  const list = await readProjectJson(HARNESS_TESTS_FILE, null);
+  return Array.isArray(list) ? list.map(normalizeTestCase).filter((t) => t.question) : DEFAULT_TESTS;
+};
 
+// 채팅 AI 에게 줄 프로젝트 맥락 (하네스가 글자 예산 안에서 골라 넣는다)
+async function chatContext(screenId, inspected) {
   const layout = await project.getLayout();
-  const screens = getScreens(layout);
+  const screens = getScreens(layout).map((sc) => ({
+    id: sc.id,
+    title: sc.title || sc.id,
+    regions: flatten(sc).filter((e) => !isContainer(e.region)).map((e) => ({ id: e.region.id, title: e.region.title || '', summary: e.region.summary || '' })),
+  }));
+  const regionIds = flatten(layout).map((e) => e.region.id);
   const wf = await new WorkflowStore(project).read().catch(() => null);
-  const prCtx = await chatMemory().buildPrContext(5);
-  const screenSummary = screens.map((sc) => {
-    const regs = flatten(sc).filter((e) => !isContainer(e.region)).map((e) => `${e.region.id}(${e.region.title || ''}${e.region.summary ? ': ' + e.region.summary.slice(0, 40) : ''})`);
-    return `- 화면 ${sc.id} (${sc.title || sc.id}): ${regs.join(', ') || '영역 없음'}`;
-  }).join('\n');
-
-  const inspNote = inspected ? `\n현재 선택된 요소: 영역 ${inspected.region}, 선택자 ${inspected.selector}, 태그 <${inspected.tag}>` : '';
-  const histNote = history.length ? `\n최근 대화:\n${history.map((h) => `${h.role === 'user' ? '사용자' : 'AI'}: ${String(h.text || '').slice(0, 220)}`).join('\n')}\n` : '';
-  const modeRule = allowExecute
-    ? `당신은 사용자와 일방적 명령이 아니라 **양방향 의사소통**을 하는 개발 파트너입니다. 사용자 메시지를 보고 아래 3가지 중 하나를 선택하세요:
-1. "answer": 사용자가 질문·상담·상태 확인을 한 경우 → 답변 + 선택 가능한 진행방향 2~3개 제안.
-2. "clarify": 수정/추가 요청이지만 방향이 모호하거나, 디자인·기능 선택지가 여러 갈래이거나, 여러 화면/데이터 구조에 큰 영향을 미쳐 **먼저 사용자 의견을 확인하는 것이 좋은 경우** → 바로 코드를 바꾸지 말고, 짧은 질문과 함께 선택 가능한 방향 2~3개(options)를 제안하세요.
-3. "execute": 수정/배치 요청이 구체적이고 모호함이 없는 경우(또는 이전 대화에서 이미 방향이 합의된 경우) → 실행할 계획 한 줄(answer)과 함께 executeAction("edit" 또는 "layout"), executePrompt(구체화된 실행 지시)를 반환하세요.`
-    : `사용자의 질문에 명확히 답하고, 클릭해서 바로 진행할 수 있는 다음 진행방향 2~3개(options)를 제안하세요. replyType은 "answer" 또는 "clarify"만 사용하세요.`;
-
-  const prompt = `현재 작업 중인 웹앱 정보:
-- 프로젝트 이름: ${layout.name || path.basename(project.root)}
-- 현재 보고 있는 화면: ${screenId || screens[0]?.id || 'main'}${inspNote}
-- 화면·영역 구성:
-${screenSummary}
-${wf?.workload ? `- 앱 요구사항 요약: ${wf.workload.trim().slice(0, 800)}` : ''}${prCtx}
-${histNote}
-사용자 입력:
-${question}
-
-${modeRule}
-
-반드시 아래 JSON 형식만 출력하세요:
-{
-  "replyType": "answer | clarify | execute",
-  "answer": "사용자에게 보여줄 친절한 한국어 응답 또는 의견 확인 질문 (2~5문장)",
-  "executeAction": "edit | layout",
-  "executePrompt": "replyType이 execute일 때 실행할 구체적 수정 지시",
-  "options": [
-    {
-      "title": "선택지 짧은 제목 (18자 이내)",
-      "desc": "이 방향을 선택하면 바뀌는 점 한 문장",
-      "action": "edit | layout | verify | export | ask",
-      "prompt": "클릭 시 바로 실행할 구체적 수정 지시 또는 후속 질문"
-    }
-  ]
-}`;
-
-  let text = '';
-  for await (const ev of runProvider(await getSettings(), {
-    prompt,
-    system: '당신은 웹앱제작기의 양방향 AI 개발 파트너입니다. 모호한 요청은 먼저 의견을 묻고(clarify), 질문에는 답하며(answer), 명확한 수정은 실행(execute)하는 JSON만 출력합니다.',
-  }, { purpose: 'chat-ask' })) {
-    if (ev.type === 'final') text = ev.text;
+  const skills = await project.readSkills().catch(() => null);
+  const skillNames = (skills?.enabled || []).map((id) => SKILLS.find((s) => s.id === id)?.title || id);
+  const verify = await sessionStore().read('verify').catch(() => null);
+  const lastVerify = verify?.entries?.at(-1);
+  let regionCode = null;
+  if (inspected?.region && regionIds.includes(inspected.region)) {
+    const f = await project.readRegion(inspected.region).catch(() => null);
+    if (f) regionCode = { id: inspected.region, html: f.html.slice(0, 4000), css: f.css.slice(0, 2500), js: f.js.slice(0, 5000) };
   }
+  return {
+    regionIds,
+    ctx: {
+      projectName: layout.name || path.basename(project.root),
+      screenId: screenId || screens[0]?.id || 'main',
+      screens,
+      inspected: inspected?.region ? { region: String(inspected.region), selector: String(inspected.selector || '').slice(0, 200), tag: String(inspected.tag || '').slice(0, 20) } : null,
+      workload: [wf?.workload || '', layout.appPrompt || ''].filter((s) => s.trim()).join('\n\n'),
+      decisions: await project.readDecisions(),
+      skills: skillNames,
+      fieldErrors: await project.activeFieldErrors().catch(() => []),
+      prContext: await chatMemory().buildPrContext(5),
+      verifySummary: lastVerify?.summary ? `${lastVerify.summary}${lastVerify.ts ? ` (${String(lastVerify.ts).slice(0, 16).replace('T', ' ')})` : ''}` : '',
+    },
+  };
+}
 
-  let parsed = null;
-  const s = text.indexOf('{');
-  const e = text.lastIndexOf('}');
-  if (s >= 0 && e > s) {
-    try { parsed = JSON.parse(text.slice(s, e + 1)); } catch {}
+// 질문 하나를 하네스로 돌린다. save=false 면 대화 기록에 남기지 않는다 (하네스 시험용)
+async function runChat({ question, screenId = '', inspected = null, allowExecute = true, history = [], save = true, onStage = () => {} }) {
+  const harness = await readHarness();
+  const { ctx, regionIds } = await chatContext(screenId, inspected);
+  const settings = await getSettings();
+  const out = await runChatHarness({
+    question,
+    allowExecute,
+    harness,
+    ctx,
+    history,
+    regionIds,
+    syntaxCheck: (js) => { try { new vm.Script(`(async function () {\n${js}\n})`); return null; } catch (e) { return e.message; } },
+    onStage,
+    call: async ({ system, prompt, attempt }) => {
+      let text = '';
+      for await (const ev of runProvider(settings, { prompt, system }, { purpose: attempt ? 'chat-repair' : 'chat-ask' })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+      return text;
+    },
+  });
+  const traceId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const counts = summarizeChecks(out.checks);
+  logger.event('chat-harness', { replyType: out.replyType, attempts: out.attempts, ms: out.trace.ms, ...counts, problems: out.checks.filter((c) => c.status !== 'ok').map((c) => `${c.id}:${c.status}`) });
+  if (save) {
+    const traces = (await readProjectJson(TRACES_FILE, [])).slice(-39);
+    traces.push({ id: traceId, ts: new Date().toISOString(), question: question.slice(0, 500), checks: out.checks, attempts: out.attempts, ...out.trace });
+    await writeProjectJson(TRACES_FILE, traces).catch(() => {});
   }
-  const rawType = String(parsed?.replyType || 'answer');
-  const replyType = allowExecute && rawType === 'execute' ? 'execute' : rawType === 'clarify' ? 'clarify' : 'answer';
-  const answer = String(parsed?.answer || text || '답변을 생성하지 못했습니다.').trim();
-  const executeAction = parsed?.executeAction === 'layout' ? 'layout' : 'edit';
-  const executePrompt = String(parsed?.executePrompt || question).trim();
-  const validActions = new Set(['edit', 'layout', 'verify', 'export', 'ask']);
-  const options = Array.isArray(parsed?.options)
-    ? parsed.options.slice(0, 4).filter((o) => o && o.title).map((o) => ({
-        title: String(o.title).slice(0, 40),
-        desc: String(o.desc || '').slice(0, 120),
-        action: validActions.has(o.action) ? o.action : 'edit',
-        prompt: String(o.prompt || o.title).slice(0, 400),
-      }))
-    : [];
+  return { ...out, traceId, counts };
+}
 
-  // 대화 기록을 프로젝트 영구 메모리에 저장 (상한선 초과 시 자동 PR 요약 + 원본 로그 아카이브)
+async function saveChatTurn(question, screenId, r) {
   await chatMemory().append({ kind: 'user', session: 'chat', screen: screenId, text: `💬 ${question}` }, { summarizeFn: aiSummarizePr }).catch(() => {});
-  const saved = await chatMemory().append({
+  return chatMemory().append({
     kind: 'ai',
     session: 'chat',
     screen: screenId,
-    text: answer,
-    replyType,
-    options: replyType === 'execute' ? [] : options,
+    text: r.answer,
+    replyType: r.replyType,
+    options: r.replyType === 'execute' ? [] : r.options,
+    harness: { traceId: r.traceId, attempts: r.attempts, checks: r.checks.map(({ id, label, status, note }) => ({ id, label, status, note })) },
   }, { summarizeFn: aiSummarizePr }).catch(() => null);
-  res.json({ replyType, answer, executeAction, executePrompt, options, memory: saved?.state || null, compactedPr: saved?.compactedPr || null });
+}
+
+const chatBody = (b = {}) => {
+  const question = String(b.question || '').trim().slice(0, 4000);
+  if (!question) throw new Error('내용을 입력하세요');
+  return {
+    question,
+    screenId: String(b.screenId || '').trim().slice(0, 60),
+    inspected: b.inspected && typeof b.inspected === 'object' ? b.inspected : null,
+    allowExecute: Boolean(b.allowExecute),
+    history: Array.isArray(b.history) ? b.history.slice(-20).map((h) => ({ role: h?.role === 'user' ? 'user' : 'assistant', text: String(h?.text || '').slice(0, 1000) })) : [],
+  };
+};
+const chatReply = (r, saved) => ({
+  replyType: r.replyType,
+  answer: r.answer,
+  executeAction: r.executeAction,
+  executePrompt: r.executePrompt,
+  targets: r.targets,
+  options: r.options,
+  checks: r.checks,
+  counts: r.counts,
+  attempts: r.attempts,
+  traceId: r.traceId,
+  memory: saved?.state || null,
+  compactedPr: saved?.compactedPr || null,
+});
+
+// 미리보기 아래 입력창 (한 번에 JSON 으로)
+app.post('/api/chat/ask', wrap(async (req, res) => {
+  const b = chatBody(req.body);
+  const r = await runChat(b);
+  res.json(chatReply(r, await saveChatTurn(b.question, b.screenId, r)));
 }));
+
+// 💬 AI 채팅 창: 하네스 단계를 NDJSON 으로 알려 주고 마지막에 답
+app.post('/api/chat/send', async (req, res) => {
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  const send = (obj) => res.write(JSON.stringify(obj) + '\n');
+  try {
+    const b = chatBody(req.body);
+    const r = await runChat({ ...b, onStage: (text) => send({ type: 'stage', text }) });
+    send({ type: 'done', ...chatReply(r, await saveChatTurn(b.question, b.screenId, r)) });
+  } catch (err) {
+    logger.event('error', { where: 'chat-send', message: errorMessage(err) });
+    send({ type: 'error', message: errorMessage(err) });
+  }
+  res.end();
+});
+
+// 이 답을 만들 때 보낸 프롬프트·받은 원문·검사 결과
+app.get('/api/chat/trace/:id', wrap(async (req, res) => {
+  const t = (await readProjectJson(TRACES_FILE, [])).find((x) => x.id === req.params.id);
+  if (!t) throw new Error('이 답의 기록이 없습니다 (최근 40개만 보관)');
+  res.json(t);
+}));
+
+// 하네스 설정 (프로젝트마다 chat-harness.json)
+app.get('/api/chat/harness', wrap(async (req, res) => {
+  res.json({ harness: await readHarness(), defaults: HARNESS_DEFAULTS, tones: TONES, contextLabels: CONTEXT_LABELS, tests: await readHarnessTests() });
+}));
+app.put('/api/chat/harness', wrap(async (req, res) => {
+  const out = {};
+  if (req.body?.harness) {
+    out.harness = normalizeHarness(req.body.harness);
+    await writeProjectJson(HARNESS_FILE, out.harness);
+  }
+  if (Array.isArray(req.body?.tests)) {
+    out.tests = req.body.tests.slice(0, 40).map(normalizeTestCase).filter((t) => t.question);
+    await writeProjectJson(HARNESS_TESTS_FILE, out.tests);
+  }
+  logger.event('chat-harness-saved', { harness: Boolean(out.harness), tests: out.tests?.length });
+  res.json({ harness: await readHarness(), tests: await readHarnessTests() });
+}));
+
+// 하네스 시험: 저장한 질문들을 차례로 돌려 기대한 대로 답하는지 (대화 기록에는 남기지 않음)
+app.post('/api/chat/harness/test', async (req, res) => {
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  const send = (obj) => res.write(JSON.stringify(obj) + '\n');
+  try {
+    const all = await readHarnessTests();
+    const only = Array.isArray(req.body?.ids) && req.body.ids.length ? new Set(req.body.ids.map(String)) : null;
+    const list = only ? all.filter((t) => only.has(t.id)) : all;
+    let passed = 0;
+    for (const tc of list) {
+      send({ type: 'start', id: tc.id });
+      try {
+        const r = await runChat({ question: tc.question, allowExecute: tc.allowExecute, save: false });
+        const ev = evaluateCase(tc, r);
+        if (ev.ok) passed++;
+        send({ type: 'result', id: tc.id, ok: ev.ok, fails: ev.fails, replyType: r.replyType, answer: r.answer, checks: r.checks, attempts: r.attempts });
+      } catch (e) {
+        send({ type: 'result', id: tc.id, ok: false, fails: [`실행 오류: ${errorMessage(e)}`] });
+      }
+    }
+    logger.event('chat-harness-test', { total: list.length, passed });
+    send({ type: 'done', total: list.length, passed });
+  } catch (err) {
+    send({ type: 'error', message: errorMessage(err) });
+  }
+  res.end();
+});
 
 // ── 동작 테스트 및 앱 통합 검증 ──
 const TEST_ACTIONS = ['navigate', 'click', 'type', 'wait', 'expectText', 'expectValue', 'expectVisible', 'expectCount'];

@@ -8,5 +8,6 @@
 //     guide: '영역을 만드는 AI 에게 줄 사용법 한 단락',
 //     options: (raw) => ({ 저장해도 되는 옵션만 골라 돌려줌 }) }
 import bluetooth from './bluetooth.js';
+import aiChat from './ai-chat.js';
 
-export const MODULES = [bluetooth];
+export const MODULES = [bluetooth, aiChat];

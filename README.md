@@ -72,8 +72,17 @@ npm run verify-app # 만든 웹앱을 헤드리스 브라우저로 통합 검증
 | ⏱ 타이머·카운트다운 | 꺼짐 | `app.timer.mount('#칸', { seconds: 300 })` 한 줄로 큰 숫자·시작/멈춤·1/3/5/10분 버튼·끝 소리. 직접: `app.timer.create({ seconds, id })` → `start/pause/reset/add/text`, 다른 영역은 `timer:end`·`timer:tick` 으로 받음 |
 | 🟩 구글 시트 연동 | 꺼짐 | `await app.sheets.read()` (링크 공유한 시트를 CSV 로) · `await app.sheets.append([{...}])` (시트에 붙인 Apps Script 웹 앱으로 저장, 실패하면 모았다가 다시 보냄). 시트 주소는 🧩 스킬 창에서 넣거나, 앱 화면에서 `app.sheets.setup()` 창으로. Apps Script 코드는 스킬 창의 "코드 복사" |
 | 🔳 QR 코드 만들기 | 꺼짐 | `app.qr.render('#칸', 주소, { size, caption: true })`, `app.qr.svg/canvas`, `app.qr.download(주소, 'qr.png')`. 외부 라이브러리·인터넷 없이 앱 안에서 만들고 한글도 됨 |
+| 💬 AI 채팅 (하네스) | 꺼짐 | `app.ai.mount('#칸', { title, role, rules: [...], banned: [...], suggestions, context: () => 앱 자료 })` 한 줄로 휴대폰 같은 채팅 창(말풍선·추천 질문·⚙ 연결·🛡 검사 배지). 화면 없이 `await app.ai.ask(질문, { json: { 항목: 'number' } })`. **하네스**: 보내기 전 학생 이름(👥 명단)·전화번호·이메일 가리기 → 답에서 되돌리기, 역할·규칙·금지어, `<자료>` 울타리(자료 속 지시 따르지 않기), 자료 글자 예산·최근 대화 수, 1분·하루 한도 / 받은 뒤 빈 답·JSON 형식·금지어면 한 번 다시 묻기, 비밀값 숨김, 길이 줄임, 기록 `app.ai.log()`. Gemini·Claude·OpenAI 호환(로컬 LLM) 중 고르고 키는 앱 화면의 `app.ai.setup()` 창에서 넣어 그 기기에만 저장 (`public/modules/ai-chat.js`) |
 
 영역 간 이벤트는 앱이 시작되는 동안 먼저 보낸 것도 늦게 듣기 시작한 영역에 전달되고(공유 상태는 지금 값), 모든 영역 스크립트가 끝나면 `app:ready` 가 한 번 옵니다.
+
+## 💬 제작기 AI 대화 하네스
+
+미리보기 아래 입력창의 AI 대화(`/api/chat/ask`, 단계를 알려 주는 `/api/chat/send`)는 하네스(`lib/chat-harness.js`)를 거칩니다.
+
+- **보내는 쪽**: 역할·응답 JSON 형식·말투·사용자 규칙(시스템) + 화면·영역 구성, 선택한 영역 코드, 앱 요구사항, 결정 메모, 켜 둔 스킬, 실사용 오류, 지난 작업 요약, 최근 대화. 앱 코드·메모 같은 자료는 `<자료>` 울타리 안에 넣고 그 안의 지시는 따르지 않게 합니다. 글자 예산(기본 9000자)을 넘으면 중요도 낮은 것부터 줄입니다.
+- **받는 쪽**: JSON 형식(울타리·끝 쉼표 정리), 필수 항목, 답 종류(질문만 모드의 실행 막기), 선택지 정리, 없는 영역을 고치려는 실행 → 확인 질문, 지우기·초기화·바깥으로 보내기 같은 실행 → "네, 그대로 실행 / 하지 않기" 확인, 답 속 예시 JS 문법, 비밀값 숨김, 길이. 형식이 틀리면 문제를 알려 주고 다시 묻습니다(기본 1번).
+- 설정·시험: `.sessions/chat-harness.json`(말투·답 길이·규칙·넣을 맥락·예산·다시 묻기·위험 확인), `.sessions/chat-harness-tests.json`(질문 모음 + 기대 답 종류·들어갈/빠질 낱말), `POST /api/chat/harness/test` 로 돌림. 답마다 보낸 프롬프트·받은 원문·검사 결과는 `GET /api/chat/trace/<id>`(최근 40개).
 
 ## 🐞 버그 잡기: AI 테스트에만 기대지 않기 · 실제 사용 중 오류 모으기
 
