@@ -18,6 +18,7 @@ import {
 import * as gemini from './lib/gemini.js';
 import * as local from './lib/local.js';
 import * as cli from './lib/cli.js';
+import * as aiBridge from './lib/ai-bridge.js';
 import { Logger, requestContext, redact } from './lib/logger.js';
 import { Snapshots } from './lib/snapshots.js';
 import { checkRegionOutput, jsSyntaxError } from './lib/validate.js';
@@ -881,6 +882,59 @@ app.post('/api/local/models', wrap(async (req, res) => {
 
 app.get('/api/cli/detect', wrap(async (req, res) => {
   res.json({ clis: await cli.detectClis(req.query.force === '1') });
+}));
+
+// ── 💻 AI 연결 다리: 만든 앱(💬 AI 채팅 모듈)이 이 컴퓨터의 Gemini CLI · Claude Code · Codex 를 부르게 하는 작은 서버 ──
+// IDE 가 켜고 끈다 (혼자 켜려면 'AI 연결 다리 실행.bat'). 설정·연결 코드는 ~/.webapp-ide/ai-bridge.json
+let bridge = null;
+const bridgeStatus = async () => {
+  const cfg = aiBridge.loadConfig();
+  return {
+    running: Boolean(bridge),
+    url: bridge ? bridge.url : `http://127.0.0.1:${cfg.port || aiBridge.DEFAULT_PORT}`,
+    code: bridge ? bridge.code : cfg.code,
+    autoStart: Boolean(cfg.autoStart),
+    allowOrigins: bridge ? bridge.allowOrigins : cfg.allowOrigins || [],
+    clis: bridge ? await bridge.clis() : await aiBridge.detectClis(),
+    log: bridge ? bridge.log().slice(-20) : [],
+  };
+};
+async function startAiBridge() {
+  if (bridge) return bridge;
+  try {
+    bridge = await aiBridge.startBridge();
+  } catch (e) {
+    throw Object.assign(new Error(e.code === 'EADDRINUSE' ? '연결 다리 포트를 이미 쓰고 있습니다. 따로 켠 연결 다리(검은 창)가 있으면 그것을 쓰거나 닫고 다시 켜세요.' : e.message), { status: 409 });
+  }
+  return bridge;
+}
+app.get('/api/ai-bridge', wrap(async (req, res) => res.json(await bridgeStatus())));
+app.post('/api/ai-bridge', wrap(async (req, res) => {
+  const action = String(req.body?.action || '');
+  if (action === 'start') await startAiBridge();
+  else if (action === 'stop') { if (bridge) { await bridge.close(); bridge = null; } }
+  else if (action === 'new-code') {
+    if (bridge) bridge.newCode();
+    else { const c = aiBridge.loadConfig(); c.code = aiBridge.newCode(); aiBridge.saveConfig(c); }
+  } else if (action === 'auto-start') {
+    const c = aiBridge.loadConfig(); c.autoStart = Boolean(req.body.on); aiBridge.saveConfig(c);
+  } else if (action === 'allow-origins') {
+    const list = (Array.isArray(req.body.origins) ? req.body.origins : []).map((o) => String(o).trim().replace(/\/+$/, '')).filter(Boolean);
+    const bad = list.filter((o) => !aiBridge.validOriginSetting(o));
+    if (bad.length) return res.status(400).json({ error: `https:// 로 시작하는 앱 주소만 더할 수 있습니다: ${bad.join(', ')}` });
+    if (bridge) bridge.setAllowOrigins(list);
+    else { const c = aiBridge.loadConfig(); c.allowOrigins = list; aiBridge.saveConfig(c); }
+  } else if (action === 'test') {
+    const id = String(req.body.cli || '');
+    if (!aiBridge.CLIS[id]) return res.status(400).json({ error: '모르는 CLI' });
+    try {
+      const r = await aiBridge.runCli({ cli: id, model: String(req.body.model || ''), system: '한국어로 아주 짧게 답하세요.', prompt: '연결 시험입니다. "연결됐어요" 한 마디만 답하세요.', timeoutMs: 120000 });
+      return res.json({ ...(await bridgeStatus()), test: { cli: id, ok: true, text: r.text.slice(0, 200), ms: r.ms } });
+    } catch (e) {
+      return res.json({ ...(await bridgeStatus()), test: { cli: id, ok: false, error: e.message } });
+    }
+  } else return res.status(400).json({ error: '모르는 동작' });
+  res.json(await bridgeStatus());
 }));
 
 // ── 레이아웃 ──
@@ -2619,6 +2673,9 @@ await acquireSingleInstanceLock();
 // 꼭 다른 기기에서 열어야 하면 --host 0.0.0.0 으로 실행
 const hostArg = process.argv.indexOf('--host');
 const HOSTS = hostArg > 0 ? [process.argv[hostArg + 1]] : ['127.0.0.1', '::1'];
+if (aiBridge.loadConfig().autoStart) {
+  startAiBridge().then((b) => console.log(`💻 AI 연결 다리: ${b.url}  (연결 코드는 🧩 스킬 → 💬 AI 채팅 → 💻 내 컴퓨터 AI 에서)`)).catch((e) => console.error('AI 연결 다리를 켜지 못했습니다:', e.message));
+}
 for (const [i, host] of HOSTS.entries()) {
   const server = app.listen(PORT, host, () => {
     if (i === 0) {

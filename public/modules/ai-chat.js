@@ -6,7 +6,9 @@
 //  - 받은 뒤: 빈 답·JSON 형식(요청했을 때)·금지어 → 한 번 다시 묻기, 비밀값 숨김, 길이 줄임, 가린 이름 되돌리기,
 //    거절·연결 오류·시간 초과를 쉬운 말로. 검사 결과는 답마다 🛡 배지로 보이고 기록(app.ai.log())에 남는다.
 // AI 키는 코드에 넣지 않는다: 교사가 앱 화면의 ⚙ 연결 창(app.ai.setup())에서 넣으면 그 브라우저에만 저장된다.
-// 연결: Google Gemini · Anthropic Claude · OpenAI 호환(OpenAI·OpenRouter·LM Studio·Ollama 같은 로컬 LLM).
+// 연결: Google Gemini · Anthropic Claude · OpenAI 호환(OpenAI·OpenRouter·LM Studio·Ollama 같은 로컬 LLM)
+//       · 💻 내 컴퓨터 AI (CLI): 선생님 컴퓨터의 "AI 연결 다리"(lib/ai-bridge.js, 127.0.0.1:47815)가 이미 로그인된
+//         Gemini CLI · Claude Code · Codex(GPT) 를 도구 없이 대화만 하도록 실행한다. 키 대신 연결 코드(처음 한 번).
 
 const RUNTIME = String.raw`(() => {
   const A = window.__ideApp;
@@ -23,14 +25,23 @@ const RUNTIME = String.raw`(() => {
     gemini: { label: 'Google Gemini', model: 'gemini-flash-latest', needsKey: true, keyHint: 'aistudio.google.com 에서 받은 API 키' },
     claude: { label: 'Anthropic Claude', model: 'claude-opus-5-5', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], needsKey: true, keyHint: 'platform.claude.com 에서 받은 API 키 (sk-ant-…)' },
     openai: { label: 'OpenAI 호환 · 로컬 LLM', model: '', needsKey: false, keyHint: '로컬 LLM 은 비워 두세요', url: 'http://localhost:1234/v1' },
+    // 💻 내 컴퓨터 AI: 선생님 컴퓨터에서 켠 "AI 연결 다리"(127.0.0.1)가 이미 로그인된 CLI 를 대화 전용으로 실행한다. 키 대신 연결 코드.
+    cli: { label: '💻 내 컴퓨터 AI (CLI)', model: '', needsKey: true, keyHint: '연결 다리에 보이는 코드 (예: ABCD-EFGH-JKLM-NPQR)', url: 'http://127.0.0.1:47815' },
+  };
+  const CLI_KINDS = {
+    gemini: { label: 'Gemini CLI', sub: 'Google 제미나이', models: ['flash', 'pro', 'flash-lite'] },
+    claude: { label: 'Claude Code', sub: 'Anthropic 클로드', models: ['sonnet', 'opus', 'haiku'] },
+    codex: { label: 'Codex', sub: 'OpenAI GPT', models: [] },
   };
   const conf = () => {
     const c = readJson(CFG_KEY, {}) || {};
     const p = PROVIDERS[c.provider] ? c.provider : 'gemini';
-    return { provider: p, key: String(c.key || ''), model: String(c.model || PROVIDERS[p].model || ''), url: String(c.url || PROVIDERS[p].url || ''), dailyLimit: Math.max(0, Number(c.dailyLimit ?? 200) || 0) };
+    return { provider: p, cli: CLI_KINDS[c.cli] ? c.cli : 'gemini', key: String(c.key || ''), model: String(c.model || PROVIDERS[p].model || ''), url: String(c.url || PROVIDERS[p].url || ''), dailyLimit: Math.max(0, Number(c.dailyLimit ?? 200) || 0) };
   };
-  const isConfigured = () => { const c = conf(); return !!(c.model && (c.provider === 'openai' ? c.url : c.key)); };
-  const okUrl = (u) => /^https:\/\//i.test(u) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(u);
+  const isConfigured = () => { const c = conf(); return c.provider === 'cli' ? !!(c.key && c.url) : !!(c.model && (c.provider === 'openai' ? c.url : c.key)); };
+  const localUrl = (u) => /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(u);
+  const okUrl = (u) => /^https:\/\//i.test(u) || localUrl(u);
+  const who = (c) => c.provider === 'cli' ? CLI_KINDS[c.cli].label + ' (내 컴퓨터)' : PROVIDERS[c.provider].label;
 
   // ── 하네스: 보내는 쪽 ──
   const SECRET = [/sk-ant-[A-Za-z0-9_-]{10,}/g, /sk-[A-Za-z0-9]{20,}/g, /AIza[0-9A-Za-z_-]{30,}/g, /gh[pousr]_[A-Za-z0-9]{30,}/g];
@@ -107,6 +118,27 @@ const RUNTIME = String.raw`(() => {
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw httpError(res.status, d.error && d.error.message);
       return { text: (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''), refused: d.stop_reason === 'refusal' };
+    }
+    if (c.provider === 'cli') {
+      let res;
+      try {
+        res = await fetch(c.url.replace(/\/+$/, '') + '/v1/ask', {
+          method: 'POST', signal,
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + c.key },
+          body: JSON.stringify({ cli: c.cli, model: c.model, system, messages }),
+        });
+      } catch (e) {
+        if (e.name === 'AbortError') throw e;
+        throw Object.assign(new Error('💻 AI 연결 다리가 꺼져 있습니다. 선생님 컴퓨터에서 연결 다리를 켜 주세요 (웹앱제작기 🧩 스킬 → 💬 AI 채팅 → 💻 연결 다리, 또는 "AI 연결 다리 실행"). 이 기기가 그 컴퓨터가 아니면 쓸 수 없습니다.'), { retry: false, bridgeDown: true });
+      }
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const e = new Error(res.status === 401 && !d.code ? '연결 코드가 맞지 않습니다. ⚙ 연결에서 연결 다리에 보이는 코드를 다시 넣어 주세요.' : String(d.error || 'AI 연결 다리 오류 (' + res.status + ')'));
+        e.status = res.status;
+        e.retry = res.status === 502;
+        throw e;
+      }
+      return { text: String(d.text || ''), refused: false };
     }
     const url = c.url.replace(/\/+$/, '') + '/chat/completions';
     const res = await fetch(url, {
@@ -218,14 +250,14 @@ const RUNTIME = String.raw`(() => {
       let res;
       for (let net = 0; net < 2; net++) {
         const ac = new AbortController();
-        const timer = setTimeout(() => ac.abort(), o.timeoutMs);
+        const timer = setTimeout(() => ac.abort(), c.provider === 'cli' ? Math.max(o.timeoutMs, 190000) : o.timeoutMs);
         try {
           attempts++;
           countUse();
           res = await call(c, system, messages, o, ac.signal);
           break;
         } catch (e) {
-          const err = e.name === 'AbortError' ? Object.assign(new Error('AI 답이 너무 늦어 멈췄습니다. 다시 물어보세요.'), { retry: true }) : e.status ? e : Object.assign(new Error((navigator.onLine === false ? '인터넷 연결이 없습니다. ' : '') + 'AI 에 연결하지 못했습니다.' + (c.provider === 'openai' ? ' 로컬 LLM 이 켜져 있고 CORS 가 허용되어 있는지 확인하세요.' : '')), { retry: true });
+          const err = e.name === 'AbortError' ? Object.assign(new Error('AI 답이 너무 늦어 멈췄습니다. 다시 물어보세요.'), { retry: true }) : e.status || e.bridgeDown ? e : Object.assign(new Error((navigator.onLine === false ? '인터넷 연결이 없습니다. ' : '') + 'AI 에 연결하지 못했습니다.' + (c.provider === 'openai' ? ' 로컬 LLM 이 켜져 있고 CORS 가 허용되어 있는지 확인하세요.' : '')), { retry: true });
           if (!err.retry || net === 1) { mark('connect', 'AI 연결', 'fail', err.message); A.emit('ai:error', { message: err.message }); throw err; }
           await new Promise((r) => setTimeout(r, 1500));
         } finally { clearTimeout(timer); }
@@ -240,7 +272,7 @@ const RUNTIME = String.raw`(() => {
         messages = [...messages, { role: 'assistant', content: text || '(빈 답)' }, { role: 'user', content: '앞 답에 문제가 있었습니다: ' + last.problems.join(' / ') + '. 같은 질문에 규칙을 지켜 다시 답하세요.' }];
       }
     }
-    mark('connect', 'AI 연결', 'ok', c.provider + ' · ' + c.model);
+    mark('connect', 'AI 연결', 'ok', c.provider === 'cli' ? 'cli:' + c.cli + ' · ' + (c.model || '기본 모델') : c.provider + ' · ' + c.model);
     if (attempts > 1) mark('repair', '다시 묻기', last && last.problems.length ? 'fail' : 'fixed', (attempts - 1) + '번 다시 물음');
     if (refused) { mark('refusal', 'AI 거절', 'warn', '안전 규칙으로 답하지 않음'); return finish({ text: '이 질문에는 답할 수 없다고 합니다. 질문을 바꿔 보세요.', attempts, blocked: true }); }
     if (!text) { mark('empty', '빈 답', 'fail'); return finish({ text: '답을 받지 못했습니다. 다시 물어보세요.', attempts }); }
@@ -413,40 +445,96 @@ const RUNTIME = String.raw`(() => {
     seg.setAttribute('role', 'radiogroup');
     const fields = {};
     const field = (name, label, type = 'text') => {
-      const l = el('label', '', label);
+      const l = el('label');
+      const t = el('span', '', label);
       const i = el('input');
       i.name = name; i.type = type; i.autocomplete = 'off'; i.spellcheck = false;
-      l.appendChild(i);
-      fields[name] = { l, i };
+      l.append(t, i);
+      fields[name] = { l, i, t };
       return l;
     };
     let provider = c.provider;
+    let cliKind = c.cli;
+    let found = null; // 연결 확인으로 알게 된 CLI 설치 상태
+    const urls = { openai: (c.provider === 'openai' && c.url) || PROVIDERS.openai.url, cli: (c.provider === 'cli' && c.url) || PROVIDERS.cli.url };
+    let urlFor = '';
+    // 💻 내 컴퓨터 AI 를 고르면 나오는 CLI 고르기 (제미나이 · 클로드 · GPT)
+    const cliSeg = el('div', 'ide-ai-seg ide-ai-cli');
+    cliSeg.setAttribute('role', 'radiogroup');
+    cliSeg.setAttribute('aria-label', '쓸 AI CLI');
+    for (const [id, K] of Object.entries(CLI_KINDS)) {
+      const b = el('button');
+      b.type = 'button'; b.dataset.cli = id;
+      b.append(el('b', '', K.label), el('small', '', K.sub));
+      b.onclick = () => { cliKind = id; fields.model.i.value = ''; paint(); };
+      cliSeg.appendChild(b);
+    }
     const paint = () => {
-      seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.p === provider));
+      const isCli = provider === 'cli';
+      seg.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b.dataset.p === provider); b.setAttribute('aria-checked', String(b.dataset.p === provider)); });
+      cliSeg.querySelectorAll('button').forEach((b) => {
+        const st = found && found.find((x) => x.id === b.dataset.cli);
+        b.classList.toggle('on', b.dataset.cli === cliKind);
+        b.classList.toggle('missing', !!st && !st.installed);
+        b.setAttribute('aria-checked', String(b.dataset.cli === cliKind));
+        b.title = st ? (st.installed ? '이 컴퓨터에 설치됨' : '이 컴퓨터에 설치되어 있지 않음') : '';
+      });
+      cliSeg.style.display = isCli ? '' : 'none';
       const P = PROVIDERS[provider];
-      fields.url.l.style.display = provider === 'openai' ? '' : 'none'; // label 의 display:block 이 hidden 을 이기므로 직접
+      fields.url.l.style.display = provider === 'openai' || isCli ? '' : 'none'; // label 의 display:block 이 hidden 을 이기므로 직접
+      fields.url.t.textContent = isCli ? '연결 다리 주소 (보통 그대로 두세요)' : '주소 (OpenAI 호환)';
+      // 주소 칸은 OpenAI 호환과 내 컴퓨터 AI 가 같이 쓰므로, 고른 쪽의 주소를 따로 기억했다가 보여 준다
+      if ((provider === 'openai' || isCli) && urlFor !== provider) {
+        if (urlFor) urls[urlFor] = fields.url.i.value.trim();
+        fields.url.i.value = urls[provider];
+        urlFor = provider;
+      }
+      fields.key.t.textContent = isCli ? '연결 코드' : 'API 키';
+      fields.key.i.type = isCli ? 'text' : 'password';
       fields.key.i.placeholder = P.keyHint;
-      fields.model.i.placeholder = P.model || '모델 이름 (예: 로컬 LLM 에 받은 모델)';
-      if (!fields.model.i.value || Object.values(PROVIDERS).some((x) => x.model === fields.model.i.value)) fields.model.i.value = provider === c.provider ? c.model : P.model;
+      fields.model.t.textContent = isCli ? '모델 (비워 두면 그 CLI 의 기본 모델)' : '모델';
+      fields.model.i.placeholder = isCli ? '예: ' + (CLI_KINDS[cliKind].models.join(', ') || '비워 두기') : P.model || '모델 이름 (예: 로컬 LLM 에 받은 모델)';
+      if (!isCli && (!fields.model.i.value || Object.values(PROVIDERS).some((x) => x.model === fields.model.i.value) || Object.values(CLI_KINDS).some((k) => k.models.includes(fields.model.i.value)))) fields.model.i.value = provider === c.provider ? c.model : P.model;
+      loadBtn.textContent = isCli ? '🔍 연결 확인' : '모델 목록 불러오기';
+      note.textContent = isCli
+        ? '선생님 컴퓨터에서 켠 AI 연결 다리가 이미 로그인된 CLI 로 답합니다 (API 키 필요 없음). 그 컴퓨터에서 연 앱에서만 됩니다. AI 는 대화만 하고 파일·명령·웹은 쓰지 않으며, 학생 이름·전화번호는 보내기 전에 가립니다.'
+        : '키는 이 브라우저에만 저장되고 앱 파일에는 들어가지 않습니다. 학생 이름·전화번호는 AI 에게 보내기 전에 가립니다. 학생이 쓰는 기기라면 학교에서 허락한 AI 와 키만 쓰세요.';
       dl.innerHTML = '';
-      for (const mname of P.models || []) { const o = el('option'); o.value = mname; dl.appendChild(o); }
+      for (const mname of isCli ? CLI_KINDS[cliKind].models : P.models || []) { const o = el('option'); o.value = mname; dl.appendChild(o); }
     };
-    for (const [id, P] of Object.entries(PROVIDERS)) { const b = el('button', '', P.label); b.type = 'button'; b.dataset.p = id; b.onclick = () => { provider = id; paint(); }; seg.appendChild(b); }
+    for (const [id, P] of Object.entries(PROVIDERS)) { const b = el('button', '', P.label); b.type = 'button'; b.dataset.p = id; b.setAttribute('role', 'radio'); b.onclick = () => { provider = id; paint(); }; seg.appendChild(b); }
     const dl = el('datalist');
     dl.id = 'ide-ai-models-' + Math.random().toString(36).slice(2, 7);
-    f.append(seg, field('url', '주소 (OpenAI 호환)'), field('key', 'API 키', 'password'), field('model', '모델'), dl, field('dailyLimit', '하루 질문 한도 (이 기기, 0 = 끝없음)', 'number'));
+    f.append(seg, cliSeg, field('url', '주소 (OpenAI 호환)'), field('key', 'API 키', 'password'), field('model', '모델'), dl, field('dailyLimit', '하루 질문 한도 (이 기기, 0 = 끝없음)', 'number'));
+    cliSeg.querySelectorAll('button').forEach((b) => b.setAttribute('role', 'radio'));
     fields.model.i.setAttribute('list', dl.id);
-    fields.url.i.value = c.url || PROVIDERS.openai.url;
     fields.key.i.value = c.key;
     fields.dailyLimit.i.value = c.dailyLimit;
     const loadBtn = el('button', 'ide-ai-chip', '모델 목록 불러오기');
     loadBtn.type = 'button';
     const msg = el('p', 'ide-ai-note', '');
+    msg.setAttribute('aria-live', 'polite');
+    const note = el('p', 'ide-ai-note', '');
     loadBtn.onclick = async () => {
-      msg.textContent = '불러오는 중…';
+      msg.textContent = provider === 'cli' ? '연결 다리를 찾는 중…' : '불러오는 중…';
       try {
         const key = fields.key.i.value.trim();
         let names = [];
+        if (provider === 'cli') {
+          const u = fields.url.i.value.trim().replace(/\/+$/, '');
+          if (!localUrl(u)) throw new Error('연결 다리 주소는 이 컴퓨터(http://127.0.0.1:…)여야 합니다');
+          let r;
+          try { r = await fetch(u + '/v1/status', { headers: key ? { Authorization: 'Bearer ' + key } : {} }); }
+          catch { throw new Error('연결 다리를 찾지 못했습니다. 이 컴퓨터에서 연결 다리를 켜 주세요 (웹앱제작기 🧩 스킬 → 💬 AI 채팅 → 💻 연결 다리).'); }
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || '연결 다리 오류 (' + r.status + ')');
+          if (!j.paired) { msg.textContent = '연결 다리를 찾았습니다 ✓ 이제 연결 다리에 보이는 연결 코드를 넣고 다시 눌러 주세요.'; return; }
+          found = j.clis || [];
+          const mine = found.find((x) => x.id === cliKind);
+          paint();
+          msg.textContent = '연결됨 ✓ — ' + found.map((x) => (x.installed ? '✓ ' : '✗ ') + x.label).join(' · ') + (mine && !mine.installed ? ' — 고른 CLI 가 이 컴퓨터에 없습니다. 다른 것을 고르세요.' : mine ? ' — 처음 쓰는 CLI 라면 ' + mine.login : '');
+          return;
+        }
         if (provider === 'gemini') {
           const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key } });
           const j = await r.json(); if (!r.ok) throw httpError(r.status, j.error && j.error.message);
@@ -465,10 +553,9 @@ const RUNTIME = String.raw`(() => {
         dl.innerHTML = '';
         for (const n of names) { const o = el('option'); o.value = n; dl.appendChild(o); }
         msg.textContent = names.length + '개 모델을 찾았습니다. 모델 칸을 눌러 고르세요.';
-      } catch (e) { msg.textContent = '불러오지 못했습니다: ' + (e.message || e); }
+      } catch (e) { msg.textContent = (provider === 'cli' ? '' : '불러오지 못했습니다: ') + (e.message || e); }
     };
-    f.append(loadBtn, msg);
-    f.appendChild(el('p', 'ide-ai-note', '키는 이 브라우저에만 저장되고 앱 파일에는 들어가지 않습니다. 학생 이름·전화번호는 AI 에게 보내기 전에 가립니다. 학생이 쓰는 기기라면 학교에서 허락한 AI 와 키만 쓰세요.'));
+    f.append(loadBtn, msg, note);
     const menu = el('menu');
     const cancel = el('button', '', '취소'); cancel.value = 'cancel';
     const clear = el('button', '', '연결 지우기'); clear.value = 'clear';
@@ -481,7 +568,12 @@ const RUNTIME = String.raw`(() => {
     d.addEventListener('close', () => {
       if (d.returnValue === 'ok') {
         const url = fields.url.i.value.trim();
-        writeJson(CFG_KEY, { provider, key: fields.key.i.value.trim(), model: fields.model.i.value.trim(), url: provider === 'openai' && okUrl(url) ? url : '', dailyLimit: Math.max(0, Number(fields.dailyLimit.i.value) || 0) });
+        writeJson(CFG_KEY, {
+          provider, key: fields.key.i.value.trim(), model: fields.model.i.value.trim(),
+          url: provider === 'openai' && okUrl(url) ? url : provider === 'cli' && localUrl(url) ? url : '',
+          ...(provider === 'cli' ? { cli: cliKind } : {}),
+          dailyLimit: Math.max(0, Number(fields.dailyLimit.i.value) || 0),
+        });
       } else if (d.returnValue === 'clear') { try { ls && ls.removeItem(CFG_KEY); } catch {} }
       d.remove();
       resolve({ configured: isConfigured() });
@@ -494,7 +586,7 @@ const RUNTIME = String.raw`(() => {
     mount,
     setup,
     get configured() { return isConfigured(); },
-    provider() { const c = conf(); return { provider: c.provider, model: c.model }; },
+    provider() { const c = conf(); return { provider: c.provider, model: c.model, label: who(c), ...(c.provider === 'cli' ? { cli: c.cli } : {}) }; },
     log() { return readJson(LOG_KEY, []) || []; },
     clearLog() { writeJson(LOG_KEY, []); },
   };
@@ -541,6 +633,10 @@ const CSS = `.ide-ai { display: flex; flex-direction: column; height: 100%; min-
 .ide-ai-seg { display: flex; flex-wrap: wrap; gap: 6px; }
 .ide-ai-seg button { flex: 1; min-height: 40px; border: 1px solid #d5d9e0; background: #fff; border-radius: 10px; cursor: pointer; font: 13px system-ui, sans-serif; }
 .ide-ai-seg button.on { background: #5b5bd6; color: #fff; border-color: #5b5bd6; }
+.ide-ai-cli { margin-top: 8px; padding: 8px; background: #f6f6fd; border-radius: 12px; }
+.ide-ai-cli button { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 52px; gap: 1px; }
+.ide-ai-cli button small { font-size: 11px; opacity: .8; }
+.ide-ai-cli button.missing { opacity: .45; text-decoration: line-through; }
 .ide-ai-dlg menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 12px 0 0; }
 .ide-ai-dlg menu button { min-height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid #d5d9e0; background: #fff; cursor: pointer; }
 .ide-ai-dlg menu button.primary { background: #5b5bd6; color: #fff; border-color: #5b5bd6; }
@@ -559,13 +655,13 @@ export default {
   id: 'aiChat',
   icon: '💬',
   title: 'AI 채팅 (하네스)',
-  desc: '앱 화면에 AI 채팅 창을 넣습니다. 보내기 전에 학생 이름·전화번호를 가리고, 선생님이 정한 역할·규칙·금지어를 지키게 하며, 받은 답을 검사(형식·금지어·비밀값·길이)해 틀리면 다시 묻습니다. Gemini·Claude·로컬 LLM 을 고를 수 있고 키는 앱 화면에서 넣어 그 기기에만 저장됩니다.',
-  keywords: ['ai 채팅', 'ai채팅', '챗봇', '채팅봇', 'ai 도우미', 'ai도우미', '인공지능', 'gpt', 'gemini', '제미나이', '클로드', 'claude', 'llm', '질문 도우미', '물어보'],
+  desc: '앱 화면에 AI 채팅 창을 넣습니다. 보내기 전에 학생 이름·전화번호를 가리고, 선생님이 정한 역할·규칙·금지어를 지키게 하며, 받은 답을 검사(형식·금지어·비밀값·길이)해 틀리면 다시 묻습니다. Gemini·Claude·로컬 LLM 을 고를 수 있고 키는 앱 화면에서 넣어 그 기기에만 저장됩니다. 💻 내 컴퓨터 AI 를 고르면 API 키 없이 선생님 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex(GPT) 로 답합니다(AI 연결 다리 필요).',
+  keywords: ['ai 채팅', 'ai채팅', '챗봇', '채팅봇', 'ai 도우미', 'ai도우미', '인공지능', 'gpt', 'gemini', '제미나이', '클로드', 'claude', 'llm', '질문 도우미', '물어보', 'ai cli', '코덱스', 'codex', '챗지피티', 'chatgpt', '지피티'],
   default: false,
   needsFiles: false,
   runtime: RUNTIME,
   css: CSS,
   provides: { events: ['ai:ask', 'ai:answer', 'ai:blocked', 'ai:error'], states: [] },
-  guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 실험 도우미', role: 'AI 의 역할 한두 문장', rules: ['정답을 바로 알려 주지 말고 힌트부터', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 교사용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 학생 이름은 👥 명단에서 자동으로 가려집니다(다른 이름은 names: [...]). 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 'ai:answer'·'ai:ask' 이벤트로 받습니다.`,
+  guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 실험 도우미', role: 'AI 의 역할 한두 문장', rules: ['정답을 바로 알려 주지 말고 힌트부터', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 교사용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 연결 창에는 '💻 내 컴퓨터 AI (CLI)' 도 있어 선생님 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 키 없이 답할 수 있습니다(따로 코드 쓸 것 없음, 답이 10~60초 걸릴 수 있으니 기다리는 표시를 두세요). 학생 이름은 👥 명단에서 자동으로 가려집니다(다른 이름은 names: [...]). 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 'ai:answer'·'ai:ask' 이벤트로 받습니다.`,
   options: () => ({}),
 };

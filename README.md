@@ -73,9 +73,22 @@ npm run verify-app # 만든 웹앱을 헤드리스 브라우저로 통합 검증
 | ⏱ 타이머·카운트다운 | 꺼짐 | `app.timer.mount('#칸', { seconds: 300 })` 한 줄로 큰 숫자·시작/멈춤·1/3/5/10분 버튼·끝 소리. 직접: `app.timer.create({ seconds, id })` → `start/pause/reset/add/text`, 다른 영역은 `timer:end`·`timer:tick` 으로 받음 |
 | 🟩 구글 시트 연동 | 꺼짐 | `await app.sheets.read()` (링크 공유한 시트를 CSV 로) · `await app.sheets.append([{...}])` (시트에 붙인 Apps Script 웹 앱으로 저장, 실패하면 모았다가 다시 보냄). 시트 주소는 🧩 스킬 창에서 넣거나, 앱 화면에서 `app.sheets.setup()` 창으로. Apps Script 코드는 스킬 창의 "코드 복사" |
 | 🔳 QR 코드 만들기 | 꺼짐 | `app.qr.render('#칸', 주소, { size, caption: true })`, `app.qr.svg/canvas`, `app.qr.download(주소, 'qr.png')`. 외부 라이브러리·인터넷 없이 앱 안에서 만들고 한글도 됨 |
-| 💬 AI 채팅 (하네스) | 꺼짐 | `app.ai.mount('#칸', { title, role, rules: [...], banned: [...], suggestions, context: () => 앱 자료 })` 한 줄로 휴대폰 같은 채팅 창(말풍선·추천 질문·⚙ 연결·🛡 검사 배지). 화면 없이 `await app.ai.ask(질문, { json: { 항목: 'number' } })`. **하네스**: 보내기 전 학생 이름(👥 명단)·전화번호·이메일 가리기 → 답에서 되돌리기, 역할·규칙·금지어, `<자료>` 울타리(자료 속 지시 따르지 않기), 자료 글자 예산·최근 대화 수, 1분·하루 한도 / 받은 뒤 빈 답·JSON 형식·금지어면 한 번 다시 묻기, 비밀값 숨김, 길이 줄임, 기록 `app.ai.log()`. Gemini·Claude·OpenAI 호환(로컬 LLM) 중 고르고 키는 앱 화면의 `app.ai.setup()` 창에서 넣어 그 기기에만 저장 (`public/modules/ai-chat.js`) |
+| 💬 AI 채팅 (하네스) | 꺼짐 | `app.ai.mount('#칸', { title, role, rules: [...], banned: [...], suggestions, context: () => 앱 자료 })` 한 줄로 휴대폰 같은 채팅 창(말풍선·추천 질문·⚙ 연결·🛡 검사 배지). 화면 없이 `await app.ai.ask(질문, { json: { 항목: 'number' } })`. **하네스**: 보내기 전 학생 이름(👥 명단)·전화번호·이메일 가리기 → 답에서 되돌리기, 역할·규칙·금지어, `<자료>` 울타리(자료 속 지시 따르지 않기), 자료 글자 예산·최근 대화 수, 1분·하루 한도 / 받은 뒤 빈 답·JSON 형식·금지어면 한 번 다시 묻기, 비밀값 숨김, 길이 줄임, 기록 `app.ai.log()`. Gemini·Claude·OpenAI 호환(로컬 LLM)·**💻 내 컴퓨터 AI (CLI)** 중 고르고 키(또는 연결 코드)는 앱 화면의 `app.ai.setup()` 창에서 넣어 그 기기에만 저장 (`public/modules/ai-chat.js`) |
 
 영역 간 이벤트는 앱이 시작되는 동안 먼저 보낸 것도 늦게 듣기 시작한 영역에 전달되고(공유 상태는 지금 값), 모든 영역 스크립트가 끝나면 `app:ready` 가 한 번 옵니다.
+
+### 💻 내 컴퓨터 AI (CLI) — API 키 없이 로그인된 Gemini CLI · Claude Code · Codex 로 답하기
+
+브라우저 앱은 컴퓨터 프로그램을 실행할 수 없어서, 선생님 컴퓨터에서 작은 **AI 연결 다리**(`lib/ai-bridge.js`, `http://127.0.0.1:47815`)가 앱의 질문을 받아 CLI 를 대화 전용으로 실행합니다.
+
+1. 켜기: 🧩 스킬 → 💬 AI 채팅 → **💻 내 컴퓨터 AI (CLI) 연결 다리** → 켜기 (또는 `AI 연결 다리 실행.bat`, `node scripts/ai-bridge.js --open`). 설치된 CLI 와 **연결 코드**가 보이고, CLI 마다 "시험" 버튼이 있습니다.
+2. 앱에서: ⚙ AI 연결 → 💻 내 컴퓨터 AI → Gemini CLI / Claude Code / Codex 고르기 → 연결 코드 붙여 넣기 → 🔍 연결 확인 → 저장. 하네스(이름 가리기·규칙·검사)는 그대로 적용됩니다.
+3. 지키는 것: 127.0.0.1 에서만 받고 Host 머리글 검사(DNS 리바인딩), 연결 코드(80비트·틀리면 잠금), 받는 곳은 파일로 연 앱·localhost·허락한 https 주소만, 1분 횟수·동시 실행·글자 수·시간 한도, 답에서 비밀값·연결 코드 가리기.
+   CLI 는 **도구를 모두 끈 채** 빈 임시 폴더에서 실행하고, 사용자 글은 명령 인자에 넣지 않습니다 (표준입력·임시 파일).
+   - Claude Code: `-p --output-format json --tools "" --strict-mcp-config --mcp-config <빈 파일> --disable-slash-commands --no-session-persistence --max-turns 1 --system-prompt-file <지침>`
+   - Gemini CLI: `-p "" -o json --approval-mode default --policy <모든 도구 거절> -e none --allowed-mcp-server-names __none__` + `GEMINI_SYSTEM_MD=<지침>`
+   - Codex: `exec --ephemeral --ignore-user-config --ignore-rules --sandbox read-only -c approval_policy=never -c web_search=disabled -c model_instructions_file=<지침> --disable shell_tool …(셸·브라우저·앱·플러그인 등) -o <답 파일> -`
+4. 한계: 연결 다리가 켜진 그 컴퓨터에서 연 앱에서만 됩니다 (학생 태블릿에서는 안 됨). CLI 는 시작이 느려 답이 10~60초 걸릴 수 있고, 각 CLI 의 구독 사용 한도를 씁니다. 연결 코드·설정은 `~/.webapp-ide/ai-bridge.json`.
 
 ## 🧭 길잡이 (바이브 코딩을 몰라도 원하는 앱 얻기)
 

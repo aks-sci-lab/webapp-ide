@@ -982,3 +982,19 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 
 /* 🧭 길잡이 버튼 */
 .guide-btn { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); font-weight: 700; }
+
+/* 💻 AI 연결 다리 칸 (🧩 스킬 → 💬 AI 채팅) */
+.dlg-body .bridge-panel { margin-top: 12px; border: 1px solid var(--line); background: var(--accent-soft); border-radius: 14px; padding: 12px 14px; display: grid; gap: 8px; }
+.dlg-body .bridge-head { display: flex; align-items: center; gap: 10px; }
+.dlg-body .bridge-head b { flex: 1; }
+.dlg-body .bridge-state { font-size: 12px; color: var(--muted); }
+.dlg-body .bridge-state.on { color: var(--ok); font-weight: 600; }
+.dlg-body .bridge-code { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dlg-body .bridge-code code { font: 700 18px ui-monospace, monospace; letter-spacing: 1px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; user-select: all; }
+.dlg-body .bridge-clis { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.dlg-body .bridge-clis li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+.dlg-body .bridge-clis li.no { opacity: .65; }
+.dlg-body .bridge-test { flex-basis: 100%; font-size: 12px; }
+.dlg-body .bridge-test.ok { color: var(--ok); }
+.dlg-body .bridge-test.no { color: #9a5b00; }
+.dlg-body .bridge-more input { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; padding: 4px 6px; margin: 4px 0; }
