@@ -21,6 +21,7 @@ import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromCha
 import { qualityBrief, qualityPolish, DEFAULT_ROUNDS } from './quality-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { initShare, openShare } from './share-ui.js';
+import { initAgent } from './agent-ui.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 
@@ -6221,6 +6222,14 @@ async function boot() {
   });
   $('#btnFeatureMap')?.addEventListener('click', () => openFeatureMap());
   initShare();
+  // 🧠 큰 AI 에게 통째로 맡기기: 끝나면 바뀐 칸(되돌리면 모든 칸)을 다시 읽고 미리보기를 새로 그림
+  initAgent({
+    refresh: async (ids) => {
+      if (!ids) state.layout = await api('GET', '/api/layout').catch(() => state.layout);
+      for (const id of ids || allRegions().map((r) => r.id)) await loadRegion(id, true).catch(() => {});
+      reloadPreview();
+    },
+  });
   initHistoryPanels();
   initFieldErrorsPanel({
     // 실사용 오류 → 검증 세션에서 다시 검증(오류 목록 포함) → 실패 영역 자동 수정 루프
