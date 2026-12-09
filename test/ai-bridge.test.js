@@ -230,7 +230,7 @@ test('앱 화면: 연결 창에서 💻 내 컴퓨터 AI 를 골라 코드 넣�
         assert.match(last, /claude 답: 김민준이 물의 끓는점을 물어봐요/, '답에서 가린 이름을 되돌림');
         const sent = logs().filter((l) => l.kind === 'claude').at(-1);
         assert.doesNotMatch(sent.input, /김민준/, 'CLI 에는 가린 이름만');
-        assert.match(sent.input, /학생1/);
+        assert.match(sent.input, /사람1/);
         assert.match(sent.system, /<자료>|지킬 것/);
         if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${vp.name}_2_대화.png`) });
         // 연결 다리가 꺼지면 쉬운 말로 알려 준다
