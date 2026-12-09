@@ -19,6 +19,7 @@ import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
 import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat } from './guide-ui.js';
 import { initDesignUi } from './design-ui.js';
+import { initShare, openShare } from './share-ui.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 
@@ -4719,6 +4720,11 @@ $('#btnExport').addEventListener('click', async () => {
   } catch {}
   const defaultName = savedName || state.layout?.name || $('#projectSel')?.value || 'webapp';
   const pending = dialog('📦 앱을 파일로 저장하기', `
+    <button type="button" class="share-card best" id="expToShare" style="width:100%;margin-bottom:8px">
+      <span class="share-card-ic">📲</span>
+      <span class="share-card-tx"><b>학생 휴대폰에 나눠 주기 (https 주소 · QR)</b><br>
+        <span class="muted">카메라·센서·블루투스를 쓰는 앱은 파일로 보내면 휴대폰에서 안 켜져요. 여기서 주소와 QR 을 만들어요.</span></span>
+    </button>
     <div id="expLocalBox" class="wf-fold" style="margin-bottom:8px">
       <span class="muted small-note">🔍 이 앱을 파일 하나로 열 수 있는지 살펴보는 중…</span>
     </div>
@@ -4751,6 +4757,7 @@ $('#btnExport').addEventListener('click', async () => {
     </div>
     <div id="expDoneBox" style="margin-top:8px"></div>`, '닫기');
   $('#dlg').classList.add('wide');
+  $('#expToShare')?.addEventListener('click', () => { $('#dlg').classList.remove('wide'); openShare(); });
 
   const renderLocalCheck = async () => {
     const box = $('#expLocalBox');
@@ -6193,6 +6200,7 @@ async function boot() {
     },
   });
   $('#btnFeatureMap')?.addEventListener('click', () => openFeatureMap());
+  initShare();
   initHistoryPanels();
   initFieldErrorsPanel({
     // 실사용 오류 → 검증 세션에서 다시 검증(오류 목록 포함) → 실패 영역 자동 수정 루프

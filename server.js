@@ -30,9 +30,11 @@ import vm from 'node:vm';
 import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS, extractJson } from './lib/chat-harness.js';
 import {
   APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions, upsertLabDecisions, isLabSpec,
-  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API,
+  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API, labQuestions,
 } from './public/guide.js';
+import { upsertTemplateDecisions } from './public/lab-templates.js';
 import { makeOffline } from './lib/offline.js';
+import { shareSlug, readShare, writeShare, shareSafety, checkToken, publishNetlify, publishGithub, normalizeManualUrl, zipOne } from './lib/share.js';
 import { exportElectronProject, buildElectronExe } from './lib/electron-export.js';
 import { shoot, onlyRegionStyle, findBrowser } from './lib/shot.js';
 import { verifyProject, generateAutoTests, checkLocalCompatibility } from './lib/app-verify.js';
@@ -2454,6 +2456,8 @@ app.get('/api/guide', wrap(async (req, res) => {
 app.post('/api/guide/questions', wrap(async (req, res) => {
   const kind = APP_KINDS.some((k) => k.id === req.body?.kind) ? req.body.kind : 'custom';
   const oneLiner = String(req.body?.oneLiner || '').trim().slice(0, 600);
+  // 🧪 실험 수업은 짧은 길잡이: 틀을 골랐으면 3개, 아니면 4개만 (AI 질문을 더하지 않음 — 실험 틀이 나머지를 채운다)
+  if (kind === 'lab') return res.json({ source: 'bank', questions: labQuestions(String(req.body?.template || '')), checks: [] });
   const bank = questionsFor(kind);
   const settings = await getSettings();
   const ready = Boolean(PROVIDER_READY[settings.provider]?.(settings));
@@ -2512,7 +2516,7 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
   const cur = await readGuide();
   await project.writeShared('css', upsertDesignCss(await project.readShared('css'), spec.design));
   // 🧪 실험 수업 앱이면 실험 수업 가이드라인 줄도 (아니게 바뀌면 뺀다)
-  const decisions = upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec));
+  const decisions = upsertTemplateDecisions(upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec)), spec.kind === 'lab' ? spec.template : '');
   await project.writeDecisions(decisions);
   let workload = '';
   let skills = null;
@@ -2811,7 +2815,7 @@ app.get('/api/watch', (req, res) => {
   // Windows 는 폴더 안 파일이 바뀌면 그 폴더 이름(regions, shared …)으로도 알려 준다. 파일 쪽 알림이 따로 오므로 폴더의 'change' 알림은 건너뜀 (폴더 이름 바꾸기 'rename' 은 그대로)
   const isDirEvent = (root, f) => { try { return statSync(path.join(root, f)).isDirectory(); } catch { return false; } };
   const osJunk = (f) => /(^|\/)(desktop\.ini|thumbs\.db|ehthumbs\.db|\.ds_store|\._[^/]*|~\$[^/]*)$/i.test(f);
-  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs|seed\.json|verify-shots|AGENTS\.md|CLAUDE\.md|GEMINI\.md)|\.tmp$/i.test(f);
+  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs|seed\.json|share\.json|verify-shots|AGENTS\.md|CLAUDE\.md|GEMINI\.md)|\.tmp$/i.test(f);
   try {
     watcher = fsWatch(rootDir, { recursive: true }, (_ev, filename) => {
       const f = String(filename || '').replace(/\\/g, '/');
@@ -2980,6 +2984,114 @@ app.post('/api/export', wrap(async (req, res) => {
   await fs.writeFile(out, offline, 'utf8');
   logger.event('export-offline', { bytes: Buffer.byteLength(offline), downloaded: report.downloaded.length, failed: report.failed, outputDir: dist, file });
   res.json({ mode: 'offline', outputDir: dist, path: out, file, downloadUrl: `/api/export/download?file=${encodeURIComponent(file)}&dir=${encodeURIComponent(dist)}`, bytes: Buffer.byteLength(offline), report, localCompatibility, security: await securityOf(offline) });
+}));
+
+// ── 📲 학생에게 나눠 주기: https 주소 + QR (lib/share.js) ──
+// 바깥 서비스(Netlify·GitHub)에 올리는 일이라 화면에서 한 번 더 묻고(confirm: true) 올린다.
+const SHARE_TOKEN_KEY = { netlify: 'shareNetlifyToken', github: 'shareGithubToken' };
+async function shareHtml() {
+  const built = await buildApp(project);
+  // 학교 와이파이가 CDN 을 막아도 열리도록 라이브러리·폰트를 넣은 파일을 올린다 (실패하면 그냥 파일)
+  let html = built;
+  let offline = false;
+  try {
+    const off = await makeOffline(built);
+    if (!off.report?.failed?.length) { html = off.html; offline = true; }
+  } catch {}
+  const security = await checkProjectSecurity(project, { builtHtml: html }).catch(() => null);
+  return { html, offline, ...shareSafety(html, security) };
+}
+function shareName(layout) {
+  return shareSlug(layout?.name && /[a-z0-9]/i.test(layout.name) ? layout.name : path.basename(project.root));
+}
+
+app.get('/api/share', wrap(async (req, res) => {
+  const s = await getSettings();
+  const layout = await project.getLayout();
+  res.json({
+    share: await readShare(project.root),
+    tokens: { netlify: Boolean(s.shareNetlifyToken), github: Boolean(s.shareGithubToken) },
+    accounts: { netlify: s.shareNetlifyAccount || '', github: s.shareGithubAccount || '' },
+    appName: layout.name || path.basename(project.root),
+    slug: shareName(layout),
+  });
+}));
+
+app.post('/api/share/prepare', wrap(async (req, res) => {
+  const { html, offline, blockers, warnings } = await shareHtml();
+  res.json({ bytes: Buffer.byteLength(html), offline, blockers, warnings });
+}));
+
+app.post('/api/share/token', wrap(async (req, res) => {
+  const provider = String(req.body?.provider || '');
+  if (!SHARE_TOKEN_KEY[provider]) throw new Error('알 수 없는 올리는 곳');
+  const token = String(req.body?.token || '').trim();
+  const s = await getSettings();
+  if (!token) {
+    delete s[SHARE_TOKEN_KEY[provider]];
+    delete s[`${SHARE_TOKEN_KEY[provider].replace('Token', 'Account')}`];
+    await saveSettings(s);
+    return res.json({ ok: true, removed: true });
+  }
+  const { account } = await checkToken(provider, token);
+  s[SHARE_TOKEN_KEY[provider]] = token;
+  s[SHARE_TOKEN_KEY[provider].replace('Token', 'Account')] = account;
+  await saveSettings(s);
+  logger.event('share-token', { provider });
+  res.json({ ok: true, account });
+}));
+
+app.post('/api/share/publish', wrap(async (req, res) => {
+  const provider = String(req.body?.provider || '');
+  if (!SHARE_TOKEN_KEY[provider]) throw new Error('알 수 없는 올리는 곳');
+  if (req.body?.confirm !== true) throw new Error('바깥 서비스에 올리기 전에 화면에서 확인을 눌러 주세요');
+  const s = await getSettings();
+  const token = s[SHARE_TOKEN_KEY[provider]];
+  if (!token) throw new Error('먼저 열쇠(토큰)를 넣어 주세요');
+  const { html, offline, blockers, warnings } = await shareHtml();
+  if (blockers.length) {
+    const err = new Error(`앱 안에 비밀 열쇠가 들어 있어 올리지 않았어요: ${blockers[0].title}`);
+    err.blockers = blockers;
+    throw err;
+  }
+  const layout = await project.getLayout();
+  const slug = shareName(layout);
+  const prev = await readShare(project.root);
+  const same = prev?.provider === provider ? prev : null;
+  const r = provider === 'netlify'
+    ? await publishNetlify({ token, html, slug, siteId: same?.siteId || '' })
+    : await publishGithub({ token, html, slug: same?.slug || slug });
+  const info = {
+    ...r,
+    slug: same?.slug || slug,
+    appName: layout.name || path.basename(project.root),
+    bytes: Buffer.byteLength(html),
+    offline,
+    publishedAt: new Date().toISOString(),
+    count: (same?.count || 0) + 1,
+  };
+  await writeShare(project.root, info);
+  logger.event('share-publish', { provider, url: info.url, bytes: info.bytes, count: info.count, ready: r.ready });
+  res.json({ ...info, warnings });
+}));
+
+// 계정 없이 끌어 놓기용 zip (index.html 하나). 비밀 열쇠가 들어 있으면 내주지 않는다
+app.get('/api/share/zip', wrap(async (req, res) => {
+  const { html, blockers } = await shareHtml();
+  if (blockers.length) throw new Error(`앱 안에 비밀 열쇠가 들어 있어요: ${blockers[0].title}`);
+  const layout = await project.getLayout();
+  const name = `${shareName(layout)}.zip`;
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.send(zipOne('index.html', html));
+}));
+
+app.post('/api/share/manual', wrap(async (req, res) => {
+  const url = normalizeManualUrl(req.body?.url);
+  const layout = await project.getLayout();
+  const info = { provider: 'manual', url, appName: layout.name || path.basename(project.root), publishedAt: new Date().toISOString() };
+  await writeShare(project.root, info);
+  res.json(info);
 }));
 
 // 단일 인스턴스 보장: 같은 포트에서 2개 이상 동시 실행 방지

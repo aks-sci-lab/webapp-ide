@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/vendor/codemirror/theme/material-darker.css">
 <link rel="stylesheet" href="editor.css">
 <link rel="stylesheet" href="simple-bar.css">
+<link rel="stylesheet" href="share.css">
 <script src="/vendor/codemirror/lib/codemirror.js"></script>
 <script src="/vendor/codemirror/mode/xml/xml.js"></script>
 <script src="/vendor/codemirror/mode/javascript/javascript.js"></script>
@@ -51,6 +52,7 @@
   <button id="btnSkills" class="btn ghost small" title="앱에 끼워 넣는 기능 묶음: 명단 업로드 · 양식 분석 · 인쇄 스타일 · 데이터 저장/백업">🧩 스킬</button>
   <button id="btnFieldErrors" class="btn ghost small" title="내보낸 앱을 실제로 쓰다가 난 오류 기록을 가져와 자동 수정합니다">🐞 오류</button>
   <button id="btnExport" class="btn ghost small" title="만든 앱을 파일로 저장하거나 컴퓨터 프로그램으로 만듭니다">💾 저장·내보내기</button>
+  <button id="btnShare" class="btn small share-btn" title="만든 앱을 https 주소에 올리고 QR 로 학생 휴대폰에 나눠 줍니다 (카메라·센서는 https 에서만 켜져요)">📲 나눠 주기</button>
   <button id="btnProMode" class="btn ghost small" title="전문가 모드 켜기/끄기 (내장 AI 프롬프트 · 코드 편집 · 고급 도구)">🧪 전문가</button>
   <details class="tools-menu pro-only" id="toolsMenu">
     <summary class="btn ghost small" title="고급 개발·분석 도구">🛠 도구 ▾</summary>
@@ -124,7 +126,7 @@
       <div class="preview-screens" id="previewScreenBar" hidden></div>
       <div class="preview-main">
         <div class="preview-iframe-col">
-          <iframe id="preview" title="미리보기" allow="bluetooth; serial; camera"></iframe>
+          <iframe id="preview" title="미리보기" allow="bluetooth; serial; camera; microphone; accelerometer; gyroscope; magnetometer; ambient-light-sensor"></iframe>
         </div>
         <aside class="preview-live-panel" id="previewLivePanel">
           <div class="pl-head">

@@ -445,12 +445,20 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       wrap.className = 'no-print';
       wrap.innerHTML = '<button type="button" data-b="toggle" title="데이터 백업">💾</button><div data-b="menu" hidden><button type="button" data-b="save">백업 파일 저장</button><button type="button" data-b="load">백업 불러오기</button><button type="button" data-b="errors" hidden>오류 기록 저장</button><small data-b="last"></small><small>백업 파일에는 학생 정보가 그대로 들어 있어요. 학교 PC·개인 USB 등 안전한 곳에만 두세요.</small></div>';
       const css = document.createElement('style');
-      css.textContent = '#__ideBackupFab{position:fixed;right:14px;bottom:14px;z-index:2147483000;font:13px system-ui,"Malgun Gothic",sans-serif}#__ideBackupFab>button{width:40px;height:40px;border-radius:50%;border:1px solid #ccd;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:pointer;font-size:18px}#__ideBackupFab [data-b=menu]{position:absolute;right:0;bottom:48px;background:#fff;border:1px solid #ccd;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:150px;max-width:230px;box-shadow:0 4px 16px rgba(0,0,0,.16);color:#222}#__ideBackupFab [data-b=menu][hidden]{display:none}#__ideBackupFab [data-b=menu] button{border:0;background:#f3f4f8;border-radius:6px;padding:7px 10px;text-align:left;cursor:pointer}#__ideBackupFab small{color:#777;padding:2px 4px}';
+      css.textContent = '#__ideBackupFab{position:fixed;right:max(14px, env(safe-area-inset-right, 0px));bottom:calc(14px + env(safe-area-inset-bottom, 0px));z-index:2147483000;font:13px system-ui,"Malgun Gothic",sans-serif}#__ideBackupFab>button{width:40px;height:40px;border-radius:50%;border:1px solid #ccd;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:pointer;font-size:18px}#__ideBackupFab [data-b=menu]{position:absolute;right:0;bottom:48px;background:#fff;border:1px solid #ccd;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:150px;max-width:230px;box-shadow:0 4px 16px rgba(0,0,0,.16);color:#222}#__ideBackupFab [data-b=menu][hidden]{display:none}#__ideBackupFab [data-b=menu] button{border:0;background:#f3f4f8;border-radius:6px;padding:7px 10px;text-align:left;cursor:pointer}#__ideBackupFab small{color:#777;padding:2px 4px}@media (max-width:600px){body{padding-bottom:60px}body:has(section[data-ide-bar=bottom]){padding-bottom:0}section:has(+section[data-ide-bar=bottom]){margin-bottom:52px}}';
       document.head.appendChild(css);
       document.body.appendChild(wrap);
       // 아래 탭·버튼 위에 💾 가 겹쳐 누를 곳을 가리지 않게: 밑에 누를 것이 있으면 그 줄 위로 올린다
+      const SAFE = ' + env(safe-area-inset-bottom, 0px))';
       const lift = () => {
-        wrap.style.bottom = '14px';
+        // 휴대폰에서 화면 아래에 붙은 탭 칸(data-ide-bar)이 보이면 늘 그 위에 둔다 (화면을 바꾸거나 내려도 그대로)
+        const bars = [...document.querySelectorAll('section[data-ide-bar="bottom"]')].filter((el) => {
+          if (el.closest('[hidden]')) return false;
+          const r = el.getBoundingClientRect();
+          return r.height > 0 && r.bottom >= innerHeight - 2 && r.top < innerHeight;
+        });
+        if (bars.length) { wrap.style.bottom = Math.round(innerHeight - Math.min(...bars.map((b) => b.getBoundingClientRect().top)) + 10) + 'px'; return; }
+        wrap.style.bottom = 'calc(14px' + SAFE;
         const r = wrap.getBoundingClientRect();
         wrap.style.visibility = 'hidden';
         const under = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -464,6 +472,9 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       [0, 600, 2000].forEach((t) => setTimeout(lift, t));
       addEventListener('resize', lift);
       document.addEventListener('app:ready', lift);
+      A.on('screen:change', () => setTimeout(lift, 50));
+      let lifting = 0;
+      addEventListener('scroll', () => { if (!lifting) lifting = requestAnimationFrame(() => { lifting = 0; lift(); }); }, { passive: true });
       const menu = wrap.querySelector('[data-b=menu]');
       wrap.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-b]')?.dataset.b;
