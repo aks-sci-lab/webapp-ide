@@ -75,6 +75,8 @@ test('실험 틀: 결정 메모 [실험 틀] 줄 넣기·바꾸기·빼기', () 
   assert.ok(!/진자/.test(b) && /app\.lab\.bars/.test(b));
   assert.equal(upsertTemplateDecisions(b, ''), '- 다른 결정\n');
   assert.ok(templateItems('light').analysis[0].includes("'invsq'"));
+  assert.match(upsertTemplateDecisions('', 'heart'), /꼭 base: 쉴 때 심박수/);
+  assert.match(upsertTemplateDecisions('', 'cooling'), /꼭 base: 방 온도/);
 });
 
 test('📈 app.lab: 회복 곡선(exp)·거리 제곱 반비례(invsq) 맞춤', () => {
