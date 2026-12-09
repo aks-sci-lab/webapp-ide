@@ -124,7 +124,7 @@
         "lib/planner.js"
       ],
       "ai": [
-        "describe(앱 설명 구체화)",
+        "describe-workload(앱 설명 구체화)",
         "plan(배치 추천)",
         "plan(지시 분배)"
       ],
@@ -224,7 +224,7 @@
       "ai": [
         "chat-ask",
         "chat-repair",
-        "describe(PR 요약)"
+        "chat-summary(PR 요약)"
       ],
       "data": [
         ".chat-memory.json",
@@ -288,7 +288,7 @@
       "ai": [
         "region",
         "region-fix",
-        "describe(기능 이름 붙이기)"
+        "feature-names(기능 이름 붙이기)"
       ],
       "data": [
         "regions/<id>/view.html|style.css|script.js|prompt.md|prompt-log.md|features.json",
@@ -387,7 +387,7 @@
       ],
       "lib": [],
       "ai": [
-        "describe(코드→뼈대)"
+        "skeleton-read(코드→뼈대)"
       ],
       "data": [
         "layout.json (region.parts)"
@@ -1055,7 +1055,7 @@
       "evidence": "chat-ask·chat-repair·guide-questions·guide-repair·module-edit·module-edit-repair 는 PURPOSE_ROUTE/PURPOSE_SESSION 에 없어 늘 주 모델. '세션별 모델'을 정해도 대화·길잡이엔 안 먹음.",
       "fix": "guide-questions/repair → 가벼운 모델 길(describe), chat-repair → 가벼운 길, module-edit → 영역 세션.",
       "source": "code",
-      "status": "open"
+      "status": "pr"
     },
     {
       "id": "F8",
@@ -1086,7 +1086,7 @@
       "evidence": "앱 설명 구체화 · 코드→뼈대 · 기능 이름 붙이기 · PR 요약이 모두 purpose 'describe' → 검증 세션 모델. 기록·사용량에서 구분 안 됨.",
       "fix": "목적 이름을 나눔(describe-workload, skeleton-read, feature-names, chat-summary) — 길은 그대로.",
       "source": "code",
-      "status": "open"
+      "status": "pr"
     }
   ]
 }

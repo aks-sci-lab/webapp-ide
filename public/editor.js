@@ -5671,6 +5671,12 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const r = await api('POST', '/api/layout/ai-adjust', { instruction: execText, screenId });
       state.layout = r.layout;
       pushLiveActivity('ok', `✓ 배치 조정 완료: ${r.summary}`, { session: 'layout' });
+    } else if (targets.length === 1 && region(targets[0]) && !isContainer(region(targets[0]))) {
+      // 고칠 곳이 영역 하나로 정해졌으면 계획(AI 한 번 더 + 확인 클릭)을 건너뛰고 그 영역을 바로 고친다
+      const rid = targets[0];
+      pushLiveActivity('run', `✨ ${region(rid)?.title || rid} 고치는 중…`, { session: `region:${rid}`, region: rid });
+      const res = await generateRegion(rid, execText, '', { review: false });
+      pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ ${region(rid)?.title || rid} 수정 완료` : `✗ 수정 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
     } else {
       proj.request = execText;
       pushLiveActivity('run', '🧭 통합 세션에서 수정 계획 방향성을 정리하는 중…', { session: 'integrated' });

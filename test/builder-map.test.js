@@ -20,6 +20,7 @@ test('제작기 지도: 모든 서버 주소·파일이 기능 하나에 속하�
   assert.deepEqual(r.unownedFiles, [], '새 lib/public 파일은 지도에 넣을 것');
   assert.deepEqual(r.missingFiles, []);
   assert.deepEqual(r.dupRoutes, [], '주소 하나는 기능 하나에만');
+  assert.deepEqual(r.unroutedAi, [], "새 AI purpose 는 server.js 의 PURPOSE_ROUTE·PURPOSE_SESSION 에 넣을 것 (가벼운 모델·세션 모델 설정이 먹게)");
 });
 
 test('제작기 지도: 기능 id 는 하나씩이고 next/uses 는 있는 기능을 가리킨다', () => {

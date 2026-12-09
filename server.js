@@ -624,7 +624,7 @@ app.post('/api/workflow/refine-workload', wrap(async (req, res) => {
   const rough = String(req.body.workload || '').trim();
   if (!rough) throw new Error('먼저 만들고 싶은 앱을 한두 줄이라도 적어 주세요');
   let text = '';
-  for await (const ev of runProvider(await getSettings(), { prompt: buildRefineWorkloadPrompt(rough), system: REFINE_WORKLOAD_SYSTEM }, { purpose: 'describe' })) {
+  for await (const ev of runProvider(await getSettings(), { prompt: buildRefineWorkloadPrompt(rough), system: REFINE_WORKLOAD_SYSTEM }, { purpose: 'describe-workload' })) {
     if (ev.type === 'final') text = ev.text;
   }
   const refined = text.trim();
@@ -1060,7 +1060,7 @@ app.post('/api/regions/:id/skeleton', wrap(async (req, res) => {
   const prompt = `# 앱\n${layout.name || ''}${layout.appPrompt ? `\n${String(layout.appPrompt).slice(0, 800)}` : ''}\n\n# 영역\n이름: ${r.title || r.id}\n크기: ${g.cols}열 중 ${r.w}칸 너비, ${g.rows}행 중 ${r.h}칸 높이 (${r.h <= 1 ? '한 줄짜리 띠' : r.w <= g.cols / 3 ? '좁은 세로 칸' : '넓은 칸'})\n\n${text ? `# 요구사항\n${text.slice(0, 1500)}` : `# 이 영역의 지금 코드 (이 코드가 화면에 그리는 모양을 부품으로 옮기세요)\n${code}`}\n\n이 영역에 들어갈 부품을 JSON 배열로만 답하세요.`;
   try {
     let out = '';
-    for await (const ev of runProvider(await getSettings(), { prompt, system: SKELETON_SYSTEM }, { purpose: 'describe' })) {
+    for await (const ev of runProvider(await getSettings(), { prompt, system: SKELETON_SYSTEM }, { purpose: 'skeleton-read' })) {
       if (ev.type === 'final') out = ev.text;
     }
     const parts = parsePartsResponse(out);
@@ -1370,10 +1370,20 @@ app.post('/api/shared/css/generate', wrap(async (req, res) => {
 }));
 
 // AI 호출. 보낸 system/prompt 와 받은 응답 원문을 logs/<날짜>/ai/ 에 남긴다
-// meta: { purpose: 'region' | 'plan' | 'plan-layout-fix' | 'shared-css' | 'describe', region }
+// meta: { purpose, region } — purpose 는 아래 두 표에 꼭 넣는다 (test/builder-map.test.js 가 검사).
+// PURPOSE_ROUTE: ⚙ 설정의 '가벼운 모델로 보낼 일' 칸 (describe=기능 설명, fix=자동 고치기, css, region, plan)
+// PURPOSE_SESSION: '3대 세션별 전용 모델' (integrated 통합 · region 영역 · verify 검증)
 // 작업 종류별로 '세션 전용 모델' 또는 '가벼운 모델'로 보낼 수 있다. 키·주소는 주 설정의 것을 쓴다
-const PURPOSE_ROUTE = { region: 'region', 'region-fix': 'fix', plan: 'plan', 'plan-layout-fix': 'plan', 'shared-css': 'css', describe: 'describe', 'tests-gen': 'describe' };
-const PURPOSE_SESSION = { plan: 'integrated', 'plan-layout-fix': 'integrated', 'shared-css': 'integrated', region: 'region', 'region-fix': 'region', describe: 'verify', 'tests-gen': 'verify' };
+const PURPOSE_ROUTE = {
+  region: 'region', 'region-fix': 'fix', plan: 'plan', 'plan-layout-fix': 'plan', 'shared-css': 'css', 'tests-gen': 'describe',
+  'describe-workload': 'describe', 'skeleton-read': 'describe', 'feature-names': 'describe', 'chat-summary': 'describe',
+  'chat-repair': 'fix', 'guide-questions': 'describe', 'guide-repair': 'fix', 'module-edit': 'region', 'module-edit-repair': 'fix',
+};
+const PURPOSE_SESSION = {
+  plan: 'integrated', 'plan-layout-fix': 'integrated', 'shared-css': 'integrated', region: 'region', 'region-fix': 'region', 'tests-gen': 'verify',
+  'describe-workload': 'integrated', 'skeleton-read': 'region', 'feature-names': 'verify', 'chat-summary': 'integrated',
+  'chat-ask': 'integrated', 'chat-repair': 'integrated', 'guide-questions': 'integrated', 'guide-repair': 'integrated', 'module-edit': 'region', 'module-edit-repair': 'region',
+};
 function applyModelOverride(settings, override, tier) {
   const s = { ...settings, provider: override.provider, tier };
   if (override.provider === 'gemini') s.geminiModel = override.model;
@@ -1754,7 +1764,7 @@ ${relatedCode(b.html, appJs, 2500) || '(없음)'}
 
 출력: 다른 말 없이 JSON 배열만. 형식: [{"index": 0, "name": "짧은 기능 이름(15자 이내)", "desc": "무엇을 하는지 한 문장"}]`;
   let text = '';
-  for await (const ev of runProvider(await getSettings(), { prompt, system: '당신은 웹앱 UI 를 분석해 기능을 한국어로 간결하게 설명하는 도우미입니다. JSON 만 출력합니다.' }, { purpose: 'describe', region: id })) {
+  for await (const ev of runProvider(await getSettings(), { prompt, system: '당신은 웹앱 UI 를 분석해 기능을 한국어로 간결하게 설명하는 도우미입니다. JSON 만 출력합니다.' }, { purpose: 'feature-names', region: id })) {
     if (ev.type === 'final') text = ev.text;
   }
   const json = text.slice(text.indexOf('['), text.lastIndexOf(']') + 1);
@@ -1953,7 +1963,7 @@ ${transcript}`;
   for await (const ev of runProvider(await getSettings(), {
     prompt,
     system: '당신은 개발 기록을 간결한 PR 요약(JSON)으로 압축하는 시니어 엔지니어입니다.',
-  }, { purpose: 'describe' })) {
+  }, { purpose: 'chat-summary' })) {
     if (ev.type === 'final') text = ev.text;
   }
   const s = text.indexOf('{');

@@ -15,6 +15,7 @@ const data = { ...map, check: { routes: facts.routes.length, files: facts.files.
 const html = `<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>웹앱제작기 기능 지도</title>
+<meta name="claude:search" content="웹앱제작기(AI 웹앱 만들기 도구) 자체의 기능 지도. 기능 카드를 누르면 아래 시트로 화면 입구, 파일, 서버 주소, AI 호출, 저장 파일, 이어진 기능이 나온다. 흐름 그림과 겹치거나 쪼개진 곳, 안 쓰는 길 같은 고칠 것 목록이 있다. 시스템 구조도, 아키텍처 맵.">
 <style>
 :root{--bg:#f6f7fb;--card:#fff;--text:#1d2433;--muted:#667085;--line:#e4e7ec;--pri:#3b5bdb;--dup:#e8590c;--frag:#7048e8;--cost:#0c8599;--dead:#868e96;--weak:#c2255c}
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,"Malgun Gothic",sans-serif;background:var(--bg);color:var(--text)}
