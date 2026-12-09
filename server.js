@@ -2491,7 +2491,7 @@ async function featureMap() {
   });
 }
 const focusBody = (f) => ({
-  regions: (Array.isArray(f?.regions) ? f.regions : []).map(String).filter((x) => /^[a-z][a-z0-9-]{0,39}$/.test(x)).slice(0, 12),
+  regions: (Array.isArray(f?.regions) ? f.regions : []).map(String).filter((x) => /^[a-z][a-z0-9-]{0,39}$/.test(x)).slice(0, 60), // 빈 칸을 모두 채우는 요청은 12칸이 넘는다
   modules: (Array.isArray(f?.modules) ? f.modules : []).map(String).filter((x) => /^[a-zA-Z]{2,20}$/.test(x)).slice(0, 6),
 });
 
