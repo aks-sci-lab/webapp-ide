@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkBrief, withBrief, briefToText, BRIEF_HEAD, checkReview, reviewToSteps, appCodeDigest, avgScore, buildReviewPrompt } from '../lib/quality.js';
+import { checkBrief, withBrief, briefToText, BRIEF_HEAD, checkReview, reviewToSteps, appCodeDigest, avgScore, buildReviewPrompt, mustHaveTestGuide, verifyDigest } from '../lib/quality.js';
 import { startGuideMockAi } from './fixtures/guide-mock-ai.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -56,6 +56,38 @@ test('다듬기 검토: 없는 칸·점수 빠짐은 다시 묻고, 칸마다 �
   const done = checkReview({ scores, issues: [], done: true }, { targets: ['measure'] });
   assert.equal(done.value.done, true);
   assert.deepEqual(reviewToSteps(done.value), []);
+});
+
+test('설계서 → 자동 시험 지침, 점검 요약에 실패한 [m…] 시험 먼저', () => {
+  assert.equal(mustHaveTestGuide(null), '');
+  const g = mustHaveTestGuide({ mustHave: [{ id: 'm1', what: '평균', check: '72, 78 넣으면 75' }, { id: 'm2', what: '인쇄', check: '' }] });
+  assert.match(g, /\[m1\] 평균 — 확인하는 법: 72, 78 넣으면 75/);
+  assert.match(g, /"\[m1\] …"/);
+  const d = verifyDigest({ browser: { testResults: [
+    { name: '처음 화면', ok: false, steps: [{ ok: false, action: 'expectVisible', selector: '#x', msg: '안 보임' }] },
+    { name: '[m2] 평균', ok: false, steps: [{ ok: true }, { ok: false, action: 'expectText', selector: '#avg', value: '75', msg: '글자가 다름' }] },
+    { name: '[m1] 시작', ok: true },
+  ] } });
+  assert.match(d, /자동 시험 3개 중 통과 1개/);
+  assert.ok(d.indexOf('[m2] 평균') < d.indexOf('처음 화면'), '[m…] 먼저');
+  assert.match(d, /expectText #avg = "75" → 글자가 다름/);
+});
+
+test('다듬기 검토: 새 칸은 2개까지·이름 검사·화면 이름을 ID 로·할 일 없으면 목적으로', () => {
+  const v = checkReview({
+    scores: { 기능: 6, 정확성: 6, 쓰기쉬움: 6, 휴대폰: 6, 모양: 6 },
+    newRegions: [
+      { id: 'measure', title: '겹침' },
+      { id: 'Bad id', title: '나쁨' },
+      { id: 'report', title: '보고서', screen: '정리', purpose: '인쇄 보고서' },
+      { id: 'tips', title: '도움말', screen: 'graph' },
+      { id: 'extra', title: '셋째' },
+    ],
+    issues: [{ target: 'tips', level: 'low', problem: '', fix: '실험 순서 도움말' }],
+  }, { targets: ['measure'], screens: [{ id: 'graph', title: '그래프' }, { id: 'sum', title: '정리' }] });
+  assert.equal(v.repair.length, 2);
+  assert.deepEqual(v.value.newRegions.map((n) => [n.id, n.screen]), [['report', 'sum'], ['tips', 'graph']]);
+  assert.deepEqual(v.value.issues.map((i) => i.target), ['report', 'tips'], '보고서는 목적이 할 일로(꼭)');
 });
 
 test('앱 전체 코드 요약: 예산 안에서 칸마다 나누고, 지난 바퀴 지적을 적는다', () => {
@@ -108,12 +140,42 @@ test('서버: 설계서를 요청서에 붙이고, 검토는 하네스로 다시
     const layout = await srv.api('GET', '/api/layout');
     await srv.api('PUT', '/api/layout', { ...layout, regions: [{ id: 'measure', title: '측정', x: 0, y: 0, w: 12, h: 12 }] });
     await srv.api('PUT', '/api/regions/measure', { html: '<h2>심박수</h2><p class="big">0</p>', css: '.big { font-size: 3em; }', js: '' });
+    // 설계서의 "확인하는 법" → 자동 시험: 요청서가 길어 잘려도 꼭 갖출 것은 모두 시험 프롬프트에
+    await srv.api('PUT', '/api/workflow', { workload: `${'긴 요청서 '.repeat(400)}\n\n${BRIEF_HEAD}${b.workload.split(BRIEF_HEAD)[1]}` });
+    const tg = await srv.api('POST', '/api/tests/generate', { depth: 'quick' });
+    assert.equal(tg.tests[0].name, '[m1] 기준선 숫자');
+    const testsPrompt = ai.prompts.filter((p) => p.kind === 'tests-gen').at(-1).user;
+    for (const id of ['m1', 'm2', 'm3', 'm4']) assert.match(testsPrompt, new RegExp(`\\[${id}\\]`), `시험 프롬프트에 ${id}`);
+    assert.match(testsPrompt, /손으로 계산/);
+    assert.doesNotMatch(testsPrompt, /# 📋 전문가 설계서/, '설계서는 잘린 요청서가 아니라 따로');
+
     const r1 = await srv.api('POST', '/api/quality/review', { round: 1 });
     assert.equal(ai.calls.filter((c) => c === 'quality-review').length, 2, '없는 칸을 적어 한 번 다시 물음');
     assert.equal(r1.review.avg, 5);
-    assert.deepEqual(r1.review.missing, ['m2', 'm3']);
-    assert.deepEqual(r1.steps.map((s) => s.target), ['shared:css', 'measure']);
-    assert.match(r1.steps[1].prompt, /회복 곡선/);
+    assert.deepEqual(r1.review.missing, ['m2', 'm3', 'm4']);
+    assert.deepEqual(r1.steps.map((s) => s.target), ['shared:css', 'report', 'measure'], '새 칸은 잘리지 않게 앞쪽');
+    assert.deepEqual(r1.newRegions.map((n) => n.id), ['report']);
+    assert.match(r1.steps[1].prompt, /새로 만들었습니다/);
+    assert.match(r1.steps[2].prompt, /회복 곡선/);
+    const rp1 = ai.prompts.filter((p) => p.kind === 'quality-review').at(-1).user;
+    if (/자동 시험 \d+개/.test(rp1)) assert.match(rp1, /시험 실패 "\[m1\] 기준선 숫자"/, '틀린 시험이 검토자에게 보임');
+
+    // 새 칸은 화면 재구성으로 맨 아래에
+    const re = await srv.api('POST', '/api/project/reorganize', { newRegions: r1.newRegions, featureMoves: [], removeRegions: [], deleteRegions: [] });
+    assert.ok(re.log.every((l) => l.ok), JSON.stringify(re.log));
+    const rep = re.layout.regions.find((r) => r.id === 'report');
+    assert.equal(rep?.title, '보고서');
+    // 화면이 여러 개면 그 화면 맨 아래에 (첫 화면 목록에만 넣으면 사라짐)
+    const lay2 = re.layout;
+    await srv.api('PUT', '/api/layout', { ...lay2, screens: [
+      { id: 'main', title: '측정', regions: lay2.regions },
+      { id: 'sum', title: '정리', grid: { cols: 12, rows: 6 }, regions: [{ id: 'sum-table', title: '표', x: 0, y: 0, w: 12, h: 6 }] },
+    ] });
+    const re2 = await srv.api('POST', '/api/project/reorganize', { newRegions: [{ id: 'tips', title: '도움말', screen: 'sum' }], featureMoves: [], removeRegions: [], deleteRegions: [] });
+    const sum = re2.layout.screens.find((x) => x.id === 'sum');
+    const tips = sum.regions.find((r) => r.id === 'tips');
+    assert.deepEqual([tips?.y, tips?.w], [6, 12], JSON.stringify(sum));
+    assert.ok(!re2.layout.screens[0].regions.some((r) => r.id === 'tips'));
     const reviewPrompt = ai.prompts.filter((p) => p.kind === 'quality-review').at(-1).user;
     assert.match(reviewPrompt, /\[m2\] 운동 뒤 0~5분 회복 곡선/, '검토자는 설계서를 봄');
     assert.match(reviewPrompt, /칸 measure "측정"/, '앱 전체 코드를 봄');

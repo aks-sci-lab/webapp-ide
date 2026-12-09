@@ -6189,8 +6189,9 @@ async function guideBuild(workload, onStage, opts = {}) {
 async function guidePolish(onStage = () => {}, { rounds = 1, startRound = 1 } = {}) {
   return qualityPolish({
     api, rounds, startRound, onStage, aborted: () => proj.wfAborted,
-    runSteps: async (steps, request) => {
-      proj.plan = { request, summary: request, steps: steps.map((x) => ({ ...x, enabled: true, valid: true })) };
+    runSteps: async (steps, request, newRegions = []) => {
+      // 검토자가 새 칸을 더하라고 하면: 계획의 newRegions → 화면 재구성(그 화면 맨 아래) → 그 칸 만들기
+      proj.plan = { request, summary: request, newRegions: newRegions.map((n) => ({ ...n, enabled: true })), steps: steps.map((x) => ({ ...x, enabled: true, valid: true })) };
       await runPlan();
     },
   });

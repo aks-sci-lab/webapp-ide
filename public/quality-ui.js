@@ -40,7 +40,7 @@ export async function qualityPolish({ api, rounds = DEFAULT_ROUNDS, runSteps, on
     if (prev?.avg != null && r.review.avg != null && r.review.avg < prev.avg - 0.5) break;
     if (aborted()) break;
     onStage(`🔧 다듬기 ${round}번째: ${r.steps.length}곳 고치는 중… (${r.review.issues.slice(0, 2).map((i) => i.problem).filter(Boolean).join(' / ').slice(0, 80)})`);
-    await runSteps(r.steps, r.request);
+    await runSteps(r.steps, r.request, r.newRegions || []);
   }
   return reviews;
 }

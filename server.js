@@ -61,7 +61,7 @@ import {
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
 import { pruneStaleTests } from './lib/stale-tests.js';
-import { BRIEF_SYSTEM, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore } from './lib/quality.js';
+import { BRIEF_SYSTEM, BRIEF_HEAD, mustHaveTestGuide, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore } from './lib/quality.js';
 
 const GENERATE_ATTEMPTS = 3;
 const pick = (f) => ({ html: f.html, css: f.css, js: f.js });
@@ -1874,9 +1874,21 @@ app.post('/api/project/reorganize', wrap(async (req, res) => {
       log.push({ ok: false, text: `새 영역 ${id}: 쓸 수 없는 ID` });
       continue;
     }
-    const rows = layout.grid.rows;
-    layout.regions.push({ id, title: String(n.title || id).slice(0, 40), x: 0, y: rows, w: layout.grid.cols, h: 1, color: REGION_COLORS[flatten(layout).length % REGION_COLORS.length] });
-    layout.grid.rows = Math.min(rows + 1, 48);
+    const color = REGION_COLORS[flatten(layout).length % REGION_COLORS.length];
+    // 화면이 여러 개인 앱: 그 화면(없으면 첫 화면) 맨 아래에 한 줄로 더한다 (layout.regions 만 고치면 화면 앱에서는 사라짐)
+    const scr = layout.screens?.length ? (layout.screens.find((sc) => sc.id === String(n.screen || '')) || layout.screens[0]) : null;
+    if (scr) {
+      const g = scr.grid || layout.grid;
+      const bottom = Math.max(0, ...(scr.regions || []).map((r) => r.y + r.h));
+      const h = Math.max(1, Math.min(4, Math.round(Number(n.h) || 2)));
+      scr.regions = [...(scr.regions || []), { id, title: String(n.title || id).slice(0, 40), x: 0, y: bottom, w: g.cols, h, color }];
+      if (scr.grid) scr.grid = { ...scr.grid, rows: Math.min(Math.max(scr.grid.rows, bottom + h), 48) };
+      if (scr === layout.screens[0]) layout.regions = scr.regions;
+    } else {
+      const rows = layout.grid.rows;
+      layout.regions.push({ id, title: String(n.title || id).slice(0, 40), x: 0, y: rows, w: layout.grid.cols, h: 1, color });
+      layout.grid.rows = Math.min(rows + 1, 48);
+    }
     if (n.purpose) await project.writeRegion(id, { prompt: String(n.purpose) }, { backup: false });
     log.push({ ok: true, text: `새 영역 ${n.title || id}` });
   }
@@ -2700,14 +2712,15 @@ app.post('/api/quality/review', wrap(async (req, res) => {
   const r = await askChecked({
     prompt0: buildReviewPrompt({ brief: q.brief, workload: wf.workload || '', regions, modules: await enabledModuleLines(), verify, shots, round, previous }),
     system: REVIEW_SYSTEM, purpose: 'quality-review', images,
-    check: (v) => checkReview(v, { targets: regions.map((x) => x.id), modules: sk.enabled || [], brief: q.brief }),
+    check: (v) => checkReview(v, { targets: regions.map((x) => x.id), modules: sk.enabled || [], brief: q.brief, screens: getScreens(layout).length > 1 ? getScreens(layout).map((s) => ({ id: s.id, title: s.title || s.id })) : [] }),
   });
   if (!r.value) throw new Error('검토 답을 읽지 못했어요');
   const steps = r.value.done ? [] : reviewToSteps(r.value, { round });
-  const entry = { round, at: new Date().toISOString(), scores: r.value.scores, avg: avgScore(r.value.scores), met: r.value.met, missing: r.value.missing, issues: r.value.issues, done: r.value.done || !steps.length, images: images.length };
+  const newRegions = (r.value.newRegions || []).filter((n) => steps.some((st) => st.target === n.id));
+  const entry = { round, at: new Date().toISOString(), scores: r.value.scores, avg: avgScore(r.value.scores), met: r.value.met, missing: r.value.missing, issues: r.value.issues, newRegions, done: r.value.done || !steps.length, images: images.length };
   await writeProjectJson(QUALITY_FILE, { ...q, reviews: [...(q.reviews || []).filter((x) => x.round < round), entry] });
-  logger.event('quality-review', { round, avg: entry.avg, missing: entry.missing, issues: entry.issues.length, images: images.length, attempts: r.attempts });
-  res.json({ review: entry, steps, request: `🔍 다듬기 ${round}번째: ${entry.issues.slice(0, 3).map((i) => i.problem).filter(Boolean).join(' / ')}`.slice(0, 300) });
+  logger.event('quality-review', { round, avg: entry.avg, missing: entry.missing, issues: entry.issues.length, newRegions: newRegions.length, images: images.length, attempts: r.attempts });
+  res.json({ review: entry, steps: steps.filter((st) => !r.value.newRegions?.some((n) => n.id === st.target) || newRegions.some((n) => n.id === st.target)), newRegions, request: `🔍 다듬기 ${round}번째: ${entry.issues.slice(0, 3).map((i) => i.problem).filter(Boolean).join(' / ')}`.slice(0, 300) });
 }));
 
 // 미리보기 아래 입력창 (한 번에 JSON 으로)
@@ -2824,9 +2837,12 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
   const screens = getScreens(layout);
   const multiScreen = Array.isArray(layout.screens) && layout.screens.length > 1;
   const wf = await new WorkflowStore(project).read().catch(() => null);
-  const workloadNote = wf?.workload?.trim()
-    ? `\n# 앱 요구사항 요약\n${clipText(wf.workload, 2400)}\n`
-    : '';
+  // ✨ 꼼꼼하게: 설계서의 "꼭 갖출 것"은 요청서 끝에 붙어 잘리기 쉬우므로 떼어 내 따로 전부 넣는다
+  const brief = (await readProjectJson(QUALITY_FILE, {}))?.brief || null;
+  const baseWorkload = String(wf?.workload || '').split(`\n\n${BRIEF_HEAD}`)[0].trim();
+  const workloadNote = (baseWorkload
+    ? `\n# 앱 요구사항 요약\n${clipText(baseWorkload, 2400)}\n`
+    : '') + mustHaveTestGuide(brief);
   const regions = [];
   for (const sc of screens) {
     for (const { region } of flatten(sc)) {
@@ -2841,7 +2857,10 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
   const screenGuide = multiScreen
     ? `\n다중 화면 앱입니다. 화면 목록: ${screens.map((s) => `${s.id}(${s.title || s.id})`).join(', ')}. 기본 시작 화면은 "${screens[0].id}"입니다.\n다른 화면의 요소를 검증할 때는 반드시 먼저 {"action": "navigate", "selector": "", "value": "화면ID"} 단계를 넣으세요.`
     : '';
-  const targetCount = depth === 'deep'
+  const mustN = brief?.mustHave?.length || 0;
+  const targetCount = mustN
+    ? `${Math.min(14, mustN + (depth === 'deep' ? 3 : 1))}개 안팎(꼭 갖출 것 [m…] 마다 하나씩 + 그 밖의 핵심 흐름)`
+    : depth === 'deep'
     ? (multiScreen ? `${Math.min(10, Math.max(6, screens.length + 2))}~10개` : '6~8개')
     : '2~4개';
   const depthGuide = depth === 'deep'
