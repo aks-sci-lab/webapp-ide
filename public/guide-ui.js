@@ -3,6 +3,7 @@
 // 대화창의 막연한 요청도 같은 모양의 작은 팝업으로 구체화한다. 순수 로직은 guide.js.
 import { addMissingToSpec } from './guide-missing.js';
 import { $, api, esc, toast } from './ui-core.js';
+import { buildStageList } from './chatflow.js';
 import {
   APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
   buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
@@ -66,6 +67,7 @@ function openSheet() {
   sheet.hidden = false;
   requestAnimationFrame(() => sheet.classList.add('on'));
   render();
+  hooks.onSheet?.();
 }
 
 export function closeSheet() {
@@ -73,7 +75,9 @@ export function closeSheet() {
   sheet.classList.remove('on');
   closePop();
   setTimeout(() => { if (!sheet.classList.contains('on')) sheet.hidden = true; }, 220);
+  document.body.classList.remove('gd-docked');
   updateStartCard();
+  setTimeout(() => hooks.onSheet?.(), 240);
 }
 
 // 손잡이를 아래로 끌면 닫힘 (휴대폰 바텀시트처럼)
@@ -90,6 +94,8 @@ function bindGrabToClose(grab, panel) {
     y0 = null;
     panel.style.transition = '';
     panel.style.transform = '';
+    // 확인 목록(만든 뒤)은 닫지 않고 작게 접는다: 미리보기를 보다가 다시 펼칠 수 있게
+    if (G.step === 'check' && Math.abs(dy) > 40) { G.mini = dy > 0; render(); return hooks.onSheet?.(); }
     if (dy > 90 && !G.building) closeSheet();
   };
   grab.addEventListener('pointerup', end);
@@ -172,11 +178,16 @@ function render() {
   const body = sheet.querySelector('.gd-body');
   const foot = sheet.querySelector('.gd-foot');
   sheet.classList.toggle('dock', G.step === 'check');
+  if (G.step !== 'check') G.mini = false;
+  sheet.classList.toggle('mini', Boolean(G.mini));
+  // 넓은 화면: 확인 목록이 미리보기를 덮지 않게 편집 화면을 그만큼 좁힌다 (guide.css body.gd-docked)
+  document.body.classList.toggle('gd-docked', G.step === 'check' && !G.mini);
   const canBack = !G.building && !['kind', 'check'].includes(G.step) && !(G.designOnly && G.step === 'design');
-  const titles = { kind: '무엇을 만들까요?', tpl: '어떤 실험인가요?', q: '골라 주세요', modules: '이런 기능도 넣을까요?', design: G.designOnly ? '디자인 바꾸기' : '어떤 모습이 좋아요?', spec: '이렇게 만들까요?', build: '만드는 중', check: '원하는 대로 됐나요?' };
+  const titles = { kind: '무엇을 만들까요?', tpl: '어떤 실험인가요?', q: '골라 주세요', modules: '이런 기능도 넣을까요?', design: G.designOnly ? '디자인 바꾸기' : '어떤 모습이 좋아요?', spec: '이렇게 만들까요?', build: G.buildErr ? '잠깐 멈췄어요' : '만드는 중', check: '원하는 대로 됐나요?' };
   head.innerHTML = `${canBack ? '<button type="button" class="gd-icon-btn" data-gd="back" aria-label="뒤로">‹</button>' : '<span class="gd-icon-sp"></span>'}
     <b class="gd-title">🧭 ${esc(titles[G.step] || '')}</b>
     ${G.building ? '<span class="gd-icon-sp"></span>' : '<button type="button" class="gd-icon-btn" data-gd="close" aria-label="닫기">✕</button>'}
+    ${G.step === 'check' ? `<button type="button" class="gd-mini-btn" data-gd="mini" aria-expanded="${!G.mini}">${G.mini ? '▴ 확인 목록 펼치기' : '▾ 접고 앱 보기'}</button>` : ''}
     ${dots()}`;
   body.scrollTop = 0;
   const r = { kind: renderKind, tpl: renderTpl, q: renderQuestion, modules: renderModules, design: renderDesign, spec: renderSpec, build: renderBuild, check: renderCheck }[G.step];
@@ -362,28 +373,25 @@ function renderSpec() {
 
 function renderBuild() {
   if (G.buildErr) {
+    // 칸을 만들다가 멈췄으면 처음부터 다시 하지 않고 남은 칸만 이어서 만들 수 있게
+    const left = hooks.interrupted?.();
     return {
-      body: `<div class="gd-wait err"><b>😥 만들다가 멈췄어요</b><p>${esc(G.buildErr)}</p></div>`,
-      foot: `${/AI|연결|키|모델/.test(G.buildErr) ? '<button type="button" class="gd-btn" data-gd="openSettings">⚙️ AI 연결하기</button>' : ''}<button type="button" class="gd-btn ghost" data-gd="backToSpec">요청서로</button><button type="button" class="gd-btn primary" data-gd="build">다시 해 보기</button>`,
+      body: `<div class="gd-wait err"><b>😥 만들다가 멈췄어요</b>${left ? `<p class="gd-left"><b>${esc(left.text)}</b> ${esc(left.keep)}</p>` : ''}<p>${esc(G.buildErr)}</p></div>`,
+      foot: `${/AI|연결|키|모델/.test(G.buildErr) ? '<button type="button" class="gd-btn" data-gd="openSettings">⚙️ AI 연결하기</button>' : ''}<button type="button" class="gd-btn ghost" data-gd="backToSpec">요청서로</button>${left
+        ? '<button type="button" class="gd-btn primary" data-gd="resumeBuild">▶ 멈춘 곳부터 이어서 만들기</button>'
+        : '<button type="button" class="gd-btn primary" data-gd="build">다시 해 보기</button>'}`,
     };
   }
   const p = hooks.progress?.() || {};
   const pct = p.total ? Math.round((p.current / p.total) * 100) : null;
-  const stages = ['요청서 저장', G.quality ? '설계서·화면 설계' : '화면 설계', '화면 배치', '화면마다 만들기', '자동 점검·고치기', ...(G.quality || G.polishing ? ['앱 전체 보며 다듬기'] : [])];
-  const at = stageIndex(p.label || G.stage || '');
+  // 끝난 단계 ✓ · 지금 단계 (돌아가는 표시) · 남은 단계 ○ — 단계는 뒤로 가지 않는다 (chatflow.js)
+  const list = buildStageList({ label: p.label || G.stage || '', prevAt: G.stageAt || 0, quality: G.quality, polishing: G.polishing, current: p.current, total: p.total });
+  G.stageAt = list.at;
   return {
-    body: `<div class="gd-wait"><span class="gd-spin"></span><b>${esc(p.label || G.stage || '준비 중…')}</b>${pct !== null ? `<div class="gd-progress big"><i style="width:${pct}%"></i></div>` : ''}<p>${p.elapsedSec ? `${p.elapsedSec}초 지났어요. ` : ''}몇 분 걸려요. 창을 닫지 말고 기다려 주세요.</p></div>
-      <ol class="gd-stages">${stages.map((s, i) => `<li class="${i < at ? 'done' : i === at ? 'on' : ''}">${i < at ? '✓' : i === at ? '…' : '○'} ${s}</li>`).join('')}</ol>`,
+    body: `<div class="gd-wait"><span class="gd-spin"></span><b>${esc(String(p.label || G.stage || '준비 중…').replace(/^\d\/\d\s*/, ''))}</b>${pct !== null ? `<div class="gd-progress big"><i style="width:${pct}%"></i></div>` : ''}<p>${p.elapsedSec ? `${p.elapsedSec}초 지났어요. ` : ''}몇 분 걸려요. 창을 닫지 말고 기다려 주세요.</p></div>
+      <ol class="gd-stages">${list.items.map((it) => `<li class="${it.state === 'todo' ? '' : it.state}">${it.state === 'done' ? '<span class="gd-st">✓</span>' : it.state === 'on' ? '<span class="gd-st"><i class="gd-spin sm"></i></span>' : '<span class="gd-st">○</span>'} ${esc(it.text)}${it.state === 'done' ? '<small>끝</small>' : it.state === 'on' ? '<small>하는 중</small>' : ''}</li>`).join('')}</ol>`,
     foot: '<button type="button" class="gd-btn ghost wide" data-gd="abort">⏹ 그만 만들기</button>',
   };
-}
-function stageIndex(label) {
-  if (/다듬|살펴보는/.test(label)) return 5;
-  if (/점검|검증|시나리오|수정 중/.test(label)) return 4;
-  if (/제작|만드는|구현/.test(label)) return 3;
-  if (/배치|반영|분배|백업/.test(label)) return 2;
-  if (/설계|추천|레이아웃/.test(label)) return 1;
-  return 0;
 }
 
 function renderCheck() {
@@ -391,7 +399,7 @@ function renderCheck() {
   if (!s) return { body: '<p class="gd-lead">아직 요청서가 없어요.</p>', foot: '<button type="button" class="gd-btn primary wide" data-gd="restart">🧭 처음부터 만들기</button>' };
   const down = s.screens.flatMap((sc) => sc.items).filter((it) => it.vote === 'down');
   return {
-    body: `${G.qualityHtml || ''}<p class="gd-lead">왼쪽 미리보기에서 직접 눌러 보고, <b>다른 것만 👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요. 나머지는 누르지 않아도 돼요.</p>
+    body: `${G.qualityHtml || ''}<p class="gd-lead">미리보기에서 직접 눌러 보고, <b>다른 것만 👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요. 나머지는 누르지 않아도 돼요.</p>
       ${s.screens.flatMap((sc) => sc.items).some((it) => !it.vote) ? '<button type="button" class="gd-btn wide gd-allok" data-gd="allOk">👍 나머지는 전부 됐어요</button>' : ''}
       ${s.screens.map((sc) => `<div class="gd-cgroup"><b class="gd-cg-title">${esc(sc.title)}</b>${sc.items.map((it) => `<div class="gd-citem ${it.vote || ''}">
         <span class="gd-citem-t">${esc(it.text)}${it.vote === 'down' && it.reason ? `<small>${esc(FIX_REASONS.find((r) => r.id === it.reason)?.label || '')}</small>` : ''}</span>
@@ -514,6 +522,8 @@ async function startBuild() {
   G.step = 'build';
   G.building = true;
   G.buildErr = '';
+  G.stageAt = 0;
+  G.polishing = false;
   G.stage = '요청서를 저장하는 중…';
   render();
   clearInterval(progTimer);
@@ -552,6 +562,7 @@ async function startPolish() {
   G.building = true;
   G.polishing = true;
   G.buildErr = '';
+  G.stageAt = 5;
   G.stage = '🔍 앱 전체를 살펴보는 중…';
   render();
   clearInterval(progTimer);
@@ -568,6 +579,40 @@ async function startPolish() {
   G.building = false;
   G.polishing = false;
   render();
+}
+
+// ▶ 멈춘 곳부터 이어서 만들기: 같은 "만드는 중" 화면에서 남은 칸만 만들고 점검까지 (run 은 editor.js 가 줌)
+export async function guideResume(run) {
+  if (G.building) return;
+  ensureSheet();
+  if (!G.spec) {
+    const st = await api('GET', '/api/guide').catch(() => ({}));
+    if (st.spec) G.spec = normalizeSpec(st.spec);
+  }
+  G.step = 'build';
+  G.building = true;
+  G.polishing = false;
+  G.buildErr = '';
+  G.stageAt = 3;
+  G.stage = '멈춘 곳부터 이어서 만드는 중…';
+  if (sheet.hidden) openSheet(); else render();
+  clearInterval(progTimer);
+  progTimer = setInterval(() => G.step === 'build' && !G.buildErr && render(), 800);
+  try {
+    await run();
+    G.building = false;
+    clearInterval(progTimer);
+    if (!G.spec) { closeSheet(); return toast('✨ 남은 칸을 다 만들었어요! 미리보기에서 눌러 보세요'); }
+    G.step = 'check';
+    await refreshQuality();
+    render();
+    toast('✨ 다 만들었어요! 미리보기에서 눌러 보고 원하는 대로 됐는지 알려 주세요');
+  } catch (e) {
+    clearInterval(progTimer);
+    G.building = false;
+    G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
+    render();
+  }
 }
 
 async function onClick(ev) {
@@ -673,6 +718,8 @@ async function onClick(ev) {
   if (a === 'toggleQuality') { setQualityOn(!qualityOn()); return render(); }
   if (a === 'polish') return startPolish();
   if (a === 'abort') { hooks.abort?.(); return; }
+  if (a === 'mini') { G.mini = !G.mini; render(); return hooks.onSheet?.(); }
+  if (a === 'resumeBuild') return hooks.resume?.();
   if (a === 'openSettings') { closeSheet(); return $('#btnSettings')?.click(); }
   if (a === 'backToSpec') { G.step = 'spec'; G.buildErr = ''; return render(); }
   if (a === 'renameApp') {
@@ -1011,4 +1058,4 @@ export function initGuide(h = {}) {
   updateStartCard();
 }
 
-export const guideState = () => ({ step: G.step, building: G.building, spec: G.spec });
+export const guideState = () => ({ step: G.step, building: G.building, spec: G.spec, open: Boolean(sheet && !sheet.hidden), mini: Boolean(G.mini) });

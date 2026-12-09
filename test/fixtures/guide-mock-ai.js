@@ -14,7 +14,8 @@ function regionCode(id) {
   };
 }
 
-export function startGuideMockAi({ jargonFirst = true } = {}) {
+// hook(kind): 시험이 답을 늦추거나('drop' 을 돌려주면) 연결을 끊게 할 때 씀 — 만들다가 멈춘 상황 흉내
+export function startGuideMockAi({ jargonFirst = true, hook = null } = {}) {
   const calls = [];
   const prompts = [];
   let guideAsked = 0;
@@ -109,6 +110,13 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
         { name: '[m1] 기준선 숫자', steps: [{ action: 'expectText', selector: '.big', value: '72' }] },
         { name: '처음 화면', steps: [{ action: 'expectVisible', selector: '.big', value: '' }] },
       ]);
+    } else if (/총괄하는 리드 개발자/.test(sys)) {
+      // 💬 대화로 고치기 계획: "지워" 가 들어 있으면 칸 지우기, 아니면 두 칸 고치기
+      kind = 'plan';
+      const q = user.split('# 프로젝트 전체 요청').pop();
+      reply = JSON.stringify(/지워|삭제/.test(q)
+        ? { summary: '명단 관리 칸을 지웁니다', steps: [], deleteRegions: ['roster-edit'] }
+        : { summary: '두 칸의 버튼을 크게 합니다', steps: [{ target: 'today-list', prompt: '버튼을 크게 하세요' }, { target: 'summary-table', prompt: '버튼을 크게 하세요' }] });
     } else if (/웹앱 아키텍트/.test(sys)) {
       kind = 'propose';
       reply = JSON.stringify({
@@ -144,6 +152,8 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
       kind = 'chat';
       const q = user.split('# 사용자 입력').pop();
       if (/채팅 창.*(테두리|초록)/.test(q)) reply = JSON.stringify({ replyType: 'execute', answer: 'AI 채팅 창 모양을 바꿀게요.', executeAction: 'module', executePrompt: '채팅 창 테두리를 초록색으로', targets: ['aiChat'] });
+      else if (/제목.*(바꿔|고쳐)/.test(q)) reply = JSON.stringify({ replyType: 'execute', answer: '제목을 바꿀게요.', executeAction: 'edit', executePrompt: '제목을 바꿔 주세요', targets: ['today-list'] });
+      else if (/칸.*지워/.test(q)) reply = JSON.stringify({ replyType: 'execute', answer: '칸을 지울 계획을 세울게요.', executeAction: 'edit', executePrompt: '명단 관리 칸을 지워 주세요', targets: [] });
       else if (/버튼.*크게/.test(q)) reply = JSON.stringify({ replyType: 'execute', answer: '버튼을 크게 할게요.', executeAction: 'edit', executePrompt: '버튼을 크게', targets: [] });
       else if (/블루투스.*(빼|꺼)/.test(q)) reply = JSON.stringify({ replyType: 'answer', answer: '블루투스를 뺄게요.', modules: [{ id: 'bluetooth', on: false }] });
       else if (/타이머.*(넣|켜)/.test(q)) reply = JSON.stringify({ replyType: 'answer', answer: '타이머를 켰어요.', modules: [{ id: 'timer', on: true }, { id: 'nope', on: true }] });
@@ -151,6 +161,7 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
     }
     calls.push(kind);
     prompts.push({ kind, system: sys, user });
+    if (hook && (await hook(kind)) === 'drop') return req.socket.destroy();
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
     res.write(sse({ choices: [{ delta: { content: reply }, finish_reason: 'stop' }] }));
     res.write(sse({ choices: [], usage: { prompt_tokens: Math.round(user.length / 3), completion_tokens: Math.round(reply.length / 3) } }));

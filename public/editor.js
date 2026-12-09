@@ -17,11 +17,13 @@ import { initSkillsPanel } from './skills-panel.js';
 import { SKILLS } from './skills.js';
 import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
-import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat } from './guide-ui.js';
+import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat, guideResume, guideState } from './guide-ui.js';
 import { qualityBrief, qualityPolish, DEFAULT_ROUNDS } from './quality-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { initShare, openShare } from './share-ui.js';
 import { initAgent } from './agent-ui.js';
+import { appHasOwnTabs, planWhyLine, planAskReason, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError } from './chatflow.js';
+import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo } from './chatflow-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { screenIcon, audienceButtonHtml, toggleAudience } from './teacher-ui.js';
 import { normalizeComponents } from './skeleton.js';
@@ -871,7 +873,9 @@ function renderScreenBar() {
     }).join('');
   }
   if (pBar) {
-    pBar.hidden = screens.length <= 1;
+    // 만든 뒤 확인 중이고 앱에 스스로 화면을 오가는 탭이 있으면, 제작기의 "화면:" 줄은 겹치므로 숨긴다
+    const gs = guideState();
+    pBar.hidden = screens.length <= 1 || (gs.open && gs.step === 'check' && appHasOwnTabs(screens.map((sc) => flatten(sc).map((e) => state.files[e.region.id]?.js || ''))));
     pBar.innerHTML = screens.length > 1
       ? `<span class="muted small-note" style="flex:none">화면:</span>` +
         ordered.map(({ sc, depth }) => `<button type="button" class="ps-btn ${sc.id === curId ? 'on' : ''}" data-preview-screen="${esc(sc.id)}">${screenIcon(sc, depth)} ${esc(sc.title || sc.id)}</button>`).join('')
@@ -1228,12 +1232,12 @@ async function switchSessionMode(mode) {
   renderAll();
 }
 
-async function runVerifySession({ focus = null } = {}) {
+async function runVerifySession({ focus = null, quick = false } = {}) {
   if (state.verify.running) return state.verify.report;
   state.verify.running = true;
   renderInspector();
   try {
-    state.verify.report = await api('POST', '/api/verify', { runBrowser: true, ...(focus ? { focus } : {}) });
+    state.verify.report = await api('POST', '/api/verify', { runBrowser: !quick, ...(focus ? { focus } : {}) });
     const s = await api('GET', '/api/sessions/verify').catch(() => ({ entries: [] }));
     state.verify.history = s.entries || [];
   } catch (e) {
@@ -1862,7 +1866,8 @@ async function runPlan() {
   } catch (e) {
     projLog(`<span class="err">✗ 스냅샷 저장 실패: ${esc(e.message)} — 실행을 멈춥니다</span>\n`);
     proj.running = false;
-    return renderInspector();
+    renderInspector();
+    return { ok: 0, verify: null };
   }
   // 화면 재구성(새 영역 → 기능 옮기기 → 빈 영역 지우기 → 배치)을 먼저: 이후 영역 작업이 새 구조·칸 크기를 알고 진행한다
   const reorg = {
@@ -1970,8 +1975,9 @@ async function runPlan() {
     : `\n${ok}단계 완료. 🧪 검증 세션으로 바통을 넘겨 통합 검증을 실행합니다…\n`);
   setLiveState('고친 것 확인 중…', true);
   pushLiveActivity('run', `🔎 ${ok}곳 고쳤어요. 고친 것이 잘 되는지 직접 눌러 보며 확인하는 중… (1~3분)`, { session: 'integrated' });
+  let vr = null;
   try {
-    const vr = await runVerifySession({ focus });
+    vr = await runVerifySession({ focus });
     if (vr?.focus) projLog(`🗺 점검한 곳 ${vr.focus.regions.length}/${vr.focus.total}개: ${vr.focus.regions.map((id) => esc(region(id)?.title || id)).join(', ')}\n`);
     const vc = vr ? countVerifyIssues(vr) : null;
     if (vc && vc.totalErrors === 0) {
@@ -1980,8 +1986,10 @@ async function runPlan() {
       projLog(`<span class="err">⚠ 검증 세션에서 문제 ${vc.totalErrors}건 발견 — 상단 "🧪 검증 세션"에서 🩺 자동 수정을 실행할 수 있습니다</span>\n`);
     }
   } catch {}
+  setLiveState('대기 중', false);
   reloadPreview();
   renderAll();
+  return { ok, verify: vr };
 }
 
 let wfProgTimer = null;
@@ -2097,7 +2105,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
   for (let round = 1; round <= VERIFY_MAX_ROUNDS; round++) {
     if (proj.wfAborted) break;
     ranRounds = round;
-    startWfProgress(`🔬 [2단계] ${round}/${VERIFY_MAX_ROUNDS}차 심층 시나리오 검증 실행 중…`);
+    startWfProgress(`🔬 [2단계/2] 실제로 눌러 보며 점검하는 중… (${round}번째 · 많아야 ${VERIFY_MAX_ROUNDS}번)`);
     renderInspector();
     vr = await api('POST', '/api/workflow/verify-features', { runBrowser: true });
     proj.wf = vr.workflow;
@@ -2142,6 +2150,8 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
     : '🚀 원클릭 자동 제작을 시작합니다 (백업 → 지시 분배 → 전체 제작 → 자동 점검 → 오류 자동 수정)…\n';
   startWfProgress('1/4 안전 백업 및 레이아웃 저장 중…');
   renderInspector();
+  setBuildMarker('regions'); // 만드는 중 표시: 도중에 꺼져도 다시 열면 "이어서 만들기"를 안내한다
+  let buildError = '';
   try {
     clearTimeout(saveTimer);
     await api('PUT', '/api/layout', state.layout);
@@ -2176,17 +2186,24 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
       proj.wfBuildLog += '<span class="ok">✓ 모든 영역이 이미 제작되어 있어 바로 자동 점검으로 넘어갑니다.</span>\n';
     }
 
-    let doneCount = 0;
-    startWfProgress(`3/4 앱 제작 중 (0/${list.length})`, list.length);
+    // 이어서 만들 때도 전체 칸 수로 센다 (예: 칸 11/18 부터)
+    const already = fullList.length - list.length;
+    let doneCount = already;
+    let failRun = 0;
+    let lostError = '';
+    startWfProgress(`3/4 앱 제작 중 (${already}/${fullList.length})`, fullList.length);
+    tickWfProgress(already);
     const runOne = async (d) => {
-      if (proj.wfAborted) return;
+      if (proj.wfAborted || lostError) return;
       const title = region(d.region)?.title || d.region;
       tickWfProgress(doneCount, `3/4 제작 중 · ${title}`);
       proj.wfBuildLog += `⏳ [${esc(title)}] 구현 중…\n`;
       if (proj.tab === 'workflow' && !state.selected) renderInspector();
       const res = await generateRegion(d.region, d.prompt, proj.wf.workload, { review: false });
-      doneCount++;
-      tickWfProgress(doneCount, `3/4 제작 중 (${doneCount}/${list.length})`);
+      if (res.ok) { doneCount++; failRun = 0; }
+      // AI 와 연결이 끊겼거나 두 칸이 이어서 실패하면 남은 칸을 헛돌리지 않고 멈춘다 → "이어서 만들기" 안내
+      else if (isConnectionError(res.error) || ++failRun >= 2) lostError = res.error || '알 수 없는 오류';
+      tickWfProgress(doneCount, `3/4 제작 중 (${doneCount}/${fullList.length})`);
       proj.wfBuildLog += res.ok
         ? `<span class="ok">✓ [${esc(title)}] 제작 완료</span>\n`
         : `<span class="err">✗ [${esc(title)}] 실패: ${esc(res.error)}</span>\n`;
@@ -2196,22 +2213,41 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
       if (proj.tab === 'workflow' && !state.selected) renderInspector();
     };
     if (state.parallelMode && list.length > 1) await Promise.all(list.map(runOne));
-    else for (const d of list) { if (proj.wfAborted) break; await runOne(d); }
+    else for (const d of list) { if (proj.wfAborted || lostError) break; await runOne(d); }
+    if (lostError && !proj.wfAborted) throw new Error(isConnectionError(lostError) ? `AI 와 연결이 끊겨서 멈췄어요. (${lostError})` : `칸을 만들다가 문제가 생겨 멈췄어요. (${lostError})`);
 
     if (!proj.wfAborted) {
+      setBuildMarker('check');
       await runTwoRoundVerify({ forceRegenTests: false, onLog: (msg) => { proj.wfBuildLog += msg; } });
       setView('split');
     }
   } catch (e) {
     if (e.name !== 'AbortError') {
+      buildError = e.message || '알 수 없는 오류';
       proj.wfBuildLog += `<span class="err">✗ 오류: ${esc(e.message)}</span>\n`;
       toast(e.message, true);
     }
   }
   stopWfProgress();
   proj.wfBusy = false;
+  if (buildError) noteInterruption(/AI 와 연결이 끊겨서/.test(buildError) ? buildError : isConnectionError(buildError) ? `제작기와 연결이 끊겼어요. (${buildError})` : buildError);
+  else setBuildMarker(null);
   reloadPreview();
   renderAll();
+  return { ok: !buildError && !proj.wfAborted, error: buildError };
+}
+
+// ▶ 멈춘 곳부터 이어서 만들기 (쉬운 모드 입구: 미리보기 자리의 안내 카드·길잡이 "만들다가 멈췄어요")
+async function resumeBuild() {
+  if (proj.wfBusy) return;
+  if (!proj.loaded) await loadProject();
+  return guideResume(async () => {
+    const out = await runWfAutopilot({ skipDistribute: true, resumeOnly: true });
+    if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
+    if (out?.error) throw new Error(out.error);
+    setView('preview');
+    reloadPreview();
+  });
 }
 
 async function runSmartEdit() {
@@ -4852,7 +4888,7 @@ $('#btnExport').addEventListener('click', async () => {
       const vc = countVerifyIssues(vr);
       $('#expResult').innerHTML = vc.totalErrors === 0
         ? `<span class="ok">✅ 문법·연결·로컬호환·런타임 오류 0건, 테스트 ${vc.testPass}/${vc.testsTotal} 통과</span>`
-        : `<span class="err">⚠ 문제 ${vc.totalErrors}건 발견 (상단 "🤖 AI 검증 봇"에서 자동 수정 가능)</span>`;
+        : `<span class="err">⚠ 문제 ${vc.totalErrors}건 발견 (위쪽 "✅ 점검"에서 저절로 고칠 수 있어요)</span>`;
     } catch (e) {
       $('#expResult').innerHTML = `<span class="err">${esc(e.message)}</span>`;
     }
@@ -5291,11 +5327,12 @@ function renderAll() {
   renderInspector();
   syncPreviewBusy();
   updateStartCard();
+  updateResumeCard();
 }
 
 // ───────────── 내장 AI 검증 봇 (실시간 진행 로그 · 빠른 검증 · 2회 자가치유 · 에이전트용 리포트 복사) ─────────────
 $('#btnAiQaBot')?.addEventListener('click', async () => {
-  const pending = dialog('🤖 내장 AI 검증 봇', `<div id="qaBotBody"></div>`, '닫기');
+  const pending = dialog('✅ 앱 점검', `<div id="qaBotBody"></div>`, '닫기');
   $('#dlg').classList.add('wide');
 
   const box = () => $('#qaBotBody');
@@ -5324,7 +5361,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     stopQaTimer();
     qaTimer = setInterval(() => {
       const el = $('#qaElapsed');
-      if (el) el.textContent = `${Math.floor((Date.now() - qaStartAt) / 1000)}초 경과`;
+      if (el) el.textContent = `${Math.floor((Date.now() - qaStartAt) / 1000)}초 지났어요`;
     }, 500);
   };
 
@@ -5333,32 +5370,35 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     const c = r ? countVerifyIssues(r) : null;
     const briefing = r && !r.ok ? buildVerifyFailureBriefing(r, proj.wf?.checklist || [], qaRanRounds || 1) : null;
     const mode = proj.verifyDataMode || 'mock';
+    const pro = document.body.classList.contains('pro-mode'); // 어려운 말은 전문가 모드의 풍선 도움말에만
+    // 쉬운 모드: [today-list] 같은 칸 번호 대신 칸 이름
+    const easyWhere = (t) => (pro ? String(t) : String(t).replace(/\[([a-z][a-z0-9-]*)\]/g, (m, id) => (region(id) ? `"${region(id).title || id}" 칸:` : m)));
     const elapsed = qaStartAt ? Math.floor((Date.now() - qaStartAt) / 1000) : 0;
     box().innerHTML = `
       <div class="wf-examples" style="margin-bottom:6px">
-        <span class="muted small-note">📦 검증용 추가 자료:</span>
-        <button type="button" class="wf-ex-chip ${mode === 'mock' ? 'on' : ''}" data-qa-data="mock" ${qaBusy ? 'disabled' : ''}>🧪 가상 자료 자동 생성</button>
-        <button type="button" class="wf-ex-chip ${mode === 'upload' ? 'on' : ''}" data-qa-data="upload" ${qaBusy ? 'disabled' : ''}>📎 내 자료 직접 업로드${proj.verifyUpload ? ` (${esc(proj.verifyUpload.name)})` : ''}</button>
+        <span class="muted small-note">📦 점검할 때 넣어 볼 자료:</span>
+        <button type="button" class="wf-ex-chip ${mode === 'mock' ? 'on' : ''}" data-qa-data="mock" ${qaBusy ? 'disabled' : ''} ${pro ? 'title="가상 자료 자동 생성"' : ''}>🧪 연습용 자료 넣어 보기</button>
+        <button type="button" class="wf-ex-chip ${mode === 'upload' ? 'on' : ''}" data-qa-data="upload" ${qaBusy ? 'disabled' : ''}>📎 내 자료 올리기${proj.verifyUpload ? ` (${esc(proj.verifyUpload.name)})` : ''}</button>
         <input type="file" id="qaDataInput" accept=".txt,.json,.csv,.md,.html,.pdf,.png,.jpg,.jpeg,.webp" hidden>
       </div>
       <div class="actions" style="flex-wrap:wrap;margin-bottom:8px">
-        <button type="button" class="btn primary" id="qaRun2" ${qaBusy ? 'disabled' : ''}>${qaBusy ? '🔍 2단 검증 · 자동 수정 진행 중…' : `🤖 2단 검증 시작 (빠른 검증 → 심층 시나리오 최대 ${VERIFY_MAX_ROUNDS}회)`}</button>
-        ${qaBusy ? `<button type="button" class="btn danger" id="qaAbort">⏹ 중단</button>` : ''}
-        ${!qaBusy && r?.ok ? `<button type="button" class="btn primary" id="qaExportNow">📦 지금 바로 내보내기</button><button type="button" class="btn" id="qaRunMore">🔬 새 심층 시나리오로 더 검증</button>` : ''}
+        <button type="button" class="btn primary" id="qaRun2" style="white-space:normal;text-align:left" ${qaBusy ? 'disabled' : ''} ${pro ? `title="2단 검증: 빠른 검증 → 심층 시나리오 최대 ${VERIFY_MAX_ROUNDS}회"` : `title="문제가 나오면 저절로 고치고 다시 봐요 (많아야 ${VERIFY_MAX_ROUNDS}번)"`}>${qaBusy ? '🔍 점검하고 고치는 중…' : '✅ 점검 시작 (빠르게 본 뒤, 실제로 눌러 보며 꼼꼼히)'}</button>
+        ${qaBusy ? `<button type="button" class="btn danger" id="qaAbort">⏹ 그만하기</button>` : ''}
+        ${!qaBusy && r?.ok ? `<button type="button" class="btn primary" id="qaExportNow">📦 지금 바로 내보내기</button><button type="button" class="btn" id="qaRunMore" ${pro ? 'title="새 심층 시나리오로 더 검증"' : ''}>🔬 다른 방법으로 한 번 더 눌러 보기</button>` : ''}
       </div>
-      ${qaBusy ? `<div class="wf-progress" style="margin-bottom:8px"><div class="wf-prog-head"><b>⏳ ${esc(qaStatus)}</b><span class="muted" id="qaElapsed">${elapsed}초 경과</span></div></div>` : qaStatus ? `<p class="small-note" style="margin:4px 0 8px"><b>${esc(qaStatus)}</b></p>` : ''}
+      ${qaBusy ? `<div class="wf-progress" style="margin-bottom:8px"><div class="wf-prog-head"><b>⏳ ${esc(qaStatus)}</b><span class="muted" id="qaElapsed">${elapsed}초 지났어요</span></div></div>` : qaStatus ? `<p class="small-note" style="margin:4px 0 8px"><b>${esc(qaStatus)}</b></p>` : ''}
       ${qaLogs.length ? `<pre class="log" id="qaLiveLog" style="max-height:130px;margin:0 0 8px">${esc(qaLogs.join('\n'))}</pre>` : ''}
       ${c && !qaRanRounds && !qaBusy ? '<p class="small-note muted" style="margin:0 0 6px">⏱ 아래는 <b>지난번</b> 점검 결과예요. 그 뒤에 고친 것이 있으면 위 단추로 다시 점검해 주세요.</p>' : ''}
       ${c ? `<div class="wf-kpi-row" style="margin-bottom:8px">
-        <div class="wf-kpi"><b style="color:${c.totalErrors ? 'var(--danger)' : 'var(--ok)'}">${c.totalErrors}건</b><span>발견된 오류</span></div>
-        <div class="wf-kpi"><b>${c.testPass}/${c.testsTotal}</b><span>가상 시나리오 통과</span></div>
-        <div class="wf-kpi"><b style="color:${r.ok ? 'var(--ok)' : 'var(--danger)'}">${r.ok ? '배포 가능' : '수정 필요'}</b><span>${qaRanRounds || qaBusy ? '최종 판정' : '지난번 판정'}</span></div>
+        <div class="wf-kpi"><b style="color:${c.totalErrors ? 'var(--danger)' : 'var(--ok)'}">${c.totalErrors}개</b><span>찾은 문제</span></div>
+        <div class="wf-kpi"><b>${c.testPass}/${c.testsTotal}</b><span>눌러 본 것 중 잘 된 것</span></div>
+        <div class="wf-kpi"><b style="color:${r.ok ? 'var(--ok)' : 'var(--danger)'}">${r.ok ? '써도 돼요' : '고쳐야 해요'}</b><span>${qaRanRounds || qaBusy ? '점검 결과' : '지난번 결과'}</span></div>
       </div>` : ''}
-      ${!qaBusy && r?.ok ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))"><b class="ok">${qaRanRounds ? '✅ 가상 AI 검증을 모두 통과했습니다!' : '✅ 지난번 점검은 모두 통과했어요'}</b><p class="muted small-note">지금 바로 내보내기하거나, 새 시나리오로 한 번 더 검증할 수 있습니다.</p></div>` : ''}
+      ${!qaBusy && r?.ok ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))"><b class="ok">${qaRanRounds ? '✅ 점검을 모두 통과했어요!' : '✅ 지난번 점검은 모두 통과했어요'}</b><p class="muted small-note">지금 바로 내보내거나, 다른 방법으로 한 번 더 눌러 볼 수 있어요.</p></div>` : ''}
       ${!qaBusy && briefing ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--danger) 55%, var(--line))">
-        <b class="err">📋 검증 미통과 원인 브리핑 (${briefing.reasons.length}건)</b>
-        <p class="muted small-note" style="margin:4px 0">${esc(briefing.summary)}</p>
-        <ul class="reorg-list" style="max-height:20vh;overflow:auto">${briefing.reasons.map((x) => `<li><span class="badge-soft">${esc(x.kind)}</span> <span>${esc(x.text)}</span></li>`).join('')}</ul>
+        <b class="err">📋 아직 안 되는 것 (${briefing.reasons.length}가지)</b>
+        <p class="muted small-note" style="margin:4px 0">${pro ? esc(briefing.summary) : '위의 <b>점검 시작</b>을 누르면 저절로 고쳐 보고 다시 점검해요. 그래도 남으면 대화칸에 고쳐 달라고 적어 주세요.'}</p>
+        <ul class="reorg-list" style="max-height:20vh;overflow:auto">${briefing.reasons.map((x) => `<li><span class="badge-soft">${esc(x.kind)}</span> <span>${esc(easyWhere(x.text))}</span></li>`).join('')}</ul>
       </div>` : ''}
     `;
     const pre = $('#qaLiveLog');
@@ -5383,15 +5423,15 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
       if (!forceRegen) {
         startQaTimer('1단계/2 ⚡ 앱이 열리고 버튼이 이어지는지 빠르게 보는 중…');
         renderBot();
-        pushLog('⚡ [1단계: 빠른 검증] 기본 스모크 테스트 준비 및 정적·로컬 호환성 점검 시작…');
+        pushLog('⚡ [1단계: 빠르게 보기] 앱이 열리는지, 버튼이 이어지는지 봅니다…');
         await api('POST', '/api/tests/auto', { append: false }).catch(() => {});
         for (let q = 1; q <= 2; q++) {
-          if (qaAborted) throw new Error('사용자가 검증을 중단했습니다');
+          if (qaAborted) throw new Error('점검을 그만했어요');
           vr = await api('POST', '/api/workflow/verify-features', { runBrowser: true });
           state.verify.report = vr.report;
           proj.wf = vr.workflow;
           const qc = countVerifyIssues(vr.report);
-          pushLog(`✓ [1단계 ${q}/2차] 빠른 검증 완료 — 오류 ${qc.totalErrors}건 (로컬불가 ${qc.localErr}건), 스모크 ${qc.testPass}/${qc.testsTotal} 통과`);
+          pushLog(`✓ [1단계 ${q}/2번째] 빠르게 보기 끝 — 찾은 문제 ${qc.totalErrors}가지, 눌러 본 것 ${qc.testPass}/${qc.testsTotal} 잘 됨`);
           if (vr.report.ok || !autoHeal || q >= 2 || qaAborted) break;
           const qFail = qaGuard(extractFailingRegions(vr.report, leafIds, state.files));
           if (!qFail.size) break;
@@ -5400,46 +5440,46 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
             if (qaAborted) break;
             qi++;
             const title = region(rid)?.title || rid;
-            startQaTimer(`🩺 [1단계 빠른 수정] ${qi}/${qFail.size} · ${title}`);
+            startQaTimer(`🩺 [1단계] 찾은 문제 고치는 중 ${qi}/${qFail.size} · ${title}`);
             renderBot();
-            pushLog(`🩺 [1단계 수정 ${qi}/${qFail.size}] ${title}(#${rid}) 기본 오류 ${issues.length}건 수정 중…`);
+            pushLog(`🩺 [1단계 고치기 ${qi}/${qFail.size}] "${title}" 칸의 문제 ${issues.length}가지를 고치는 중…`);
             const fixReq = `1단계 빠른 검증에서 이 영역(${rid})에 문제가 발견되었습니다. 로컬 단독 실행이 가능하도록 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
             const fr = await generateRegion(rid, fixReq, originalRequest(), { review: false });
-            pushLog(fr.ok ? `✓ [1단계] ${title} 수정 완료` : `✗ [1단계] ${title} 수정 실패: ${fr.error}`);
+            pushLog(fr.ok ? `✓ [1단계] "${title}" 칸을 고쳤어요` : `✗ [1단계] "${title}" 칸을 고치지 못했어요: ${fr.error}`);
           }
         }
       }
-      if (qaAborted) throw new Error('사용자가 검증을 중단했습니다');
+      if (qaAborted) throw new Error('점검을 그만했어요');
 
       // ── 2단계: 심층 시나리오 검증 (요구사항 기반 AI 시나리오 6~10개 + 최대 5회 자동 수정) ──
-      startQaTimer('2단계/2 🔬 심층 사용자 시나리오 생성 중…');
+      startQaTimer('2단계/2 🔬 실제로 써 보는 순서를 만드는 중…');
       renderBot();
-      pushLog('🔬 [2단계: 심층 시나리오 검증] 내장 AI에게 화면별 심층 사용자 시나리오 생성을 요청했습니다…');
+      pushLog('🔬 [2단계: 꼼꼼히 눌러 보기] AI 가 화면마다 실제로 써 보는 순서를 만들고 있어요…');
       try {
         const gen = await api('POST', '/api/tests/generate', { depth: 'deep' });
-        pushLog(`✓ 심층 AI 시나리오 ${gen.tests?.length || 0}개 생성 완료`);
+        pushLog(`✓ 써 보는 순서 ${gen.tests?.length || 0}개를 만들었어요`);
       } catch (e) {
-        pushLog(`⚠ 심층 시나리오 생성 실패(${e.message}) → 기본 스모크 테스트 유지`);
+        pushLog(`⚠ 써 보는 순서를 만들지 못했어요(${e.message}) → 기본 점검만 합니다`);
       }
-      if (qaAborted) throw new Error('사용자가 검증을 중단했습니다');
+      if (qaAborted) throw new Error('점검을 그만했어요');
 
       for (let round = 1; round <= VERIFY_MAX_ROUNDS; round++) {
-        if (qaAborted) throw new Error('사용자가 검증을 중단했습니다');
+        if (qaAborted) throw new Error('점검을 그만했어요');
         ranRounds = round;
         qaRanRounds = round;
-        startQaTimer(`2단계/2 🔬 [${round}/${VERIFY_MAX_ROUNDS}차] 심층 시나리오 브라우저 검증 중…`);
+        startQaTimer(`2단계/2 🔬 실제로 눌러 보는 중… (${round}번째 · 많아야 ${VERIFY_MAX_ROUNDS}번)`);
         renderBot();
-        pushLog(`🔬 [2단계 ${round}/${VERIFY_MAX_ROUNDS}차] 심층 시나리오 · 로컬 호환성 · 런타임 검증 실행 중…`);
+        pushLog(`🔬 [2단계 ${round}/${VERIFY_MAX_ROUNDS}번째] 만든 순서대로 실제로 눌러 보는 중…`);
         vr = await api('POST', '/api/workflow/verify-features', { runBrowser: true });
         state.verify.report = vr.report;
         proj.wf = vr.workflow;
         const c = countVerifyIssues(vr.report);
-        pushLog(`✓ [2단계 ${round}/${VERIFY_MAX_ROUNDS}차] 검증 완료 — 오류 ${c.totalErrors}건, 심층 시나리오 ${c.testPass}/${c.testsTotal} 통과`);
+        pushLog(`✓ [2단계 ${round}/${VERIFY_MAX_ROUNDS}번째] 눌러 보기 끝 — 찾은 문제 ${c.totalErrors}가지, 눌러 본 것 ${c.testPass}/${c.testsTotal} 잘 됨`);
         if (vr.report.ok || !autoHeal || round >= VERIFY_MAX_ROUNDS || qaAborted) break;
 
         const failing = qaGuard(extractFailingRegions(vr.report, leafIds, state.files));
         if (!failing.size) {
-          pushLog('⚠ 자동 매핑 가능한 실패 영역이 없어 반복 수정을 종료합니다.');
+          pushLog('⚠ 어느 칸의 문제인지 알 수 없어 저절로 고치기는 여기서 멈춥니다.');
           break;
         }
         let idx = 0;
@@ -5448,18 +5488,18 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
           if (qaAborted) break;
           idx++;
           const title = region(rid)?.title || rid;
-          startQaTimer(`🩺 [2단계 ${round}차 수정] ${idx}/${total} · ${title}`);
+          startQaTimer(`🩺 [2단계] 찾은 문제 고치는 중 ${idx}/${total} · ${title}`);
           renderBot();
-          pushLog(`🩺 [2단계 ${round}차 ${idx}/${total}] ${title}(#${rid}) 수정 요청 (${issues.length}건)…`);
+          pushLog(`🩺 [2단계 ${round}번째 ${idx}/${total}] "${title}" 칸의 문제 ${issues.length}가지를 고치는 중…`);
           const fixReq = `2단계 심층 검증(${round}/${VERIFY_MAX_ROUNDS}차)에서 이 영역(${rid})에 문제가 발견되었습니다. 기존 기능을 유지하며 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
           const fr = await generateRegion(rid, fixReq, originalRequest(), { review: false });
-          pushLog(fr.ok ? `✓ [2단계 ${round}차 ${idx}/${total}] ${title} 수정 완료` : `✗ [2단계 ${round}차 ${idx}/${total}] ${title} 수정 실패: ${fr.error}`);
+          pushLog(fr.ok ? `✓ [2단계 ${round}번째 ${idx}/${total}] "${title}" 칸을 고쳤어요` : `✗ [2단계 ${round}번째 ${idx}/${total}] "${title}" 칸을 고치지 못했어요: ${fr.error}`);
         }
       }
       reloadPreview();
       qaStatus = vr?.report?.ok
-        ? `✅ 1단계 빠른 검증 + 2단계 심층 검증(${ranRounds}차) 모두 통과! 바로 내보내거나 새 시나리오로 더 검증할 수 있습니다.`
-        : `⚠ 2단 검증(${ranRounds}회) 후에도 남은 원인을 브리핑했습니다. 확인 후 다시 실행하거나 아래 프롬프트로 수정하세요.`;
+        ? '✅ 빠르게 보기와 꼼꼼히 눌러 보기를 모두 통과했어요! 바로 내보내거나 다른 방법으로 한 번 더 눌러 볼 수 있어요.'
+        : `⚠ ${ranRounds}번 눌러 보고 고쳤지만 아직 안 되는 것이 있어요. 아래 목록을 보고 다시 점검하거나, 대화칸에 고쳐 달라고 적어 주세요.`;
     } catch (e) {
       pushLog(`❌ ${e.message}`);
       qaStatus = `❌ ${e.message}`;
@@ -5479,7 +5519,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     }
     if (b.id === 'qaAbort') {
       qaAborted = true;
-      pushLog('⏹ 중단 요청됨 — 현재 진행 중인 단계가 끝나면 멈춥니다.');
+      pushLog('⏹ 그만하기를 눌렀어요 — 지금 하는 일이 끝나면 멈춥니다.');
       return;
     }
     if (b.id === 'qaRun2') return runBot({ autoHeal: true, forceRegen: false });
@@ -5496,7 +5536,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
       : `(${file.type || '파일'}, ${Math.round(file.size / 1024)}KB)`;
     proj.verifyDataMode = 'upload';
     proj.verifyUpload = { name: file.name, size: file.size, preview: previewText };
-    qaStatus = `📎 검증용 자료 "${file.name}" 첨부됨`;
+    qaStatus = `📎 점검할 때 넣어 볼 자료 "${file.name}" 을(를) 올렸어요`;
     renderBot();
   });
 
@@ -5555,7 +5595,9 @@ document.addEventListener('toggle', (ev) => {
 function renderLivePanel() {
   const box = $('#plLiveLog');
   if (!box) return;
-  const actionLabel = { edit: '✨ 수정', layout: '📐 배치', verify: '🤖 검증', export: '📦 내보내기', ask: '💬 질문', 'run-plan': '✅ 계획 실행', 'cancel-plan': '✕ 취소', 'focus-input': '💬 의견 입력' };
+  const actionLabel = { edit: '✨ 수정', layout: '📐 배치', verify: '🤖 검증', export: '📦 내보내기', ask: '💬 질문', 'run-plan': '✅ 계획 실행', 'cancel-plan': '✕ 취소', 'focus-input': '💬 의견 입력', 'autorun-on': '⚡ 설정' };
+  const planDoneMap = planDone();
+  const latestPlanUid = liveActivities.reduce((u, a) => planUidOf(a.options) || u, '');
   const prHtml = prSummaries.map((pr) => `
     <details class="pl-pr-card">
       <summary><span>📌 ${esc(String(pr.title || "").replace(/^PR #(\d+)/, "지난 대화 묶음 $1"))}</span><span class="spacer"></span><span class="muted">${pr.itemCount || 0}건</span></summary>
@@ -5569,15 +5611,25 @@ function renderLivePanel() {
   const pro = document.body.classList.contains('pro-mode');
   const parts = liveActivities.map((a, idx) => {
     if (!pro && /^↻ 파일 변경 감지/.test(String(a.text || ''))) return null;
-    const work = !['user', 'ai', 'err'].includes(a.kind);
+    const work = !['user', 'ai', 'err'].includes(a.kind) && !isCheckLine(a.text); // 점검 결과 줄은 작업 기록에 접지 않는다
     const html = (() => {
     if (a.kind === 'ai') {
+      // 계획 카드: 실행했거나 취소했거나 지난 계획이면 누르는 단추 대신 상태만 보여 준다
+      const pUid = planUidOf(a.options);
+      const pState = pUid ? planCardState({ uid: pUid, done: planDoneMap, current: proj.plan, latestUid: latestPlanUid }) : 'open';
+      if (pUid && pState !== 'open') {
+        return `<div class="pl-item ai plan-closed" data-plan-state="${pState}">
+        <div><time>${esc(fmtTime(a.ts))}</time><b>🧭 고칠 계획</b></div>
+        <div class="pl-ai-text">${esc(a.text)}</div>
+        <div class="pl-plan-state ${pState}">${esc(PLAN_STATE_TEXT[pState])}</div>
+      </div>`;
+      }
       const opts = (a.options || []).map((o, oi) => `
-        <button type="button" class="pl-opt-btn" data-pl-opt="${idx}:${oi}">
+        <button type="button" class="pl-opt-btn ${o.action === 'autorun-on' ? 'quiet' : ''}" data-pl-opt="${idx}:${oi}">
           <b><span class="badge-soft">${actionLabel[o.action] || '▶ 선택'}</span> ${esc(o.title)}</b>
           ${o.desc ? `<span>${esc(o.desc)}</span>` : ''}
         </button>`).join('');
-      const aiHead = a.replyType === 'clarify' ? '🤔 AI가 의견을 묻습니다' : a.replyType === 'plan' ? '🧭 수정 계획 방향성 브리핑' : a.replyType === 'execute' ? '⚡ AI 실행 확인' : '🤖 AI 응답';
+      const aiHead = a.replyType === 'clarify' ? '🤔 AI가 의견을 묻습니다' : a.replyType === 'plan' ? '🧭 고칠 계획' : a.replyType === 'execute' ? '⚡ 바로 할게요' : '🤖 AI 응답';
       return `<div class="pl-item ai ${a.replyType === 'clarify' || a.replyType === 'plan' ? 'clarify' : ''}">
         <div><time>${esc(fmtTime(a.ts))}</time><b>${aiHead}</b></div>
         <div class="pl-ai-text">${esc(a.text)}</div>
@@ -5587,6 +5639,8 @@ function renderLivePanel() {
     // 쉬운 모드: "[세션 전달 완료 · rec-table] view.html: <div id=…>" 같은 코드 말 대신 어느 칸을 고쳤는지만
     const hand = !document.body.classList.contains('pro-mode') && /^\[세션 전달 완료 · ([a-z][a-z0-9-]*)\]/.exec(String(a.text || ''));
     if (hand) return `<div class="pl-item ok"><time>${esc(fmtTime(a.ts))}</time>✓ "${esc(region(hand[1])?.title || hand[1])}" 칸을 고쳤어요</div>`;
+    // 고친 뒤 점검 한 줄: 자세한 것은 이미 있는 ✅ 점검 창에서
+    if (isCheckLine(a.text)) return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-check>결과 보기</button></div>`;
     return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)}</div>`;
     })();
     return { idx, work, html };
@@ -5708,22 +5762,20 @@ document.addEventListener('click', async (ev) => {
       // 예전 답에 남은 "이 계획대로 실행"을 다시 누르면 지난 계획이 한 번 더 돌던 것을 막는다
       if (opt.planUid && opt.planUid !== pl.uid) return toast('지난 계획이에요. 가장 아래의 새 계획에서 골라 주세요', true);
       if (pl.ran) return toast('이 계획은 이미 실행했어요. 다시 하려면 요청을 새로 보내 주세요', true);
-      pl.ran = true;
-      setLiveState('계획 실행 중…', true);
-      pushLiveActivity('run', `⚡ 승인됨 — ${pl.steps.length + nStruct}개 단계 수정 실행 중…`, { session: 'integrated' });
-      runPlan().then(() => {
-        pushLiveActivity('ok', '✓ 승인된 수정 계획 실행 완료 — 미리보기를 갱신했습니다', { session: 'integrated' });
-        reloadPreview();
-        renderAll();
-      }).catch((e) => {
-        pushLiveActivity('err', `✗ 계획 실행 오류: ${e.message}`);
-        toast(e.message, true);
-      }).finally(() => setLiveState('대기 중', false));
+      return startPlanRun(`⚡ 계획대로 ${pl.steps.length + nStruct}가지를 고치는 중…`);
+    }
+    if (opt.action === 'autorun-on') {
+      // 다음부터는 묻지 않고 바로 실행 (지우는 계획은 늘 묻는다) — 이번 계획도 바로 실행
+      setAutoRun(true);
+      pushLiveActivity('ok', '⚡ 다음부터는 계획을 묻지 않고 바로 실행할게요. (지우는 일은 늘 먼저 묻습니다 · 끄려면 대화칸 위의 "⚡ 바로 실행 켜짐"을 눌러 주세요)');
+      const pl = proj.plan;
+      if (pl && !pl.ran && (!opt.planUid || opt.planUid === pl.uid) && !planAskReason(pl)) return startPlanRun('⚡ 이번 계획도 바로 실행해요…');
       return;
     }
     if (opt.action === 'cancel-plan') {
+      markPlan(proj.plan?.uid || planUidOf(liveActivities[aiIdx]?.options), 'cancelled');
       proj.plan = null;
-      pushLiveActivity('ok', '✕ 수정 계획을 취소했습니다.', { session: 'integrated' });
+      pushLiveActivity('ok', '✕ 계획을 취소했어요. 아무것도 바꾸지 않았습니다.', { session: 'integrated' });
       return;
     }
     if (opt.action === 'focus-input') {
@@ -5737,6 +5789,8 @@ document.addEventListener('click', async (ev) => {
       runPreviewPrompt({ overrideText: opt.prompt || opt.title, overrideMode: opt.action === 'ask' ? 'question' : 'edit' });
     })();
   }
+  // 고친 뒤 점검 줄의 "결과 보기": 이미 있는 ✅ 점검 창을 연다 (지난 점검 결과가 그대로 보임)
+  if (ev.target.closest?.('[data-pl-check]')) return $('#btnAiQaBot')?.click();
   const prArcBtn = ev.target.closest?.('[data-pr-archive]');
   if (prArcBtn) {
     const prId = prArcBtn.dataset.prArchive;
@@ -5767,16 +5821,33 @@ $('#btnCompactPr')?.addEventListener('click', async (ev) => {
   b.textContent = '📦 PR 요약';
 });
 
-// 🗺 고친 곳과 기능 지도로 이어진 곳만 다시 점검하고 결과를 대화 기록에 남긴다
+// 대화에서 승인한(또는 묻지 않고 실행하는) 계획 실행: 카드 상태를 기억하고, 끝나면 점검 결과를 한 줄로 남긴다
+function startPlanRun(startText) {
+  const pl = proj.plan;
+  if (!pl || pl.ran) return;
+  pl.ran = true;
+  markPlan(pl.uid, 'running');
+  setLiveState('계획 실행 중…', true);
+  pushLiveActivity('run', startText, { session: 'integrated' });
+  return runPlan().then((out) => {
+    markPlan(pl.uid, 'ran');
+    pushLiveActivity('ok', '✓ 계획대로 고쳤어요. 미리보기에서 확인해 보세요.', { session: 'integrated' });
+    postCheckLine(out?.verify || null);
+    reloadPreview();
+    renderAll();
+  }).catch((e) => {
+    markPlan(pl.uid, 'ran');
+    pushLiveActivity('err', `✗ 계획 실행 오류: ${e.message}`);
+    toast(e.message, true);
+  }).finally(() => { setLiveState('대기 중', false); renderLivePanel(); });
+}
+
+// 🗺 고친 곳과 기능 지도로 이어진 곳만 다시 점검하고 결과를 대화 기록에 한 줄로 남긴다
 async function recheckConnected(focus) {
   pushLiveActivity('run', '🗺 고친 곳과 이어진 곳만 다시 점검하는 중…', { session: 'integrated' });
   const vr = await runVerifySession({ focus });
   if (!vr) return null;
-  const vc = countVerifyIssues(vr);
-  const where = vr.focus ? `${vr.focus.regions.map((id) => region(id)?.title || id).join(', ')} (${vr.focus.regions.length}/${vr.focus.total}곳)` : '전체';
-  pushLiveActivity(vc.totalErrors ? 'err' : 'ok', vc.totalErrors
-    ? `⚠ 다시 점검(${where})에서 문제 ${vc.totalErrors}건 — 상단 "🤖 AI 검증 봇"에서 자동으로 고칠 수 있어요`
-    : `✅ 다시 점검(${where}): 문제 없음`, { session: 'integrated' });
+  postCheckLine(vr);
   return vr;
 }
 
@@ -5988,12 +6059,10 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   if (!overrideText && forceMode !== 'question' && proj.plan?.uid && !proj.plan.ran && (proj.plan.steps?.length || proj.plan.newRegions?.length)) {
     const run = await confirmBox(`아직 실행하지 않은 계획이 있어요:\n“${String(proj.plan.request || proj.plan.summary || '').slice(0, 80)}”\n\n이 계획을 먼저 실행할까요?\n(취소를 누르면 이 계획은 버리고 새 요청만 보냅니다)`, '✅ 먼저 실행하기');
     if (run) {
-      proj.plan.ran = true;
-      pushLiveActivity('run', '⚡ 기다리던 계획을 먼저 실행합니다…', { session: 'integrated' });
-      await runPlan().catch((e) => pushLiveActivity('err', `✗ 계획 실행 오류: ${e.message}`));
-      reloadPreview();
+      await startPlanRun('⚡ 기다리던 계획을 먼저 실행합니다…');
     } else {
       pushLiveActivity('ok', '기다리던 계획은 버리고 새 요청을 보냅니다.', { session: 'integrated' });
+      markPlan(proj.plan.uid, 'cancelled');
       proj.plan = null;
     }
   }
@@ -6033,7 +6102,8 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const rid = state.inspected.region;
       const fullReq = buildElementPrompt(state.inspected, execText);
       const res = await generateRegion(rid, fullReq, '', { review: false });
-      pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ ${region(rid)?.title || rid} 요소 수정 완료` : `✗ 수정 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
+      pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ "${region(rid)?.title || rid}" 칸의 찍은 곳을 고쳤어요. (한 곳만 바꾸는 일이라 묻지 않고 바로 고쳤어요)` : `✗ 수정 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
+      if (res.ok) scheduleAfterEditCheck({ focus: { regions: [rid], modules: [] }, quick: ONE_EDIT_QUICK });
       state.inspected = null;
       renderPreviewTarget();
     } else if (execKind === 'layout') {
@@ -6053,10 +6123,11 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const rid = targets[0];
       pushLiveActivity('run', `✨ ${region(rid)?.title || rid} 고치는 중…`, { session: `region:${rid}`, region: rid });
       const res = await generateRegion(rid, execText, '', { review: false });
-      pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ ${region(rid)?.title || rid} 수정 완료` : `✗ 수정 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
+      pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ "${region(rid)?.title || rid}" 칸을 고쳤어요. (한 칸만 바꾸는 일이라 묻지 않고 바로 고쳤어요)` : `✗ 수정 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
+      if (res.ok) scheduleAfterEditCheck({ focus: { regions: [rid], modules: [] }, quick: ONE_EDIT_QUICK });
     } else {
       proj.request = execText;
-      pushLiveActivity('run', '🧭 통합 세션에서 수정 계획 방향성을 정리하는 중…', { session: 'integrated' });
+      pushLiveActivity('run', '🧭 여러 칸을 함께 고쳐야 해서 어디를 어떻게 고칠지 계획을 세우는 중…', { session: 'integrated' });
       const focus = { regions: targets.filter((t) => region(t)), modules: [] };
       if (focus.regions.length) pushLiveActivity('run', `🗺 기능 지도: ${focus.regions.map((t) => region(t)?.title || t).join(', ')} 와(과) 이어진 곳만 보고 계획합니다`, { session: 'integrated' });
       proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}) });
@@ -6077,7 +6148,11 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         const raw = String(st.why || st.summary || st.prompt || '').split('\n')[0].trim();
         return raw.replace(/^(?:script\.js|style\.css|view\.html)(?:와|과|\s|,|만|\s*수정하세요\.?)+/i, '').trim().slice(0, 80) || '화면 동작·스타일 보완';
       };
+      // 묻지 않고 바로 실행: 켜 두었고 지우는 일이 없는 계획만 (지우기·초기화는 늘 확인 — 하네스 규칙)
+      const autoRun = autoRunOn();
+      const runNow = Boolean(autoRun && nWork && !planAskReason(pl));
       const lines = [
+        ...(nWork ? [planWhyLine(pl, { autoRun })] : []),
         proj.plan?.summary ? `요약: ${proj.plan.summary}` : '다음 순서로 수정을 진행할 계획입니다:',
         ...steps.map((st, i) => {
           const rid = st.target || st.region || st.id || st.regionId || '';
@@ -6092,11 +6167,13 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         session: 'integrated',
         replyType: 'plan',
         options: nWork ? [
-          { title: `이 계획대로 실행 (${nWork}개 단계)`, desc: '안내된 영역들을 순서대로 수정하고 미리보기에 반영합니다.', action: 'run-plan', prompt: '', planUid: proj.plan?.uid },
-          { title: '방향 수정 의견 보내기', desc: '계획을 실행하지 않고 아래 입력창에 원하는 방향을 추가로 알려줍니다.', action: 'focus-input', prompt: '' },
-          { title: '계획 취소', desc: '이번 수정 계획을 취소합니다.', action: 'cancel-plan', prompt: '' },
+          { title: `이 계획대로 실행 (${nWork}가지)`, desc: '위에 적힌 칸들을 차례로 고치고, 끝나면 저절로 점검해요.', action: 'run-plan', prompt: '', planUid: proj.plan?.uid },
+          { title: '계획을 바꾸고 싶어요', desc: '실행하지 않고, 아래 입력창에 어떻게 바꿀지 적어 주세요.', action: 'focus-input', prompt: '' },
+          { title: '계획 취소', desc: '아무것도 바꾸지 않고 이 계획을 버립니다.', action: 'cancel-plan', prompt: '' },
+          ...(autoRun ? [] : [{ title: '다음부터는 묻지 않고 바로 실행', desc: '이번 계획부터 바로 실행해요. 지우는 일은 그래도 먼저 묻습니다. 대화칸 위에서 다시 끌 수 있어요.', action: 'autorun-on', prompt: '', planUid: proj.plan?.uid }]),
         ] : [],
       });
+      if (runNow) await startPlanRun(`⚡ 묻지 않고 바로 실행해요 — ${nWork}가지를 고치는 중…`);
       return;
     }
     reloadPreview();
@@ -6136,7 +6213,8 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       state.mapFocus = null;
       renderMapFocus();
       if (mf?.modules?.length) await executeEdit('module', text, mf.modules);
-      else await executeEdit(route.kind, text, mf?.regions || []);
+      // "○○ 칸을 지워 줘"(확인을 거쳐 온 말 포함)는 배치 조정이 아니라 계획으로: 칸 통째로 지우기가 되고, 실행 전에 한 번 더 보여 준다
+      else await executeEdit(route.kind === 'layout' && /칸.{0,6}(?:지워|지우|삭제)/.test(text) ? 'feature' : route.kind, text, mf?.regions || []);
     }
   } catch (e) {
     pushLiveActivity('err', `✗ 오류: ${e.message}`);
@@ -6230,8 +6308,9 @@ async function guideBuild(workload, onStage, opts = {}) {
     proj.wfBusy = false;
   }
   renderAll();
-  await runWfAutopilot({ skipDistribute: false });
+  const built = await runWfAutopilot({ skipDistribute: false });
   if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
+  if (built?.error) throw new Error(built.error); // 길잡이가 "만들다가 멈췄어요 · 이어서 만들기"를 보여 준다
   if (opts.quality) await guidePolish(onStage, { rounds: DEFAULT_ROUNDS });
   setView('preview');
   reloadPreview();
@@ -6249,6 +6328,10 @@ async function guidePolish(onStage = () => {}, { rounds = 1, startRound = 1 } = 
   });
 }
 
+let wfReady = false; // 제작 흐름 상태(/api/workflow)를 읽었는지
+// 한 칸만 고친 뒤의 점검: 눌러 보지 않고 빠르게만 (true) / 고친 칸과 이어진 곳을 실제로 눌러 보며 (false)
+// 재 본 값(12칸 앱): 한 칸 눌러 보기 1.1초 · 한 칸 빠르게만 0.2초 · 앱 전체 눌러 보기 3.5초 → 느리지 않아 눌러 보는 쪽을 쓴다
+const ONE_EDIT_QUICK = false;
 async function boot() {
   setToastContext(() => ({ selected: state.selected }));
   initGuide({
@@ -6269,6 +6352,22 @@ async function boot() {
     afterDesign: () => api('GET', '/api/project').then((p) => { proj.decisions = p.decisions || ''; }).catch(() => {}),
     startInspect: () => { if (!state.inspectOn) $('#btnInspect')?.click(); },
     sendEdit: (text) => runPreviewPrompt({ overrideText: text, overrideMode: 'edit' }),
+    // 만들다가 멈춘 앱: 몇 칸 만들었는지 · 멈춘 곳부터 이어서 만들기
+    interrupted: () => interruptedInfo(),
+    resume: () => resumeBuild(),
+    onSheet: () => { updateResumeCard(); renderScreenBar(); },
+  });
+  // 💬 고친 뒤 조용한 점검 · 묻지 않고 바로 실행 · 만들다가 멈춘 앱 안내 (chatflow-ui.js)
+  initChatflow({
+    pushActivity: (kind, text) => pushLiveActivity(kind, text, { session: 'integrated' }),
+    verify: (o) => runVerifySession(o),
+    countIssues: (r) => countVerifyIssues(r),
+    regionTitle: (id) => region(id)?.title || id,
+    busy: () => state.busy.size > 0 || state.verify.running || proj.running || proj.wfBusy,
+    building: () => proj.wfBusy || guideState().building,
+    sheetOpen: () => guideState().open,
+    buildState: () => (wfReady ? { wf: proj.wf, leafIds: allRegions().filter((r) => !isContainer(r)).map((r) => r.id), built: allRegions().filter((r) => hasCode(r.id)).map((r) => r.id) } : null),
+    resume: () => resumeBuild(),
   });
   $('#btnGuide')?.addEventListener('click', () => openGuide());
   // 🗺 기능 지도: 눌러서 이어진 곳 보기 → "이거 고쳐 줘"는 그 곳만 제작기 AI 에게
@@ -6333,6 +6432,9 @@ async function boot() {
   state.layout = await api('GET', '/api/layout');
   state.activeScreenId = activeScreenOf(state.layout).id;
   await Promise.all([...allRegions().map((r) => loadRegion(r.id)), refreshSessions(), loadChatMemory()]);
+  // 만들다가 멈춘 앱인지 알 수 있게 제작 흐름 상태를 먼저 읽어 둔다 (안내 카드는 renderAll 이 그림)
+  if (!proj.loaded && !window.__WEB_STANDALONE__) proj.wf = await api('GET', '/api/workflow').catch(() => proj.wf);
+  wfReady = true;
   // 화면 뼈대: 영역 안에 실제로 보일 부품을 그리고 끌어 놓는다 (skeleton-ui.js)
   initSkeletonUi({
     api,

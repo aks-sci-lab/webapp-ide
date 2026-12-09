@@ -272,3 +272,28 @@
 .gd-missing-item small { display: block; color: #8a6d1a; font-size: 12px; margin-top: 2px; }
 .gd-missing-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
 .gd-missing-wait { display: flex; gap: 8px; align-items: center; color: #777; font-size: 13px; margin: 0 0 10px; }
+
+/* 만드는 중 진행 목록: 끝난 단계 ✓ · 지금 단계(돌아가는 표시) · 남은 단계 ○ */
+.gd-stages li { display: flex; align-items: center; gap: 8px; }
+.gd-stages li small { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }
+.gd-stages li.done small { color: var(--ok); }
+.gd-stages .gd-st { width: 20px; display: inline-grid; place-items: center; flex: none; }
+.gd-stages li.done .gd-st { font-weight: 800; }
+.gd-spin.sm { width: 14px; height: 14px; border-width: 2px; margin: 0; display: block; }
+.gd-wait .gd-left { color: var(--text); }
+
+/* 만든 뒤 확인 목록: 접어서 앱을 보고, 다시 펼친다 (한 시트 안에서) */
+.gd-mini-btn { grid-column: 1 / -1; justify-self: center; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 999px; padding: 5px 14px; font-size: 13px; cursor: pointer; }
+.gd-mini-btn:hover { border-color: var(--accent); }
+.gd-root.dock.mini .gd-body, .gd-root.dock.mini .gd-foot, .gd-root.dock.mini .gd-grab, .gd-root.dock.mini .gd-head > .gd-icon-sp { display: none; }
+/* 접었을 때: 제목 · 펼치기 · 닫기 한 줄짜리 작은 띠 (아래 입력창을 가리지 않게 그 위에 뜬다) */
+.gd-root.dock.mini .gd-head { grid-template-columns: minmax(0, 1fr) auto 40px; padding: 6px 8px 6px 14px; }
+.gd-root.dock.mini .gd-title { text-align: left; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gd-root.dock.mini .gd-mini-btn { grid-column: auto; order: 2; }
+.gd-root.dock.mini .gd-icon-btn { order: 3; }
+@media (max-width: 899px) { .gd-root.dock.mini .gd-sheet { bottom: 76px; width: calc(100vw - 20px); border-radius: 18px; } }
+@media (min-width: 900px) {
+  .gd-root.dock.mini .gd-sheet { top: auto; width: 360px; bottom: 84px; } /* 아래 입력창·보내기 버튼을 가리지 않게 */
+  /* 넓은 화면: 확인 목록 옆에 편집 화면을 좁혀 미리보기가 덮이지 않게 */
+  body.gd-docked .workspace { margin-right: 424px; }
+}

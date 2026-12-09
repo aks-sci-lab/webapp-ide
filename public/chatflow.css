@@ -1,0 +1,36 @@
+/* 💬 대화 흐름: 계획 카드 상태 · 고친 뒤 점검 줄 · 바로 실행 버튼 · 만들다가 멈춘 앱 안내 (chatflow-ui.js) */
+.pl-plan-why { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+.pl-plan-state { font-size: 12px; font-weight: 700; padding: 6px 8px; border-radius: 8px; background: var(--code-bg); color: var(--muted); }
+.pl-plan-state.ran { color: var(--ok); background: color-mix(in srgb, var(--ok) 9%, var(--panel)); }
+.pl-plan-state.running { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.pl-item.plan-closed { border-color: var(--line); background: var(--panel); }
+.pl-item.plan-closed .pl-ai-text { color: var(--muted); }
+.pl-opt-btn.quiet { border-style: dashed; background: transparent; }
+.pl-check-btn { margin-left: 6px; border: 1px solid currentColor; background: transparent; color: inherit; border-radius: 999px; padding: 1px 9px; font-size: 11px; cursor: pointer; white-space: nowrap; }
+.pl-check-btn:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.cf-autorun { border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); color: var(--accent); border-radius: 999px; padding: 2px 8px; font-size: 11px; cursor: pointer; white-space: nowrap; }
+
+.cf-resume { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; overflow: auto; padding: 24px;
+  background: radial-gradient(1200px 500px at 50% -10%, var(--accent-soft), transparent), var(--panel); }
+.cf-resume-in { width: min(520px, 100%); text-align: center; display: grid; gap: 10px; justify-items: center; }
+.cf-resume-ic { font-size: 44px; }
+.cf-resume h2 { font-size: 24px; margin: 0; }
+.cf-resume p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.6; }
+.cf-resume p b { color: var(--text); font-size: 17px; }
+.cf-resume small { color: var(--muted); font-size: 12.5px; }
+.cf-bar { width: min(320px, 100%); height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
+.cf-bar i { display: block; height: 100%; background: var(--accent); border-radius: 5px; }
+.cf-resume-btns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 6px; }
+.cf-btn { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 12px; padding: 9px 16px; font-size: 14px; cursor: pointer; }
+.cf-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.cf-btn.big { padding: 13px 22px; font-size: 16px; }
+/* "나중에" 를 누른 뒤: 미리보기 위에 얇은 띠만 남긴다 (반쯤 만든 앱이 왜 비어 보이는지 알 수 있게) */
+.cf-resume.mini { position: static; flex: none; display: flex; align-items: center; gap: 10px; padding: 7px 12px; overflow: visible;
+  background: color-mix(in srgb, #f59e0b 14%, var(--panel)); border-bottom: 1px solid color-mix(in srgb, #f59e0b 45%, var(--line)); font-size: 13px; }
+.cf-resume.mini span { flex: 1; min-width: 0; white-space: normal; line-height: 1.4; }
+.cf-resume.mini .cf-btn { padding: 5px 12px; font-size: 13px; flex: none; }
+@media (max-width: 640px) {
+  .cf-resume { padding: 16px 12px; }
+  .cf-resume h2 { font-size: 21px; }
+  .cf-resume-btns { display: grid; width: 100%; }
+}
