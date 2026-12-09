@@ -6,6 +6,7 @@
 //            AI 답의 어려운 말은 쉬운 말(원래 말)로 바꾼다.
 
 import { LAB_TEMPLATES, labTemplate, detectTemplate, templateItems } from './lab-templates.js';
+import { understood } from './guide-understood.js';
 
 export { LAB_TEMPLATES, labTemplate, detectTemplate };
 
@@ -255,7 +256,7 @@ export const KIND_QUESTIONS = {
       { id: 'png', label: '그래프 그림 저장', icon: '🖼', feature: '그래프를 그림(PNG)으로 저장', screen: 'analysis', skills: ['labGraph'] },
       { id: 'sheet', label: '선생님께 모으기', icon: '🟩', desc: '구글 시트', feature: '모둠 결과를 구글 시트 한곳에 모으기(학생 이름 대신 모둠·번호)', screen: 'report', skills: ['sheets'] },
       // 주인 요청(2026-12-09): 보고서를 AI 와 대화하며 쓰고, 붙여넣기 감점·질문(프롬프트) 평가·결론 디펜스 평가까지
-      { id: 'aiReport', label: 'AI 와 보고서 쓰기', icon: '💬', desc: '붙여넣기 감점·디펜스', feature: '보고서(가설·방법·결과·결론·검토)를 직접 쓰면서 AI 도우미에게 물어보기(AI 는 답을 대신 써 주지 않고 생각을 도움). 붙여넣은 글자는 표시·감점, 학생이 한 질문을 AI 가 평가, 마지막에 결론·검토를 AI 심사 위원이 질문하는 디펜스식 평가, 점수표', screen: 'report', skills: ['aiChat'] },
+      { id: 'aiReport', label: 'AI 와 보고서 쓰기', icon: '💬', desc: '붙여넣기 감점·디펜스', feature: '보고서(가설·방법·결과·결론·검토)를 직접 쓰면서 AI 도우미에게 물어보기(AI 는 답을 대신 써 주지 않고 생각을 도움). 붙여넣은 글자는 표시·감점, 학생이 한 질문을 AI 가 평가, 마지막에 결론·검토를 AI 심사 위원이 질문하는 디펜스식 평가, 점수표', screen: 'report', screenTitle: '보고서 쓰기', skills: ['aiChat'] },
     ], ['report', 'csv']),
   ],
   custom: [
@@ -346,7 +347,7 @@ export const DESIGN_CORNERS = [
 ];
 export const DESIGN_NAVS = [
   { id: 'bottom', label: '아래 탭', desc: '휴대폰 앱처럼 화면 아래에 탭 막대', rule: '화면 이동은 휴대폰 앱처럼 화면 아래쪽에 고정된 탭 막대(아이콘+짧은 이름)로' },
-  { id: 'top', label: '위쪽 탭', desc: '제목 아래에 탭 줄', rule: '화면 이동은 제목 아래 가로 탭 줄로(지금 탭은 색으로 표시)' },
+  { id: 'top', label: '위쪽 탭', desc: '제목 아래에 탭 줄', rule: '화면 이동은 제목 아래 가로 탭 줄로(지금 탭은 색으로 표시, 탭만 있는 영역으로 — 휴대폰에서는 제작기가 화면 아래로 옮겨 붙임)' },
   { id: 'side', label: '왼쪽 메뉴', desc: '컴퓨터용 왼쪽 메뉴', rule: '화면 이동은 왼쪽 세로 메뉴로(좁은 화면에서는 위쪽 탭으로 바뀜)' },
   { id: 'one', label: '한 화면에 모두', desc: '스크롤로 내려 보기', rule: '화면을 나누지 않고 한 페이지에 차례로 놓고 스크롤로 보기' },
 ];
@@ -487,13 +488,36 @@ export function labAnswersFor(text) {
     out.measure = [...(device ? ['sensor'] : []), ...phone, 'repeat'];
     out.graph = ['fit', 'compare', 'live'];
   }
-  if (/보고서/.test(t)) out.result = ['report', 'csv'];
+  // 적어 준 말에서 알아들은 것(guide-understood.js)과 같은 낱말로 고른다 → 화면에 ✓ 로 보인 것이 요청서에 꼭 들어가게
+  const got = new Set(understood(t).map((x) => x.id));
+  // AI 와 보고서 쓰기(붙여넣기 감점·질문 평가·디펜스)를 적었으면 그 보기까지 미리 고른다
+  if (got.has('aiReport')) out.result = ['report', 'csv', 'aiReport'];
+  else if (/보고서/.test(t)) out.result = ['report', 'csv'];
   // 누가 어디서: 적어 준 말에 기기·큰 화면이 있으면 그 보기를 미리 고른다
-  const big = /전자\s*칠판|칠판|큰\s*화면|tv|티비|프로젝터|빔/i.test(t);
+  const big = got.has('board');
   const wide = /노트북|태블릿|크롬북|패드/.test(t);
   if (wide) out.use = big ? ['tablet', 'board'] : ['tablet'];
-  else if (big) out.use = /휴대폰|폰/.test(t) ? ['groupPhone', 'board'] : ['teacher'];
+  // 큰 화면 + 학생·모둠(기기는 안 적음) → 학생 기기와 선생님 큰 화면을 함께. 학생 이야기가 없을 때만 '선생님 혼자'
+  else if (big) out.use = /휴대폰|폰|학생|모둠/.test(t) ? ['groupPhone', 'board'] : ['teacher'];
   return out;
+}
+
+// 실험 틀을 고른 뒤 질문의 처음 값: 틀의 값 + 적어 준 말에서 알아들은 것(센서 장치·결과 남기기·누가 어디서). prev.use 는 이미 고른 값
+export function labStartAnswers(templateId, oneLiner, prev = {}) {
+  const said = labAnswersFor(oneLiner);
+  if (!labTemplate(templateId)) return { ...said };
+  const a = templateAnswers(templateId);
+  a.measure = [...new Set([...(a.measure || []), ...(said.measure || []).filter((x) => x === 'sensor')])];
+  if (said.result) a.result = said.result;
+  const use = prev.use || said.use;
+  if (use) a.use = use;
+  return a;
+}
+
+// 이 실험을 센서 장치(📶 블루투스)로 재는지: 고른 답 → 적어 준 말 → 틀의 처음 값 차례로 본다 (미리보기의 준비물·안전 점검 글을 고르는 데 씀)
+export function labUsesSensor({ template = '', oneLiner = '', answers = {} } = {}) {
+  if (Array.isArray(answers.measure) && answers.measure.length) return answers.measure.includes('sensor');
+  return labStartAnswers(template, oneLiner).measure?.includes('sensor') || false;
 }
 
 export const isLabSpec = (spec) => Boolean(spec) && (spec.kind === 'lab' || detectLab(`${spec.oneLiner || ''} ${spec.purpose || ''}`));
@@ -529,7 +553,9 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
   if (tpl) {
     // 틀이 더 구체적으로 채우는 기본 줄은 뺀다 (목표·준비물 보기, 그냥 "측정값 그래프 보기")
     for (const sc of screens) sc.items = sc.items.filter((it) => !TPL_REPLACES.test(it.text));
-    for (const [sid, lines] of Object.entries(templateItems(tpl))) {
+    // 센서 장치(📶 블루투스)로 재면 준비물·안전 점검을 센서에 맞는 글로 (유리 온도계 기준 글이 나오지 않게)
+    const sensor = (answers.measure?.length ? answers.measure : tpl.answers.measure || []).includes('sensor');
+    for (const [sid, lines] of Object.entries(templateItems(tpl, { sensor }))) {
       const sc = screens.find((x) => x.id === sid) || screens[0];
       sc.items.unshift(...lines.map((text) => ({ id: fid(), text, ...(sid === 'analysis' && /app\.lab/.test(text) ? { module: 'labGraph' } : {}) })));
     }
@@ -554,6 +580,8 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
         const sc = screens.find((x) => x.id === o.screen) || screens[0];
         const mod = (o.skills || []).find((x) => MODULE_FEATURES[x]);
         if (!sc.items.some((it) => it.text === o.feature)) sc.items.push({ id: fid(), text: o.feature, ...(mod ? { module: mod } : {}) });
+        // 보기가 화면의 쓰임을 바꾸면 이름도 (AI 와 보고서 쓰기 → '결과 정리' 가 아니라 '보고서 쓰기'). 종류의 처음 이름일 때만
+        if (o.screenTitle && sc.id === o.screen && sc.title === srcScreens.find((x) => x.id === sc.id)?.title) sc.title = o.screenTitle;
       }
     }
   }
@@ -919,8 +947,8 @@ export function recommendModules({ kind = 'custom', answers = {}, questions = nu
   return known ? list.filter((id) => known.includes(id)) : list;
 }
 
-// 모듈 기능 줄이 들어갈 화면: 💬 AI 채팅은 보고서·결과 화면, 센서는 측정 화면, 없으면 칠판 수업 화면이 아닌 첫 화면
-const MODULE_HOME = { aiChat: ['report'], timer: ['board'], bluetooth: ['measure'], cameraPulse: ['measure'], phoneMotion: ['measure'], micSound: ['measure'], lightMeter: ['measure'] };
+// 모듈 기능 줄이 들어갈 화면: 💬 AI 채팅은 보고서·결과 화면, 센서는 측정 화면, 🎲 모둠 나누기·⏱ 타이머는 선생님 수업 화면(있을 때), 없으면 칠판 수업 화면이 아닌 첫 화면
+const MODULE_HOME = { aiChat: ['report'], timer: ['board'], groups: ['board'], bluetooth: ['measure'], cameraPulse: ['measure'], phoneMotion: ['measure'], micSound: ['measure'], lightMeter: ['measure'] };
 function moduleHome(spec, id) {
   for (const sid of MODULE_HOME[id] || []) { const sc = spec.screens.find((x) => x.id === sid); if (sc) return sc; }
   return spec.screens.find((x) => !EXTRA_SCREENS[x.id]) || spec.screens[0];

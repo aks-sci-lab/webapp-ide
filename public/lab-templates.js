@@ -2,6 +2,8 @@
 // 자주 하는 과학 실험을 카드로 골라 시작한다. 틀 하나에 실험 목표·준비물·변인·측정값 표 열·그래프 모양(추세선 종류)·
 // 이론값·안전 점검·실험 순서·생각해 볼 질문이 들어 있어, 길잡이는 3~4개만 묻고 나머지는 틀에서 채운다.
 // sensor(있으면): 센서 장치(📶 블루투스)로 잴 때 연습용 가짜 장치 종류(app.ble.practice) — easy 는 요청서에(쉬운 말), how 는 결정 메모에(AI 가 읽음).
+// bySensor(틀마다): 센서 장치(📶 블루투스)로 잴 때의 준비물·안전 점검(·실험 순서). 유리 온도계·초시계 기준 글이 센서 수업에 그대로 나오지 않게 — templateFor(틀, { sensor: true })
+// graph.caption(있으면): 그 실험에 맞는 그래프 이름 (식는 물은 '회복 곡선'이 아니라 '식는 곡선')
 // 그래프 모양은 📈 app.lab 이 그대로 그릴 수 있는 것으로만: fit 'exp'(회복 곡선·식는 곡선) 'prop' 'linear' 'invsq', 막대 비교는 app.lab.bars.
 
 export const GRAPH_SHAPES = {
@@ -21,6 +23,10 @@ export const LAB_TEMPLATES = [
     vars: { change: '운동 뒤 지난 시간', measure: '심박수(회/분)', same: '운동 종류와 시간, 재는 자세(앉아서)' },
     table: ['시간(분)', '심박수(회/분)'],
     graph: { shape: 'curve', x: '운동 뒤 시간 (분)', y: '심박수 (회/분)', note: '운동 전(쉴 때) 심박수를 점선으로 함께 보여 주고, 처음 심박수로 얼마나 빨리 돌아오는지(반쯤 돌아오는 데 걸린 시간) 보기' },
+    bySensor: {
+      materials: ['심박 센서 장치(블루투스)', '줄넘기 또는 제자리 뛰기 공간'],
+      safety: ['몸이 아프거나 심장·호흡이 불편한 사람은 운동 없이 재는 역할만', '뛰는 자리 둘레에 부딪칠 물건·사람이 없는지', '숨이 너무 차거나 어지러우면 바로 멈추고 앉기', '센서 집게·띠는 너무 꽉 조이지 않게, 손가락이 저리면 바로 빼기'],
+    },
     safety: ['몸이 아프거나 심장·호흡이 불편한 사람은 운동 없이 재는 역할만', '뛰는 자리 둘레에 부딪칠 물건·사람이 없는지', '숨이 너무 차거나 어지러우면 바로 멈추고 앉기', '플래시가 뜨거우면 손가락을 잠깐 떼기'],
     steps: ['앉아서 1분 쉰 뒤 운동 전 심박수 재기', '제자리 뛰기 1분', '바로 0분 심박수 재기', '1분마다 5분까지 심박수 재기', '같은 방법으로 한 번 더(평균)'],
     questions: ['운동 직후와 5분 뒤 심박수 차이는 얼마인가요?', '운동을 자주 하는 사람과 회복 곡선이 어떻게 다를까요?'],
@@ -41,6 +47,10 @@ export const LAB_TEMPLATES = [
     table: ['실 길이(m)', '10번 왕복 시간(s)', '주기(s)', '주기²(s²)'],
     graph: { shape: 'prop', x: '실 길이 (m)', y: '주기² (s²)', note: '주기를 제곱해 그리면 곧은 선이 돼요. 기울기 = 4π²/g' },
     theory: { label: '중력 가속도 g', value: 9.8, unit: 'm/s²', how: 'g = 4π² ÷ 기울기, 9.8 과 비교해 오차율' },
+    bySensor: {
+      materials: ['실', '추(같은 무게)', '스탠드', '자', '센서 장치(블루투스)'],
+      safety: ['추가 날아가지 않게 실을 단단히 묶었는지', '진자가 흔들리는 쪽에 사람이 없는지', '스탠드가 넘어지지 않게 책상 안쪽에', '센서 장치와 줄이 추가 지나는 길에 닿지 않게'],
+    },
     safety: ['추가 날아가지 않게 실을 단단히 묶었는지', '진자가 흔들리는 쪽에 사람이 없는지', '스탠드가 넘어지지 않게 책상 안쪽에'],
     steps: ['실 길이를 자로 재기(매단 곳~추 가운데)', '15° 이하로 당겼다 놓기', '10번 왕복 시간 재기', '길이를 바꿔 5번 이상', '같은 길이에서 3번 재서 평균'],
     questions: ['실 길이가 4배면 주기는 몇 배인가요?', '구한 g 가 9.8 과 다른 까닭은 무엇일까요?'],
@@ -62,6 +72,10 @@ export const LAB_TEMPLATES = [
     table: ['높이(m)', '시간(s)', '시간²(s²)'],
     graph: { shape: 'prop', x: '시간² (s²)', y: '높이 (m)', note: '시간을 제곱해 그리면 곧은 선이 돼요. 기울기 = g/2' },
     theory: { label: '중력 가속도 g', value: 9.8, unit: 'm/s²', how: 'g = 2 × 기울기, 9.8 과 비교해 오차율' },
+    bySensor: {
+      materials: ['깨지지 않는 공', '줄자', '센서 장치(블루투스)'],
+      safety: ['높은 곳은 의자 대신 안정된 받침 위에서, 친구가 잡아 주기', '떨어지는 자리 아래에 사람이 없는지', '깨지는 물체는 쓰지 않기', '센서 장치는 공이 떨어지는 자리 바로 아래에 두지 않기(맞으면 망가져요)'],
+    },
     safety: ['높은 곳은 의자 대신 안정된 받침 위에서, 친구가 잡아 주기', '떨어지는 자리 아래에 사람이 없는지', '깨지는 물체는 쓰지 않기'],
     steps: ['높이를 줄자로 재기', '손을 펴서 그냥 놓기(던지지 않기)', '바닥에 닿을 때까지 시간 재기', '높이를 바꿔 5번 이상', '같은 높이에서 3번 재서 평균'],
     questions: ['높이가 4배면 시간은 몇 배인가요?', '종이처럼 가벼운 것은 왜 다르게 떨어질까요?'],
@@ -81,7 +95,12 @@ export const LAB_TEMPLATES = [
     materials: ['비커', '뜨거운 물', '온도계 또는 온도 센서', '초시계', '집게·면장갑'],
     vars: { change: '지난 시간(분)', measure: '물 온도(°C)', same: '물의 양, 처음 온도, 놓는 자리' },
     table: ['시간(분)', '온도(°C)'],
-    graph: { shape: 'curve', x: '시간 (분)', y: '온도 (°C)', note: '방 온도를 점선으로 함께 보여 주고, 모둠(덮개 있음·없음)끼리 겹쳐 비교' },
+    graph: { shape: 'curve', caption: '식는 곡선', desc: '처음엔 빨리, 나중엔 천천히 방 온도로', x: '시간 (분)', y: '온도 (°C)', note: '방 온도를 점선으로 함께 보여 주고, 모둠(덮개 있음·없음)끼리 겹쳐 비교' },
+    bySensor: {
+      materials: ['비커', '뜨거운 물', '온도 센서 장치(블루투스)', '집게·면장갑'],
+      safety: ['뜨거운 물은 집게·면장갑으로 옮기기', '비커가 넘어지지 않게 책상 안쪽에', '센서는 재는 끝만 물에 담그고, 본체(전지가 든 쪽)는 물에 닿지 않게', '센서 줄에 걸려 비커가 넘어지지 않게 줄을 책상 안쪽으로 정리'],
+      steps: ['방 온도 재기', '비커에 뜨거운 물 담기', '센서 끝을 물에 담그고 기록 시작(0분)', '10분 동안 센서가 저절로 재는 값 지켜보기', '덮개를 바꿔 한 번 더'],
+    },
     safety: ['뜨거운 물은 집게·면장갑으로 옮기기', '비커가 넘어지지 않게 책상 안쪽에', '온도계가 깨지면 손대지 말고 선생님께'],
     steps: ['방 온도 재기', '비커에 뜨거운 물 담기', '0분 온도 재기', '1분마다 10분까지 온도 재기', '덮개를 바꿔 한 번 더'],
     questions: ['처음 몇 분 동안 온도가 가장 빨리 내려갔나요?', '덮개가 있으면 곡선이 어떻게 달라지나요?'],
@@ -102,6 +121,10 @@ export const LAB_TEMPLATES = [
     vars: { change: '광원과의 거리(m)', measure: '빛의 세기(lx)', same: '같은 광원, 같은 방향, 주변 밝기' },
     table: ['거리(m)', '빛의 세기(lx)'],
     graph: { shape: 'invsq', x: '거리 (m)', y: '빛의 세기 (lx)', note: '거리가 2배면 세기가 1/4 이 되는지 보기(거리 제곱에 반비례 추세선)' },
+    bySensor: {
+      materials: ['손전등 또는 전구', '줄자', '빛 센서 장치(블루투스)', '어두운 방'],
+      safety: ['광원을 눈으로 바로 보지 않기', '전구가 뜨거우니 만지지 않기(센서도 전구에 닿지 않게)', '어두운 방에서 전선·센서 줄에 걸려 넘어지지 않게 정리'],
+    },
     safety: ['광원을 눈으로 바로 보지 않기', '전구가 뜨거우니 만지지 않기', '어두운 방에서 전선에 걸려 넘어지지 않게 정리'],
     steps: ['방을 어둡게 하고 주변 밝기 재기', '광원에서 0.2 m 떨어져 재기', '0.2 m 씩 멀어지며 1 m 까지', '같은 거리에서 3번 재서 평균'],
     questions: ['거리가 2배일 때 세기는 몇 분의 1 이 되었나요?', '주변 밝기를 빼야 하는 까닭은 무엇일까요?'],
@@ -121,6 +144,10 @@ export const LAB_TEMPLATES = [
     vars: { change: '매단 추의 무게(g)', measure: '늘어난 길이(cm)', same: '같은 용수철, 자 읽는 눈높이' },
     table: ['추 무게(g)', '매달 때 길이(cm)', '뺄 때 길이(cm)', '늘어난 길이(cm)'],
     graph: { shape: 'prop', x: '추 무게 (g)', y: '늘어난 길이 (cm)', note: '원점을 지나는 곧은 선인지, 너무 많이 매달면 선에서 벗어나는지 보기' },
+    bySensor: {
+      materials: ['용수철', '추(10 g 여러 개)', '스탠드', '자', '힘 센서 장치(블루투스)'],
+      safety: ['추가 떨어져 발을 다치지 않게 아래를 비우기', '용수철을 너무 많이 늘이지 않기(원래대로 안 돌아와요)', '스탠드가 넘어지지 않게', '센서 고리에 용수철을 단단히 걸었는지(빠지면 튀어요)'],
+    },
     safety: ['추가 떨어져 발을 다치지 않게 아래를 비우기', '용수철을 너무 많이 늘이지 않기(원래대로 안 돌아와요)', '스탠드가 넘어지지 않게'],
     steps: ['아무것도 안 매단 길이 재기', '추를 하나씩 더 매달며 길이 재기', '늘어난 길이 = 잰 길이 − 처음 길이', '추를 빼며 다시 재서 평균'],
     questions: ['무게가 2배면 늘어난 길이도 2배인가요?', '어디서부터 곧은 선에서 벗어났나요?'],
@@ -142,6 +169,10 @@ export const LAB_TEMPLATES = [
     graph: { shape: 'bar', x: '조건', y: '다 녹는 시간 (s)', note: '조건마다 평균 막대와 흩어진 정도(±표준편차), 각 회 값은 점으로' },
     conditions: ['찬물', '미지근한 물', '뜨거운 물'],
     condTemps: [12, 35, 70],
+    bySensor: {
+      materials: ['비커 3개', '찬물·미지근한 물·뜨거운 물', '각설탕', '초시계', '온도 센서 장치(블루투스)'],
+      safety: ['뜨거운 물은 집게·면장갑으로', '실험한 것은 먹지 않기', '유리 젓개가 깨지지 않게 살살', '센서는 재는 끝만 물에 담그고, 본체(전지가 든 쪽)는 물에 닿지 않게'],
+    },
     safety: ['뜨거운 물은 집게·면장갑으로', '실험한 것은 먹지 않기', '유리 젓개가 깨지지 않게 살살'],
     steps: ['비커마다 같은 양의 물 담고 온도 재기', '각설탕을 넣는 순간 시간 재기 시작', '다 녹으면 멈추고 적기', '조건마다 3번씩'],
     questions: ['어느 조건이 가장 빨리 녹았나요?', '세 번 잰 값이 많이 다른 조건은 왜 그럴까요?'],
@@ -161,6 +192,10 @@ export const LAB_TEMPLATES = [
     table: ['시간(s)', '이동 거리(cm)', '시간²(s²)', '구간 속력(cm/s)'],
     graph: { shape: 'prop', x: '시간² (s²)', y: '이동 거리 (cm)', note: '시간을 제곱해 그리면 곧은 선이 돼요(가속도가 일정). 기울기 = a/2' },
     theory: { label: '빗면 길이 100 cm · 한쪽 높이 5 cm 일 때 이론 가속도', value: 49, unit: 'cm/s²', how: 'a = 2 × 기울기(cm/s²), 이론값 = 980 × 한쪽 높이 ÷ 빗면 길이(cm/s²) 와 비교해 오차율' },
+    bySensor: {
+      materials: ['수레(역학 수레)', '빗면(1 m 넘는 판)과 받침 책', '줄자', '초음파 거리 센서 장치(블루투스)', '수레를 받아 줄 푹신한 받침'],
+      safety: ['수레가 빗면 끝에서 바닥으로 떨어지지 않게 끝에 푹신한 받침 두기', '빗면이 미끄러지거나 무너지지 않게 받침 책을 단단히 고정했는지', '수레가 지나가는 길에 손·얼굴을 두지 않기(바퀴에 손가락 끼임)', '빗면 끝 쪽에 사람이 없는지', '센서는 출발선 뒤에 고정하고, 수레가 센서에 부딪히지 않게'],
+    },
     safety: ['수레가 빗면 끝에서 바닥으로 떨어지지 않게 끝에 푹신한 받침 두기', '빗면이 미끄러지거나 무너지지 않게 받침 책을 단단히 고정했는지', '수레가 지나가는 길에 손·얼굴을 두지 않기(바퀴에 손가락 끼임)', '빗면 끝 쪽에 사람이 없는지'],
     steps: ['빗면 길이와 한쪽 높이를 줄자로 재서 적기', '수레를 출발선에 두고 센서(또는 줄자 0 눈금)를 맞추기', '밀지 말고 손을 떼어 출발시키기', '0.2초마다 이동 거리 적기(센서는 저절로)', '같은 기울기에서 3번 재서 평균', '높이를 바꿔 한 번 더(가속도가 달라지는지)'],
     questions: ['시간이 2배가 되면 이동 거리는 몇 배인가요?', '구한 가속도가 이론값보다 작은 까닭은 무엇일까요?'],
@@ -184,6 +219,10 @@ export const LAB_TEMPLATES = [
     table: ['LED 빛깔(색 이름)', '파장(nm)', '문턱 전압(V)', '진동수(×10¹⁴ Hz)'],
     graph: { shape: 'linear', x: '진동수 (×10¹⁴ Hz)', y: '문턱 전압 (V)', note: '곧은 선의 기울기 = h/e. 선이 원점을 지나지 않아도 돼요(절편이 있어요) — 비례가 아니라 일차 추세선으로' },
     theory: { label: '플랑크 상수 h', value: 6.626, unit: '×10⁻³⁴ J·s', how: 'h = 기울기(V ÷ 10¹⁴ Hz) × 16.02 (×10⁻³⁴ J·s), 6.626×10⁻³⁴ J·s 과 비교해 오차율' },
+    bySensor: {
+      materials: ['빛깔이 다른 LED 4~5개(파장을 아는 것)', '저항(220 Ω 이상)', '전압을 조금씩 바꿀 수 있는 전원(또는 건전지와 가변 저항)', '전압 센서 장치(블루투스)', '전선·브레드보드', '어두운 통(빛 가리개)'],
+      safety: ['LED 에는 꼭 저항(220 Ω 이상)을 이어서 — 저항 없이 전원에 바로 대지 않기', '전압은 5 V 를 넘기지 않기', '켜진 LED 를 눈 가까이에서 똑바로 보지 않기(특히 파랑·보라)', 'LED 긴 다리(+)와 짧은 다리(−) 방향을 확인하고, 전선을 바꿀 때는 전원을 끄기', '센서 집게(+·−)끼리 서로 닿지 않게'],
+    },
     safety: ['LED 에는 꼭 저항(220 Ω 이상)을 이어서 — 저항 없이 전원에 바로 대지 않기', '전압은 5 V 를 넘기지 않기', '켜진 LED 를 눈 가까이에서 똑바로 보지 않기(특히 파랑·보라)', 'LED 긴 다리(+)와 짧은 다리(−) 방향을 확인하고, 전선을 바꿀 때는 전원을 끄기'],
     steps: ['LED 빛깔과 파장(nm)을 표에 적기', 'LED·저항·전원을 한 줄로 잇기(긴 다리가 + 쪽)', '어두운 통으로 가리고 전압을 0 V 에서 조금씩 올리기', 'LED 가 막 켜지기 시작하는 전압 적기', '빛깔을 바꿔 4개 이상', '같은 LED 에서 3번 재서 평균'],
     questions: ['파장이 짧은(파란 쪽) LED 일수록 문턱 전압은 어떻게 되나요?', '구한 플랑크 상수가 6.626×10⁻³⁴ J·s 과 다른 까닭은 무엇일까요?'],
@@ -210,14 +249,29 @@ export function detectTemplate(text) {
   return LAB_TEMPLATES.find((x) => x.words.test(t)) || null;
 }
 
-// 요청서에 들어갈 줄 (화면 id 별) — prep·measure·analysis·report
-export function templateItems(tpl) {
+// 그 실험에 맞는 그래프 이름·한 줄 풀이 (식는 물은 '식는 곡선')
+export function graphCaption(tpl) {
   const t = typeof tpl === 'string' ? labTemplate(tpl) : tpl;
+  if (!t) return { label: '', desc: '' };
+  const g = GRAPH_SHAPES[t.graph.shape];
+  return { label: t.graph.caption || g.label, desc: t.graph.desc || g.desc };
+}
+
+// 재는 방법에 맞춘 틀: 센서 장치(📶 블루투스)로 재면 준비물·안전 점검(·순서)을 센서에 맞는 글로 바꾼 복사본
+export function templateFor(tpl, { sensor = false } = {}) {
+  const t = typeof tpl === 'string' ? labTemplate(tpl) : tpl;
+  if (!t || !sensor || !t.bySensor) return t || null;
+  return { ...t, ...t.bySensor, method: 'sensor' };
+}
+
+// 요청서에 들어갈 줄 (화면 id 별) — prep·measure·analysis·report. opts.sensor: 센서 장치로 잴 때의 글로
+export function templateItems(tpl, opts = {}) {
+  const t = templateFor(tpl, opts);
   if (!t) return {};
   const g = GRAPH_SHAPES[t.graph.shape];
   const graphLine = t.graph.shape === 'bar'
     ? `조건별 막대 비교 그래프(app.lab.bars): 가로 ${t.graph.x}${t.conditions ? `(${t.conditions.join('·')})` : ''}, 세로 ${t.graph.y}. ${t.graph.note}`
-    : `${g.label} 그래프: 가로 ${t.graph.x}, 세로 ${t.graph.y}, 추세선 '${g.fit}'(app.lab). ${t.graph.note}`;
+    : `${graphCaption(t).label} 그래프: 가로 ${t.graph.x}, 세로 ${t.graph.y}, 추세선 '${g.fit}'(app.lab). ${t.graph.note}`;
   return {
     prep: [
       `실험 "${t.title}" — 목표: ${t.goal}`,
@@ -256,15 +310,15 @@ export function sampleText(tpl) {
 }
 
 // AI 가 늘 읽는 결정 메모 줄 (요청서에 있는 것을 짧게)
-export function templateDecisionLines(tpl) {
-  const t = typeof tpl === 'string' ? labTemplate(tpl) : tpl;
+export function templateDecisionLines(tpl, opts = {}) {
+  const t = templateFor(tpl, opts);
   if (!t) return [];
   const g = GRAPH_SHAPES[t.graph.shape];
   return [
     `- [실험 틀] ${t.title}: 표 열 ${t.table.join(' · ')} — 열 이름·단위를 그대로 쓸 것`,
     t.graph.shape === 'bar'
       ? `- [실험 틀] 그래프는 app.lab.bars 로 조건별 평균 막대(±표준편차)와 각 회 점. 가로 ${t.graph.x}, 세로 ${t.graph.y}`
-      : `- [실험 틀] 그래프는 app.lab.chart 에 fit '${g.fit}' (${g.label}). 가로 ${t.graph.x}, 세로 ${t.graph.y}${g.fit === 'exp' ? `. fit 'exp' 에는 꼭 base: ${t.rest ? '쉴 때 심박수' : t.room ? '방 온도' : '다가가는 값'}(사람이 적은 값)을 넘기고, app.lab.fit 도 같은 base 로 — 안 넘기면 바닥값이 엉뚱하게 잡혀 반쯤 돌아온 시간이 틀려요` : ''}`,
+      : `- [실험 틀] 그래프는 app.lab.chart 에 fit '${g.fit}' (${graphCaption(t).label}). 가로 ${t.graph.x}, 세로 ${t.graph.y}${g.fit === 'exp' ? `. fit 'exp' 에는 꼭 base: ${t.rest ? '쉴 때 심박수' : t.room ? '방 온도' : '다가가는 값'}(사람이 적은 값)을 넘기고, app.lab.fit 도 같은 base 로 — 안 넘기면 바닥값이 엉뚱하게 잡혀 반쯤 돌아온 시간이 틀려요` : ''}`,
     `- [실험 틀] 안전 점검 항목: ${t.safety.join(' / ')} (교사가 고칠 수 있게)`,
     ...(t.theory ? [`- [실험 틀] 이론값: ${t.theory.how}`] : []),
     ...(t.derive?.length ? [`- [실험 틀] 계산해 보일 것(분석 화면 한 영역이 한 번 계산해 app.set('lab:result', …) 로 나누고, 다른 화면은 그 값을 읽기 — 숫자가 서로 다르지 않게): ${t.derive.join(' / ')}`] : []),
@@ -275,9 +329,9 @@ export function templateDecisionLines(tpl) {
   ];
 }
 
-export function upsertTemplateDecisions(decisions, tpl) {
+export function upsertTemplateDecisions(decisions, tpl, opts = {}) {
   const kept = String(decisions || '').split('\n').filter((l) => !/\[실험 틀\]/.test(l)).join('\n').trim();
-  const lines = templateDecisionLines(tpl);
+  const lines = templateDecisionLines(tpl, opts);
   if (!lines.length) return kept ? `${kept}\n` : '';
   return `${kept ? `${kept}\n` : ''}${lines.join('\n')}\n`;
 }

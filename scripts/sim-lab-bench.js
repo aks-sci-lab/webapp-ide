@@ -60,9 +60,10 @@ try {
   await p.waitForSelector(`[data-tpl="${tpl}"]`);
   await shot('1-cards');
   await p.click(`[data-tpl="${tpl}"]`);
-  await p.waitForSelector('.gd-pop-card [data-pop="ok"]');
+  // 미리보기는 팝업이 아니라 길잡이 시트 안의 한 단계
+  await p.waitForSelector('[data-gd="tplStart"]');
   await shot('2-preview');
-  await p.click('.gd-pop-card [data-pop="ok"]');
+  await p.click('[data-gd="tplStart"]');
   // 2) 질문은 추천(미리 골라 둔 것) 그대로 다음
   await p.waitForSelector('.gd-q', { timeout: LONG });
   const qs = [];
