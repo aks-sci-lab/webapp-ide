@@ -1029,6 +1029,12 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 .dlg-body .cli-ready.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .dlg-body .cli-ready.ok .cli-ready-name b { color: var(--ok); }
 .dlg-body .cli-ready-name { flex: 1; }
+.dlg-body .cli-pick-dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line); flex: none; box-sizing: border-box; }
+.dlg-body .cli-ready.picked .cli-pick-dot { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 4px, transparent 5px); }
+.dlg-body .cli-pick-badge { font-size: 12px; font-weight: 600; color: #fff; background: var(--accent); border-radius: 999px; padding: 1px 8px; margin-left: 4px; white-space: nowrap; }
+.dlg-body .cli-pick-hint { font-size: 12px; color: var(--muted); margin-left: 4px; opacity: 0; transition: opacity .15s; }
+.dlg-body .cli-ready:hover .cli-pick-hint { opacity: 1; }
+@media (hover: none) { .dlg-body .cli-pick-hint { opacity: 1; } }
 .dlg-body .cli-ready .bridge-steps { flex-basis: 100%; display: flex; gap: 6px; }
 .dlg-body .cli-ready .bridge-steps span { flex: 1; text-align: center; font-size: 12px; padding: 4px; border-radius: 8px; background: var(--bg); color: var(--muted); }
 .dlg-body .cli-ready .bridge-steps span.done { color: var(--ok); font-weight: 600; }

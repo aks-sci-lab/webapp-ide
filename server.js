@@ -1,6 +1,6 @@
 import express from 'express';
 import fs from 'node:fs/promises';
-import { watch as fsWatch } from 'node:fs';
+import { watch as fsWatch, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Project, FILES, PROJECT_RE, ID_RE } from './lib/project.js';
@@ -263,7 +263,7 @@ app.get('/api/settings', wrap(async (req, res) => {
     cliPreset: s.cliPreset || 'codex',
     cliCommand: s.cliCommand || '',
     cliArgs: s.cliArgs || '',
-    cliModel: s.cliModel || '',
+    cliModel: cli.cleanCliModel(s.cliModel),
     cliPresets: cli.CLI_PRESETS,
     hasKey,
     keySource: keySource(s.apiKey, 'ANTHROPIC_API_KEY'),
@@ -292,6 +292,8 @@ app.put('/api/settings', wrap(async (req, res) => {
   for (const k of ['geminiModel', 'localUrl', 'localModel', 'cliPreset', 'cliCommand', 'cliArgs', 'cliModel']) {
     if (typeof b[k] === 'string') s[k] = b[k].trim();
   }
+  // CLI 모델 칸에 주소(예: LM Studio http://localhost:1234/v1)가 잘못 들어오면 버림 → CLI 기본 모델
+  s.cliModel = cli.cleanCliModel(s.cliModel);
   if (typeof b.apiKey === 'string') s.apiKey = b.apiKey.trim();
   if (typeof b.geminiKey === 'string') s.geminiKey = b.geminiKey.trim();
   if (typeof b.localKey === 'string') s.localKey = b.localKey.trim();
@@ -2569,11 +2571,15 @@ app.get('/api/watch', (req, res) => {
   let lastFile = '';
   let watcher = null;
   // seed.json(점검용 예시 자료)·verify-shots(점검 화면 그림)는 앱 코드가 아니라 미리보기를 새로 그릴 필요가 없다
+  // Windows 탐색기·macOS 가 저절로 만드는 파일(desktop.ini, Thumbs.db, .DS_Store …)은 앱 코드가 아니다
+  // Windows 는 폴더 안 파일이 바뀌면 그 폴더 이름(regions, shared …)으로도 알려 준다. 파일 쪽 알림이 따로 오므로 폴더의 'change' 알림은 건너뜀 (폴더 이름 바꾸기 'rename' 은 그대로)
+  const isDirEvent = (root, f) => { try { return statSync(path.join(root, f)).isDirectory(); } catch { return false; } };
+  const osJunk = (f) => /(^|\/)(desktop\.ini|thumbs\.db|ehthumbs\.db|\.ds_store|\._[^/]*|~\$[^/]*)$/i.test(f);
   const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs|seed\.json|verify-shots)|\.tmp$/i.test(f);
   try {
     watcher = fsWatch(rootDir, { recursive: true }, (_ev, filename) => {
       const f = String(filename || '').replace(/\\/g, '/');
-      if (ignore(f)) return;
+      if (ignore(f) || osJunk(f) || (_ev === 'change' && isDirEvent(rootDir, f))) return;
       lastFile = f;
       clearTimeout(timer);
       timer = setTimeout(() => {

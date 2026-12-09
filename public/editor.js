@@ -4869,12 +4869,13 @@ $('#btnSettings').addEventListener('click', async () => {
         ]).map((p) => `<option value="${esc(p.id)}" ${p.id === (s.cliPreset || 'codex') ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>
       </label>
       <label>모델 이름 <span class="muted">(선택 — 비우면 해당 CLI 기본 구독 모델 사용)</span>
-        <input type="text" id="setCliModel" class="mono" value="${esc(s.cliModel || '')}" placeholder="예: gpt-5-codex, claude-sonnet-4-5">
+        <input type="text" id="setCliModel" class="mono" value="${esc(s.cliModel || '')}" placeholder="비워 두면 됩니다 (예: sonnet, gemini-2.5-pro)" autocomplete="off" spellcheck="false">
+        <span id="cliModelWarn" class="err small-note" hidden>⚠ 여기는 모델 이름 칸이에요. 주소(http://…)는 넣지 않아요. 비워 두면 그 CLI 의 기본 모델을 씁니다.</span>
       </label>
       <details><summary class="muted small-note" style="cursor:pointer">고급: 실행 명령 · 인자 직접 지정</summary>
         <div style="display:grid;gap:6px;margin-top:6px">
-          <label>명령어 <input type="text" id="setCliCommand" class="mono" value="${esc(s.cliCommand || '')}" placeholder="비우면 프리셋 기본 명령 사용"></label>
-          <label>인자 <input type="text" id="setCliArgs" class="mono" value="${esc(s.cliArgs || '')}" placeholder="비우면 프리셋 기본 인자 사용 (stdin 파이프)"></label>
+          <label>명령어 <input type="text" id="setCliCommand" class="mono" autocomplete="off" value="${esc(s.cliCommand || '')}" placeholder="비우면 프리셋 기본 명령 사용"></label>
+          <label>인자 <input type="text" id="setCliArgs" class="mono" autocomplete="off" value="${esc(s.cliArgs || '')}" placeholder="비우면 프리셋 기본 인자 사용 (stdin 파이프)"></label>
         </div>
       </details>
       <p class="muted small-note" style="margin:0">이미 구독 중인 CLI 계정을 사용해 별도 API 비용 없이 로컬에서 바이브 코딩합니다. (병렬 실행은 자동으로 순차 모드로 제한됩니다)</p>
@@ -4995,8 +4996,8 @@ $('#btnSettings').addEventListener('click', async () => {
           : `<button type="button" class="btn small" data-cli-do="test" data-cli="${c.id}" ${cliBusy ? 'disabled' : ''}>${cliBusy === 'test:' + c.id ? '시험 중…' : '시험'}</button>`;
         const m = cliMsg[c.id] || (job ? { t: `인터넷에서 내려받는 중입니다 (${c.size}, 1~5분).` } : c.job && c.job.state === 'error' ? { t: c.job.error, err: true }
           : cliWait[c.id] ? { t: '검은 창과 브라우저가 열려요. 브라우저에서 계정으로 로그인하고 [허용] 을 누르세요 (Gemini 는 창에 [Y/n] 이 나오면 Enter). 다 되면 여기가 저절로 바뀝니다.' } : null);
-        return `<div class="cli-ready${pick === c.id ? ' picked' : ''}${step === 3 ? ' ok' : ''}" data-cli-pick="${c.id}">
-          <span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}${pick === c.id ? ' · 사용 중' : ''}</span></span>${btn}
+        return `<div class="cli-ready${pick === c.id ? ' picked' : ''}${step === 3 ? ' ok' : ''}" data-cli-pick="${c.id}" role="radio" aria-checked="${pick === c.id}" title="${pick === c.id ? '지금 이 AI 로 바이브 코딩합니다' : '눌러서 이 AI 로 바꾸기'}">
+          <span class="cli-pick-dot" aria-hidden="true"></span><span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}</span>${pick === c.id ? ' <span class="cli-pick-badge">✓ 사용 중</span>' : ' <span class="cli-pick-hint">눌러서 쓰기</span>'}</span>${btn}
           <span class="bridge-steps"><span class="${step > 1 ? 'done' : 'now'}">① 설치${step > 1 ? ' ✓' : ''}</span><span class="${step > 2 ? 'done' : step === 2 ? 'now' : ''}">② 로그인${step > 2 ? ' ✓' : ''}</span><span class="${step === 3 ? 'now' : ''}">③ 시험${cliMsg[c.id]?.ok ? ' ✓' : ''}</span></span>
           ${m ? `<span class="cli-ready-msg ${m.err ? 'err' : m.ok ? 'ok' : ''}">${esc(m.t)}</span>` : ''}</div>`;
       }).join('') + `<div class="cli-ready-more">${cliOthers.filter((c) => !READY_IDS.includes(c.id) && c.id !== 'custom').map((c) =>
@@ -5055,6 +5056,11 @@ $('#btnSettings').addEventListener('click', async () => {
       if (b && $('#setCliPreset')) { $('#setCliPreset').value = b.dataset.cliPick; drawCli(); }
     });
     $('#setCliPreset')?.addEventListener('change', drawCli);
+    // 모델 이름 칸에 주소가 들어가면(다른 칸 값이 잘못 들어온 경우 등) 바로 알려 주고, 저장할 때 비움
+    const cm = $('#setCliModel');
+    const checkCliModel = () => { if (cm) $('#cliModelWarn').hidden = !/:\/\/|\s/.test(cm.value.trim()); };
+    cm?.addEventListener('input', checkCliModel);
+    checkCliModel();
     loadCliDetect(false);
   }
 
@@ -5093,7 +5099,7 @@ $('#btnSettings').addEventListener('click', async () => {
     cliPreset: $('#setCliPreset')?.value || 'codex',
     cliCommand: $('#setCliCommand')?.value || '',
     cliArgs: $('#setCliArgs')?.value || '',
-    cliModel: $('#setCliModel')?.value || '',
+    cliModel: /:\/\/|\s/.test($('#setCliModel')?.value.trim() || '') ? '' : $('#setCliModel')?.value || '',
     logging: $('#setLogging').checked,
     visualMode: $('#setVisual').value,
     historyCount: Number($('#setHistory').value),
