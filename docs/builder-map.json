@@ -541,6 +541,48 @@
       "uses": []
     },
     {
+      "id": "polish",
+      "group": "start",
+      "icon": "✨",
+      "title": "꼼꼼하게 만들기 (설계서·다듬기)",
+      "what": "길잡이로 만들 때: 만들기 전에 📋 전문가 설계서(꼭 갖출 것·확인법·화면마다 핵심)를 AI 가 쓰고 요청서 끝에 붙여 모든 AI 가 같은 목표를 봄. 다 만든 뒤 🔍 검토자 AI 가 앱 전체 코드 + 휴대폰·컴퓨터 화면 그림 + 점검 결과를 보고 설계서와 맞대어 점수·고칠 곳을 줌 → 계획 실행기(runPlan)로 칸마다 고침 (2바퀴 + 마지막 확인).",
+      "ui": [
+        "길잡이 요청서 아래 ☑ 꼼꼼하게",
+        "길잡이 '원하는 대로 됐나요?' → ✨ 한 번 더 다듬기"
+      ],
+      "client": [
+        "public/quality-ui.js"
+      ],
+      "routes": [
+        "POST /api/quality/brief",
+        "GET /api/quality",
+        "POST /api/quality/review"
+      ],
+      "lib": [
+        "lib/quality.js"
+      ],
+      "ai": [
+        "quality-brief",
+        "quality-brief-repair",
+        "quality-review",
+        "quality-review-repair"
+      ],
+      "data": [
+        ".sessions/quality.json",
+        "verify-shots/"
+      ],
+      "next": [
+        "project-plan",
+        "verify"
+      ],
+      "uses": [
+        "guide",
+        "workflow",
+        "verify",
+        "project-plan"
+      ]
+    },
+    {
       "id": "agent-mode",
       "group": "edit",
       "icon": "🧠",
