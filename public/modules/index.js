@@ -11,5 +11,9 @@ import bluetooth from './bluetooth.js';
 import aiChat from './ai-chat.js';
 import labGraph from './lab-graph.js';
 import cameraPulse from './camera-pulse.js';
+import phoneMotion from './phone-motion.js';
+import micSound from './mic-sound.js';
+import lightMeter from './light-meter.js';
+// sensor-kit.js 는 모듈이 아니라 위 센서 모듈 셋이 함께 쓰는 바탕 코드
 
-export const MODULES = [bluetooth, aiChat, labGraph, cameraPulse];
+export const MODULES = [bluetooth, aiChat, labGraph, cameraPulse, phoneMotion, micSound, lightMeter];

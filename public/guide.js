@@ -230,6 +230,9 @@ export const KIND_QUESTIONS = {
       { id: 'type', label: '보고 직접 적기', icon: '⌨️', desc: '자·저울·온도계', feature: '측정값을 표 칸에 바로 적기(엔터로 다음 칸, 휴대폰은 숫자 자판)', screen: 'measure' },
       { id: 'sensor', label: '센서 장치(블루투스)', icon: '📶', desc: 'micro:bit·아두이노', feature: '모둠마다 센서 장치를 연결해 값이 자동으로 들어오기(장치 없을 때 연습용 가짜 장치)', screen: 'measure', skills: ['bluetooth'] },
       { id: 'camera', label: '휴대폰 카메라로 맥박', icon: '❤', desc: '손가락을 카메라에', feature: '휴대폰 뒤 카메라·플래시에 손가락을 덮어 맥박 그림과 심박수 재기(카메라 없으면 연습용 맥박·손목 맥박 직접 세기)', screen: 'measure', skills: ['cameraPulse'] },
+      { id: 'motion', label: '휴대폰 기울기·흔들림', icon: '📱', desc: '진자·낙하·빗면', feature: '휴대폰 움직임 센서로 기울기·가속도 재기(진자 주기·자유 낙하 시간 자동 계산, 센서 없으면 연습용 값)', screen: 'measure', skills: ['phoneMotion'] },
+      { id: 'sound', label: '마이크로 소리', icon: '🎤', desc: '크기 dB·높이 Hz', feature: '마이크로 소리 크기(dB)와 높이(진동수 Hz) 재기(마이크 없으면 연습용 소리)', screen: 'measure', skills: ['micSound'] },
+      { id: 'light', label: '빛 세기', icon: '💡', desc: '빛 센서·카메라', feature: '휴대폰으로 빛의 세기 재기(빛 센서가 없으면 카메라 밝기로 어림, 연습용 값)', screen: 'measure', skills: ['lightMeter'] },
       { id: 'repeat', label: '여러 번 재서 평균', icon: '🔁', feature: '같은 조건을 3번 재서 평균·표준편차 자동 계산', screen: 'measure', skills: ['labGraph'] },
       { id: 'timer', label: '시간 재며 측정', icon: '⏱', feature: '측정용 초시계·타이머(정해진 시간마다 값 적기 알림)', screen: 'measure', skills: ['timer'] },
       { id: 'photo', label: '사진·관찰 메모', icon: '📷', feature: '관찰 사진 한 장과 짧은 메모 붙이기(작게 줄여 저장)', screen: 'measure' },
@@ -436,7 +439,7 @@ export const LAB_RULES = [
   '자료는 실험(주제)마다, 그 안에서 모둠마다 따로 모은다. 모둠은 이름 대신 "1모둠" 처럼, 학생은 번호만으로도 쓸 수 있게. 예시 자료의 이름은 "학생01" 같은 가짜 이름',
   '실험실은 인터넷이 끊길 수 있다: 그래프·계산은 바깥 라이브러리(CDN) 없이, 적는 즉시 이 기기에 자동 저장해 새로고침·꺼짐에도 측정값이 남게. 학생 자료를 바깥(구글 시트 등)으로 보내는 것은 사람이 고른 경우에만',
   '실험 중에는 장갑 낀 손·태블릿으로 누른다: 버튼은 44px 이상, 측정 중 쓰는 버튼(기록·멈춤)은 크게, 지우기·다시 하기는 꼭 확인 팝업과 되돌리기',
-  '센서 장치(📶 app.ble)·휴대폰 카메라(❤ app.pulse)를 쓰면: 장치 없이도 연습용 가짜 장치·가짜 맥박으로 수업 흐름 전체를 시험할 수 있게, 연결이 끊겨도 받은 값은 지우지 말 것, 모둠-장치 짝을 화면에 보이게, 카메라·센서가 안 되면 쉬운 말 안내와 손으로 적는 길을 함께',
+  '센서 장치(📶 app.ble)·휴대폰 카메라(❤ app.pulse)·휴대폰 내장 센서(📱 app.motion·🎤 app.sound·💡 app.light)를 쓰면: 장치 없이도 연습용 가짜 장치·가짜 맥박으로 수업 흐름 전체를 시험할 수 있게, 연결이 끊겨도 받은 값은 지우지 말 것, 모둠-장치 짝을 화면에 보이게, 카메라·센서가 안 되면 쉬운 말 안내와 손으로 적는 길을 함께',
   '수업 흐름은 준비(목표·준비물·안전 점검) → 측정 → 분석 → 정리(결론·오차 원인) 순서. 안전 점검 항목과 실험 순서는 실험마다 교사가 고칠 수 있게',
   '보고서 인쇄(A4): 실험 제목·모둠 → 가설 → 변인(바꾼 것·잰 것·같게 한 것) → 측정값 표 → 그래프 → 결론 → 오차 원인 순서. 화면 버튼은 인쇄에 나오지 않게',
 ];
@@ -454,7 +457,7 @@ export function upsertLabDecisions(decisions, on = true) {
 
 // 한 줄 설명이 실험 수업 앱인지 (길잡이에서 "🧪 과학 실험 수업으로 맞출까요?" 를 띄우고, 적용할 때 규칙을 넣는 데 씀)
 // '실험' 이 들어가도 "A/B 실험"·"실험적인 디자인" 처럼 수업과 먼 말은 빼기 어렵지 않게 짧은 목록으로 둔다
-const LAB_WORDS = /(과학|화학|물리|생명|지구과학|탐구)\s*(실험|수업)|실험\s*(수업|결과|기록|보고서|데이터|용|실|모둠|앱|웹앱)|측정값|측정\s*기록|추세선|오차율|센서\s*(값|실험|측정)|마이크로비트|micro:?bit|아두이노|arduino|심박\s*(수|센서|측정)|심장\s*박동|맥박\s*(측정|재기|센서)/i;
+const LAB_WORDS = /(과학|화학|물리|생명|지구과학|탐구)\s*(실험|수업)|실험\s*(수업|결과|기록|보고서|데이터|용|실|모둠|앱|웹앱)|측정값|측정\s*기록|추세선|오차율|센서\s*(값|실험|측정)|마이크로비트|micro:?bit|아두이노|arduino|심박\s*(수|센서|측정)|심장\s*박동|맥박\s*(측정|재기|센서)|진자\s*(실험|주기|운동)|자유\s*낙하|낙하\s*(실험|시간)|가속도\s*(센서|측정|실험)|소리\s*(크기|높이|의\s*(크기|높이))\s*(측정|재기|실험)|소음\s*(측정|실험)|진동수\s*(측정|재기)|조도\s*(측정|센서)|빛의?\s*세기|휴대폰\s*센서|스마트폰\s*센서/i;
 export function detectLab(text) {
   const t = String(text || '');
   if (/A\/B\s*실험|실험적/i.test(t) && !/과학|측정|센서/.test(t)) return false;
@@ -466,12 +469,15 @@ export function detectLab(text) {
 export function labAnswersFor(text) {
   const t = String(text || '');
   const out = {};
-  if (/블루투스|bluetooth|센서|마이크로비트|micro:?bit|아두이노|arduino|esp32/i.test(t)) {
-    out.measure = ['sensor', 'repeat'];
-    out.graph = ['fit', 'compare', 'live'];
-  }
-  if (/심박|심장\s*박동|맥박/.test(t)) {
-    out.measure = ['camera', 'repeat'];
+  // 휴대폰 안에 있는 센서로 되는 실험 → 그 모듈 (여러 개면 함께). 바깥 장치 말이 없으면 '센서' 낱말만으로 블루투스를 고르지 않는다
+  const phone = [];
+  if (/심박|심장\s*박동|맥박/.test(t)) phone.push('camera');
+  if (/진자|낙하|가속도|자이로|수평계|나침반|방위|경사각|빗면|흔들림|기울기\s*센서|(휴대폰|폰|스마트폰)\S*\s*기울/.test(t)) phone.push('motion');
+  if (/소리|소음|데시벨|진동수|음높이|소리굽쇠|공명|음파|음속|마이크/.test(t)) phone.push('sound');
+  if (/빛의?\s*(세기|밝기)|조도|밝기\s*(측정|재|센서)|광합성|역제곱|럭스|lux/i.test(t)) phone.push('light');
+  const device = /블루투스|bluetooth|마이크로비트|micro:?bit|아두이노|arduino|esp32/i.test(t) || (/센서/.test(t) && !phone.length);
+  if (device || phone.length) {
+    out.measure = [...(device ? ['sensor'] : []), ...phone, 'repeat'];
     out.graph = ['fit', 'compare', 'live'];
   }
   if (/보고서/.test(t)) out.result = ['report', 'csv'];
@@ -838,6 +844,10 @@ export const SKILL_API = {
   bluetooth: /\bapp\.ble\b/,
   aiChat: /\bapp\.ai\b/,
   labGraph: /\bapp\.lab\b/,
+  cameraPulse: /\bapp\.pulse\b/,
+  phoneMotion: /\bapp\.motion\b/,
+  micSound: /\bapp\.sound\.(?:start|mount|measure|stop|pipe|spectrum|calibrate|supported)\b/,
+  lightMeter: /\bapp\.light\.(?:start|mount|measure|stop|pipe|supported)\b/,
 };
 
 // 앱 종류마다 먼저 추천하는 것
@@ -863,6 +873,9 @@ export const MODULE_FEATURES = {
   sheets: '🟩 구글 시트에 저장하기',
   labGraph: '📈 측정값 그래프·추세선',
   cameraPulse: '❤ 카메라로 맥박·심박수 재기',
+  phoneMotion: '📱 휴대폰 기울기·가속도 재기',
+  micSound: '🎤 마이크로 소리 크기·높이 재기',
+  lightMeter: '💡 빛 세기 재기',
 };
 
 // kind·답·한 줄 설명(키워드 추천 결과 kw)으로 추천할 것 → id 목록 (known 에 있는 것만)
