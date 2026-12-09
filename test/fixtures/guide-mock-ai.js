@@ -19,6 +19,7 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
   const prompts = [];
   let guideAsked = 0;
   let moduleAsked = 0;
+  let missingAsked = 0;
   let reviewAsked = 0;
   const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url.endsWith('/models')) {
@@ -93,6 +94,14 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
           { target: first, level: 'mid', problem: '튀는 값을 지울 수 없어요', fix: '표 줄마다 지우기 버튼' },
           { target: 'shared:css', level: 'low', problem: '머리글 모양이 제각각', fix: '칸 머리글 글꼴 크기를 맞추세요' },
         ] });
+    } else if (/요청서에 빠진 기능/.test(sys)) {
+      // 🧭 처음 적은 말에 있는데 요청서에 빠진 것: 첫 답은 코딩 용어를 섞어 다시 묻는지 본다
+      kind = 'guide-missing';
+      missingAsked = (missingAsked || 0) + 1;
+      reply = JSON.stringify({ missing: [
+        { text: missingAsked === 1 ? '붙여넣기를 JSON 으로 기록' : '보고서에 붙여넣은 글자를 찾아 감점', screen: '결과 정리' },
+        { text: '선생님이 전자칠판에 띄울 수업 안내', screen: '수업 화면' },
+      ] });
     } else if (/웹앱 QA 엔지니어/.test(sys)) {
       // 🤖 시험 만들기: 설계서 [m…] 이 있으면 그 번호를 붙인 시험 (일부러 틀린 기대 값 하나)
       kind = 'tests-gen';

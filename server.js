@@ -61,6 +61,7 @@ import {
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
 import { pruneStaleTests } from './lib/stale-tests.js';
+import { MISSING_SYSTEM, buildMissingPrompt, checkMissing } from './public/guide-missing.js';
 import { BRIEF_SYSTEM, BRIEF_HEAD, mustHaveTestGuide, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore } from './lib/quality.js';
 
 const GENERATE_ATTEMPTS = 3;
@@ -1572,14 +1573,14 @@ app.post('/api/shared/css/generate', wrap(async (req, res) => {
 const PURPOSE_ROUTE = {
   region: 'region', 'region-fix': 'fix', plan: 'plan', 'plan-layout-fix': 'plan', 'shared-css': 'css', 'tests-gen': 'describe',
   'describe-workload': 'describe', 'skeleton-read': 'describe', 'feature-names': 'describe', 'chat-summary': 'describe',
-  'chat-repair': 'fix', 'guide-questions': 'describe', 'guide-repair': 'fix', 'module-edit': 'region', 'module-edit-repair': 'fix',
+  'chat-repair': 'fix', 'guide-questions': 'describe', 'guide-repair': 'fix', 'guide-missing': 'describe', 'guide-missing-repair': 'fix', 'module-edit': 'region', 'module-edit-repair': 'fix',
   'quality-brief': 'plan', 'quality-brief-repair': 'fix',
   agent: 'plan', 'agent-repair': 'fix', // 🧠 통째로 맡기기: 구독 CLI 일 때만 쓰므로, 다른 제공자로 길이 바뀌면 주 설정의 CLI 를 그대로 씀
 };
 const PURPOSE_SESSION = {
   plan: 'integrated', 'plan-layout-fix': 'integrated', 'shared-css': 'integrated', region: 'region', 'region-fix': 'region', 'tests-gen': 'verify',
   'describe-workload': 'integrated', 'skeleton-read': 'region', 'feature-names': 'verify', 'chat-summary': 'integrated',
-  'chat-ask': 'integrated', 'chat-repair': 'integrated', 'guide-questions': 'integrated', 'guide-repair': 'integrated', 'module-edit': 'region', 'module-edit-repair': 'region',
+  'chat-ask': 'integrated', 'chat-repair': 'integrated', 'guide-questions': 'integrated', 'guide-repair': 'integrated', 'guide-missing': 'integrated', 'guide-missing-repair': 'integrated', 'module-edit': 'region', 'module-edit-repair': 'region',
   // 계획 검토는 계획을 쓴 모델과 따로: 가벼운 모델 칸(PURPOSE_ROUTE)에는 넣지 않고, 검증 세션 전용 모델이 있으면 그 모델이 본다
   'plan-review': 'verify',
   // ✨ 꼼꼼하게 만들기: 설계서는 통합 세션, 다듬기 검토는 계획 검토처럼 검증 세션 (가벼운 모델로 보내지 않음 — 품질이 목적)
@@ -2601,6 +2602,22 @@ app.post('/api/guide/questions', wrap(async (req, res) => {
     checks: got.checks,
     attempts: raws.length,
   });
+}));
+
+// 처음 적은 긴 요청에 있는데 요청서에 빠진 기능 찾기 (길잡이 요청서 화면의 "넣을까요?" 카드)
+app.post('/api/guide/missing', wrap(async (req, res) => {
+  const oneLiner = String(req.body?.oneLiner || '').trim().slice(0, 1200);
+  const spec = normalizeSpec(req.body?.spec);
+  const settings = training.applySettings(await getSettings()); // [연수 모드] applySettings
+  if (oneLiner.length < 30 || !spec.screens.length || !PROVIDER_READY[settings.provider]?.(settings)) return res.json({ missing: [] });
+  try {
+    const r = await askChecked({ prompt0: buildMissingPrompt({ oneLiner, spec }), system: MISSING_SYSTEM, purpose: 'guide-missing', check: (v) => checkMissing(v, { spec }) });
+    logger.event('guide-missing', { found: r.value?.missing?.length || 0, attempts: r.attempts });
+    res.json({ missing: r.value?.missing || [] });
+  } catch (err) {
+    logger.event('guide-missing', { error: errorMessage(err) });
+    res.json({ missing: [] });
+  }
 }));
 
 app.put('/api/guide', wrap(async (req, res) => {

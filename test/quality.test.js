@@ -131,6 +131,12 @@ test('서버: 설계서를 요청서에 붙이고, 검토는 하네스로 다시
   try {
     await srv.api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'sim', localModel: 'sim' });
     await srv.api('PUT', '/api/workflow', { step: 1, workload: '운동 뒤 심박수 회복 실험 앱' });
+    // 🧭 처음 적은 긴 말에 있는데 요청서에 빠진 것: 코딩 용어 답은 한 번 다시 묻는다
+    const gm = await srv.api('POST', '/api/guide/missing', { oneLiner: '전자칠판에 띄울 수업 화면과 보고서 붙여넣기 감점이 있는 심박수 실험 앱', spec: { title: '실험', screens: [{ id: 's1', title: '결과 정리', items: [{ id: 'f1', text: '보고서 인쇄' }] }] } });
+    assert.deepEqual(gm.missing.map((m) => [m.screen, m.newScreen]), [['결과 정리', false], ['수업 화면', true]]);
+    assert.match(gm.missing[0].text, /감점/);
+    assert.equal(ai.calls.filter((c) => c === 'guide-missing').length, 2);
+    assert.deepEqual((await srv.api('POST', '/api/guide/missing', { oneLiner: '짧은 말', spec: { screens: [] } })).missing, []);
     const b = await srv.api('POST', '/api/quality/brief', {});
     assert.equal(b.brief.mustHave.length, 4);
     assert.ok(b.workload.startsWith('운동 뒤 심박수 회복 실험 앱'));
