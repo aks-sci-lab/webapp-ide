@@ -325,3 +325,24 @@ export function parsePartsResponse(text) {
   if (i < 0 || j <= i) throw new Error('AI 응답에서 뼈대 목록을 찾지 못했습니다');
   return normalizeParts(JSON.parse(s.slice(i, j + 1)), 'ai');
 }
+
+// ── 꼭 필요한 부품 빼기 경고 ──
+// 영역에 하나뿐인 "길(탭)·입력·버튼·자료 보기" 부품을 빼면 화면 이동이나 핵심 기능이 통째로 사라진다
+// (가장 약한 AI 시뮬레이션 2026-12-09: 표를 빼니 핵심 기능 사라짐, 탭 막대를 빼니 화면 이동 불가, 버튼 빼니 입력 불가인데 점검 통과).
+const PART_ROLES = [
+  { kinds: ['tabbar', 'seg'], loss: '다른 화면(보기)으로 옮겨 갈 수 없게 돼요' },
+  { kinds: ['input', 'form', 'toggles'], loss: '값을 넣을 곳이 없어져요' },
+  { kinds: ['buttons'], loss: '누를 버튼이 없어져요' },
+  { kinds: ['table', 'list', 'cards', 'grid', 'kanban'], loss: '자료를 보여 줄 곳이 없어져요' },
+  { kinds: ['chart'], loss: '그래프가 사라져요' },
+];
+// parts: 영역의 부품 목록(공통 부품은 펼친 모양), p: 뺄 부품. 경고 글 또는 ''.
+export function partLossWarning(parts, p) {
+  const kindOf = (x) => x?.t;
+  const role = PART_ROLES.find((r) => r.kinds.includes(kindOf(p)));
+  if (!role) return '';
+  const left = (parts || []).filter((x) => x !== p && role.kinds.includes(kindOf(x)));
+  if (left.length) return '';
+  const name = PART_KINDS[p.t]?.name || '부품';
+  return `이 영역에 하나뿐인 "${name}"을(를) 빼면 ${role.loss}.\n코드에 반영하면 그 기능도 함께 빠질 수 있어요. 그래도 뺄까요?`;
+}

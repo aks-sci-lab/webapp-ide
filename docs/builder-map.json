@@ -596,7 +596,8 @@
         "lib/explore.js",
         "lib/explore-logic.js",
         "lib/app-screens.js",
-        "lib/viewport-check.js"
+        "lib/viewport-check.js",
+        "lib/stale-tests.js"
       ],
       "ai": [
         "tests-gen"
@@ -950,7 +951,8 @@
         "lib/access.js",
         "lib/project.js",
         "lib/build.js",
-        "lib/logger.js"
+        "lib/logger.js",
+        "lib/loose-json.js"
       ],
       "ai": [],
       "data": [
@@ -989,7 +991,7 @@
       "evidence": "대화창 '자동': chat-ask 가 실행할지·어디를 고칠지(targets) 정함 → 이어서 /api/project/plan 이 같은 기능 지도·메모를 다시 보내 계획 → 사람이 '이 계획대로 실행' 클릭 → 영역마다 region 호출.",
       "fix": "chat-ask 가 영역 하나만 고르면 계획을 건너뛰고 그 영역을 바로 고친다.",
       "source": "code",
-      "status": "open"
+      "status": "pr"
     },
     {
       "id": "F3",
@@ -1087,6 +1089,242 @@
       "fix": "목적 이름을 나눔(describe-workload, skeleton-read, feature-names, chat-summary) — 길은 그대로.",
       "source": "code",
       "status": "pr"
+    },
+    {
+      "id": "S1",
+      "kind": "fragment",
+      "title": "빈 제작기 입력창의 AI 답이 시작 카드에 가려 안 보임",
+      "features": [
+        "chat",
+        "guide"
+      ],
+      "evidence": "한 줄 요청 → AI 가 선택지로 답했지만 시작 카드 뒤에 숨음.",
+      "fix": "만든 화면이 없으면 그 한 줄을 길잡이 질문으로 넘김.",
+      "source": "sim-no-plan",
+      "status": "pr22"
+    },
+    {
+      "id": "S2",
+      "kind": "weak",
+      "title": "쓰던 모듈을 끄면 앱에 'reading mount' 오류",
+      "features": [
+        "skills",
+        "chat"
+      ],
+      "evidence": "🧩 스킬 창·대화에서 블루투스·타이머를 끄면 기능만 꺼지고 칸에 코드가 남음. 경고 두 번.",
+      "fix": "끄기 + 쓰던 칸 정리를 한 번에, 경고 한 번.",
+      "source": "sim-no-plan",
+      "status": "pr22"
+    },
+    {
+      "id": "S3",
+      "kind": "weak",
+      "title": "↩ 되돌리기가 두 상태를 왔다 갔다",
+      "features": [
+        "history"
+      ],
+      "evidence": "되돌릴 때 생긴 자동 백업을 다음 되돌리기가 다시 고름.",
+      "fix": "누를수록 더 앞으로.",
+      "source": "sim-no-plan",
+      "status": "pr22"
+    },
+    {
+      "id": "S4",
+      "kind": "fragment",
+      "title": "휴대폰 너비 제작기가 비좁음",
+      "features": [
+        "core"
+      ],
+      "evidence": "도구줄·대화 현황이 미리보기를 가림.",
+      "fix": "도구줄 가로 밀기, 대화 현황 접기.",
+      "source": "sim-no-plan",
+      "status": "pr22"
+    },
+    {
+      "id": "S5",
+      "kind": "weak",
+      "title": "고친 칸의 옛 테스트가 지운 버튼을 계속 찾아 '문제 1건'",
+      "features": [
+        "verify",
+        "region-build"
+      ],
+      "evidence": "사용자가 지워 달라 한 버튼을 옛 자동 시험이 계속 찾음.",
+      "fix": "영역을 저장할 때 그 영역에서 사라진 #id 를 찾는 테스트를 뺀다 (lib/stale-tests.js).",
+      "source": "sim-no-plan",
+      "status": "pr"
+    },
+    {
+      "id": "S6",
+      "kind": "dup",
+      "title": "머리글·아래 탭이 화면마다 따로 칸 (같은 것 3번 고침)",
+      "features": [
+        "layout-canvas",
+        "components"
+      ],
+      "evidence": "3화면 앱에서 머리글·탭 막대가 화면마다 다른 영역.",
+      "fix": "같은 부품이 여러 화면에 생기면 ⭐ 공통 부품으로 묶자고 제안 (레이아웃 스레드와 함께).",
+      "source": "sim-no-plan",
+      "status": "open"
+    },
+    {
+      "id": "S7",
+      "kind": "fragment",
+      "title": "화면 이동 수단이 둘 (미리보기 위 화면 버튼 + 앱 아래 탭)",
+      "features": [
+        "core",
+        "layout-canvas"
+      ],
+      "evidence": "연결·실시간·기록 버튼이 미리보기 위에도, 앱 안 탭에도.",
+      "fix": "앱이 자기 탭을 가지면 미리보기 위 화면 버튼 숨기기.",
+      "source": "sim-no-plan",
+      "status": "open"
+    },
+    {
+      "id": "S8",
+      "kind": "weak",
+      "title": "막연한 '안 돼' 고르기가 지금 보던 화면만 점검",
+      "features": [
+        "chat",
+        "verify"
+      ],
+      "evidence": "'그래프가 안 나와' → 연결 화면만 봄 (그래프는 실시간 화면).",
+      "fix": "요청 글의 낱말로 기능 지도에서 화면을 찾아 그 화면 점검.",
+      "source": "sim-no-plan",
+      "status": "open"
+    },
+    {
+      "id": "W1",
+      "kind": "weak",
+      "title": "빈 코드 블록이 다음 블록을 삼킴 → 앱에 ``` 찍힘",
+      "features": [
+        "region-build"
+      ],
+      "evidence": "AI 가 ```html 다음 바로 ``` 를 줌.",
+      "fix": "파서 고침.",
+      "source": "sim-weak-ai",
+      "status": "pr21"
+    },
+    {
+      "id": "W2",
+      "kind": "weak",
+      "title": "되묻는 중인데 기능은 이미 켜짐",
+      "features": [
+        "chat",
+        "skills"
+      ],
+      "evidence": "AI 채팅·인쇄를 확인 묻는 동안 이미 켬.",
+      "fix": "고른 선택지와 함께 켬.",
+      "source": "sim-weak-ai",
+      "status": "pr21"
+    },
+    {
+      "id": "W3",
+      "kind": "weak",
+      "title": "예전 답의 '이 계획대로 실행'이 지난 계획을 다시 실행",
+      "features": [
+        "chat",
+        "project-plan"
+      ],
+      "evidence": "",
+      "fix": "지난 계획이라고 알림.",
+      "source": "sim-weak-ai",
+      "status": "pr21"
+    },
+    {
+      "id": "W4",
+      "kind": "weak",
+      "title": "핵심 부품을 빼 입력 불가인데 점검 통과",
+      "features": [
+        "verify"
+      ],
+      "evidence": "테스트 10개 중 9개가 '테스트 문제'로 빠져 통과.",
+      "fix": "절반 넘게 이런 상태면 통과로 안 봄.",
+      "source": "sim-weak-ai",
+      "status": "pr21"
+    },
+    {
+      "id": "W5",
+      "kind": "weak",
+      "title": "AI JSON 읽기가 약함 (설명·끝 쉼표·잘린 답)",
+      "features": [
+        "project-plan",
+        "workflow",
+        "layout-ai",
+        "verify",
+        "chat"
+      ],
+      "evidence": "배치 고치기에서 SyntaxError 가 그대로.",
+      "fix": "lib/loose-json.js 하나로 너그럽게.",
+      "source": "sim-weak-ai",
+      "status": "pr21"
+    },
+    {
+      "id": "W6",
+      "kind": "weak",
+      "title": "하나뿐인 탭 막대·표·버튼 부품을 빼도 경고 없음",
+      "features": [
+        "skeleton"
+      ],
+      "evidence": "탭 막대를 빼니 화면 이동 불가, 표를 빼니 핵심 기능 사라짐.",
+      "fix": "하나뿐인 길·입력·버튼·자료 부품을 빼면 '이걸 빼면 ○○이 안 돼요' 확인.",
+      "source": "sim-weak-ai",
+      "status": "pr"
+    },
+    {
+      "id": "W7",
+      "kind": "weak",
+      "title": "꺼 둔 QR·타이머를 코드가 씀 → 앱 멈춤",
+      "features": [
+        "region-build",
+        "skills"
+      ],
+      "evidence": "app.qr / app.timer 를 켜지 않은 채 사용.",
+      "fix": "코드가 쓰는 기능은 AI 를 다시 부르지 않고 자동으로 켬.",
+      "source": "sim-weak-ai",
+      "status": "pr"
+    },
+    {
+      "id": "W8",
+      "kind": "cost",
+      "title": "약한 AI 는 되묻기가 많음 (34번 중 19번)",
+      "features": [
+        "chat"
+      ],
+      "evidence": "막히진 않지만 클릭이 늘어남.",
+      "fix": "가장 그럴듯한 선택지를 먼저 실행하고 '다르면 말해 주세요' (하네스).",
+      "source": "sim-weak-ai",
+      "status": "open"
+    },
+    {
+      "id": "W9",
+      "kind": "weak",
+      "title": "배치 고치기는 지금 화면만 봄",
+      "features": [
+        "layout-ai"
+      ],
+      "evidence": "'검색창을 맨 위로' — 다른 화면에 있으면 그대로 둠.",
+      "fix": "그 영역이 있는 화면으로 바꿔 고치기 (PR #19 이후).",
+      "source": "sim-weak-ai",
+      "status": "open"
+    },
+    {
+      "id": "W10",
+      "kind": "weak",
+      "title": "한 줄 머리글 칸에 부품을 더하면 잘림",
+      "features": [
+        "skeleton",
+        "layout-canvas"
+      ],
+      "evidence": "퀴즈 머리글 난이도 버튼, 식물 머리글 사진.",
+      "fix": "부품이 칸을 넘치면 칸 높이 늘리기 제안 (PR #19 자동 배치와 함께).",
+      "source": "sim-weak-ai",
+      "status": "open"
     }
-  ]
+  ],
+  "incoming": {
+    "why": "다른 열린 PR 이 더하는 파일. 합쳐지기 전엔 없어도 되고, 합쳐진 뒤엔 지도에 이미 있다.",
+    "files": [
+      "lib/loose-json.js"
+    ]
+  }
 }

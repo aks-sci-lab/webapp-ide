@@ -23,7 +23,7 @@ import * as aiBridge from './lib/ai-bridge.js';
 import * as cliSetup from './lib/cli-setup.js';
 import { Logger, requestContext, redact } from './lib/logger.js';
 import { Snapshots } from './lib/snapshots.js';
-import { checkRegionOutput, jsSyntaxError } from './lib/validate.js';
+import { checkRegionOutput, jsSyntaxError, offSkillsUsed } from './lib/validate.js';
 import { scanConnections, analyzeAppJs, extractFunction } from './lib/analysis.js';
 import vm from 'node:vm';
 import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS, extractJson } from './lib/chat-harness.js';
@@ -52,6 +52,7 @@ import {
   DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist,
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt,
 } from './lib/workflow.js';
+import { pruneStaleTests } from './lib/stale-tests.js';
 
 const GENERATE_ATTEMPTS = 3;
 const pick = (f) => ({ html: f.html, css: f.css, js: f.js });
@@ -1861,6 +1862,15 @@ app.post('/api/regions/:id/generate', async (req, res) => {
       throw new Error(`자동 검사를 ${GENERATE_ATTEMPTS}번 통과하지 못해 저장하지 않았습니다: ${feedback.join(' / ')}`);
     }
 
+    // 코드가 꺼 둔 스킬·모듈(app.timer 등)을 쓰면 AI 를 다시 부르지 않고 그 기능을 켠다 (안 켜면 앱이 멈춤)
+    const skNow = await project.readSkills();
+    const needSkills = offSkillsUsed(`${result.candidate.js}\n${result.candidate.html}`, skNow.enabled);
+    if (needSkills.length) {
+      await project.writeSkills({ ...skNow, enabled: [...skNow.enabled, ...needSkills] });
+      logger.event('skills-auto-on', { region: id, skills: needSkills });
+      const names = needSkills.map((sid) => { const k = SKILLS.find((x) => x.id === sid); return k ? `${k.icon} ${k.title}` : sid; });
+      send({ type: 'delta', text: `\n🧩 이 칸이 쓰는 기능을 켰어요: ${names.join(', ')}\n` });
+    }
     const changed = ['html', 'css', 'js'].filter((k) => result.candidate[k] !== saved[k]);
     const memoHave = await project.readDecisions();
     const memo = result.memo.filter((l) => !memoHave.includes(l));
@@ -1874,6 +1884,7 @@ app.post('/api/regions/:id/generate', async (req, res) => {
       await project.writeRegion(id, Object.fromEntries(changed.map((k) => [k, result.candidate[k]])));
       await project.clearPending(id);
       logger.event('ai-saved', { region: id, files: changed, attempt: result.attempt, fromPlan: Boolean(projectRequest) });
+      await dropStaleTests(id, saved);
       await project.markFieldErrorsFixed(id).catch(() => {});
       await sessionStore().append(sessionKey, { role: 'assistant', status: 'ok', summary: `저장 완료 (${changed.join(', ') || '변경 없음'}): ${request.slice(0, 100)}` }).catch(() => {});
       await new ChatMemoryStore(project).append({
@@ -2539,6 +2550,30 @@ app.get('/api/verify-shot', wrap(async (req, res) => {
   res.sendFile(path.join(project.root, 'verify-shots', file), (err) => { if (err && !res.headersSent) res.status(404).end(); });
 }));
 
+// 영역을 고쳐 저장한 뒤: 그 영역에서 사라진 요소(#id)를 찾는 옛 동작 테스트를 뺀다 (점검에 남는 가짜 문제 막기)
+async function dropStaleTests(id, before) {
+  try {
+    const after = await project.readRegion(id);
+    if (after.html === before.html && after.js === before.js) return [];
+    const others = [];
+    for (const { region } of flatten(await project.getLayout())) {
+      if (region.id === id || region.regions?.length) continue;
+      const f = await project.readRegion(region.id).catch(() => null);
+      if (f) others.push(f.html, f.js);
+    }
+    others.push(await project.readShared('js').catch(() => ''));
+    const tests = await project.readTests();
+    const { keep, removed } = pruneStaleTests(tests, { oldHtml: `${before.html}\n${before.js}`, newHtml: `${after.html}\n${after.js}`, otherHtml: others.join('\n') });
+    if (removed.length) {
+      await project.writeTests(keep);
+      logger.event('tests-pruned', { region: id, removed });
+    }
+    return removed;
+  } catch {
+    return [];
+  }
+}
+
 // ── 검토 대기 중인 AI 결과: 보기 / 적용 / 버리기 ──
 app.get('/api/regions/:id/pending', wrap(async (req, res) => res.json({ pending: await project.readPending(req.params.id) })));
 
@@ -2551,6 +2586,7 @@ app.post('/api/regions/:id/pending/apply', wrap(async (req, res) => {
   await project.writeRegion(id, Object.fromEntries(changed.map((k) => [k, p.files[k]])));
   await project.clearPending(id);
   logger.event('ai-saved', { region: id, files: changed, reviewed: true });
+  await dropStaleTests(id, saved);
   await project.markFieldErrorsFixed(id).catch(() => {});
   res.json({ files: await project.readRegion(id) });
 }));

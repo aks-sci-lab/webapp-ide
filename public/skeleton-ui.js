@@ -2,7 +2,7 @@
 import {
   PART_KINDS, DRAWER_KINDS, PART_SOURCES, FIELD_LABEL, normalizePart, normalizeParts, partsHtml, partName,
   guessPartsFromText, newPartKey,
-  normalizeComponents, instanceParts, componentUsages, isStale, detachParts, newComponentId, MAX_COMPONENTS,
+  normalizeComponents, instanceParts, componentUsages, isStale, detachParts, newComponentId, MAX_COMPONENTS, partLossWarning,
 } from './skeleton.js';
 import { flatten, getScreens, isContainer } from './tree.js';
 
@@ -520,6 +520,10 @@ function openPartSheet(rid, pk) {
     if (a === 'close') return closeSheet();
     if (a === 'refill') { closeSheet(); return fillRegion(r.id, true); }
     if (a === 'mkcomp') return askComponentName(r, p);
+    if (a === 'del') {
+      const warn = partLossWarning(list, p);
+      if (warn && !(await H.confirm(warn, '그래도 빼기'))) return;
+    }
     const parts = touch();
     const i = parts.indexOf(p);
     if (a === 'up' && i > 0) parts.splice(i - 1, 0, ...parts.splice(i, 1));

@@ -73,7 +73,7 @@ function chips() {
   el.innerHTML = '<button data-g="all" class="' + (group === 'all' ? 'on' : '') + '">전체</button>' + D.groups.map((g) => '<button data-g="' + g.id + '" class="' + (group === g.id ? 'on' : '') + '">' + g.icon + ' ' + esc(g.title) + '</button>').join('');
 }
 function card(f) {
-  const n = findingsOf(f.id).filter((x) => x.status !== 'done').length;
+  const n = findingsOf(f.id).filter((x) => x.status === 'open').length;
   return '<div class="card' + (hl.has(f.id) ? ' hl' : '') + '" data-f="' + f.id + '"><h3>' + f.icon + ' ' + esc(f.title) + '</h3><p>' + esc(f.what) + '</p><div class="meta">' +
     '<span class="pill">입구 ' + (f.ui || []).length + '</span><span class="pill">주소 ' + (f.routes || []).length + '</span>' +
     ((f.ai || []).length ? '<span class="pill ai">AI ' + f.ai.length + '</span>' : '') + (n ? '<span class="pill warn">문제 ' + n + '</span>' : '') + '</div></div>';
@@ -106,9 +106,9 @@ function render() {
   } else {
     const fs = D.findings || [];
     const counts = Object.keys(KIND).map((k) => [k, fs.filter((x) => x.kind === k).length]);
-    m.innerHTML = '<div class="stats">' + [['전체', fs.length], ['고침', fs.filter((x) => x.status === 'done').length], ['남음', fs.filter((x) => x.status !== 'done').length], ['시뮬레이션에서', fs.filter((x) => x.source !== 'code').length]].map(([a, b]) => '<div class="stat"><b>' + b + '</b><span>' + a + '</span></div>').join('') + '</div>' +
+    m.innerHTML = '<div class="stats">' + [['전체', fs.length], ['PR 로 고침', fs.filter((x) => x.status === 'done' || /^pr/.test(x.status)).length], ['남음', fs.filter((x) => x.status === 'open').length], ['시뮬레이션에서', fs.filter((x) => x.source !== 'code').length]].map(([a, b]) => '<div class="stat"><b>' + b + '</b><span>' + a + '</span></div>').join('') + '</div>' +
       '<p class="sub">' + counts.filter(([, n]) => n).map(([k, n]) => '<span class="kind" style="background:' + KIND[k][1] + '">' + KIND[k][0] + ' ' + n + '</span>').join('') + '</p>' +
-      fs.map((x) => '<div class="finding k-' + x.kind + '" data-find="' + x.id + '"><span class="st">' + (x.status === 'done' ? '✅ 고침' : x.status === 'pr' ? '🔧 PR' : '⏳ 남음') + '</span><h3><span class="kind" style="background:' + KIND[x.kind][1] + '">' + KIND[x.kind][0] + '</span>' + esc(x.id + ' ' + x.title) + '</h3><div class="ev">' + esc(x.evidence) + '</div><div class="fx">👉 ' + esc(x.fix) + '</div><div class="meta">' + x.features.map((id) => '<button class="link" data-f="' + id + '">' + F[id].icon + ' ' + esc(F[id].title) + '</button>').join('') + (x.source !== 'code' ? '<span class="pill">' + esc(x.source) + '</span>' : '') + '</div></div>').join('');
+      fs.map((x) => '<div class="finding k-' + x.kind + '" data-find="' + x.id + '"><span class="st">' + (x.status === 'done' ? '✅ 고침' : x.status === 'pr' ? '🔧 이 PR(#20)' : /^pr\d+$/.test(x.status) ? '🔧 PR #' + x.status.slice(2) : '⏳ 남음') + '</span><h3><span class="kind" style="background:' + KIND[x.kind][1] + '">' + KIND[x.kind][0] + '</span>' + esc(x.id + ' ' + x.title) + '</h3><div class="ev">' + esc(x.evidence) + '</div><div class="fx">👉 ' + esc(x.fix) + '</div><div class="meta">' + x.features.map((id) => '<button class="link" data-f="' + id + '">' + F[id].icon + ' ' + esc(F[id].title) + '</button>').join('') + (x.source !== 'code' ? '<span class="pill">' + esc(x.source) + '</span>' : '') + '</div></div>').join('');
   }
 }
 const list = (arr) => (arr || []).map((x) => '<code>' + esc(x) + '</code>').join(' ') || '<span class="sub">없음</span>';
