@@ -5475,6 +5475,14 @@ function setLiveState(text, active = false) {
   b.style.background = active ? 'var(--accent)' : '';
   b.style.color = active ? '#fff' : '';
 }
+// 펼쳐 둔 작업 기록 묶음 (다시 그려도 펼친 채로)
+const openWorklogs = new Set();
+document.addEventListener('toggle', (ev) => {
+  const d = ev.target;
+  if (!d?.matches?.('.pl-worklog')) return;
+  if (d.open) openWorklogs.add(d.dataset.wl);
+  else openWorklogs.delete(d.dataset.wl);
+}, true);
 function renderLivePanel() {
   const box = $('#plLiveLog');
   if (!box) return;
@@ -5490,8 +5498,10 @@ function renderLivePanel() {
       </div>
     </details>`).join('');
   const pro = document.body.classList.contains('pro-mode');
-  const itemsHtml = liveActivities.map((a, idx) => {
-    if (!pro && /^↻ 파일 변경 감지/.test(String(a.text || ''))) return '';
+  const parts = liveActivities.map((a, idx) => {
+    if (!pro && /^↻ 파일 변경 감지/.test(String(a.text || ''))) return null;
+    const work = !['user', 'ai', 'err'].includes(a.kind);
+    const html = (() => {
     if (a.kind === 'ai') {
       const opts = (a.options || []).map((o, oi) => `
         <button type="button" class="pl-opt-btn" data-pl-opt="${idx}:${oi}">
@@ -5509,7 +5519,24 @@ function renderLivePanel() {
     const hand = !document.body.classList.contains('pro-mode') && /^\[세션 전달 완료 · ([a-z][a-z0-9-]*)\]/.exec(String(a.text || ''));
     if (hand) return `<div class="pl-item ok"><time>${esc(fmtTime(a.ts))}</time>✓ "${esc(region(hand[1])?.title || hand[1])}" 칸을 고쳤어요</div>`;
     return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)}</div>`;
-  }).join('');
+    })();
+    return { idx, work, html };
+  }).filter(Boolean);
+  // 작업 기록(진행·파일 변경·세션 전달) 줄이 이어지면 한 줄로 접는다: 마지막 줄만 보이고 눌러서 펼침 (대화가 묻히지 않게)
+  let itemsHtml = '';
+  for (let i = 0; i < parts.length; ) {
+    if (!parts[i].work) { itemsHtml += parts[i].html; i++; continue; }
+    let j = i;
+    while (j < parts.length && parts[j].work) j++;
+    const run = parts.slice(i, j);
+    if (run.length < 2) itemsHtml += run[0].html;
+    else {
+      const key = String(run[0].idx) + ':' + (liveActivities[run[0].idx]?.ts || '');
+      const lastText = run.at(-1).html.replace(/<time>.*?<\/time>/, '').replace(/<[^>]+>/g, '').trim(); // 이미 esc 된 글
+      itemsHtml += `<details class="pl-worklog" data-wl="${esc(key)}"${openWorklogs.has(key) ? ' open' : ''}><summary><span>🔧 작업 기록 ${run.length}줄</span><span class="pl-wl-last">${lastText}</span></summary>${run.map((x) => x.html).join('')}</details>`;
+    }
+    i = j;
+  }
   box.innerHTML = (prHtml + itemsHtml) || '<span class="muted">아래 입력창에 <b>수정 요청</b>이나 <b>질문</b>을 적으면 변경 진행 상황과 AI 답변·진행방향 선택지가 여기에 표시됩니다.</span>';
   box.scrollTop = box.scrollHeight;
 }
@@ -5922,6 +5949,12 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       state.bpView = null;
       if (inDesign) fitCanvas();
       pushLiveActivity('ok', `✓ 배치 조정 완료: ${r.summary}`, { session: 'layout' });
+    } else if (targets.length === 1 && region(targets[0]) && !isContainer(region(targets[0]))) {
+      // 고칠 곳이 영역 하나로 정해졌으면 계획(AI 한 번 더 + 확인 클릭)을 건너뛰고 그 영역을 바로 고친다
+      const rid = targets[0];
+      pushLiveActivity('run', `✨ ${region(rid)?.title || rid} 고치는 중…`, { session: `region:${rid}`, region: rid });
+      const res = await generateRegion(rid, execText, '', { review: false });
+      pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ ${region(rid)?.title || rid} 수정 완료` : `✗ 수정 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
     } else {
       proj.request = execText;
       pushLiveActivity('run', '🧭 통합 세션에서 수정 계획 방향성을 정리하는 중…', { session: 'integrated' });

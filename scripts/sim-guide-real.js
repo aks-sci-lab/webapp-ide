@@ -88,7 +88,7 @@ try {
   await shot('04-module-edit');
 
   // 3) 🗺 기능 지도에서 칸을 골라 "이거 고쳐 줘"
-  await p.click('#btnFeatureMap');
+  await p.$eval('#btnFeatureMap', (b) => b.click()) /* 쉬운 모드에선 ⋯ 더 보기 안에 숨은 버튼 */;
   await p.waitForSelector('.fm-card', { timeout: 60000 });
   const map = await api('GET', '/api/feature-map');
   step('기능 지도', { regions: Object.keys(map.regions).length, edges: map.edges.map((e) => `${e.from}→${e.to} ${e.kind}:${e.name}`), unmatched: map.unmatched.map((u) => u.text) });

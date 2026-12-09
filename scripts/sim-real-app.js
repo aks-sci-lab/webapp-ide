@@ -230,7 +230,7 @@ try {
 
   // ── 8) 🗺 기능 지도에서 고치기 ──
   try {
-    await p.click('#btnFeatureMap');
+    await p.$eval('#btnFeatureMap', (b) => b.click()) /* 쉬운 모드에선 ⋯ 더 보기 안에 숨은 버튼 */;
     await p.waitForSelector('.fm-card', { timeout: 60000 });
     const map = await api('GET', '/api/feature-map');
     step('기능 지도', { regions: Object.keys(map.regions).length, edges: map.edges.map((e) => `${e.from}→${e.to} ${e.kind}:${e.name}`).slice(0, 40), unmatched: (map.unmatched || []).map((u) => u.text) });
