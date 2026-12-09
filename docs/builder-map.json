@@ -1020,6 +1020,41 @@
       ]
     },
     {
+      "id": "training",
+      "group": "ai",
+      "icon": "🎓",
+      "title": "기간 한정 연수 모드",
+      "what": "교사 연수 며칠 동안만: 강사 컴퓨터의 Claude API 열쇠를 연수자 제작기들이 나눠 씀(열쇠는 강사 컴퓨터에만). 모델·노력 고정(Sonnet 5.5 중간, 계획 점검 Opus 5.5), 한 사람 하루 한도·전체 한도, 같은 칸 고치기 횟수 넘으면 강사 호출. 끝날 다음 날 training.json 을 통째로 지움. 연수 뒤 코드째 빼는 방법은 AGENTS.md '연수 모드 지우기'.",
+      "ui": [
+        "⚙ 설정 → 🎓 연수 모드",
+        "위쪽 🎓 알약 (연수 기간에만)"
+      ],
+      "client": [
+        "public/training-ui.js",
+        "public/training.css"
+      ],
+      "routes": [
+        "GET /api/training",
+        "PUT /api/training",
+        "DELETE /api/training",
+        "POST /api/training/refresh",
+        "POST /api/training/reset-fixes",
+        "POST /api/training/relay/status",
+        "POST /api/training/relay"
+      ],
+      "lib": [
+        "lib/training.js"
+      ],
+      "ai": [],
+      "data": [
+        "training.json (settings.json 옆, 끝나면 지움)"
+      ],
+      "next": [],
+      "uses": [
+        "settings"
+      ]
+    },
+    {
       "id": "ai-bridge",
       "group": "ai",
       "icon": "💻",

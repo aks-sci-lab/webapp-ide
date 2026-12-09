@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { RUNTIME } from '../lib/build.js';
 import { skillsRuntime } from '../public/skills.js';
-import { LAB_TEMPLATES, GRAPH_SHAPES, detectTemplate, templateItems, upsertTemplateDecisions, shapeSvg } from '../public/lab-templates.js';
+import { LAB_TEMPLATES, GRAPH_SHAPES, detectTemplate, templateItems, upsertTemplateDecisions, shapeSvg, sampleText } from '../public/lab-templates.js';
 import { buildSpec, labQuestions, templateAnswers, questionsFor, normalizeSpec, specToWorkload, KIND_QUESTIONS, suggestDesign } from '../public/guide.js';
 
 function labSandbox() {
@@ -97,4 +97,22 @@ test('📈 app.lab: 회복 곡선(exp)·거리 제곱 반비례(invsq) 맞춤', 
   assert.ok(Math.abs(inv.a - 100) < 1e-6 && inv.r2 > 0.999);
   assert.match(inv.eq, /\/ x²/);
   assert.equal(typeof lab.bars, 'function');
+});
+
+test('예시 자료 글: 그래프 점이 아니라 표에 넣는 열 차례로 (진자 10번 왕복 시간·낙하 시간·빛 1회 값)', () => {
+  const t = (id) => LAB_TEMPLATES.find((x) => x.id === id);
+  const pen = sampleText(t('pendulum'));
+  assert.match(pen, /실 길이\(m\) → 10번 왕복 시간\(s\)/);
+  assert.match(pen, /0\.2 → 9\.0, 0\.4 → 12\.6/, pen);
+  assert.ok(!pen.includes('0.81'), '주기² 값을 표 입력처럼 주지 않는다');
+  const ff = sampleText(t('freefall'));
+  assert.match(ff, /높이\(m\) → 시간\(s\): 0\.2 → 0\.20, 0\.49 → 0\.32/, ff);
+  const li = sampleText(t('light'));
+  assert.match(li, /거리\(m\) → 빛의 세기\(lx\): 0\.2 → 2500/);
+  assert.match(li, /비워 두고 평균은 있는 값으로/);
+  // 표 열이 그래프 축과 같은 틀은 그대로, sample 자체는 바뀌지 않음 (카드 그림이 씀)
+  assert.match(sampleText(t('cooling')), /\(0, 80\)/);
+  assert.deepEqual(t('pendulum').sample[0], [0.2, 0.81]);
+  // 표 열 이름은 틀의 table 에 있는 것
+  for (const x of LAB_TEMPLATES.filter((y) => y.sampleTable)) for (const c of x.sampleTable.cols) assert.ok(x.table.includes(c), `${x.id} ${c}`);
 });

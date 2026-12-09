@@ -6,7 +6,7 @@ import { APP_TEMPLATES, THEME_PRESETS, FREE_STYLE_KITS, upsertStyleKitHead, dete
 import { addImageFiles, extractClipboardImages, renderImageStrip, toPayloadImages } from './image-attach.js';
 import { buildElementPrompt, upsertElementStyleRule, renderInspectCard } from './inspect-edit.js';
 import { renderVerifyReport, buildVerifyFixPrompt, buildVerifyFailureBriefing, countVerifyIssues } from './app-verifier.js';
-import { extractFailingRegions, renderSessionBar, renderVerifySessionPanel } from './session-panel.js';
+import { extractFailingRegions, softenRepeatedFindings, codeSig, renderSessionBar, renderVerifySessionPanel } from './session-panel.js';
 import { renderWorkflowPanel, WORKLOAD_EXAMPLES } from './workflow-panel.js';
 import { renderProjectHub } from './project-hub.js';
 import { LAYOUT_PRESETS, applyLayoutPreset, findSwapTarget, swapRegionGeometry, findSplitters, applySplitterMove } from './layout-magic.js';
@@ -22,6 +22,7 @@ import { qualityBrief, qualityPolish, DEFAULT_ROUNDS } from './quality-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { initShare, openShare } from './share-ui.js';
 import { initAgent } from './agent-ui.js';
+import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 
@@ -2010,11 +2011,23 @@ function verifyDataContextNote() {
 
 const VERIFY_MAX_ROUNDS = 5;
 
+// 자동 수정 때도 사용자의 원래 요청(요청서)을 "프로젝트 전체 요청" 으로 보낸다.
+// (전에는 "심층 검증 1차 자가치유" 같은 이름만 가서 요구사항이 빠졌고, 차수마다 글이 달라 앞부분 캐시도 깨졌다)
+function originalRequest() {
+  return proj.wf?.workload || state.layout?.appPrompt || '';
+}
+// 한 번의 점검·수정 동안 같은 점검 결과를 같은 영역에 되풀이해 보내지 않게 (두 번째는 부드러운 메모, 세 번째부터 뺌)
+function repeatGuard() {
+  const seen = new Map();
+  return (failing) => softenRepeatedFindings(failing, seen, (rid) => codeSig(state.files[rid])).failing;
+}
+
 // 2단 가상 AI 검증 루프: [1단계] 빠른 검증(문법·연결·로컬호환·스모크) → [2단계] 심층 시나리오 검증(최대 5회 자동 수정)
 async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } = {}) {
   proj.wfVerifyBriefing = null;
   const leafIds = allRegions().filter((r) => !isContainer(r)).map((r) => r.id);
   const dataNote = verifyDataContextNote();
+  const guard = repeatGuard();
   let vr = null;
   let ranRounds = 0;
 
@@ -2030,13 +2043,13 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
       proj.wf = vr.workflow;
       state.verify.report = vr.report;
       if (vr.report.ok || q >= 2 || proj.wfAborted) break;
-      const failing = extractFailingRegions(vr.report, leafIds, state.files);
+      const failing = guard(extractFailingRegions(vr.report, leafIds, state.files));
       if (!failing.size) break;
       onLog(`🩺 [1단계 빠른 수정] ${failing.size}개 영역 기본 오류를 먼저 수정합니다…\n`);
       for (const [rid, issues] of failing.entries()) {
         if (proj.wfAborted) break;
         const fixReq = `1단계 빠른 검증에서 이 영역(${rid})에 기본 오류가 발견되었습니다. 로컬 단독 실행이 가능하도록 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
-        await generateRegion(rid, fixReq, '1단계 빠른 검증 자동 수정', { review: false });
+        await generateRegion(rid, fixReq, originalRequest(), { review: false });
       }
     }
   }
@@ -2062,7 +2075,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
     state.verify.report = vr.report;
     if (proj.wf.deployReady || round >= VERIFY_MAX_ROUNDS || proj.wfAborted) break;
 
-    const failing = extractFailingRegions(vr.report, leafIds, state.files);
+    const failing = guard(extractFailingRegions(vr.report, leafIds, state.files));
     if (!failing.size) break;
     startWfProgress(`🩺 [2단계] ${round}번째 써 보기(최대 ${VERIFY_MAX_ROUNDS}번)에서 안 되는 곳 ${failing.size}군데를 고치는 중…`);
     onLog(`🩺 [2단계 ${round}차] ${failing.size}개 영역 문제 발견 → 자동 수정 후 ${round + 1}차 검증을 실행합니다…\n`);
@@ -2070,7 +2083,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
     for (const [rid, issues] of failing.entries()) {
       if (proj.wfAborted) break;
       const fixReq = `2단계 심층 검증(${round}/${VERIFY_MAX_ROUNDS}차)에서 이 영역(${rid})에 다음 문제가 발견되었습니다. 기존 기능을 유지하며 정확히 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
-      const fr = await generateRegion(rid, fixReq, `심층 검증 ${round}차 자가치유`, { review: false });
+      const fr = await generateRegion(rid, fixReq, originalRequest(), { review: false });
       onLog(fr.ok
         ? `<span class="ok">✓ [${esc(region(rid)?.title || rid)}] 자동 수정 완료</span>\n`
         : `<span class="err">✗ [${esc(rid)}] 자동 수정 실패: ${esc(fr.error)}</span>\n`);
@@ -3438,7 +3451,7 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
             state.memoSuggest[id] = ev.memo;
             appendLog(`\n<div class="memo-suggest">📌 AI 가 결정 메모에 넣을 규칙을 제안했습니다:<ul>${ev.memo.map((m) => `<li>${esc(m)}</li>`).join('')}</ul><button class="btn tiny" data-add-memo="${esc(id)}">결정 메모에 추가</button></div>`);
           }
-          const tokens = ev.usage ? ` · 입력 ${ev.usage.input_tokens} / 출력 ${ev.usage.output_tokens} 토큰` : '';
+          const tokens = ev.usage ? ` · 입력 ${ev.usage.input_tokens}${ev.usage.cache_read_input_tokens ? ` (+재사용 ${ev.usage.cache_read_input_tokens})` : ''} / 출력 ${ev.usage.output_tokens} 토큰` : '';
           const tries = ev.attempt > 1 ? ` · 자동 검사 후 ${ev.attempt}번째 시도에 통과` : '';
           if (ev.pending) {
             state.pending[id] = { files: ev.files, current: ev.current, updated: ev.updated };
@@ -4929,6 +4942,7 @@ const keyNote = (src, env) => (src === 'env' ? `환경변수 ${env} 사용 중` 
 $('#btnSettings').addEventListener('click', async () => {
   const s = await api('GET', '/api/settings');
   const pending = dialog('설정', `
+    ${window.__WEB_STANDALONE__ ? '' : '<button type="button" class="btn small" id="btnTrainingOpen" style="justify-self:start">🎓 연수 모드 (기간 한정)</button>'}
     <label>AI 제공자
       <select id="setProvider">
         <option value="gemini" ${s.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
@@ -5052,6 +5066,7 @@ $('#btnSettings').addEventListener('click', async () => {
   };
   showSection();
   $('#setProvider').addEventListener('change', showSection);
+  $('#btnTrainingOpen')?.addEventListener('click', () => openTraining()); // [연수 모드]
   if (!window.__WEB_STANDALONE__ && $('#cliDetectList')) {
     // 💻 구독 CLI 준비: Gemini CLI · Claude Code · Codex 는 ① 설치 → ② 로그인 → ③ 시험 을 버튼으로 (lib/cli-setup.js, /api/ai-bridge 와 같은 동작)
     // 설치는 관리자 권한 없이 사용자 폴더(.webapp-ide)에, 로그인은 공식 로그인 창 + 브라우저. 줄을 누르면 그 CLI 를 고른다.
@@ -5326,6 +5341,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     qaRanRounds = 0;
     const leafIds = allRegions().filter((x) => !isContainer(x)).map((x) => x.id);
     const dataNote = verifyDataContextNote();
+    const qaGuard = repeatGuard();
     let vr = null;
     let ranRounds = 0;
 
@@ -5344,7 +5360,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
           const qc = countVerifyIssues(vr.report);
           pushLog(`✓ [1단계 ${q}/2차] 빠른 검증 완료 — 오류 ${qc.totalErrors}건 (로컬불가 ${qc.localErr}건), 스모크 ${qc.testPass}/${qc.testsTotal} 통과`);
           if (vr.report.ok || !autoHeal || q >= 2 || qaAborted) break;
-          const qFail = extractFailingRegions(vr.report, leafIds, state.files);
+          const qFail = qaGuard(extractFailingRegions(vr.report, leafIds, state.files));
           if (!qFail.size) break;
           let qi = 0;
           for (const [rid, issues] of qFail.entries()) {
@@ -5355,7 +5371,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
             renderBot();
             pushLog(`🩺 [1단계 수정 ${qi}/${qFail.size}] ${title}(#${rid}) 기본 오류 ${issues.length}건 수정 중…`);
             const fixReq = `1단계 빠른 검증에서 이 영역(${rid})에 문제가 발견되었습니다. 로컬 단독 실행이 가능하도록 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
-            const fr = await generateRegion(rid, fixReq, '1단계 빠른 검증 자동 수정', { review: false });
+            const fr = await generateRegion(rid, fixReq, originalRequest(), { review: false });
             pushLog(fr.ok ? `✓ [1단계] ${title} 수정 완료` : `✗ [1단계] ${title} 수정 실패: ${fr.error}`);
           }
         }
@@ -5388,7 +5404,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
         pushLog(`✓ [2단계 ${round}/${VERIFY_MAX_ROUNDS}차] 검증 완료 — 오류 ${c.totalErrors}건, 심층 시나리오 ${c.testPass}/${c.testsTotal} 통과`);
         if (vr.report.ok || !autoHeal || round >= VERIFY_MAX_ROUNDS || qaAborted) break;
 
-        const failing = extractFailingRegions(vr.report, leafIds, state.files);
+        const failing = qaGuard(extractFailingRegions(vr.report, leafIds, state.files));
         if (!failing.size) {
           pushLog('⚠ 자동 매핑 가능한 실패 영역이 없어 반복 수정을 종료합니다.');
           break;
@@ -5403,7 +5419,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
           renderBot();
           pushLog(`🩺 [2단계 ${round}차 ${idx}/${total}] ${title}(#${rid}) 수정 요청 (${issues.length}건)…`);
           const fixReq = `2단계 심층 검증(${round}/${VERIFY_MAX_ROUNDS}차)에서 이 영역(${rid})에 문제가 발견되었습니다. 기존 기능을 유지하며 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
-          const fr = await generateRegion(rid, fixReq, `심층 검증 ${round}차 자가치유`, { review: false });
+          const fr = await generateRegion(rid, fixReq, originalRequest(), { review: false });
           pushLog(fr.ok ? `✓ [2단계 ${round}차 ${idx}/${total}] ${title} 수정 완료` : `✗ [2단계 ${round}차 ${idx}/${total}] ${title} 수정 실패: ${fr.error}`);
         }
       }
@@ -6230,6 +6246,7 @@ async function boot() {
       reloadPreview();
     },
   });
+  initTraining(); // [연수 모드]
   initHistoryPanels();
   initFieldErrorsPanel({
     // 실사용 오류 → 검증 세션에서 다시 검증(오류 목록 포함) → 실패 영역 자동 수정 루프

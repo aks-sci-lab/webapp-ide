@@ -198,14 +198,17 @@ export function initHistoryPanels() {
       const s = await api('GET', '/api/settings');
       const fmt = (n) => Math.round(n).toLocaleString('ko-KR');
       const money = (n) => (u.hasPrices ? `$${n.toFixed(n < 1 ? 4 : 2)}` : '-');
+      // 입력 = 캐시 안 된 입력 + 캐시에서 읽은 입력 + 캐시에 쓴 입력 (캐시 읽기는 훨씬 쌉니다)
+      const inAll = (v) => v.input + (v.cacheRead || 0) + (v.cacheWrite || 0);
+      const cacheNote = (v) => (v.cacheRead || v.cacheWrite ? ` (재사용 ${fmt(v.cacheRead || 0)})` : '');
       const table = (title, g, sortByKey) => {
-        const rows = Object.entries(g).sort((a, b) => (sortByKey ? b[0].localeCompare(a[0]) : b[1].input + b[1].output - (a[1].input + a[1].output)));
-        const max = Math.max(1, ...rows.map(([, v]) => v.input + v.output));
+        const rows = Object.entries(g).sort((a, b) => (sortByKey ? b[0].localeCompare(a[0]) : inAll(b[1]) + b[1].output - (inAll(a[1]) + a[1].output)));
+        const max = Math.max(1, ...rows.map(([, v]) => inAll(v) + v.output));
         return `<h4>${title}</h4><div class="usage-table">${rows.map(([k, v]) => `<div class="usage-row">
             <span class="mono">${esc(k)}</span>
-            <span class="usage-bar"><i style="width:${((v.input + v.output) / max) * 100}%"></i></span>
+            <span class="usage-bar"><i style="width:${((inAll(v) + v.output) / max) * 100}%"></i></span>
             <span>${fmt(v.calls)}회${v.errors ? ` <span class="err">(오류 ${v.errors})</span>` : ''}</span>
-            <span class="mono">입력 ${fmt(v.input)} · 출력 ${fmt(v.output)}</span>
+            <span class="mono">입력 ${fmt(inAll(v))}${cacheNote(v)} · 출력 ${fmt(v.output)}</span>
             <span class="mono">${(v.ms / 1000).toFixed(0)}초</span>
             <span class="mono">${money(v.cost)}</span>
           </div>`).join('') || '<p class="muted">기록 없음</p>'}</div>`;
@@ -216,10 +219,11 @@ export function initHistoryPanels() {
           <b>📊 AI 사용량</b>${[7, 30, 90].map((d) => `<button type="button" class="btn small ${d === days ? 'primary' : ''}" data-usage-days="${d}">${d}일</button>`).join('')}</div>
         <div class="usage-total">
           <div><b>${fmt(u.total.calls)}</b><span>호출</span></div>
-          <div><b>${fmt(u.total.input)}</b><span>입력 토큰</span></div>
+          <div><b>${fmt(inAll(u.total))}</b><span>입력 토큰</span></div>
+          <div title="같은 앞부분(지침·앱 설명·결정 메모)을 다시 보내지 않고 재사용한 입력 — 입력 값의 약 10분의 1로 계산됩니다"><b>${fmt(u.total.cacheRead || 0)}</b><span>재사용한 입력</span></div>
           <div><b>${fmt(u.total.output)}</b><span>출력 토큰</span></div>
           <div><b>${(u.total.ms / 60000).toFixed(1)}분</b><span>AI 대기 시간</span></div>
-          <div><b>${money(u.total.cost)}</b><span>추정 비용</span></div>
+          <div><b>${money(u.total.cost)}</b><span>추정 비용${u.hasPrices && u.total.saved > 0 ? ` (재사용으로 ${money(u.total.saved)} 아낌)` : ''}</span></div>
         </div>
         ${table('날짜별', u.group.day, true)}${table('모델별', u.group.model)}${table('용도별', u.group.purpose)}${table('프로젝트별', u.group.project)}
         <details ${u.hasPrices ? '' : 'open'}><summary><b>모델 가격</b> <span class="muted">(1백만 토큰당 달러 — 넣으면 비용을 추정합니다. 로컬 모델은 0)</span></summary>

@@ -1,0 +1,137 @@
+# 설치 파일 릴리스: 연수용(누구나 받기) + 배포용(암호 페이지)
+# - Actions 탭 → "설치 파일 릴리스" → Run workflow 로 돌립니다.
+# - 연수용 설치 파일은 GitHub 릴리스에 그대로 올라갑니다.
+# - 배포용 설치 파일은 저장소 비밀값 DIST_PASSWORD 로 잠가서 내려받기 페이지(GitHub Pages)에만 올라갑니다.
+#   잠그기 전 파일은 어디에도 올리지 않고, 암호는 기록(로그)에 나오지 않습니다.
+# - PR 에서는 두 판을 만들어 보기만 하고 아무것도 올리지 않습니다.
+name: 설치 파일 릴리스
+
+on:
+  workflow_dispatch:
+    inputs:
+      training_ref:
+        description: '연수용을 만들 브랜치 (비우면 연수용 없음)'
+        default: 'main'
+      dist_ref:
+        description: '배포용을 만들 브랜치·커밋 (비우면 배포용 없음). 연수 모드가 빠진 판이어야 해요. 기본값 31c0435 = 연수 모드 합치기 바로 앞 main. 연수 코드를 뺀 뒤에는 main'
+        default: '31c043543d40f579ec7e7c0063e4b66279c7badd'
+      dist_note:
+        description: '배포용 칸에 보일 안내 글 (비우면 기본 글)'
+        default: ''
+  pull_request:
+    paths: ['installer/**', '.github/workflows/release.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: v26.14.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: 이 흐름의 도구 받기
+        uses: actions/checkout@v4
+        with: { path: tools }
+      - name: 연수용 소스 받기
+        if: github.event_name == 'pull_request' || inputs.training_ref != ''
+        uses: actions/checkout@v4
+        with: { path: src-training, ref: "${{ github.event_name == 'pull_request' && github.sha || inputs.training_ref }}" }
+      - name: 배포용 소스 받기
+        if: github.event_name == 'pull_request' || inputs.dist_ref != ''
+        uses: actions/checkout@v4
+        with: { path: src-dist, ref: "${{ github.event_name == 'pull_request' && github.sha || inputs.dist_ref }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: 설치 파일 도구 깔기 (NSIS · Pillow)
+        run: sudo apt-get update -q && sudo apt-get install -y -q nsis python3-pil
+      - name: 판 이름 정하기
+        id: meta
+        run: |
+          ver=$(node -p "require('./tools/package.json').version")
+          stamp=$(TZ=Asia/Seoul date +%Y%m%d-%H%M)
+          echo "tag=v$ver-$stamp" >> "$GITHUB_OUTPUT"
+      - name: 연수용 만들기
+        if: hashFiles('src-training/installer/build.sh') != ''
+        run: |
+          out=$(bash src-training/installer/build.sh "$RUNNER_TEMP/t" | tail -1)
+          mkdir -p out && mv "$out" "out/웹앱제작기-연수용-${{ steps.meta.outputs.tag }}.exe"
+      - name: 배포용 만들기
+        if: hashFiles('src-dist/installer/build.sh') != ''
+        run: |
+          if [ -f src-dist/lib/training.js ] && [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "::error::배포용 브랜치에 연수 모드(lib/training.js)가 아직 들어 있어요. 연수 모드를 뺀 브랜치를 골라 주세요."; exit 1
+          fi
+          out=$(bash src-dist/installer/build.sh "$RUNNER_TEMP/d" | tail -1)
+          mkdir -p dist-raw && mv "$out" "dist-raw/웹앱제작기-배포용-${{ steps.meta.outputs.tag }}.exe"
+      - name: 내려받기 페이지 만들기
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.tag }}
+          TRAINING_URL: https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/웹앱제작기-연수용-${{ steps.meta.outputs.tag }}.exe
+          DIST_PASSWORD: ${{ github.event_name == 'pull_request' && 'pr-check-only-not-a-real-password' || secrets.DIST_PASSWORD }}
+          DIST_NOTE: ${{ inputs.dist_note }}
+        run: |
+          [ -d out ] && export TRAINING_EXE="$(ls out/*.exe)"
+          if [ -d dist-raw ]; then
+            if [ -z "$DIST_PASSWORD" ]; then echo "::error::저장소 비밀값 DIST_PASSWORD 가 없어요 (Settings → Secrets and variables → Actions)"; exit 1; fi
+            export DIST_EXE="$(ls dist-raw/*.exe)"
+          fi
+          node tools/installer/make-page.mjs site
+          rm -rf dist-raw
+          ls -la out site
+      - name: 연수용 설치 파일 보관
+        if: github.event_name != 'pull_request' && hashFiles('out/*.exe') != ''
+        uses: actions/upload-artifact@v4
+        with: { name: training-exe, path: out/*.exe, retention-days: 3 }
+      - name: 페이지 보관
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.training_ref != ''
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: docs }
+      - uses: actions/download-artifact@v4
+        with: { name: training-exe, path: out }
+      - name: GitHub 릴리스에 연수용 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          {
+            echo "## 🧩 웹앱제작기 $TAG"
+            echo
+            echo "- 🎓 **연수용**: 아래 Assets 의 \`웹앱제작기-연수용-$TAG.exe\`"
+            echo "- 📦 **배포용**: [내려받기 페이지](https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/) 에서 암호를 넣고 받기 (암호는 연수가 끝난 뒤 알려 드려요)"
+            echo
+            cat docs/설치안내.md
+          } > notes.md
+          gh release create "$TAG" out/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "웹앱제작기 $TAG" --notes-file notes.md
+
+  pages:
+    # 연수용을 빼고 돌려도(릴리스 건너뜀) 페이지는 올립니다. 릴리스가 실패하면 올리지 않습니다.
+    if: always() && github.event_name == 'workflow_dispatch' && needs.build.result == 'success' && needs.release.result != 'failure'
+    needs: [build, release]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
