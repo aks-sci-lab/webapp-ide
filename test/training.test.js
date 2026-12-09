@@ -42,12 +42,16 @@ test('끝날이 지나면 training.json 을 통째로 지운다 (열쇠·이름�
   assert.equal(JSON.stringify(t.view()).includes('sk-ant-secret'), false, '화면에는 열쇠를 보내지 않음');
   // 연수 중: 강사 자신이 Claude API 로 써도 같은 모델
   assert.equal(t.applySettings({ provider: 'claude', model: 'claude-haiku-5-5' }, 'region').model, 'claude-sonnet-5-5');
+  // 구독 Claude Code CLI 도 연수 중에는 같은 모델 (Codex·Gemini CLI·직접 명령은 그대로)
+  assert.equal(t.applySettings({ provider: 'cli', cliPreset: 'claude', cliModel: '' }, 'region').cliModel, 'claude-sonnet-5-5');
+  assert.equal(t.applySettings({ provider: 'cli', cliPreset: 'codex', cliModel: '' }, 'region').cliModel, '');
   now = new Date('2027-01-22T15:00:01Z');
   assert.equal(await t.expireIfEnded(), true);
   assert.equal(await exists(file), false);
   assert.equal(t.view().phase, 'none');
   // 끝난 뒤에는 설정이 원래대로
   assert.deepEqual(t.applySettings({ provider: 'claude', model: 'claude-haiku-5-5' }, 'region'), { provider: 'claude', model: 'claude-haiku-5-5' });
+  assert.deepEqual(t.applySettings({ provider: 'cli', cliPreset: 'claude', cliModel: '' }, 'region'), { provider: 'cli', cliPreset: 'claude', cliModel: '' }, '연수 밖에서는 CLI 기본 모델 그대로');
   // 다시 켤 때 이미 지난 날짜는 거절
   await assert.rejects(() => t.setup({ role: 'host', start: '2027-01-19', end: '2027-01-22' }), /지났어요/);
 });
