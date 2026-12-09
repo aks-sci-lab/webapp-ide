@@ -109,3 +109,26 @@ export function uniqueId(root, base) {
   for (let k = 2; ids.has(id); k++) id = `${base.slice(0, 33)}-${k}`;
   return id;
 }
+
+// 휴대폰 배치: 영역을 한 줄(가로 꽉 차게)로 위에서 아래로 쌓는다.
+// order 가 있으면 그 순서(AI 가 정한 휴대폰 순서), 없으면 데스크톱의 위→아래, 왼쪽→오른쪽 순서.
+// 높이는 데스크톱 높이를 2~6칸으로 눌러 담는다 (스크롤 페이지, 칸 하나 48px).
+export function stackBreakpoint(regions, { order = [], gap = 8, skip = [] } = {}) {
+  const list = sorted((regions || []).filter((r) => !skip.includes(r.id)));
+  const rank = new Map((order || []).map((id, i) => [String(id), i]));
+  list.sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 999) - (rank.has(b.id) ? rank.get(b.id) : 999));
+  let y = 0;
+  const out = {};
+  for (const r of list) {
+    const h = Math.max(2, Math.min(Number(r.h) || 2, 6));
+    out[r.id] = { x: 0, y, w: 12, h };
+    y += h;
+  }
+  return { grid: { cols: 12, rows: Math.max(y, 1), gap, fill: false, rowHeight: 48 }, regions: out };
+}
+
+// 화면 크기별 배치(태블릿·휴대폰)를 가진 곳: 여러 화면 앱은 화면마다, 한 화면 앱은 앱(layout) 자신
+export function breakpointHost(layout, screenId) {
+  if (Array.isArray(layout?.screens) && layout.screens.length) return activeScreenOf(layout, screenId);
+  return layout;
+}

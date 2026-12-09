@@ -99,13 +99,13 @@
       <button type="button" class="btn ghost small" id="btnCollapseLayout" title="레이아웃 캔버스를 접고 프롬프트 화면으로 돌아갑니다">✕ 레이아웃 접기</button>
     </div>
     <div class="crumbs" id="crumbs"></div>
-    <div class="canvas-wrap" id="canvasWrap">
-      <div class="canvas" id="canvas"></div>
-      <div class="companion-pane" id="companionPane" hidden></div>
-    </div>
-    <div class="canvas-ai-bar" id="canvasAiBar">
-      <input type="text" id="canvasAiInput" placeholder="💬 말로 배치 고치기 (예: 왼쪽 사이드바 더 좁게, 상단 헤더는 1칸 높이로, 하단 패널은 오른쪽으로)">
-      <button type="button" class="btn primary small" id="btnCanvasAiAdjust">✨ 배치 적용</button>
+    <div class="design-row" id="designRow">
+      <div class="canvas-wrap" id="canvasWrap">
+        <div class="canvas" id="canvas"></div>
+        <div class="companion-pane" id="companionPane" hidden></div>
+      </div>
+      <!-- 📐 레이아웃 화면에서도 같은 AI 대화창 (미리보기의 대화 기록·입력창을 이리로 옮겨 붙임) -->
+      <aside class="design-chat" id="designChat" aria-label="AI 대화"></aside>
     </div>
     <div class="overlay-bar" id="overlayBar"></div>
     <div class="preview-wrap" id="previewWrap">

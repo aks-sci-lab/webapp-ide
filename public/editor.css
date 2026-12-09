@@ -1037,3 +1037,41 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 .dlg-body .cli-ready-msg.ok { color: var(--ok); }
 .dlg-body .cli-ready-msg.err { color: var(--danger); }
 .dlg-body .cli-ready-more { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* ── 📐 레이아웃 화면에도 같은 AI 대화창: 왼쪽 캔버스, 오른쪽 대화 (미리보기와 같은 기록·입력창을 옮겨 붙임) ── */
+.design-row { flex: 1; min-height: 0; display: flex; }
+.design-row > .canvas-wrap { flex: 1; min-width: 0; }
+.design-chat {
+  width: clamp(280px, 27vw, 360px); flex: none; display: none; flex-direction: column; min-height: 0;
+  border-left: 1px solid var(--line); background: var(--panel);
+}
+.stage[data-view=design] .design-chat:not(:empty) { display: flex; }
+.workspace[data-mode="split"] .design-row,
+.workspace[data-mode="preview"] .design-row,
+.stage[data-view=preview] .design-row,
+.stage[data-view=split] .design-row { display: none !important; }
+.design-chat .preview-live-panel { flex: 1; border-left: 0; }
+.design-chat .preview-prompt-bar { flex-wrap: wrap; padding: 8px 10px; gap: 6px; box-shadow: none; }
+.design-chat .preview-prompt-bar input { flex: 1 1 100%; order: 2; padding: 9px 11px; font-size: 13.5px; }
+.design-chat .pp-mode-seg { order: 1; }
+.design-chat .pp-send-btn { order: 3; flex: 1; padding: 8px 12px !important; }
+.design-chat .pl-hint {
+  margin: 0; padding: 6px 10px; font-size: 11.5px; color: var(--muted);
+  border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+}
+@media (max-width: 900px) {
+  .design-row { flex-direction: column; }
+  .design-chat { width: auto; height: 44vh; border-left: 0; border-top: 1px solid var(--line); }
+}
+/* 휴대폰으로 연 제작기: 📐 레이아웃은 위에 화면 목록(가로로 밀기), 가운데 캔버스, 아래 대화창 */
+@media (max-width: 700px) {
+  body:not(.pro-mode) .workspace[data-mode="design"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .workspace[data-mode="design"] .sidebar { border-right: 0; border-bottom: 1px solid var(--line); padding: 6px 8px; max-height: 96px; overflow: hidden; }
+  .workspace[data-mode="design"] .sidebar .screen-bar { display: flex; gap: 6px; overflow-x: auto; }
+  .workspace[data-mode="design"] .sidebar .screen-bar > * { flex: 0 0 auto; max-width: 140px; }
+  .workspace[data-mode="design"] .sidebar > :not(.side-section) { display: none; }
+  .workspace[data-mode="design"] .stage-bar { flex-wrap: nowrap; overflow-x: auto; }
+  .design-row { min-height: 0; }
+  .design-row > .canvas-wrap { min-height: 42vh; }
+  .design-chat { height: 46vh; }
+}
