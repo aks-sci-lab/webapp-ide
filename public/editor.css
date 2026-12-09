@@ -1091,3 +1091,8 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
   .design-row > .canvas-wrap { min-height: 42vh; }
   .design-chat { height: 46vh; }
 }
+/* 🧩 기능 켤 때 넣을 칸 고르기 */
+.module-place-list { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; margin: 8px 0; }
+.dlg-body .module-place-opt input { width: auto; margin: 0; padding: 0; flex: none; }
+.dlg-body .module-place-opt { display: flex; flex-direction: row; font-weight: normal; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line, #dde); border-radius: 8px; cursor: pointer; }
+.dlg-body .module-place-opt:has(input:checked) { border-color: var(--accent, #4f46e5); background: color-mix(in srgb, var(--accent, #4f46e5) 8%, transparent); }

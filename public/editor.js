@@ -5747,6 +5747,40 @@ async function offerModuleOff(moduleId, title, used) {
   if (ok) await moduleOffWithCleanup(moduleId, '', used);
 }
 
+// 🧩 스킬 창에서 화면에 보이는 기능을 켰을 때: 켜기만 하면 앱에 아무것도 안 생기므로 어느 칸에 넣을지 바로 묻는다
+const MODULE_NO_PLACE = new Set(['print', 'backup']); // 화면 칸이 필요 없는 기능
+async function offerModuleOn(moduleId, title) {
+  if (MODULE_NO_PLACE.has(moduleId)) return;
+  const screens = getScreens(state.layout);
+  const screenTitle = (sid) => screens.find((sc) => sc.id === sid)?.title || '';
+  const leaves = flatten(state.layout).filter((e) => !isContainer(e.region));
+  if (!leaves.length) return;
+  const cur = activeScreenOf(state.layout, state.activeScreenId)?.id;
+  // 처음 고른 칸: 지금 화면에서 가장 넓은 칸 (머리글·탭 막대처럼 좁은 칸은 피함)
+  const here = leaves.filter((e) => e.screen === cur || !e.screen);
+  const pick = (here.length ? here : leaves).reduce((a, e) => ((e.region.w || 1) * (e.region.h || 1) > (a.region.w || 1) * (a.region.h || 1) ? e : a)).region.id;
+  const opts = leaves.map((e) => {
+    const where = screens.length > 1 && screenTitle(e.screen) ? `${screenTitle(e.screen)} · ` : '';
+    return `<label class="module-place-opt"><input type="radio" name="modPlace" value="${esc(e.region.id)}"${e.region.id === pick ? ' checked' : ''}> ${esc(where + (e.region.title || e.region.id))}</label>`;
+  }).join('');
+  const pending = dialog(`${title} 넣을 곳 고르기`, `<p class="confirm-msg">기능을 켰어요. 앱 화면에 보이려면 칸에 넣어야 해요. 어느 칸에 넣을까요?</p><div class="module-place-list">${opts}</div><p class="muted">지금 넣지 않으려면 취소를 누르세요. 나중에 아래 입력창에 "○○ 칸에 ${esc(title)} 넣어 줘"라고 적어도 돼요.</p>`, '이 칸에 넣기');
+  const rid = await pending ? $('#dlgContent input[name=modPlace]:checked')?.value : null;
+  if (!rid || !region(rid)) { pushLiveActivity('info', `🧩 ${title} 기능을 켰어요. 아직 어느 칸에도 넣지 않았어요.`); return; }
+  setLiveState(`${title} 넣는 중…`, true);
+  try {
+    await api('POST', '/api/snapshots', { label: `기능 넣기 전: ${moduleId}`, auto: true }).catch(() => {});
+    const req = `방금 켠 기능 "${title}"(app.${MODULE_API[moduleId] || moduleId})을 이 칸에 넣어 앱 화면에 보이게 해 주세요. 기능 사용법을 따르고, 이 칸에 있던 기능·자료 처리는 그대로 두세요.`;
+    const res = await generateRegion(rid, req, '', { review: false });
+    pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ ${region(rid)?.title || rid} 칸에 ${title} 넣었어요 (↩ 되돌리기로 돌아올 수 있어요)` : `✗ ${title} 넣기 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
+    reloadPreview();
+    renderAll();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    setLiveState('대기 중', false);
+  }
+}
+
 // ── 🤖 AI 가 알아서 레이아웃 잡기: 아직 앱이 없는 프로젝트에 "만들어 줘" 한 줄 → 화면·칸 배치(컴퓨터·휴대폰)를 AI 가 정해 캔버스에 놓는다 ──
 // 질문처럼 보이는 글(물음표·"어떻게")은 대화로 보낸다
 const looksLikeQuestion = (t) => /[?？]\s*$|^(어떻게|왜|뭐|무엇|무슨|언제|어디|누가)|(뭐야|뭔가요|인가요|할까요|나요|까요)\s*$/.test(String(t).trim());
@@ -6089,6 +6123,7 @@ async function boot() {
     reloadPreview: () => reloadPreview(),
     moduleUsedIn: async (id) => ((await api('GET', '/api/modules')).modules.find((m) => m.id === id)?.usedIn || []).filter((rid) => region(rid)),
     offerModuleOff: (id, title, used) => offerModuleOff(id, title, used),
+    offerModuleOn: (id, title) => offerModuleOn(id, title),
     appendAppPrompt: (text) => {
       // 같은 양식을 다시 넣으면 앞에 넣은 것을 새 분석으로 바꾼다 (설명에 같은 표가 여러 번 쌓이지 않게)
       const head = text.split('\n')[0];

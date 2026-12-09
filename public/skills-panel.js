@@ -2,7 +2,7 @@
 import { $, api, esc, toast, dialog } from './ui-core.js';
 import { SHEETS_SCRIPT, validSheetsOption } from './skills.js';
 
-let deps = { reloadPreview: () => {}, appendAppPrompt: () => {}, moduleUsedIn: null, offerModuleOff: () => {} };
+let deps = { reloadPreview: () => {}, appendAppPrompt: () => {}, moduleUsedIn: null, offerModuleOff: () => {}, offerModuleOn: () => {} };
 
 // 앱에 들어가는 것과 같은 스킬 코드를 편집기 안의 작은 가짜 app 에 실행해 양식 분석기를 얻는다
 let formTool = null;
@@ -184,9 +184,15 @@ async function openSkills() {
         return;
       }
       const enabled = new Set(st.enabled);
+      const turnedOn = t.checked && !enabled.has(t.dataset.skill);
       if (t.checked) enabled.add(t.dataset.skill);
       else enabled.delete(t.dataset.skill);
-      save({ enabled: [...enabled] });
+      const id = t.dataset.skill;
+      const title = t.closest('.skill-card')?.querySelector('.skill-text b')?.textContent || id;
+      save({ enabled: [...enabled] }).then(() => {
+        // 켜기만 하면 앱 화면엔 아무것도 안 생기므로 어느 칸에 넣을지 묻는다 (그 창이 스킬 창을 대신한다)
+        if (turnedOn && st.enabled?.includes(id)) deps.offerModuleOn(id, title);
+      });
     } else if (t.dataset.opt) {
       save({ options: { [t.dataset.opt]: t.checked } });
     } else if (t.dataset.optText) {
