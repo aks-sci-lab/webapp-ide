@@ -24,6 +24,12 @@ const FAKE = path.join(here, 'fixtures', 'fake-ai-cli.js');
 const commands = Object.fromEntries(['gemini', 'claude', 'codex'].map((k) => [k, { command: process.execPath, prefix: [FAKE, k] }]));
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-test-'));
 
+// 가짜 Gemini 로그인 (연결 다리는 묻기 전에 로그인 여부를 확인한다: Gemini 는 ~/.gemini/oauth_creds.json)
+const geminiHome = tmp();
+fs.mkdirSync(path.join(geminiHome, '.gemini'));
+fs.writeFileSync(path.join(geminiHome, '.gemini', 'oauth_creds.json'), '{}');
+process.env.GEMINI_CLI_HOME = geminiHome;
+
 async function withBridge(opts, fn) {
   const cfg = tmp();
   const logDir = tmp();

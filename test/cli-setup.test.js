@@ -18,14 +18,14 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_NPM = { command: process.execPath, prefix: [path.join(here, 'fixtures', 'fake-npm.js')] };
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cli-setup-'));
 const noPath = async () => null; // 컴퓨터에 깔린 CLI 는 없는 것으로
-const waitJob = async (id) => { for (let i = 0; i < 100 && jobOf(id)?.state === 'running'; i++) await new Promise((r) => setTimeout(r, 100)); return jobOf(id); };
+const waitJob = async (id) => { for (let i = 0; i < 100 && ['running', 'queued'].includes(jobOf(id)?.state); i++) await new Promise((r) => setTimeout(r, 100)); return jobOf(id); };
 
 test('설치: 사용자 폴더에 npm 으로 깔고, 그 뒤로는 셸 없이 node 로 바로 실행', async () => {
   const dir = tmp();
   assert.equal(await resolveCli('claude', { dir, resolveBin: noPath }), null);
   assert.equal((await setupState('claude', { dir, resolveBin: noPath })).installed, false);
   const j0 = startInstall('claude', { dir, npmCommand: FAKE_NPM });
-  assert.equal(j0.state, 'running');
+  assert.ok(['running', 'queued'].includes(j0.state));
   assert.equal(startInstall('claude', { dir, npmCommand: FAKE_NPM }).started, j0.started, '설치 중에는 다시 시작하지 않음');
   const j = await waitJob('claude');
   assert.equal(j.state, 'done', JSON.stringify(j));
@@ -93,7 +93,9 @@ test('로그인 창: 공식 로그인 명령만, Windows 는 % 와 특수 글자
   assert.match(sysCodex.text, /call C:\\Users\\a\\AppData\\Roaming\\npm\\codex\.cmd login/);
   const mac = loginScript('gemini', { command: "/Users/o'neil/.webapp-ide/bin/gemini", prefix: [] }, 'darwin');
   assert.equal(mac.ext, '.command');
-  assert.match(mac.text, /'\/Users\/o'\\''neil\/\.webapp-ide\/bin\/gemini' '--skip-trust'/);
+  assert.match(mac.text, /'\/Users\/o'\\''neil\/\.webapp-ide\/bin\/gemini' '--skip-trust' '-o' 'text' '-p' '로그인 확인입니다\. OK 라고만 답하세요'/);
+  assert.match(mac.text, /unset CI DEBIAN_FRONTEND/, '이 값이 있으면 CLI 가 브라우저를 열지 않음');
+  assert.match(w.text, /set DEBIAN_FRONTEND=/);
   // 파일로만 쓰고 창은 띄우지 않는 시험 모드
   const dir = tmp();
   startInstall('gemini', { dir, npmCommand: FAKE_NPM });
@@ -147,7 +149,7 @@ test('연결 다리 창 버튼: 일회용 값·같은 주소가 아니면 거절
     const s0 = await req(b, { p: '/setup/state', headers: H });
     assert.deepEqual(s0.json.clis.map((c) => c.installed), [false, false, false]);
     const ins = await req(b, { method: 'POST', p: '/setup/install', headers: H, body: { cli: 'codex' } });
-    assert.equal(ins.json.job.state, 'running');
+    assert.ok(['running', 'queued'].includes(ins.json.job.state));
     await waitJob('codex');
     const lg = await req(b, { method: 'POST', p: '/setup/login', headers: H, body: { cli: 'codex' } });
     assert.equal(lg.status, 200);
