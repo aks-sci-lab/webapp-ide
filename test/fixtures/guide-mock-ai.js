@@ -19,6 +19,7 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
   const prompts = [];
   let guideAsked = 0;
   let moduleAsked = 0;
+  let reviewAsked = 0;
   const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url.endsWith('/models')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -62,6 +63,36 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
           { id: 'broken', q: '보기가 하나뿐', type: 'one', options: [{ id: 'x', label: '하나' }] },
         ],
       });
+    } else if (/선배 교사이면서/.test(sys)) {
+      // ✨ 📋 전문가 설계서
+      kind = 'quality-brief';
+      reply = JSON.stringify({
+        goal: '운동 뒤 심박수가 돌아오는 모습을 재고 그래프로 보기',
+        flow: ['안전 점검', '쉴 때 심박수', '운동', '1분마다 재기', '그래프 보기'],
+        mustHave: [
+          { id: 'm1', what: '쉴 때 심박수를 먼저 재서 기준선으로', check: '그래프에 점선 기준선이 보임' },
+          { id: 'm2', what: '운동 뒤 0~5분 회복 곡선과 반쯤 돌아온 시간', check: '그래프에 곡선과 "반쯤 돌아온 시간 ○분" 글이 보임' },
+          { id: 'm3', what: '튀는 값 지우고 다시 재기', check: '표의 줄을 눌러 지우기' },
+          { id: 'm4', what: '보고서 인쇄(모둠·번호만)', check: '인쇄 버튼' },
+        ],
+        screens: [{ name: '측정', goal: '심박수 재기', keyUI: ['큰 숫자', '시작 버튼'] }],
+        polish: ['숫자는 크게 단위와 함께'],
+        avoid: ['학생 이름 저장'],
+      });
+    } else if (/출시 전에 검토하는/.test(sys)) {
+      // ✨ 🔍 다듬기 검토: 첫 답은 없는 칸을 적어 하네스가 다시 묻는지 본다
+      kind = 'quality-review';
+      reviewAsked = (reviewAsked || 0) + 1;
+      const first = user.match(/# 칸 목록[^\n]*\n- (\S+)/)?.[1] || 'x';
+      const round = Number(user.match(/(\d+)번째 검토입니다/)?.[1] || 1);
+      const scores = (n) => ({ 기능: n, 정확성: n, 쓰기쉬움: n, 휴대폰: n, 모양: n });
+      reply = JSON.stringify(round >= 2
+        ? { scores: scores(8), met: ['m1', 'm2', 'm3', 'm4'], missing: [], issues: [], done: true }
+        : { scores: scores(5), met: ['m1'], missing: ['m2', 'm3'], done: false, issues: [
+          { target: reviewAsked === 1 ? 'no-such-region' : first, level: 'high', problem: '회복 곡선이 없어요', fix: '그래프에 회복 곡선과 반쯤 돌아온 시간을 그리세요' },
+          { target: first, level: 'mid', problem: '튀는 값을 지울 수 없어요', fix: '표 줄마다 지우기 버튼' },
+          { target: 'shared:css', level: 'low', problem: '머리글 모양이 제각각', fix: '칸 머리글 글꼴 크기를 맞추세요' },
+        ] });
     } else if (/웹앱 아키텍트/.test(sys)) {
       kind = 'propose';
       reply = JSON.stringify({

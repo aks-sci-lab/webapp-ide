@@ -1,0 +1,65 @@
+// ✨ 꼼꼼하게 만들기 — 화면 쪽 (서버: lib/quality.js, /api/quality/*)
+// ① 만들기 전에 📋 전문가 설계서를 받아 요청서에 붙이고, ② 다 만든 뒤 🔍 통째로 보고 다듬기를 몇 바퀴 돌린다.
+// 다듬기 한 바퀴 = 검토자 AI 가 앱 전체 코드·화면 그림을 보고 고칠 곳을 주면 → 기존 계획 실행기(runSteps)가 칸마다 고치고 점검.
+// 새 창을 만들지 않고 🧭 길잡이의 "만드는 중" 단계 글과 "원하는 대로 됐나요?" 화면에 붙는다.
+
+const KEY = 'gd-quality';
+export const qualityOn = () => { try { return localStorage.getItem(KEY) !== '0'; } catch { return true; } };
+export const setQualityOn = (on) => { try { localStorage.setItem(KEY, on ? '1' : '0'); } catch {} };
+export const DEFAULT_ROUNDS = 2;
+
+// 요청서 → 설계서를 붙인 요청서 (실패하면 그대로)
+export async function qualityBrief(api, workload, onStage = () => {}) {
+  onStage('📋 전문가 설계서를 쓰는 중… (잘 만든 앱이 꼭 갖출 것을 먼저 정해요)');
+  try {
+    const r = await api('POST', '/api/quality/brief', { workload });
+    return { workload: r.workload || workload, brief: r.brief || null, note: r.note || '' };
+  } catch (e) {
+    return { workload, brief: null, note: `설계서를 받지 못해 요청서 그대로 만들어요 (${String(e.message || e).slice(0, 80)})` };
+  }
+}
+
+// 다듬기 바퀴: 검토 → 고칠 곳이 있으면 runSteps(steps, request) → 다음 바퀴. 점수가 더 오르지 않거나 다 되면 멈춘다.
+export async function qualityPolish({ api, rounds = DEFAULT_ROUNDS, runSteps, onStage = () => {}, aborted = () => false, startRound = 1 }) {
+  const reviews = [];
+  // rounds 번 고치고, 마지막에 한 번 더 살펴 점수만 남긴다 (고친 결과를 재려고)
+  for (let round = startRound; round <= startRound + rounds; round++) {
+    if (aborted()) break;
+    onStage(round === startRound + rounds ? '🔍 다듬은 결과를 마지막으로 살펴보는 중…' : `🔍 다듬기 ${round}번째: 앱 전체와 휴대폰·컴퓨터 화면을 살펴보는 중…`);
+    let r;
+    try {
+      r = await api('POST', '/api/quality/review', { round });
+    } catch (e) {
+      reviews.push({ round, error: String(e.message || e) });
+      break;
+    }
+    reviews.push(r.review);
+    const prev = reviews.at(-2);
+    if (r.review.done || !r.steps.length || round === startRound + rounds) break;
+    // 앞 바퀴보다 점수가 떨어졌으면 더 돌리지 않는다 (고칠수록 나빠지는 것을 막음 — 되돌리기는 🕘 백업에 있음)
+    if (prev?.avg != null && r.review.avg != null && r.review.avg < prev.avg - 0.5) break;
+    if (aborted()) break;
+    onStage(`🔧 다듬기 ${round}번째: ${r.steps.length}곳 고치는 중… (${r.review.issues.slice(0, 2).map((i) => i.problem).filter(Boolean).join(' / ').slice(0, 80)})`);
+    await runSteps(r.steps, r.request);
+  }
+  return reviews;
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+// 길잡이 "원하는 대로 됐나요?" 위에 붙는 작은 카드: 설계서 몇 개 중 몇 개 됐는지 + 점수 변화
+export function qualitySummaryHtml(q) {
+  const reviews = (q?.reviews || []).filter((r) => r && !r.error);
+  if (!q?.brief && !reviews.length) return '';
+  const total = q?.brief?.mustHave?.length || 0;
+  const last = reviews.at(-1);
+  const first = reviews[0];
+  const met = last ? last.met.length : 0;
+  const trend = reviews.length > 1 && first.avg != null && last.avg != null ? `${first.avg} → ${last.avg}` : last?.avg ?? '';
+  const missing = (last?.missing || []).map((id) => q.brief?.mustHave?.find((m) => m.id === id)?.what).filter(Boolean);
+  return `<div class="gd-quality-card">
+    <b>✨ 꼼꼼하게 만들기</b>
+    <span>${total ? `설계서 ${total}개 중 <b>${met}개</b> 됨` : ''}${trend !== '' ? ` · 검토 점수 <b>${esc(trend)}</b>/10` : ''}${reviews.length ? ` · 다듬기 ${reviews.length}번` : ''}</span>
+    ${missing.length ? `<small>아직: ${missing.slice(0, 3).map(esc).join(' / ')}</small>` : ''}
+  </div>`;
+}

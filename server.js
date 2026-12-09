@@ -58,6 +58,7 @@ import {
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt,
 } from './lib/workflow.js';
 import { pruneStaleTests } from './lib/stale-tests.js';
+import { BRIEF_SYSTEM, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore } from './lib/quality.js';
 
 const GENERATE_ATTEMPTS = 3;
 const pick = (f) => ({ html: f.html, css: f.css, js: f.js });
@@ -1546,6 +1547,7 @@ const PURPOSE_ROUTE = {
   region: 'region', 'region-fix': 'fix', plan: 'plan', 'plan-layout-fix': 'plan', 'shared-css': 'css', 'tests-gen': 'describe',
   'describe-workload': 'describe', 'skeleton-read': 'describe', 'feature-names': 'describe', 'chat-summary': 'describe',
   'chat-repair': 'fix', 'guide-questions': 'describe', 'guide-repair': 'fix', 'module-edit': 'region', 'module-edit-repair': 'fix',
+  'quality-brief': 'plan', 'quality-brief-repair': 'fix',
 };
 const PURPOSE_SESSION = {
   plan: 'integrated', 'plan-layout-fix': 'integrated', 'shared-css': 'integrated', region: 'region', 'region-fix': 'region', 'tests-gen': 'verify',
@@ -1553,6 +1555,8 @@ const PURPOSE_SESSION = {
   'chat-ask': 'integrated', 'chat-repair': 'integrated', 'guide-questions': 'integrated', 'guide-repair': 'integrated', 'module-edit': 'region', 'module-edit-repair': 'region',
   // 계획 검토는 계획을 쓴 모델과 따로: 가벼운 모델 칸(PURPOSE_ROUTE)에는 넣지 않고, 검증 세션 전용 모델이 있으면 그 모델이 본다
   'plan-review': 'verify',
+  // ✨ 꼼꼼하게 만들기: 설계서는 통합 세션, 다듬기 검토는 계획 검토처럼 검증 세션 (가벼운 모델로 보내지 않음 — 품질이 목적)
+  'quality-brief': 'integrated', 'quality-brief-repair': 'integrated', 'quality-review': 'verify', 'quality-review-repair': 'verify',
 };
 function applyModelOverride(settings, override, tier) {
   const s = { ...settings, provider: override.provider, tier };
@@ -2537,6 +2541,97 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
   await writeProjectJson(GUIDE_FILE, { ...cur, spec, ...(designOnly ? {} : { startedAt: new Date().toISOString() }), updatedAt: new Date().toISOString() });
   logger.event('guide-apply', { designOnly, kind: spec.kind, screens: spec.screens.length, items: spec.screens.reduce((n, s) => n + s.items.length, 0), skills, design: spec.design });
   res.json({ spec, workload, decisions, skillsAdded: skills || [] });
+}));
+
+// ── ✨ 꼼꼼하게 만들기 (lib/quality.js): ① 📋 전문가 설계서 → 요청서에 붙임, ② 🔍 통째로 보고 다듬기 (검토 → 계획 단계) ──
+const QUALITY_FILE = '.sessions/quality.json';
+const enabledModuleLines = async () => {
+  const sk = await project.readSkills().catch(() => ({ enabled: [] }));
+  return SKILLS.filter((k) => sk.enabled?.includes(k.id)).map((k) => `${k.icon || '🧩'} ${k.title} (${k.id})`);
+};
+// AI 한 번 + 모양 검사 + 한 번 다시 묻기 (하네스 규칙)
+async function askChecked({ prompt0, system, purpose, check, images = [] }) {
+  const settings = await getSettings();
+  let prompt = prompt0;
+  let got = null;
+  let attempts = 0;
+  for (let attempt = 0; attempt <= 1; attempt++) {
+    attempts++;
+    let text = '';
+    for await (const ev of runProvider(settings, { prompt, system, images: attempt ? [] : images }, { purpose: attempt ? `${purpose}-repair` : purpose })) {
+      if (ev.type === 'final') text = ev.text;
+    }
+    got = check(looseJson(text, 'object'));
+    if (!got.repair.length) break;
+    prompt = `${prompt0}\n\n# 앞 응답의 문제 (하네스 검사 결과)\n${got.repair.map((p) => `- ${p}`).join('\n')}\n\n같은 내용으로, 형식에 맞는 JSON 하나만 다시 출력하세요.`;
+  }
+  return { value: got?.value || null, repair: got?.repair || [], attempts };
+}
+
+app.post('/api/quality/brief', wrap(async (req, res) => {
+  const workload = String(req.body?.workload || (await workflowStore().read().catch(() => ({}))).workload || '').trim();
+  if (!workload) throw new Error('요청서가 비어 있어요');
+  const r = await askChecked({
+    prompt0: buildBriefPrompt({ workload, decisions: await project.readDecisions().catch(() => ''), modules: await enabledModuleLines() }),
+    system: BRIEF_SYSTEM, purpose: 'quality-brief', check: checkBrief,
+  });
+  // 설계서가 모자라도(검사 통과 못 함) mustHave 가 있으면 쓴다 — 없으면 요청서 그대로
+  const brief = r.value?.mustHave?.length ? r.value : null;
+  const next = brief ? withBrief(workload, brief) : workload;
+  const cur = await readProjectJson(QUALITY_FILE, {});
+  await writeProjectJson(QUALITY_FILE, { ...cur, brief, reviews: [], briefAt: new Date().toISOString() });
+  if (brief) {
+    const wf = await workflowStore().read().catch(() => null);
+    if (wf) await workflowStore().write({ ...wf, workload: next });
+  }
+  logger.event('quality-brief', { attempts: r.attempts, mustHave: brief?.mustHave.length || 0, problems: r.repair });
+  res.json({ brief, workload: next, attempts: r.attempts, note: brief ? '' : '설계서를 받지 못해 요청서 그대로 만들어요' });
+}));
+
+app.get('/api/quality', wrap(async (req, res) => res.json(await readProjectJson(QUALITY_FILE, {}))));
+
+// 검토 한 바퀴: 점검(화면 그림 포함) → 앱 전체 코드 + 그림 → 검토자 AI → 고칠 곳을 계획 단계로
+app.post('/api/quality/review', wrap(async (req, res) => {
+  const round = Math.max(1, Math.min(9, Number(req.body?.round) || 1));
+  const q = await readProjectJson(QUALITY_FILE, {});
+  const wf = await workflowStore().read().catch(() => ({}));
+  const layout = await project.getLayout();
+  const screens = Object.fromEntries(getScreens(layout).map((s) => [s.id, s.title || s.id]));
+  const regions = [];
+  for (const { region, screen } of flatten(layout)) {
+    if (isContainer(region)) continue;
+    const f = await project.readRegion(region.id).catch(() => ({ html: '', css: '', js: '' }));
+    regions.push({ id: region.id, title: region.title || '', screen: screens[screen] || '', html: f.html || '', css: f.css || '', js: f.js || '' });
+  }
+  const sk = await project.readSkills().catch(() => ({ enabled: [] }));
+  // 점검: 직접 눌러 보기는 만들기 끝에 이미 돌았으므로 빼고, 실행 오류·화면 크기·그림만 (빠르게)
+  const verify = await verifyProject(project, { runBrowser: true, explore: false, viewports: true, viewportShots: true }).catch((e) => ({ error: e.message }));
+  const all = verify?.viewport?.shots || [];
+  const pickShots = all.filter((s) => s.viewport === 'phone').concat(all.filter((s) => s.viewport === 'laptop')).slice(0, 8);
+  const shots = pickShots.map((s) => ({ ...s, path: `verify-shots/${s.file}` }));
+  const settings = await getSettings();
+  const images = [];
+  if (settings.provider !== 'cli' && !settings.freeMode?.enabled) {
+    for (const s of shots) {
+      try {
+        const data = (await fs.readFile(path.join(project.root, 'verify-shots', s.file))).toString('base64');
+        const [w, h] = s.viewport === 'phone' ? [390, 844] : [1366, 768];
+        images.push({ mime: 'image/png', data, width: w, height: h, bytes: Math.floor(data.length * 0.75) });
+      } catch {}
+    }
+  }
+  const previous = (q.reviews || []).at(-1) || null;
+  const r = await askChecked({
+    prompt0: buildReviewPrompt({ brief: q.brief, workload: wf.workload || '', regions, modules: await enabledModuleLines(), verify, shots, round, previous }),
+    system: REVIEW_SYSTEM, purpose: 'quality-review', images,
+    check: (v) => checkReview(v, { targets: regions.map((x) => x.id), modules: sk.enabled || [], brief: q.brief }),
+  });
+  if (!r.value) throw new Error('검토 답을 읽지 못했어요');
+  const steps = r.value.done ? [] : reviewToSteps(r.value, { round });
+  const entry = { round, at: new Date().toISOString(), scores: r.value.scores, avg: avgScore(r.value.scores), met: r.value.met, missing: r.value.missing, issues: r.value.issues, done: r.value.done || !steps.length, images: images.length };
+  await writeProjectJson(QUALITY_FILE, { ...q, reviews: [...(q.reviews || []).filter((x) => x.round < round), entry] });
+  logger.event('quality-review', { round, avg: entry.avg, missing: entry.missing, issues: entry.issues.length, images: images.length, attempts: r.attempts });
+  res.json({ review: entry, steps, request: `🔍 다듬기 ${round}번째: ${entry.issues.slice(0, 3).map((i) => i.problem).filter(Boolean).join(' / ')}`.slice(0, 300) });
 }));
 
 // 미리보기 아래 입력창 (한 번에 JSON 으로)

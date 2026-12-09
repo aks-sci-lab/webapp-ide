@@ -9,6 +9,7 @@ import {
 } from './guide.js';
 import { LAB_TEMPLATES, GRAPH_SHAPES, labTemplate, detectTemplate, shapeSvg } from './lab-templates.js';
 import { SKILLS, recommendSkills } from './skills.js';
+import { qualityOn, setQualityOn, qualitySummaryHtml } from './quality-ui.js';
 
 let hooks = {};
 const G = {
@@ -350,7 +351,7 @@ function renderSpec() {
       ${s.screens.length < 6 ? '<button type="button" class="gd-add screen" data-gd="addScreen">＋ 화면 더하기</button>' : ''}
       ${s.notes.length ? `<div class="gd-notes"><b>알아 둘 점</b>${s.notes.map((n, i) => `<div class="gd-note"><span>${esc(n)}</span><button type="button" class="gd-mini" data-gd="noteDel" data-i="${i}" aria-label="빼기">✕</button></div>`).join('')}</div>` : ''}
       <div class="gd-design-sum" data-gd="editDesign" role="button" tabindex="0">${mockHtml(s.design, s)}<span>🎨 디자인 다시 고르기</span></div>`,
-    foot: `<span class="gd-foot-note">화면 ${s.screens.length}개 · 기능 ${total}개</span><button type="button" class="gd-btn primary wide" data-gd="build">✨ 이대로 만들기</button>`,
+    foot: `<button type="button" class="gd-quality-toggle ${qualityOn() ? 'on' : ''}" data-gd="toggleQuality" aria-pressed="${qualityOn()}" title="전문가 설계서를 먼저 쓰고, 다 만든 뒤 앱 전체를 보며 두 번 더 다듬어요. 시간이 2배쯤 걸려요.">${qualityOn() ? '☑' : '☐'} 꼼꼼하게<small>설계서·다듬기</small></button><span class="gd-foot-note">화면 ${s.screens.length}개 · 기능 ${total}개</span><button type="button" class="gd-btn primary wide" data-gd="build">✨ 이대로 만들기</button>`,
   };
 }
 
@@ -363,7 +364,7 @@ function renderBuild() {
   }
   const p = hooks.progress?.() || {};
   const pct = p.total ? Math.round((p.current / p.total) * 100) : null;
-  const stages = ['요청서 저장', '화면 설계', '화면 배치', '화면마다 만들기', '자동 점검·고치기'];
+  const stages = ['요청서 저장', G.quality ? '설계서·화면 설계' : '화면 설계', '화면 배치', '화면마다 만들기', '자동 점검·고치기', ...(G.quality || G.polishing ? ['앱 전체 보며 다듬기'] : [])];
   const at = stageIndex(p.label || G.stage || '');
   return {
     body: `<div class="gd-wait"><span class="gd-spin"></span><b>${esc(p.label || G.stage || '준비 중…')}</b>${pct !== null ? `<div class="gd-progress big"><i style="width:${pct}%"></i></div>` : ''}<p>${p.elapsedSec ? `${p.elapsedSec}초 지났어요. ` : ''}몇 분 걸려요. 창을 닫지 말고 기다려 주세요.</p></div>
@@ -372,6 +373,7 @@ function renderBuild() {
   };
 }
 function stageIndex(label) {
+  if (/다듬|살펴보는/.test(label)) return 5;
   if (/점검|검증|시나리오|수정 중/.test(label)) return 4;
   if (/제작|만드는|구현/.test(label)) return 3;
   if (/배치|반영|분배|백업/.test(label)) return 2;
@@ -384,7 +386,7 @@ function renderCheck() {
   if (!s) return { body: '<p class="gd-lead">아직 요청서가 없어요.</p>', foot: '<button type="button" class="gd-btn primary wide" data-gd="restart">🧭 처음부터 만들기</button>' };
   const down = s.screens.flatMap((sc) => sc.items).filter((it) => it.vote === 'down');
   return {
-    body: `<p class="gd-lead">왼쪽 미리보기에서 직접 눌러 보고, 요청서 항목마다 <b>👍 됐어요</b> / <b>👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요.</p>
+    body: `${G.qualityHtml || ''}<p class="gd-lead">왼쪽 미리보기에서 직접 눌러 보고, 요청서 항목마다 <b>👍 됐어요</b> / <b>👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요.</p>
       ${s.screens.map((sc) => `<div class="gd-cgroup"><b class="gd-cg-title">${esc(sc.title)}</b>${sc.items.map((it) => `<div class="gd-citem ${it.vote || ''}">
         <span class="gd-citem-t">${esc(it.text)}${it.vote === 'down' && it.reason ? `<small>${esc(FIX_REASONS.find((r) => r.id === it.reason)?.label || '')}</small>` : ''}</span>
         <button type="button" class="gd-vote up ${it.vote === 'up' ? 'on' : ''}" data-vote="up" data-item="${esc(it.id)}" aria-label="됐어요">👍</button>
@@ -394,6 +396,7 @@ function renderCheck() {
         <button type="button" class="gd-tool" data-gd="designOnly"><span>🎨</span>디자인 바꾸기</button>
         <button type="button" class="gd-tool" data-gd="addFeature"><span>➕</span>기능 더하기</button>
         <button type="button" class="gd-tool" data-gd="pointFix"><span>🎯</span>찍어서 고치기</button>
+        <button type="button" class="gd-tool" data-gd="polish"><span>✨</span>한 번 더 다듬기</button>
         <button type="button" class="gd-tool" data-gd="restart"><span>🔄</span>처음부터</button>
       </div>`,
     foot: down.length
@@ -499,10 +502,12 @@ async function startBuild() {
     const r = await api('POST', '/api/guide/apply', { spec: G.spec });
     G.spec = r.spec;
     G.stage = '화면을 설계하는 중…';
-    await hooks.build(r.workload, (label) => { G.stage = label; });
+    G.quality = qualityOn();
+    await hooks.build(r.workload, (label) => { G.stage = label; }, { quality: G.quality });
     G.building = false;
     clearInterval(progTimer);
     G.step = 'check';
+    await refreshQuality();
     render();
     toast('✨ 다 만들었어요! 미리보기에서 눌러 보고 원하는 대로 됐는지 알려 주세요');
   } catch (e) {
@@ -511,6 +516,36 @@ async function startBuild() {
     G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
     render();
   }
+}
+
+// ✨ 다듬기 결과 카드 (설계서 몇 개 됐는지·점수)
+async function refreshQuality() {
+  G.qualityHtml = qualitySummaryHtml(await api('GET', '/api/quality').catch(() => null));
+}
+
+// ✨ 한 번 더 다듬기: 앱 전체를 보는 검토 → 고치기 → 다시 살펴보기 (길잡이 "만드는 중" 화면에서 진행)
+async function startPolish() {
+  if (!hooks.polish || G.building) return;
+  G.step = 'build';
+  G.building = true;
+  G.polishing = true;
+  G.buildErr = '';
+  G.stage = '🔍 앱 전체를 살펴보는 중…';
+  render();
+  clearInterval(progTimer);
+  progTimer = setInterval(() => G.step === 'build' && !G.buildErr && render(), 800);
+  try {
+    await hooks.polish((label) => { G.stage = label; });
+    G.step = 'check';
+    await refreshQuality();
+    toast('✨ 다듬었어요. 미리보기에서 확인해 보세요');
+  } catch (e) {
+    G.buildErr = e.message;
+  }
+  clearInterval(progTimer);
+  G.building = false;
+  G.polishing = false;
+  render();
 }
 
 async function onClick(ev) {
@@ -601,6 +636,8 @@ async function onClick(ev) {
   if (a === 'toSpec') { ensureSpec(); G.step = 'spec'; saveSpec(); return render(); }
   if (a === 'editDesign') { G.step = 'design'; return render(); }
   if (a === 'build') return startBuild();
+  if (a === 'toggleQuality') { setQualityOn(!qualityOn()); return render(); }
+  if (a === 'polish') return startPolish();
   if (a === 'abort') { hooks.abort?.(); return; }
   if (a === 'openSettings') { closeSheet(); return $('#btnSettings')?.click(); }
   if (a === 'backToSpec') { G.step = 'spec'; G.buildErr = ''; return render(); }
@@ -873,6 +910,7 @@ export async function openGuide(opts = {}) {
     G.designOnly = false;
   } else if (G.spec && hooks.hasRegions?.() && !G.building) {
     G.step = 'check';
+    refreshQuality().then(() => G.step === 'check' && render());
   } else if (!G.building && G.step === 'check') {
     G.step = G.spec ? 'spec' : 'kind';
   }
