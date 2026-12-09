@@ -66,6 +66,7 @@
       "client": [
         "public/guide-ui.js",
         "public/guide.js",
+        "public/lab-templates.js",
         "public/guide.css"
       ],
       "routes": [

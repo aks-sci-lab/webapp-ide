@@ -30,8 +30,9 @@ import vm from 'node:vm';
 import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS, extractJson } from './lib/chat-harness.js';
 import {
   APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions, upsertLabDecisions, isLabSpec,
-  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API,
+  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API, labQuestions,
 } from './public/guide.js';
+import { upsertTemplateDecisions } from './public/lab-templates.js';
 import { makeOffline } from './lib/offline.js';
 import { exportElectronProject, buildElectronExe } from './lib/electron-export.js';
 import { shoot, onlyRegionStyle, findBrowser } from './lib/shot.js';
@@ -2454,6 +2455,8 @@ app.get('/api/guide', wrap(async (req, res) => {
 app.post('/api/guide/questions', wrap(async (req, res) => {
   const kind = APP_KINDS.some((k) => k.id === req.body?.kind) ? req.body.kind : 'custom';
   const oneLiner = String(req.body?.oneLiner || '').trim().slice(0, 600);
+  // 🧪 실험 수업은 짧은 길잡이: 틀을 골랐으면 3개, 아니면 4개만 (AI 질문을 더하지 않음 — 실험 틀이 나머지를 채운다)
+  if (kind === 'lab') return res.json({ source: 'bank', questions: labQuestions(String(req.body?.template || '')), checks: [] });
   const bank = questionsFor(kind);
   const settings = await getSettings();
   const ready = Boolean(PROVIDER_READY[settings.provider]?.(settings));
@@ -2512,7 +2515,7 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
   const cur = await readGuide();
   await project.writeShared('css', upsertDesignCss(await project.readShared('css'), spec.design));
   // 🧪 실험 수업 앱이면 실험 수업 가이드라인 줄도 (아니게 바뀌면 뺀다)
-  const decisions = upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec));
+  const decisions = upsertTemplateDecisions(upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec)), spec.kind === 'lab' ? spec.template : '');
   await project.writeDecisions(decisions);
   let workload = '';
   let skills = null;

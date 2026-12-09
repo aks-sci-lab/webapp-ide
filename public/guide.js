@@ -5,6 +5,10 @@
 // 대화창 쪽: 막연한 요청("예쁘게", "안 돼")은 AI 에게 보내기 전에 고르기 팝업으로 구체화하고,
 //            AI 답의 어려운 말은 쉬운 말(원래 말)로 바꾼다.
 
+import { LAB_TEMPLATES, labTemplate, detectTemplate, templateItems } from './lab-templates.js';
+
+export { LAB_TEMPLATES, labTemplate, detectTemplate };
+
 // ───────────── 앱 종류 ─────────────
 // screens[].items: 기본으로 들어가는 기능(쉬운 말). 질문의 선택지가 기능을 더한다.
 export const APP_KINDS = [
@@ -285,8 +289,34 @@ export const COMMON_QUESTIONS = [
 
 export const DONT_KNOW = { id: '__auto', label: '잘 모르겠어요', icon: '🤷', desc: '추천대로 할게요' };
 
+// 실험 수업은 "누가·어느 기기" 두 질문 대신 하나로 묻는다 (질문 수를 줄이려고). 저장은 묻지 않고 자동 저장(실험실은 인터넷이 끊길 수 있음)
+export const LAB_USE = Q('use', '누가 어디서 쓰나요?', 'one', [
+  { id: 'groupPhone', label: '모둠이 휴대폰으로', icon: '📱', desc: '학생이 직접 재고 적어요', text: '모둠 학생이 휴대폰 세로 화면에서 직접 측정·기록(버튼 크게, 한 손으로, 옆으로 밀리는 화면 없이)', design: 'phone' },
+  { id: 'board', label: '모둠 휴대폰 + 선생님 큰 화면', icon: '📺', desc: '칠판에 모둠 결과 모아 보기', text: '모둠은 휴대폰으로 적고, 선생님은 큰 화면(TV·칠판)에 모둠 결과를 모아 크게 보여 주기(모둠 값은 백업 파일·QR 로 모으기)', design: 'phone' },
+  { id: 'tablet', label: '모둠마다 태블릿·노트북', icon: '💻', desc: '넓은 화면에서 표와 그래프를 함께', text: '모둠마다 태블릿·노트북 한 대로, 가로 화면에서 표와 그래프를 나란히' },
+  { id: 'teacher', label: '선생님 혼자', icon: '🧑‍🏫', desc: '시연·모둠 값 받아 적기', text: '선생님이 컴퓨터에서 모둠 값을 받아 적고 칠판에 크게 띄우기(글씨 크게)', design: 'big' },
+], ['groupPhone']);
+const LAB_SAVE = Q('save', '적은 자료는 어떻게 남길까요?', 'one', [
+  { id: 'local', label: '이 기기에 자동 저장', icon: '💾', text: '측정값은 적는 즉시 이 기기에 자동 저장하고, 백업 파일로 내려받기·불러오기', skills: ['backup'] },
+], ['local']);
+
 export function questionsFor(kind) {
-  return [...(KIND_QUESTIONS[kind] || KIND_QUESTIONS.custom), ...COMMON_QUESTIONS].map((q) => JSON.parse(JSON.stringify(q)));
+  const list = kind === 'lab' ? [...KIND_QUESTIONS.lab, LAB_USE, LAB_SAVE] : [...(KIND_QUESTIONS[kind] || KIND_QUESTIONS.custom), ...COMMON_QUESTIONS];
+  return list.map((q) => JSON.parse(JSON.stringify(q)));
+}
+
+// 🧪 짧은 실험 길잡이: 실험 틀을 골랐으면 3개(측정·결과·누가 어디서), 직접 정하면 그래프까지 4개만 묻는다.
+// 안 묻는 것(그래프 모양·수업 진행·저장)은 틀의 값이나 추천으로 채우고, 요청서에서 끌어 옮기거나 지울 수 있다.
+export function labQuestions(templateId = '') {
+  const ids = labTemplate(templateId) ? ['measure', 'result', 'use'] : ['measure', 'graph', 'result', 'use'];
+  const all = questionsFor('lab');
+  return ids.map((id) => all.find((q) => q.id === id));
+}
+
+// 실험 틀의 처음 고른 값 (사용자가 바꿀 수 있음)
+export function templateAnswers(templateId) {
+  const t = labTemplate(templateId);
+  return t ? JSON.parse(JSON.stringify(t.answers)) : {};
 }
 
 // ───────────── 디자인 고르기 (눈으로 보고 고름) ─────────────
@@ -424,11 +454,12 @@ export function upsertLabDecisions(decisions, on = true) {
 
 // 한 줄 설명이 실험 수업 앱인지 (길잡이에서 "🧪 과학 실험 수업으로 맞출까요?" 를 띄우고, 적용할 때 규칙을 넣는 데 씀)
 // '실험' 이 들어가도 "A/B 실험"·"실험적인 디자인" 처럼 수업과 먼 말은 빼기 어렵지 않게 짧은 목록으로 둔다
-const LAB_WORDS = /(과학|화학|물리|생명|지구과학|탐구)\s*(실험|수업)|실험\s*(수업|결과|기록|보고서|데이터|용|실|모둠)|측정값|측정\s*기록|추세선|오차율|센서\s*(값|실험|측정)|마이크로비트|micro:?bit|아두이노|arduino|심박\s*(수|센서|측정)|심장\s*박동|맥박\s*(측정|재기|센서)/i;
+const LAB_WORDS = /(과학|화학|물리|생명|지구과학|탐구)\s*(실험|수업)|실험\s*(수업|결과|기록|보고서|데이터|용|실|모둠|앱|웹앱)|측정값|측정\s*기록|추세선|오차율|센서\s*(값|실험|측정)|마이크로비트|micro:?bit|아두이노|arduino|심박\s*(수|센서|측정)|심장\s*박동|맥박\s*(측정|재기|센서)/i;
 export function detectLab(text) {
   const t = String(text || '');
   if (/A\/B\s*실험|실험적/i.test(t) && !/과학|측정|센서/.test(t)) return false;
-  return LAB_WORDS.test(t);
+  // "…녹는 시간을 비교하는 실험 앱" 처럼 실험 틀과 맞는 말 + 실험·측정이면 실험 수업
+  return LAB_WORDS.test(t) || (/실험|측정|재는|재기/.test(t) && Boolean(detectTemplate(t)));
 }
 
 // 한 줄 설명에 센서·실시간 같은 말이 있으면 실험 수업 질문의 처음 고른 값을 맞춰 둔다 (사용자가 바꿀 수 있음)
@@ -453,13 +484,28 @@ export const isLabSpec = (spec) => Boolean(spec) && (spec.kind === 'lab' || dete
 let seq = 0;
 const fid = () => `f${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-// { kind, oneLiner, answers:{qid:[optionId]}, questions?, design } → 요청서
+// 실험 틀이 그 실험에 맞는 줄로 바꿔 넣는 것: 질문 보기(안전 점검·단계 안내·추세선)와 종류의 기본 줄
+const TPL_COVERS = new Set(['flow:safety', 'flow:steps', 'graph:fit']);
+const TPL_REPLACES = /^(오늘 실험 목표·준비물 보기|실험·모둠을 골라 측정값 그래프 보기)/;
+
+// { kind, oneLiner, answers:{qid:[optionId]}, questions?, design, template? } → 요청서
 // screens·purpose 를 주면(AI 가 제안한 화면) 종류의 기본 화면 대신 쓴다.
-export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questions = null, design = null, title = '', screens: baseScreens = null, purpose = '' } = {}) {
+export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questions = null, design = null, title = '', screens: baseScreens = null, purpose = '', template = '' } = {}) {
   const k = APP_KINDS.find((x) => x.id === kind) || APP_KINDS.find((x) => x.id === 'custom');
-  const qs = Array.isArray(questions) && questions.length ? questions : questionsFor(k.id);
+  let qs = Array.isArray(questions) && questions.length ? questions : questionsFor(k.id);
+  // 실험 수업: 짧은 길잡이에서 안 물은 질문도 틀·추천 값으로 채운다
+  if (k.id === 'lab') qs = [...qs, ...questionsFor('lab').filter((q) => !qs.some((x) => x.id === q.id))];
+  const tpl = k.id === 'lab' ? labTemplate(template) : null;
   const srcScreens = Array.isArray(baseScreens) && baseScreens.length ? baseScreens : k.screens;
   const screens = srcScreens.map((s) => ({ id: s.id, title: s.title, items: s.items.map((text) => ({ id: fid(), text })) }));
+  if (tpl) {
+    // 틀이 더 구체적으로 채우는 기본 줄은 뺀다 (목표·준비물 보기, 그냥 "측정값 그래프 보기")
+    for (const sc of screens) sc.items = sc.items.filter((it) => !TPL_REPLACES.test(it.text));
+    for (const [sid, lines] of Object.entries(templateItems(tpl))) {
+      const sc = screens.find((x) => x.id === sid) || screens[0];
+      sc.items.unshift(...lines.map((text) => ({ id: fid(), text, ...(sid === 'analysis' && /app\.lab/.test(text) ? { module: 'labGraph' } : {}) })));
+    }
+  }
   const notes = [];
   const skills = new Set();
   const chosen = [];
@@ -474,18 +520,20 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
     for (const o of opts) {
       for (const s of o.skills || []) skills.add(s);
       if (o.text) notes.push(o.text);
-      if (o.feature && !q.merge) {
+      if (o.feature && !q.merge && !(tpl && TPL_COVERS.has(`${q.id}:${o.id}`))) {
         const sc = screens.find((x) => x.id === o.screen) || screens[0];
         const mod = (o.skills || []).find((x) => MODULE_FEATURES[x]);
         if (!sc.items.some((it) => it.text === o.feature)) sc.items.push({ id: fid(), text: o.feature, ...(mod ? { module: mod } : {}) });
       }
     }
   }
+  if (tpl) skills.add('labGraph');
   return {
     kind: k.id,
-    title: String(title || '').trim() || (k.id === 'custom' ? '내 앱' : k.appTitle || `우리 반 ${k.title.split('·')[0]}`),
+    ...(tpl ? { template: tpl.id } : {}),
+    title: String(title || '').trim() || (tpl ? `${tpl.title} 실험` : '') || (k.id === 'custom' ? '내 앱' : k.appTitle || `우리 반 ${k.title.split('·')[0]}`),
     oneLiner: String(oneLiner || '').trim(),
-    purpose: String(purpose || '').trim() || k.purpose || String(oneLiner || '').trim(),
+    purpose: String(purpose || '').trim() || (tpl ? `${tpl.goal} — 준비·안전 점검 → 측정 → 그래프 분석 → 결과 정리를 한 앱으로` : '') || k.purpose || String(oneLiner || '').trim(),
     screens: screens.filter((s) => s.items.length || s.id === screens[0].id),
     notes: [...new Set(notes)],
     chosen,
@@ -501,7 +549,7 @@ export function normalizeSpec(raw) {
     title: String(sc?.title || `화면 ${i + 1}`).slice(0, 30),
     items: (Array.isArray(sc?.items) ? sc.items : []).slice(0, 20).map((it) => ({
       id: String(it?.id || fid()).slice(0, 40),
-      text: String(it?.text ?? it ?? '').trim().slice(0, 200),
+      text: String(it?.text ?? it ?? '').trim().slice(0, 400),
       ...(it?.vote === 'up' || it?.vote === 'down' ? { vote: it.vote } : {}),
       ...(it?.fix ? { fix: String(it.fix).slice(0, 300) } : {}),
       ...(it?.reason ? { reason: String(it.reason).slice(0, 20) } : {}),
@@ -510,6 +558,7 @@ export function normalizeSpec(raw) {
   })).filter((sc) => sc.items.length || sc.title);
   return {
     kind: String(s.kind || 'custom').slice(0, 30),
+    ...(labTemplate(s.template) ? { template: s.template } : {}),
     title: String(s.title || '내 앱').trim().slice(0, 40),
     oneLiner: String(s.oneLiner || '').trim().slice(0, 500),
     purpose: String(s.purpose || '').trim().slice(0, 300),
@@ -529,6 +578,7 @@ export function specToWorkload(spec) {
     `앱 이름: ${s.title}`,
     s.oneLiner ? `만들고 싶은 것(사용자가 직접 쓴 말): ${s.oneLiner}` : '',
     s.purpose ? `목적: ${s.purpose}` : '',
+    labTemplate(s.template) ? `실험 틀: ${labTemplate(s.template).icon} ${labTemplate(s.template).title} (표 열·그래프 모양·안전 점검 항목은 아래 화면 줄 그대로)` : '',
     '',
     `화면 ${s.screens.length}개 (이 순서·이 이름 그대로):`,
     ...s.screens.map((sc, i) => `${i + 1}. ${sc.title}\n${sc.items.map((it) => `   - ${it.text}`).join('\n') || '   - (자유롭게)'}`),
