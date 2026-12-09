@@ -39,6 +39,8 @@ import { SessionStore } from './lib/sessions.js';
 import { ChatMemoryStore } from './lib/chat-memory.js';
 import { QuotaGuard, DEFAULT_FREE_MODE, normalizeFreeMode, isRateOrOverloadError, buildFallbackOrder } from './lib/quota-guard.js';
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import { apiRequestAllowed } from './lib/access.js';
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
 import { buildFeatureMap, relatedRegions, regionLinksText, mapText } from './lib/feature-map.js';
@@ -66,12 +68,55 @@ const quotaGuard = new QuotaGuard();
 
 const app = express();
 
-// 다른 사이트가 DNS 리바인딩으로 이 서버를 부르는 것을 막는다: Host 가 이 컴퓨터 주소일 때만 응답
-const allowAnyHost = process.argv.includes('--host');
-app.use((req, res, next) => {
-  const host = String(req.headers.host || '').replace(/:\d+$/, '').toLowerCase();
-  if (allowAnyHost || ['localhost', '127.0.0.1', '[::1]', '::1'].includes(host)) return next();
-  res.status(403).send('localhost 로만 접속할 수 있습니다');
+// ── 접속 보호 ──
+// 1) Host 검사: 다른 사이트가 DNS 리바인딩으로 이 서버를 부르는 것을 막는다 (Host 가 이 컴퓨터 주소일 때만 응답)
+// 2) --host 로 다른 기기에 열면 접속 코드가 있어야 한다 (콘솔에 나오는 주소로 한 번 들어오면 쿠키로 기억)
+// 3) /api 는 IDE 화면(같은 출처)에서 온 요청만 받는다: 다른 웹사이트·미리보기 속 앱이 보내는 요청은 Origin / Sec-Fetch-Site 로 거른다
+const hostArg0 = process.argv.indexOf('--host');
+const allowAnyHost = hostArg0 > 0;
+const PREVIEW_PORT = Number(process.env.PREVIEW_PORT) || PORT + 1;
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]', '::1'];
+const ACCESS_CODE = allowAnyHost ? (process.env.IDE_ACCESS_CODE || crypto.randomBytes(9).toString('base64url')) : '';
+const hostName = (req) => String(req.headers.host || '').replace(/:\d+$/, '').toLowerCase();
+const isLoopback = (req) => /^(::1|127\.\d+\.\d+\.\d+|::ffff:127\.\d+\.\d+\.\d+)$/.test(req.socket?.remoteAddress || '');
+const readCookie = (req, name) => {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return '';
+};
+const sameSecret = (a, b) => {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+function guardHost(req, res, next) {
+  const host = hostName(req);
+  if (!allowAnyHost) {
+    if (LOCAL_HOSTS.includes(host)) return next();
+    return res.status(403).send('localhost 로만 접속할 수 있습니다');
+  }
+  // --host 모드: 이 컴퓨터에서 localhost 로 연 것만 코드 없이 통과 (리바인딩은 Host 가 달라 여기 안 걸린다)
+  if (isLoopback(req) && LOCAL_HOSTS.includes(host)) return next();
+  if (ACCESS_CODE && sameSecret(readCookie(req, 'ide_access'), ACCESS_CODE)) return next();
+  if (ACCESS_CODE && typeof req.query?.access === 'string' && sameSecret(req.query.access, ACCESS_CODE)) {
+    res.setHeader('Set-Cookie', `ide_access=${encodeURIComponent(ACCESS_CODE)}; Path=/; HttpOnly; SameSite=Strict`);
+    const u = new URL(req.originalUrl, 'http://x');
+    u.searchParams.delete('access');
+    return res.redirect(302, u.pathname + u.search);
+  }
+  res.status(401).type('text').send('접속 코드가 필요합니다. 웹앱제작기를 켠 컴퓨터의 콘솔 창에 나온 주소(…?access=…)로 접속하세요.');
+}
+// IDE 자신의 출처: http://<접속한 호스트>:PORT
+function ownOrigin(req) {
+  return `http://${String(req.headers.host || '').toLowerCase()}`;
+}
+app.use(guardHost);
+app.use('/api', (req, res, next) => {
+  const ok = apiRequestAllowed({ origin: req.headers.origin ? String(req.headers.origin) : '', fetchSite: String(req.headers['sec-fetch-site'] || ''), own: ownOrigin(req) });
+  if (ok) return next();
+  res.status(403).json({ error: '웹앱제작기 화면에서 보낸 요청만 받습니다' });
 });
 
 app.use(express.json({ limit: '30mb' }));
@@ -127,8 +172,6 @@ const DEFAULT_SETTINGS = {
   cliModel: '',
   logging: true, // 작업·AI 로그 남기기
   logKeepDays: 30,
-  // 미리보기를 다른 출처(127.0.0.1↔localhost)로 열어 저장소 분리. 기본은 끔: 켜면 그동안 미리보기에서 쓰던 데이터가 안 보이므로 사용자가 직접 켠다
-  previewIsolation: false,
   // 영역 화면을 그림으로 AI 에게 보내기: off(안 보냄) | auto(모양·배치 요청이거나 칸 문제가 잰 값에 보일 때만) | always
   // 그림 한 장 ≈ 수백~천 토큰이라 기본은 끔. 칸 크기·넘침은 글(측정값)로 늘 보낸다
   visualMode: 'off',
@@ -229,7 +272,7 @@ app.get('/api/settings', wrap(async (req, res) => {
     projectDir: project.root,
     logging: s.logging !== false,
     logKeepDays: s.logKeepDays,
-    previewIsolation: s.previewIsolation === true,
+    previewPort: PREVIEW_PORT,
     visualMode: s.visualMode || 'off',
     historyCount: s.historyCount ?? 8,
     browserFound: Boolean(await findBrowser()),
@@ -253,7 +296,6 @@ app.put('/api/settings', wrap(async (req, res) => {
   if (typeof b.geminiKey === 'string') s.geminiKey = b.geminiKey.trim();
   if (typeof b.localKey === 'string') s.localKey = b.localKey.trim();
   if (typeof b.logging === 'boolean') s.logging = b.logging;
-  if (typeof b.previewIsolation === 'boolean') s.previewIsolation = b.previewIsolation;
   if (['off', 'auto', 'always'].includes(b.visualMode)) s.visualMode = b.visualMode;
   if (b.historyCount !== undefined && Number(b.historyCount) >= 0) s.historyCount = Math.min(20, Math.round(Number(b.historyCount)));
   if (b.light && typeof b.light === 'object') s.light = { provider: PROVIDERS.includes(b.light.provider) ? b.light.provider : '', model: String(b.light.model || '').trim() };
@@ -632,8 +674,8 @@ app.post('/api/open-folder', wrap(async (req, res) => {
   }
   await fs.mkdir(sub, { recursive: true });
   if (process.platform === 'win32') {
-    // cmd /c start "" "<path>" 는 ShellExecute 로 탐색기를 최상단 포그라운드로 연다
-    spawn('cmd.exe', ['/c', 'start', '', sub], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    // cmd.exe 를 거치면 경로 속 & | 같은 글자가 명령으로 해석되므로 탐색기를 직접 실행한다
+    spawn('explorer.exe', [sub], { detached: true, stdio: 'ignore' }).unref();
   }
   res.json({ ok: true, path: sub });
 }));
@@ -1781,7 +1823,7 @@ app.post('/api/regions/:id/generate', async (req, res) => {
       }
       if (attempt === 1 && !settings.freeMode?.enabled && cell && wantImage(settings.visualMode, request, measured) && saved.html.trim()) {
         try {
-          const im = await shoot(`http://127.0.0.1:${PORT}/preview?only=${encodeURIComponent(id)}&w=${cell.w}&h=${cell.h}&t=${Date.now()}`, cell.w, cell.h);
+          const im = await shoot(`http://127.0.0.1:${PREVIEW_PORT}/preview?only=${encodeURIComponent(id)}&w=${cell.w}&h=${cell.h}&t=${Date.now()}`, cell.w, cell.h);
           images.push(im);
           send({ type: 'delta', text: `📷 영역 화면을 그림으로 함께 보냅니다 (${im.width}×${im.height}px, 약 ${imageTokens(im)} 토큰)\n\n` });
         } catch (e) {
@@ -2550,7 +2592,15 @@ app.get('/api/watch', (req, res) => {
 // ── 미리보기 / 내보내기 ──
 // ?project=<이름> 면 해당 프로젝트를 바로 미리보기 (현재 열린 프로젝트는 그대로 유지)
 // ?candidate=<영역ID> 면 그 영역의 검토 대기 결과를 넣어서 (저장하지 않고) 미리보기
-app.get('/preview', wrap(async (req, res) => {
+// 미리보기는 IDE 와 다른 포트(PREVIEW_PORT)에서만 연다: 미리보기 속 앱 코드(AI 가 만든 코드·가져온 HTML)가
+// IDE 와 다른 출처가 되어 /api 를 부르거나 IDE 화면을 건드리지 못한다. IDE 포트의 /preview 는 그쪽으로 보낸다
+app.get('/preview', (req, res) => {
+  const q = req.originalUrl.slice(req.path.length);
+  res.redirect(302, `http://${hostName(req)}:${PREVIEW_PORT}/preview${q}`);
+});
+const previewApp = express();
+previewApp.use(guardHost);
+previewApp.get('/preview', wrap(async (req, res) => {
   const targetName = String(req.query.project || '').trim();
   let targetProject = project;
   if (targetName && targetName !== path.basename(project.root)) {
@@ -2721,10 +2771,18 @@ if (aiBridge.loadConfig().autoStart) {
   startAiBridge().then((b) => console.log(`💻 AI 연결 다리: ${b.url}  (연결 코드는 🧩 스킬 → 💬 AI 채팅 → 💻 내 컴퓨터 AI 에서)`)).catch((e) => console.error('AI 연결 다리를 켜지 못했습니다:', e.message));
 }
 for (const [i, host] of HOSTS.entries()) {
+  const pserver = previewApp.listen(PREVIEW_PORT, host);
+  pserver.on('error', (err) => {
+    if (host === '::1' && err.code !== 'EADDRINUSE') return; // IPv6 가 없는 PC
+    console.error(`미리보기 포트 ${PREVIEW_PORT} 를 열지 못했습니다 (${err.code || err.message}). PREVIEW_PORT 환경변수로 다른 포트를 정하세요.`);
+    if (i === 0) process.exit(1);
+  });
   const server = app.listen(PORT, host, () => {
     if (i === 0) {
       console.log(`웹앱제작기: http://localhost:${PORT}  (접속 허용: ${HOSTS.join(', ')})`);
       console.log(`프로젝트 폴더: ${project.root}`);
+      console.log(`미리보기 포트: ${PREVIEW_PORT}`);
+      if (ACCESS_CODE) console.log(`다른 기기에서는 이 주소로 접속하세요 (접속 코드 포함): http://<이 컴퓨터 IP>:${PORT}/?access=${ACCESS_CODE}`);
     }
   });
   server.on('error', (err) => {

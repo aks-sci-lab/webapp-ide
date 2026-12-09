@@ -427,8 +427,10 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       if (!file) return false;
       let data;
       try { data = JSON.parse(await file.text()); } catch { throw new Error('백업 파일(.json)을 읽지 못했습니다'); }
-      if (data?.kind !== 'webapp-backup' || !data.localStorage) throw new Error('이 앱의 백업 파일이 아닙니다');
-      if (ls) for (const [k, v] of Object.entries(data.localStorage)) { try { ls.setItem(k, v); } catch {} }
+      if (data?.kind !== 'webapp-backup' || !data.localStorage || typeof data.localStorage !== 'object') throw new Error('이 앱의 백업 파일이 아닙니다');
+      if (data.app !== APP) throw new Error('다른 앱(' + String(data.app || '이름 없음').slice(0, 40) + ')의 백업 파일입니다');
+      // 이 앱이 쓰는 칸만 되살린다: 다른 앱의 저장 칸이나 글자가 아닌 값은 건너뛴다
+      if (ls) for (const [k, v] of Object.entries(data.localStorage)) { if (otherApp(k) || k === '__ide_probe' || typeof v !== 'string') continue; try { ls.setItem(k, v); } catch {} }
       A.emit('backup:restored', data);
       if (reload) location.reload();
       return true;
@@ -441,9 +443,9 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       const wrap = document.createElement('div');
       wrap.id = '__ideBackupFab';
       wrap.className = 'no-print';
-      wrap.innerHTML = '<button type="button" data-b="toggle" title="데이터 백업">💾</button><div data-b="menu" hidden><button type="button" data-b="save">백업 파일 저장</button><button type="button" data-b="load">백업 불러오기</button><button type="button" data-b="errors" hidden>오류 기록 저장</button><small data-b="last"></small></div>';
+      wrap.innerHTML = '<button type="button" data-b="toggle" title="데이터 백업">💾</button><div data-b="menu" hidden><button type="button" data-b="save">백업 파일 저장</button><button type="button" data-b="load">백업 불러오기</button><button type="button" data-b="errors" hidden>오류 기록 저장</button><small data-b="last"></small><small>백업 파일에는 학생 정보가 그대로 들어 있어요. 학교 PC·개인 USB 등 안전한 곳에만 두세요.</small></div>';
       const css = document.createElement('style');
-      css.textContent = '#__ideBackupFab{position:fixed;right:14px;bottom:14px;z-index:2147483000;font:13px system-ui,"Malgun Gothic",sans-serif}#__ideBackupFab>button{width:40px;height:40px;border-radius:50%;border:1px solid #ccd;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:pointer;font-size:18px}#__ideBackupFab [data-b=menu]{position:absolute;right:0;bottom:48px;background:#fff;border:1px solid #ccd;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:150px;box-shadow:0 4px 16px rgba(0,0,0,.16);color:#222}#__ideBackupFab [data-b=menu][hidden]{display:none}#__ideBackupFab [data-b=menu] button{border:0;background:#f3f4f8;border-radius:6px;padding:7px 10px;text-align:left;cursor:pointer}#__ideBackupFab small{color:#777;padding:2px 4px}';
+      css.textContent = '#__ideBackupFab{position:fixed;right:14px;bottom:14px;z-index:2147483000;font:13px system-ui,"Malgun Gothic",sans-serif}#__ideBackupFab>button{width:40px;height:40px;border-radius:50%;border:1px solid #ccd;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:pointer;font-size:18px}#__ideBackupFab [data-b=menu]{position:absolute;right:0;bottom:48px;background:#fff;border:1px solid #ccd;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:150px;max-width:230px;box-shadow:0 4px 16px rgba(0,0,0,.16);color:#222}#__ideBackupFab [data-b=menu][hidden]{display:none}#__ideBackupFab [data-b=menu] button{border:0;background:#f3f4f8;border-radius:6px;padding:7px 10px;text-align:left;cursor:pointer}#__ideBackupFab small{color:#777;padding:2px 4px}';
       document.head.appendChild(css);
       document.body.appendChild(wrap);
       const menu = wrap.querySelector('[data-b=menu]');

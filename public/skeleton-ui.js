@@ -111,18 +111,24 @@ export function partsFromHtml(html) {
 
 // 미리보기에서 실제로 그려진 영역 내용 (스크립트가 채우는 가져온 앱도 모양을 읽으려고)
 const liveHtml = new Map();
-export function captureLive(win) {
+// src: 미리보기 창(같은 출처일 때) 또는 { 영역 id: innerHTML } (미리보기가 다른 출처라 postMessage 로 받아 온 것)
+export function captureLive(src) {
   try {
-    const doc = win?.document;
-    if (!doc) return false;
+    let entries;
+    if (src && typeof src === 'object' && !('document' in src) && !('postMessage' in src)) entries = Object.entries(src);
+    else {
+      const doc = src?.document;
+      if (!doc) return false;
+      entries = [...doc.querySelectorAll('section[data-region]')].map((el) => [el.dataset.region, el.innerHTML]);
+    }
     let changed = false;
-    doc.querySelectorAll('section[data-region]').forEach((el) => {
-      const html = el.innerHTML.length > 200000 ? '' : el.innerHTML;
-      if (html && liveHtml.get(el.dataset.region) !== html) { liveHtml.set(el.dataset.region, html); changed = true; }
-    });
+    for (const [id, raw] of entries) {
+      const html = typeof raw === 'string' && raw.length <= 200000 ? raw : '';
+      if (id && html && liveHtml.get(id) !== html) { liveHtml.set(id, html); changed = true; }
+    }
     return changed;
   } catch {
-    return false; // 미리보기 저장소 분리(다른 주소)면 읽을 수 없다
+    return false; // 미리보기가 다른 출처면 창을 직접 읽을 수 없다 (그때는 영역 html 묶음을 넘겨받는다)
   }
 }
 

@@ -370,7 +370,7 @@ function doGet(e) {
 
 export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
   const A = window.__ideApp;
-  const CFG = ${JSON.stringify({ readUrl: cfg.sheetsUrl || '', writeUrl: cfg.sheetsScript || '' })};
+  const CFG = ${JSON.stringify({ readUrl: cfg.sheetsUrl || '', writeUrl: cfg.sheetsScript || '' }).replace(/</g, '\\u003c')};
   const KEY = '__ideSheets:' + (document.title || 'app').trim();
   const ls = (() => { try { return window.localStorage; } catch { return null; } })();
   const load = () => { try { return JSON.parse((ls && ls.getItem(KEY)) || '{}'); } catch { return {}; } };
@@ -473,7 +473,7 @@ export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
       if (sent) A.emit('sheets:saved', { added: sent, flushed: true });
       return sent;
     },
-    scriptCode() { return ${JSON.stringify(SHEETS_SCRIPT)}; },
+    scriptCode() { return ${JSON.stringify(SHEETS_SCRIPT).replace(/</g, '\\u003c')}; },
     // 교사가 앱 화면에서 시트 주소를 넣는 작은 창
     setup() {
       return new Promise((resolve) => {

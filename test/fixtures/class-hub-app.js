@@ -427,7 +427,7 @@ function update(sc) {
 }
 let hist = app.store.get('history', []);
 if (!Array.isArray(hist)) hist = [];
-function drawHist() { root.querySelector('#histList').innerHTML = hist.filter((h) => h && typeof h.avg === 'number').slice(-5).map((h) => '<li>' + h.day + ' ' + h.avg.toFixed(1) + '점</li>').join(''); }
+function drawHist() { const ul = root.querySelector('#histList'); ul.replaceChildren(...hist.filter((h) => h && typeof h.avg === 'number').slice(-5).map((h) => { const li = document.createElement('li'); li.textContent = String(h.day ?? '') + ' ' + h.avg.toFixed(1) + '점'; return li; })); }
 app.on('state:scores', update);
 app.on('screen:change', (s) => { if (s === 'grade') { size(); update(last); } });
 size();

@@ -22,21 +22,55 @@ import { initDesignUi } from './design-ui.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 
-// 미리보기 주소. localhost 와 127.0.0.1 은 브라우저에서 서로 다른 출처라 저장소(IndexedDB·localStorage)가 따로다.
-// 미리보기를 반대쪽 주소로 열어 미리보기 속 앱의 데이터가 IDE 와 섞이지 않게 한다 (⚙️ 설정에서 끌 수 있음)
+// 미리보기 주소: 미리보기는 늘 IDE 와 다른 포트(서버가 알려 주는 previewPort)에서 연다.
+// 출처가 달라서 미리보기 속 앱 코드(AI 가 만든 코드·가져온 HTML)가 IDE 화면이나 /api(설정·CLI 명령 등)를 건드리지 못한다.
+// 사용자가 보는 미리보기는 IDE 와 같은 호스트 이름, 실행 검사·동작 테스트용 숨은 미리보기는 반대쪽 이름(localhost ↔ 127.0.0.1)으로 열어
+// 테스트 클릭이 사용자가 보는 미리보기의 저장소(IndexedDB·localStorage)를 건드리지 않게 한다
 let PREVIEW_BASE = '';
+let HIDDEN_PREVIEW_BASE = '';
 let previewLoaded = false;
-// 실행 검사·동작 테스트용 숨은 미리보기는 IDE 와 같은 주소에서 연다:
-// 사용자가 보는 미리보기(분리된 저장소)의 데이터를 테스트 클릭이 건드리지 않고, 화면에 안 보여도 레이아웃이 계산된다
-function setPreviewBase(isolate) {
-  const other = location.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1';
-  PREVIEW_BASE = isolate && !window.__WEB_STANDALONE__ ? `${location.protocol}//${other}:${location.port}` : '';
+function setPreviewBase(port) {
+  if (window.__WEB_STANDALONE__) {
+    PREVIEW_BASE = HIDDEN_PREVIEW_BASE = '';
+  } else {
+    const p = Number(port) || Number(location.port || 80) + 1;
+    const h = location.hostname;
+    const other = h === '127.0.0.1' ? 'localhost' : h === 'localhost' ? '127.0.0.1' : h;
+    PREVIEW_BASE = `${location.protocol}//${h.includes(':') && !h.startsWith('[') ? `[${h}]` : h}:${p}`;
+    HIDDEN_PREVIEW_BASE = `${location.protocol}//${other.includes(':') && !other.startsWith('[') ? `[${other}]` : other}:${p}`;
+  }
   const link = document.querySelector('#previewNewTab');
-  if (link) link.href = `${PREVIEW_BASE}/preview`;
+  if (link && !window.__WEB_STANDALONE__) link.href = `${PREVIEW_BASE}/preview`;
 }
-async function previewUrl(pathAndQuery, useBase = false) {
-  if (window.__resolvePreviewUrl) return window.__resolvePreviewUrl(pathAndQuery);
-  return `${useBase ? PREVIEW_BASE : ''}${pathAndQuery}`;
+async function previewUrl(pathAndQuery, visible = false) {
+  if (window.__resolvePreviewUrl) return window.__resolvePreviewUrl(pathAndQuery, { visible });
+  return `${visible ? PREVIEW_BASE : HIDDEN_PREVIEW_BASE}${pathAndQuery}`;
+}
+
+// 브라우저판(서버 없음)은 미리보기를 blob 주소로 여는데 blob 은 IDE 와 같은 출처라서, sandbox 로 출처를 떼어 낸다.
+// 그러지 않으면 미리보기 속 앱 코드가 IDE 의 localStorage(API 키)를 읽을 수 있다
+const PREVIEW_SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups allow-downloads';
+function sandboxPreview(frame) {
+  if (window.__WEB_STANDALONE__ && frame) frame.setAttribute('sandbox', PREVIEW_SANDBOX);
+  return frame;
+}
+sandboxPreview(document.querySelector('#preview'));
+
+// 숨은 미리보기 안에서 함수를 실행하고 결과(복사 가능한 값)만 돌려받는다.
+// 미리보기는 출처가 달라 contentDocument 를 직접 읽을 수 없으므로, 미리보기에 들어 있는 작은 받는 쪽(ide-run)에 함수 소스를 보낸다
+function runInFrame(frame, fn, args = {}, helpers = {}, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const id = Math.random().toString(36).slice(2);
+    const done = (fnr) => { clearTimeout(timer); window.removeEventListener('message', onMsg); fnr(); };
+    const onMsg = (ev) => {
+      if (ev.source !== frame.contentWindow || ev.data?.type !== 'ide-run-result' || ev.data.id !== id) return;
+      done(() => (ev.data.error ? reject(new Error(ev.data.error)) : resolve(ev.data.result)));
+    };
+    const timer = setTimeout(() => done(() => reject(new Error('미리보기가 응답하지 않습니다'))), timeoutMs);
+    window.addEventListener('message', onMsg);
+    const pre = Object.entries(helpers).map(([k, f]) => `const ${k} = ${f.toString()};`).join('\n');
+    frame.contentWindow?.postMessage({ type: 'ide-run', id, src: `${pre}\nreturn (${fn.toString()})(document, window, args);`, args }, '*');
+  });
 }
 const COLORS = ['#5b5bd6', '#e5484d', '#12a594', '#f76b15', '#8e4ec6', '#0090ff', '#d6409f', '#46a758'];
 const FILE_TABS = [
@@ -3427,7 +3461,7 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
 // 숨은 iframe 으로 미리보기를 열어 2.5초 동안 이 영역에서 난 스크립트 오류를 모은다
 function runtimeCheck(id, candidate) {
   return new Promise((resolve) => {
-    const frame = document.createElement('iframe');
+    const frame = sandboxPreview(document.createElement('iframe'));
     frame.style.cssText = 'position:fixed;left:0;top:0;width:1200px;height:800px;opacity:0;pointer-events:none;z-index:-1;border:0';
     let error = '';
     const onMsg = (ev) => {
@@ -3558,7 +3592,7 @@ function reloadPreview() {
       const url = await previewUrl(`/preview?t=${Date.now()}${sid}`, true);
       preview.src = url;
       const link = $('#previewNewTab');
-      if (link) link.href = window.__WEB_STANDALONE__ ? url : `${PREVIEW_BASE}/preview${state.activeScreenId ? `?screen=${encodeURIComponent(state.activeScreenId)}` : ''}`;
+      if (link) link.href = window.__WEB_STANDALONE__ ? await window.__resolvePreviewUrl(`/preview?t=${Date.now()}${sid}`, { tab: true }) : `${PREVIEW_BASE}/preview${state.activeScreenId ? `?screen=${encodeURIComponent(state.activeScreenId)}` : ''}`;
     }
   }, 150);
 }
@@ -3577,7 +3611,11 @@ $('#btnInspect')?.addEventListener('click', () => {
 preview.addEventListener('load', () => {
   previewLoaded = true;
   // 스크립트가 그린 뒤의 실제 모양을 뼈대로 읽어 둔다 (코드만으로 모양을 알 수 없는 가져온 앱용)
-  setTimeout(() => { if (captureLive(preview.contentWindow) && skelView() === 'skel') { renderCanvas(); renderScreenBar(); } }, 900);
+  // 미리보기에 실제로 그려진 영역 모양을 읽어 뼈대 보기에 쓴다 (미리보기는 다른 출처라 ide-run 통로로 받아 온다)
+  setTimeout(async () => {
+    const live = await runInFrame(preview, (d) => Object.fromEntries([...d.querySelectorAll('section[data-region]')].map((el) => [el.dataset.region, el.innerHTML.length > 200000 ? '' : el.innerHTML])), {}, {}, 5000).catch(() => null);
+    if (live && captureLive(live) && skelView() === 'skel') { renderCanvas(); renderScreenBar(); }
+  }, 900);
   preview.contentWindow?.postMessage({ type: 'toggle-regions', on: $('#showBounds').checked }, '*');
   if (state.activeScreenId) preview.contentWindow?.postMessage({ type: 'switch-screen', screen: state.activeScreenId }, '*');
   if (state.inspectOn) preview.contentWindow?.postMessage({ type: 'toggle-inspect', on: true }, '*');
@@ -3706,10 +3744,54 @@ const contrast = (a, b) => {
   return (x + 0.05) / (y + 0.05);
 };
 
+// 숨은 미리보기 안에서 실행된다 (runInFrame): 바깥 변수를 쓰지 말 것
+function measureRegionInFrame(d, w, args) {
+  const s = d?.querySelector(`section[data-region="${CSS.escape(args.id)}"]`);
+  if (!s) return null;
+  const px = (n) => `${Math.round(n)}px`;
+  const sel = (el) => el.tagName.toLowerCase() + (el.id ? `#${el.id}` : '') + (el.classList.length ? `.${[...el.classList].slice(0, 2).join('.')}` : '');
+  let cell = null;
+  const lines = [`- 미리보기 화면 너비 ${args.W}px (${args.title})`];
+  if (w.getComputedStyle(s).display === 'contents') {
+    lines.push('- 이 영역은 칸 없이 문서 흐름으로 표시됩니다');
+  } else {
+    const r = s.getBoundingClientRect();
+    if (!r.width && !r.height) {
+      lines.push('- 이 영역은 미리보기에서 숨어 있어(다른 화면·접힌 칸) 크기를 재지 못했습니다');
+      return { lines, cell: null };
+    }
+    cell = { w: Math.round(r.width), h: Math.round(r.height) };
+    lines.push(`- 칸 크기: ${px(r.width)} × ${px(r.height)}`);
+    const overY = s.scrollHeight - s.clientHeight;
+    const overX = s.scrollWidth - s.clientWidth;
+    lines.push(`- 내용 크기: ${px(s.scrollWidth)} × ${px(s.scrollHeight)}${overY > 8 ? ` → 세로로 ${px(overY)} 넘쳐 칸 안에서 스크롤됨` : ''}${overX > 8 ? ` → 가로로 ${px(overX)} 넘침` : ''}${overY <= 8 && overX <= 8 ? ' (칸 안에 맞음)' : ''}`);
+    const outside = [];
+    const pinned = [];
+    for (const el of s.querySelectorAll('*')) {
+      if (el.closest('dialog')) continue;
+      const cs = w.getComputedStyle(el);
+      if ((cs.position === 'sticky' || cs.position === 'fixed') && pinned.length < 3) pinned.push(`${sel(el)} (position:${cs.position}${cs.position === 'sticky' ? `; top:${cs.top}` : ''})`);
+      const e = el.getBoundingClientRect();
+      if (e.width && outside.length < 3 && (e.right > r.right + 4 || e.left < r.left - 4)) outside.push(`${sel(el)} 너비 ${px(e.width)}`);
+    }
+    if (pinned.length) lines.push(`- 칸 안의 sticky/fixed 요소: ${pinned.join(', ')}`);
+    if (outside.length) lines.push(`- 칸 가로 밖으로 나간 요소: ${outside.join(', ')}`);
+    const first = s.firstElementChild;
+    if (first) {
+      // 제목의 기본 margin 같은 자기 바깥 여백은 빼고 본다
+      const gap = first.getBoundingClientRect().top - (r.top + parseFloat(w.getComputedStyle(s).paddingTop)) - Math.max(0, parseFloat(w.getComputedStyle(first).marginTop) || 0);
+      if (gap > 12) lines.push(`- 첫 요소(${sel(first)})가 칸 위에서 ${px(gap)} 떨어져 있음`);
+    }
+    const hidden = [...s.children].filter((c) => c.checkVisibility && !c.checkVisibility()).length;
+    if (hidden) lines.push(`- 지금 숨겨진 최상위 요소 ${hidden}개`);
+  }
+  return { lines, cell };
+}
+
 // AI 에게 보낼 "지금 화면에서 잰 이 영역" (그림 대신 글: 몇십 토큰)
 // 숨은 미리보기를 열어 칸 크기·내용 크기·넘침·sticky/fixed·칸 밖으로 나간 요소·실행 오류를 잰다
 async function measureRegion(id) {
-  const frame = document.createElement('iframe');
+  const frame = sandboxPreview(document.createElement('iframe'));
   const W = DEVICES[state.device]?.frame || 1280;
   frame.style.cssText = `position:fixed;left:0;top:0;width:${W}px;height:900px;opacity:0;pointer-events:none;z-index:-1;border:0`;
   const errors = [];
@@ -3727,53 +3809,22 @@ async function measureRegion(id) {
       new Promise((r) => setTimeout(r, 8000)),
     ]);
     await new Promise((r) => setTimeout(r, 800));
-    const d = frame.contentDocument;
-    const w = frame.contentWindow;
-    const s = d?.querySelector(`section[data-region="${CSS.escape(id)}"]`);
-    if (!s) return { text: '' };
-    const px = (n) => `${Math.round(n)}px`;
-    const sel = (el) => el.tagName.toLowerCase() + (el.id ? `#${el.id}` : '') + (el.classList.length ? `.${[...el.classList].slice(0, 2).join('.')}` : '');
-    let cell = null;
-    const lines = [`- 미리보기 화면 너비 ${W}px (${DEVICES[state.device]?.title || '데스크톱'})`];
-    if (w.getComputedStyle(s).display === 'contents') {
-      lines.push('- 이 영역은 칸 없이 문서 흐름으로 표시됩니다');
-    } else {
-      let r = s.getBoundingClientRect();
-      // 다른 화면(탭)에 있는 영역은 숨어 있어 0×0 으로 재진다 → 그 화면으로 옮겨 다시 잰다
-      if (!r.width && !r.height) {
-        const sid = getScreens(state.layout).find((sc) => flatten(sc).some((e) => e.region.id === id))?.id;
-        try { if (sid && w.__ideApp?.navigate) { w.__ideApp.navigate(sid, { silentHash: true }); await new Promise((res) => setTimeout(res, 300)); } } catch {}
-        r = s.getBoundingClientRect();
-      }
-      if (!r.width && !r.height) {
-        lines.push('- 이 영역은 미리보기에서 숨어 있어(다른 화면·접힌 칸) 크기를 재지 못했습니다');
-        return { text: lines.join('\n'), cell: null };
-      }
-      cell = { w: Math.round(r.width), h: Math.round(r.height) };
-      lines.push(`- 칸 크기: ${px(r.width)} × ${px(r.height)}`);
-      const overY = s.scrollHeight - s.clientHeight;
-      const overX = s.scrollWidth - s.clientWidth;
-      lines.push(`- 내용 크기: ${px(s.scrollWidth)} × ${px(s.scrollHeight)}${overY > 8 ? ` → 세로로 ${px(overY)} 넘쳐 칸 안에서 스크롤됨` : ''}${overX > 8 ? ` → 가로로 ${px(overX)} 넘침` : ''}${overY <= 8 && overX <= 8 ? ' (칸 안에 맞음)' : ''}`);
-      const outside = [];
-      const pinned = [];
-      for (const el of s.querySelectorAll('*')) {
-        if (el.closest('dialog')) continue;
-        const cs = w.getComputedStyle(el);
-        if ((cs.position === 'sticky' || cs.position === 'fixed') && pinned.length < 3) pinned.push(`${sel(el)} (position:${cs.position}${cs.position === 'sticky' ? `; top:${cs.top}` : ''})`);
-        const e = el.getBoundingClientRect();
-        if (e.width && outside.length < 3 && (e.right > r.right + 4 || e.left < r.left - 4)) outside.push(`${sel(el)} 너비 ${px(e.width)}`);
-      }
-      if (pinned.length) lines.push(`- 칸 안의 sticky/fixed 요소: ${pinned.join(', ')}`);
-      if (outside.length) lines.push(`- 칸 가로 밖으로 나간 요소: ${outside.join(', ')}`);
-      const first = s.firstElementChild;
-      if (first) {
-        // 제목의 기본 margin 같은 자기 바깥 여백은 빼고 본다
-        const gap = first.getBoundingClientRect().top - (r.top + parseFloat(w.getComputedStyle(s).paddingTop)) - Math.max(0, parseFloat(w.getComputedStyle(first).marginTop) || 0);
-        if (gap > 12) lines.push(`- 첫 요소(${sel(first)})가 칸 위에서 ${px(gap)} 떨어져 있음`);
-      }
-      const hidden = [...s.children].filter((c) => c.checkVisibility && !c.checkVisibility()).length;
-      if (hidden) lines.push(`- 지금 숨겨진 최상위 요소 ${hidden}개`);
+    // 다른 화면(탭)에 있는 영역은 숨어 있어 0×0 으로 재진다 → 그 화면으로 먼저 옮긴다
+    const sid = getScreens(state.layout).find((sc) => flatten(sc).some((e) => e.region.id === id))?.id;
+    if (sid) {
+      const moved = await runInFrame(frame, (d, w, a) => {
+        const s = d.querySelector(`section[data-region="${CSS.escape(a.id)}"]`);
+        if (!s) return false;
+        const r = s.getBoundingClientRect();
+        if (r.width || r.height) return false;
+        try { if (w.__ideApp?.navigate) { w.__ideApp.navigate(a.sid, { silentHash: true }); return true; } } catch {}
+        return false;
+      }, { id, sid }).catch(() => false);
+      if (moved) await new Promise((res) => setTimeout(res, 300));
     }
+    const measured = await runInFrame(frame, measureRegionInFrame, { id, W, title: DEVICES[state.device]?.title || '데스크톱' });
+    if (!measured) return { text: '' };
+    const { lines, cell } = measured;
     if (errors.length) lines.push(`- 실행 오류: ${errors.slice(0, 2).join(' / ')}`);
     return { text: lines.join('\n'), cell };
   } catch {
@@ -3785,7 +3836,7 @@ async function measureRegion(id) {
 }
 
 async function qualityCheck() {
-  const frame = document.createElement('iframe');
+  const frame = sandboxPreview(document.createElement('iframe'));
   frame.style.cssText = 'position:fixed;left:0;top:0;width:1280px;height:900px;opacity:0;pointer-events:none;z-index:-1;border:0';
   const started = performance.now();
   await new Promise(async (r) => {
@@ -3795,8 +3846,18 @@ async function qualityCheck() {
   });
   const loadMs = Math.round(performance.now() - started);
   await new Promise((r) => setTimeout(r, 1200)); // 앱 스크립트가 화면을 그릴 시간
-  const d = frame.contentDocument;
-  const w = frame.contentWindow;
+  try {
+    const q = await runInFrame(frame, qualityCheckInFrame, {}, { luminance, parseColor, contrast }, 20000);
+    if (!q.perf.loadMs) q.perf.loadMs = loadMs;
+    q.perf.regionJs = allRegions().map((r) => ({ id: r.id, bytes: (state.files[r.id]?.js || '').length })).filter((x) => x.bytes).sort((a, b) => b.bytes - a.bytes).slice(0, 5);
+    return q;
+  } finally {
+    frame.remove();
+  }
+}
+
+// 숨은 미리보기 안에서 실행된다 (runInFrame): luminance·parseColor·contrast 외의 바깥 변수를 쓰지 말 것
+function qualityCheckInFrame(d, w) {
   const issues = [];
   const where = (el) => el.closest?.('section[data-region]')?.dataset.region || '';
   const snip = (el) => el.outerHTML.replace(/\s+/g, ' ').slice(0, 140);
@@ -3886,19 +3947,18 @@ async function qualityCheck() {
   const htmlBytes = new Blob([d.documentElement.outerHTML]).size;
   const nav = w.performance.getEntriesByType('navigation')[0];
   const perf = {
-    loadMs: nav ? Math.round(nav.loadEventEnd || nav.duration) : loadMs,
+    loadMs: nav ? Math.round(nav.loadEventEnd || nav.duration) : 0,
     htmlBytes,
     resources: res.length,
     resourceBytes: res.reduce((s, r) => s + r.bytes, 0),
     heaviest: res.sort((a, b) => b.bytes - a.bytes).slice(0, 5),
     domNodes: d.getElementsByTagName('*').length,
-    regionJs: allRegions().map((r) => ({ id: r.id, bytes: (state.files[r.id]?.js || '').length })).filter((x) => x.bytes).sort((a, b) => b.bytes - a.bytes).slice(0, 5),
   };
   if (perf.domNodes > 3000) issues.push({ level: 'warn', rule: '요소가 너무 많음', region: '', snippet: '', extra: `DOM 요소 ${perf.domNodes}개 (1500개 이하 권장)` });
   if (htmlBytes + perf.resourceBytes > 3 * 1024 * 1024) issues.push({ level: 'warn', rule: '페이지가 무거움', region: '', snippet: '', extra: `${((htmlBytes + perf.resourceBytes) / 1048576).toFixed(1)}MB` });
-  frame.remove();
   return { issues, perf, contrastChecked: checked };
 }
+
 
 $('#btnQuality').addEventListener('click', async () => {
   const pending = dialog('♿ 접근성·성능 점검', `<div id="qBody"><p class="muted">미리보기를 열어 점검하는 중…</p></div>`, '닫기');
@@ -3946,7 +4006,7 @@ const TEST_ACTIONS = {
 // 숨은 미리보기에서 테스트 하나 실행 (candidate: 검토 중인 AI 결과로 실행할 영역 ID)
 function runTest(index, candidate) {
   return new Promise((resolve) => {
-    const frame = document.createElement('iframe');
+    const frame = sandboxPreview(document.createElement('iframe'));
     frame.style.cssText = 'position:fixed;left:0;top:0;width:1200px;height:800px;opacity:0;pointer-events:none;z-index:-1;border:0';
     let timer;
     const onMsg = (ev) => {
@@ -4893,8 +4953,6 @@ $('#btnSettings').addEventListener('click', async () => {
           <input id="setLightModel" class="mono" style="flex:1" placeholder="모델 이름 (예: gemini-…-flash, claude-haiku-5-5, qwen3-8b)" value="${esc(s.light?.model || '')}"></span>
         <span style="display:flex;flex-wrap:wrap;gap:10px">${[['describe', '기능 설명'], ['fix', '자동 고치기(재시도)'], ['css', '공통 CSS'], ['region', '영역 구현'], ['plan', '프로젝트 계획']].map(([k, l]) => `<label><input type="checkbox" data-route="${k}" ${s.routes?.[k] ? 'checked' : ''}> ${l}</label>`).join('')}</span>
       </div></details>
-    <label style="display:flex;gap:8px;align-items:center" title="미리보기를 다른 주소(127.0.0.1 ↔ localhost)로 열어 미리보기 속 앱의 데이터가 IDE 와 섞이지 않게 합니다. 끄면 예전처럼 같은 주소로 열려 그때 저장한 데이터가 다시 보입니다"><input type="checkbox" id="setPreviewIso" ${s.previewIsolation === true ? 'checked' : ''}>
-      미리보기 저장소 분리 <span class="muted">(미리보기 속 앱의 IndexedDB·localStorage 를 IDE 와 따로)</span></label>
     <label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap" title="칸 크기·넘침 같은 측정값은 늘 글로 보냅니다(토큰 적음). 그림은 영역 하나를 찍어 보내며 한 장에 수백~천 토큰이 듭니다">📷 영역 화면 그림을 AI 에게
       <select id="setVisual">${[['off', '보내지 않음 (측정값 글만)'], ['auto', '필요할 때만 (모양·배치 요청, 칸 문제 발견 시)'], ['always', '항상']].map(([v, l]) => `<option value="${v}" ${(s.visualMode || 'off') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       ${s.browserFound ? '' : '<span class="err small-note">화면을 찍을 Edge/Chrome 을 찾지 못했습니다</span>'}</label>
@@ -5037,7 +5095,6 @@ $('#btnSettings').addEventListener('click', async () => {
     cliArgs: $('#setCliArgs')?.value || '',
     cliModel: $('#setCliModel')?.value || '',
     logging: $('#setLogging').checked,
-    previewIsolation: $('#setPreviewIso').checked,
     visualMode: $('#setVisual').value,
     historyCount: Number($('#setHistory').value),
     light: { provider: $('#setLightProv').value, model: $('#setLightModel').value },
@@ -5057,7 +5114,6 @@ $('#btnSettings').addEventListener('click', async () => {
   await api('PUT', '/api/settings', body);
   if (body.freeMode?.enabled || body.provider === 'cli') state.parallelMode = false;
   refreshQuotaBadge();
-  setPreviewBase(body.previewIsolation);
   reloadPreview();
   toast('설정을 저장했습니다');
 });
@@ -5841,7 +5897,7 @@ async function boot() {
   refreshQuotaBadge();
   const s = await api('GET', '/api/settings');
   if (s.freeMode?.enabled || s.provider === 'cli') state.parallelMode = false;
-  setPreviewBase(s.previewIsolation === true);
+  setPreviewBase(s.previewPort);
   state.layout = await api('GET', '/api/layout');
   state.activeScreenId = activeScreenOf(state.layout).id;
   await Promise.all([...allRegions().map((r) => loadRegion(r.id)), refreshSessions(), loadChatMemory()]);
