@@ -58,6 +58,7 @@
 .gd-idea { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel, transparent); color: inherit; font-size: 13px; cursor: pointer; }
 .gd-idea:active { transform: scale(.97); }
 .gd-start-ideas { justify-content: center; margin-top: 12px; }
+.gd-start .gd-start-tip { margin: 16px 0 0; font-size: 14px; color: var(--muted); text-align: center; }
 .gd-field { display: grid; gap: 6px; margin-top: 14px; font-weight: 600; }
 .gd-field textarea { font: inherit; font-weight: 400; padding: 12px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--text); resize: vertical; }
 .gd-field textarea:focus { outline: none; border-color: var(--accent); }

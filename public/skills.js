@@ -448,6 +448,22 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       css.textContent = '#__ideBackupFab{position:fixed;right:14px;bottom:14px;z-index:2147483000;font:13px system-ui,"Malgun Gothic",sans-serif}#__ideBackupFab>button{width:40px;height:40px;border-radius:50%;border:1px solid #ccd;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:pointer;font-size:18px}#__ideBackupFab [data-b=menu]{position:absolute;right:0;bottom:48px;background:#fff;border:1px solid #ccd;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:150px;max-width:230px;box-shadow:0 4px 16px rgba(0,0,0,.16);color:#222}#__ideBackupFab [data-b=menu][hidden]{display:none}#__ideBackupFab [data-b=menu] button{border:0;background:#f3f4f8;border-radius:6px;padding:7px 10px;text-align:left;cursor:pointer}#__ideBackupFab small{color:#777;padding:2px 4px}';
       document.head.appendChild(css);
       document.body.appendChild(wrap);
+      // 아래 탭·버튼 위에 💾 가 겹쳐 누를 곳을 가리지 않게: 밑에 누를 것이 있으면 그 줄 위로 올린다
+      const lift = () => {
+        wrap.style.bottom = '14px';
+        const r = wrap.getBoundingClientRect();
+        wrap.style.visibility = 'hidden';
+        const under = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        wrap.style.visibility = '';
+        const hit = under && under !== document.body && under !== document.documentElement && under.closest('button, a, input, select, textarea, nav, [role=tab], [role=tablist], footer');
+        if (!hit) return;
+        const bar = hit.closest('nav, [role=tablist], footer') || hit;
+        const top = bar.getBoundingClientRect().top;
+        if (top > innerHeight * 0.5) wrap.style.bottom = Math.round(innerHeight - top + 10) + 'px';
+      };
+      [0, 600, 2000].forEach((t) => setTimeout(lift, t));
+      addEventListener('resize', lift);
+      document.addEventListener('app:ready', lift);
       const menu = wrap.querySelector('[data-b=menu]');
       wrap.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-b]')?.dataset.b;
