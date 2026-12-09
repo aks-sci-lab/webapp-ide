@@ -27,13 +27,13 @@ export const PART_KINDS = {
   image: { name: '그림', fields: ['text'], d: () => ({ text: '그림' }) },
   banner: { name: '알림 띠', fields: ['text', 'btn'], d: () => ({ text: '알림 문구', btn: '확인' }) },
   hero: { name: '강조 카드', fields: ['text', 'sub', 'items'], d: () => ({ text: '큰 글씨', sub: '작은 설명', items: ['바로가기'] }) },
-  // 오른쪽 버튼은 할 일이 정해진 것만 (자리표시 "메뉴" 버튼은 눌러도 할 일이 없어 점검에서 걸림)
+  // 제목 옆 버튼은 할 일이 정해진 것만 (자리표시 "메뉴" 버튼은 눌러도 할 일이 없어 점검에서 걸림)
   appbar: { name: '상단 바', fields: ['text', 'items'], d: () => ({ text: '앱 이름' }) },
   tabbar: { name: '아래 탭 바', fields: ['items'], d: () => ({ items: ['홈', '목록', '설정'] }) },
 };
 export const DRAWER_KINDS = ['title', 'sec', 'text', 'buttons', 'input', 'chips', 'seg', 'stats', 'list', 'table', 'cards', 'grid', 'kanban', 'form', 'toggles', 'chart', 'image', 'banner', 'hero', 'appbar', 'tabbar'];
 export const PART_SOURCES = { ai: '✨ AI 제안', code: '🔍 코드에서 읽음', me: '✋ 직접 넣음' };
-const FIELD_LABEL = { text: '글자', sub: '작은 설명', items: '항목', actions: '오른쪽 버튼', link: '오른쪽 링크', btn: '버튼 글자', cols: '열 이름', rows: '줄 수', n: '개수', per: '한 줄에', lead: '줄 앞 글자' };
+const FIELD_LABEL = { text: '글자', sub: '작은 설명', items: '항목', actions: '제목 옆 버튼', link: '소제목 옆 링크', btn: '버튼 글자', cols: '열 이름', rows: '줄 수', n: '개수', per: '한 줄에', lead: '줄 앞 글자' };
 export { FIELD_LABEL };
 
 export const newPartKey = () => Math.random().toString(36).slice(2, 9);
@@ -168,8 +168,8 @@ function describe(p) {
   const it = (p.items || []).join(' / ');
   const q = (s) => `"${s}"`;
   switch (p.t) {
-    case 'title': return `제목줄 ${q(p.text)}${p.sub ? ` + 설명 ${q(p.sub)}` : ''}${p.actions?.length ? ` + 오른쪽 버튼 [${p.actions.join(', ')}]` : ''}`;
-    case 'sec': return `소제목 ${q(p.text)}${p.link ? ` + 오른쪽 링크 ${q(p.link)}` : ''}`;
+    case 'title': return `제목줄 ${q(p.text)}${p.sub ? ` + 설명 ${q(p.sub)}` : ''}${p.actions?.length ? ` + 제목 옆 버튼 [${p.actions.join(', ')}]` : ''}`;
+    case 'sec': return `소제목 ${q(p.text)}${p.link ? ` + 옆 링크 ${q(p.link)}` : ''}`;
     case 'text': return `설명 글 ${p.n || 2}줄`;
     case 'buttons': return `버튼 [${it}] (첫 버튼이 주 버튼)`;
     case 'input': return `입력칸 (안내 글: ${q(p.text || '')})`;
@@ -191,7 +191,7 @@ function describe(p) {
     case 'image': return `그림 자리${p.text ? ` (${p.text})` : ''}`;
     case 'banner': return `알림 띠 ${q(p.text)}${p.btn ? ` + 버튼 ${q(p.btn)}` : ''}`;
     case 'hero': return `강조 카드: 큰 글씨 ${q(p.text)}, 작은 글씨 ${q(p.sub || '')}${it ? `, 버튼 [${it}]` : ''}`;
-    case 'appbar': return `상단 바: 앱 이름 ${q(p.text)}${it ? ` + 오른쪽 [${it}]` : ''}`;
+    case 'appbar': return `상단 바: 앱 이름 ${q(p.text)}${it ? ` + 앱 이름 옆 [${it}]` : ''}`;
     case 'tabbar': return `아래 탭 바 [${it}] — <nav> 안에 버튼으로 (화면이 여러 개면 누르면 app.navigate('화면ID'), 지금 화면 표시는 app.getScreen()·app.on('screen:change')). position:fixed 는 쓰지 마세요 (휴대폰에서는 제작기가 화면 아래에 붙여 줍니다)`;
     default: return partName(p);
   }
@@ -220,7 +220,7 @@ export function skeletonPromptSection(region, components = []) {
 - 부품 바깥 요소에 적힌 class(cmp-…)를 꼭 붙이고, 안쪽 모양은 디자인 토큰(var(--…))과 공통 모양 클래스(.ui-…)로만 만드세요.
 - 아래 "같은 공통 부품의 기존 코드"가 있으면 그 마크업·class 를 그대로 따라 하고, 글자만 이 영역에 맞게 바꾸세요.\n`
     : '';
-  return `\n## 화면 뼈대 (사용자가 레이아웃에서 그린 모양)\n위에서 아래 순서대로 이 부품들이 화면에 보이게 만드세요. 글자는 예시이므로 요구사항에 맞게 다듬어도 되지만, 부품의 종류·순서·개수는 지켜 주세요.\n${skeletonSpec(parts, comps)}\n${rule}`;
+  return `\n## 화면 뼈대 (사용자가 레이아웃에서 그린 모양)\n위에서 아래 순서대로 이 부품들이 화면에 보이게 만드세요. 글자는 예시이므로 요구사항에 맞게 다듬어도 되지만, 부품의 종류·순서·개수는 지켜 주세요. 다만 켜 둔 모듈의 mount(app.timer·app.light·app.pulse·app.motion·app.sound 등)가 시작·멈춤 버튼·큰 숫자 같은 조작부를 이미 그려 주면, 뼈대의 같은 버튼을 따로 만들지 말고 모듈 것을 쓰세요 (모듈이 그리는 부품에는 개수 규칙이 적용되지 않습니다).\n${skeletonSpec(parts, comps)}\n${rule}`;
 }
 
 // ───────────── ⭐ 공통 부품 (피그마의 컴포넌트처럼) ─────────────

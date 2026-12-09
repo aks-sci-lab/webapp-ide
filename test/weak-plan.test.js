@@ -107,3 +107,17 @@ test('중계기: 계획 단계 프롬프트는 plan, 코드·검토는 exec 로 
   assert.equal(routePlanExec('당신은 웹앱 계획 검토자입니다.'), 'exec');
   assert.equal(routePlanExec('당신은 웹앱의 "영역(region)" 하나를 구현하는 프런트엔드 개발자입니다.'), 'exec');
 });
+
+test('계획 점검: 초시계·센서 객체의 이벤트(t.on(\'tick\') 등)는 "보내는 칸이 없습니다" 로 잡지 않는다', () => {
+  const pad = ' 자세한 지시를 적어 둡니다.'.repeat(3);
+  const issues = checkDistributePlan({
+    leaves: ['timer', 'rec'],
+    prompts: [
+      { region: 'timer', prompt: "const t = app.timer.mount('#t'); t.on('tick', s => …); t.on('lap', …); sw.on('end', …); timer.on('stop', …); 끝나면 app.emit('timer-box:done', 초)." + pad },
+      { region: 'rec', prompt: "app.on('timer-box:done', 초 => 표에 적기). on('reset') 이면 지우기. app.on('ghost:event') 도 받음." + pad },
+    ],
+  });
+  const errors = issues.filter((i) => i.level === 'error').map((i) => i.name);
+  assert.deepEqual(errors, ['ghost:event'], JSON.stringify(issues));
+  assert.ok(!issues.some((i) => /^(tick|lap|end|stop|reset)$/.test(i.name || '')), JSON.stringify(issues));
+});

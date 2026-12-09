@@ -389,7 +389,7 @@ export const TIMER_RUNTIME = String.raw`(() => {
 })();`;
 
 export const TIMER_CSS = `.ide-timer { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 8px; container-type: inline-size; }
-.ide-timer-face { font: 700 clamp(28px, 24cqi, 160px)/1 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; letter-spacing: 2px; }
+.ide-timer-face { font: 700 clamp(26px, 18cqi, 160px)/1 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; letter-spacing: 1px; white-space: nowrap; }
 .ide-timer-btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 .ide-timer-btns button { font-size: 16px; padding: 6px 14px; }
 .ide-timer-warn .ide-timer-face { color: #d9480f; }

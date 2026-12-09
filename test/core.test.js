@@ -177,6 +177,8 @@ test('build: scopeCss hoisting and buildApp assembly', async () => {
     const html = await buildApp(project, { preview: true });
     assert.match(html, /<title>테스트 앱<\/title>/);
     assert.match(html, /@scope \(\[data-region="top"\]\)/);
+    // 영역 CSS 의 display:flex 가 hidden 속성을 이기지 못하게 (식는 물 앱의 숨은 고치기 폼이 늘 보이던 일)
+    assert.ok(html.includes('section[data-region][hidden], section[data-region] [hidden] { display: none !important; }'), '[hidden] 늘 숨김 규칙');
     assert.match(html, /window\.__ideApp/);
     assert.match(html, /toggle-regions/);
   } finally {
@@ -724,6 +726,8 @@ test('multi-screen layouts: flatten across screens and buildApp emits ide-screen
     const html = await buildApp(project, { preview: true });
     assert.match(html, /class="ide-screen active" data-screen="student"/);
     assert.match(html, /class="ide-screen" data-screen="teacher" hidden/);
+    // 화면이 여러 개인 앱에도 [hidden] 늘 숨김 규칙
+    assert.ok(html.includes('section[data-region] [hidden] { display: none !important; }'));
     assert.match(html, /navigate\(screenId/);
     assert.match(html, /switch-screen/);
 

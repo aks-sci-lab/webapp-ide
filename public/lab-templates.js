@@ -45,6 +45,8 @@ export const LAB_TEMPLATES = [
     questions: ['실 길이가 4배면 주기는 몇 배인가요?', '구한 g 가 9.8 과 다른 까닭은 무엇일까요?'],
     answers: { measure: ['type', 'motion', 'repeat', 'timer'], graph: ['fit', 'compare', 'error'], flow: ['safety', 'steps'] },
     sample: [[0.2, 0.81], [0.4, 1.6], [0.6, 2.42], [0.8, 3.2], [1.0, 4.03]],
+    // 예시 자료를 표에 넣는 모양 (sample 은 그래프 점 (L, T²) — 표에는 10번 왕복 시간 = 10·√T²)
+    sampleTable: { cols: ['실 길이(m)', '10번 왕복 시간(s)'], row: ([l, t2]) => [l.toFixed(1), (10 * Math.sqrt(t2)).toFixed(1)], note: '주기·주기²는 앱이 계산, 같은 길이를 다시 잰 칸이 있으면 비워 두고 평균은 있는 값으로' },
     derive: ['10번 왕복 시간 ÷ 10 = 주기 T(s), T² 도 표에 계산해 보이기', '기울기(s²/m) → g = 4π² ÷ 기울기 (m/s²), 9.8 과의 오차율(%)', '길이마다 g = 4π²L/T² 도 따로 보여 주기', '그래프에 g = 9.8 일 때의 이론선(점선)도 함께'],
     checks: ['실 길이가 3 보다 크면 "cm 로 적으셨나요? m 로 적어 주세요"', '10번 왕복 시간이 0.5~4 초처럼 너무 짧으면 "1번 왕복을 적으셨나요? 10번 시간을 적어 주세요"', '같은 길이에서 잰 값이 서로 5% 넘게 다르면 표시'],
     hints: ['길이 0.2 m 와 0.8 m 의 주기를 비교해 보세요', '각도·손 놓는 순간·초시계 누르는 늦음을 떠올려 보세요'],
@@ -64,6 +66,8 @@ export const LAB_TEMPLATES = [
     questions: ['높이가 4배면 시간은 몇 배인가요?', '종이처럼 가벼운 것은 왜 다르게 떨어질까요?'],
     answers: { measure: ['type', 'repeat', 'timer'], graph: ['fit', 'compare', 'error'], flow: ['safety', 'steps'] },
     sample: [[0.04, 0.2], [0.1, 0.49], [0.2, 0.98], [0.3, 1.47], [0.41, 2.0]],
+    // sample 은 그래프 점 (t², h) — 표에는 높이와 시간 = √t²
+    sampleTable: { cols: ['높이(m)', '시간(s)'], row: ([t2, h]) => [h, Math.sqrt(t2).toFixed(2)], note: '시간²는 앱이 계산, 같은 높이를 다시 잰 칸이 있으면 비워 두고 평균은 있는 값으로' },
     derive: ['시간 평균과 시간²(s²) 을 표에 계산해 보이기', '기울기(m/s²) → g = 2 × 기울기, 9.8 과의 오차율(%)', '높이마다 g = 2h/t² 도 따로', '높이-시간(곡선) 그래프로 바꿔 볼 수도 있게 (왜 시간²을 쓰는지)'],
     checks: ['높이가 5 보다 크면 "cm 로 적으셨나요? m 로 적어 주세요"', '같은 높이에서 잰 시간이 서로 15% 넘게 다르면 표시'],
     hints: ['높이 0.2 m 와 0.8 m 의 시간을 비교해 보세요', '사람이 초시계를 누르는 늦음(약 0.2 s)을 떠올려 보세요'],
@@ -83,6 +87,7 @@ export const LAB_TEMPLATES = [
     answers: { measure: ['type', 'timer'], graph: ['fit', 'compare', 'live'], flow: ['safety', 'steps'] },
     sample: [[0, 80], [2, 66], [4, 55], [6, 47], [8, 41], [10, 37]],
     room: 22,
+    sampleNote: '1모둠은 덮개 없음(위 값), 2모둠은 덮개 있음: (0, 80) (2, 70) (4, 62) (6, 55) (8, 50) (10, 46) — 두 모둠을 함께 넣어 비교가 바로 보이게',
     derive: ['방 온도를 따로 적고 점선으로', '추세선 fit exp (base = 방 온도) 의 식, 식는 빠르기 k(1/분), 온도 차가 절반이 되는 시간(분)', '구간마다 1분에 몇 °C 내려갔는지 표 (처음이 가장 빠름을 보이게)', '덮개 있음·없음(또는 모둠)끼리 k 를 비교해 "몇 배 빨리 식었어요"'],
     checks: ['온도가 100 °C 를 넘거나 방 온도보다 낮으면 다시 보기 안내', '시간이 지났는데 온도가 오르면 표시'],
     hints: ['구간마다 내려간 온도 표를 보세요', '덮개가 있을 때 k 와 없을 때 k 를 비교해 보세요'],
@@ -101,6 +106,7 @@ export const LAB_TEMPLATES = [
     questions: ['거리가 2배일 때 세기는 몇 분의 1 이 되었나요?', '주변 밝기를 빼야 하는 까닭은 무엇일까요?'],
     answers: { measure: ['type', 'light', 'repeat'], graph: ['fit', 'compare'], flow: ['safety', 'steps'] },
     sample: [[0.2, 2500], [0.4, 640], [0.6, 280], [0.8, 160], [1.0, 100]],
+    sampleTable: { cols: ['거리(m)', '빛의 세기(lx)'], row: ([d, v]) => [d.toFixed(1), v], note: '거리마다 1회 값만 — 2·3회 칸이 있으면 비워 두고 평균은 있는 값으로, 주변 밝기는 0 lx 로' },
     derive: ['거리마다 3번 평균에서 주변 밝기를 뺀 값(광원 빛)', '세기 × 거리² (lx·m²) 열: 거의 일정하면 역제곱', '추세선 fit invsq 의 k (lx·m²) 와 R²', '로그 그래프(log: \'xy\' 또는 fit power)로 기울기(지수)가 −2 에 가까운지', '거리가 2배일 때 세기가 몇 분의 1 인지'],
     checks: ['같은 거리 3번 값이 서로 20% 넘게 다르면 표시', '거리가 멀어졌는데 세기가 커지면 표시', '카메라로 잰 값은 lx 가 아닌 상대 밝기 — lx 값과 섞지 말 것'],
     hints: ['0.2 m 와 0.4 m 의 세기를 나눠 보세요', '주변 밝기를 빼지 않으면 먼 거리에서 어떻게 될까요?'],
@@ -189,11 +195,16 @@ export function sampleText(tpl) {
   const t = typeof tpl === 'string' ? labTemplate(tpl) : tpl;
   if (!t?.sample?.length) return '';
   const [xc, yc] = [t.graph.x, t.graph.y];
+  const st = t.sampleTable;
   const body = t.graph.shape === 'bar'
     ? t.sample.map(([c, v], i) => `${c}${t.condTemps ? `(${t.condTemps[i]}°C)` : ''}: ${v.join(', ')}`).join(' / ')
-    : t.sample.map(([x, y]) => `(${x}, ${y})`).join(' ');
-  const extra = [t.rest ? `쉴 때 ${t.rest}` : '', t.room ? `방 온도 ${t.room} °C` : '', t.sampleNote || ''].filter(Boolean).join(', ');
-  return t.graph.shape === 'bar' ? `${body}${extra ? ` · ${extra}` : ''}` : `${xc} → ${yc}: ${body}${extra ? ` · ${extra}` : ''}`;
+    : st ? t.sample.map((p) => st.row(p).join(' → ')).join(', ')
+      : t.sample.map(([x, y]) => `(${x}, ${y})`).join(' ');
+  const extra = [t.rest ? `쉴 때 ${t.rest}` : '', t.room ? `방 온도 ${t.room} °C` : '', st?.note || '', t.sampleNote || ''].filter(Boolean).join(', ');
+  if (t.graph.shape === 'bar') return `${body}${extra ? ` · ${extra}` : ''}`;
+  // 표에 넣는 열 차례로 (그래프 점이 아니라) — 표 입력 열이 그래프 축과 다른 틀은 sampleTable 로
+  const head = st ? `표 ${st.cols.join(' → ')}` : `${xc} → ${yc}`;
+  return `${head}: ${body}${extra ? ` · ${extra}` : ''}`;
 }
 
 // AI 가 늘 읽는 결정 메모 줄 (요청서에 있는 것을 짧게)
