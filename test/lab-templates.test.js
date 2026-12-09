@@ -118,3 +118,14 @@ test('예시 자료 글: 그래프 점이 아니라 표에 넣는 열 차례로 
   // 표 열 이름은 틀의 table 에 있는 것
   for (const x of LAB_TEMPLATES.filter((y) => y.sampleTable)) for (const c of x.sampleTable.cols) assert.ok(x.table.includes(c), `${x.id} ${c}`);
 });
+
+// LED 플랑크 실험 시뮬(2026-12-09): 태블릿 + 전자칠판을 함께 고르고, AI 보고서 쓰기를 고를 수 있어야 한다
+test('실험 길잡이: 누가 어디서는 여러 개, 결과에 AI 와 보고서 쓰기', async () => {
+  const { questionsFor } = await import('../public/guide.js');
+  const qs = questionsFor('lab');
+  const use = qs.find((q) => q.id === 'use');
+  assert.equal(use.type, 'many');
+  assert.ok(['tablet', 'board'].every((id) => use.options.some((o) => o.id === id)));
+  const ai = qs.find((q) => q.id === 'result').options.find((o) => o.id === 'aiReport');
+  assert.ok(ai && ai.skills.includes('aiChat') && /붙여넣/.test(ai.feature) && /디펜스/.test(ai.feature));
+});
