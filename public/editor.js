@@ -1578,6 +1578,7 @@ function reorgItems(plan) {
       html: `↗ 기능 <b>${esc(m.name)}</b>: ${esc(region(m.from)?.title || m.from || '?')} → ${esc(region(m.to)?.title || plan.newRegions?.find((n) => n.id === m.to)?.title || m.to)}`,
     })),
     ...(plan.removeRegions || []).map((r, i) => ({ key: `remove:${i}`, on: r.enabled && r.valid, valid: r.valid, warn: r.warn, html: `🗑 빈 영역 지우기 <b>${esc(region(r.id)?.title || r.id)}</b>` })),
+    ...(plan.deleteRegions || []).map((r, i) => ({ key: `delete:${i}`, on: r.enabled && r.valid, valid: r.valid, warn: r.warn, html: `🗑 칸 통째로 지우기 <b>${esc(region(r.id)?.title || r.title || r.id)}</b> <span class="muted">(안의 기능도 함께 · 스냅샷으로 되돌리기)</span>` })),
   ];
 }
 
@@ -1835,9 +1836,10 @@ async function runPlan() {
     newRegions: (plan.newRegions || []).filter((n) => n.enabled),
     featureMoves: (plan.featureMoves || []).filter((m) => m.enabled && m.valid),
     removeRegions: (plan.removeRegions || []).filter((r) => r.enabled && r.valid).map((r) => r.id),
+    deleteRegions: (plan.deleteRegions || []).filter((r) => r.enabled && r.valid).map((r) => r.id),
     layout: plan.layout?.enabled && plan.layout.valid ? plan.layout : null,
   };
-  if (reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.layout) {
+  if (reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.deleteRegions.length || reorg.layout) {
     proj.status.layout = 'running';
     projLog('⏳ 🧩 화면 재구성 (AI 없이 코드 이동) …\n');
     try {
@@ -1927,7 +1929,7 @@ async function runPlan() {
     steps: plan.steps.map((s, i) => ({ target: s.target, result: proj.status[i] || 'skipped' })),
   });
   // 🗺 화면 구조가 그대로면 고친 곳과 이어진 곳만 다시 점검한다 (기능 지도)
-  const reorganized = Boolean(reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.layout);
+  const reorganized = Boolean(reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.deleteRegions.length || reorg.layout);
   const changed = { regions: [...new Set(regionSteps.map(({ s }) => s.target))], modules: moduleSteps.map(({ s }) => s.target.slice(7)) };
   const focus = !reorganized && !cssSteps.length && (changed.regions.length || changed.modules.length) ? changed : null;
   projLog(focus
@@ -2111,6 +2113,15 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
       proj.wf.step = 5;
       await Promise.all(allRegions().map((x) => loadRegion(x.id, true)));
       proj.wfBuildLog += `<span class="ok">✓ ${(proj.wf.distributed || []).length}개 영역 지시 분배 완료</span>\n`;
+      // 🔎 계획 점검: 빠진 자료 입력·짝 안 맞는 이벤트를 주 모델이 찾아 칸 지시에 덧붙인 결과
+      const pc = dr.planCheck;
+      if (pc?.review?.fixes?.length) {
+        const msg = `🔎 계획 점검: 빠진 것 ${pc.review.fixes.length}곳을 칸 지시에 덧붙였어요${pc.review.problems?.length ? ` — ${pc.review.problems.slice(0, 3).join(' / ')}` : ''}`;
+        proj.wfBuildLog += `<span class="ok">${esc(msg)}</span>\n`;
+        pushLiveActivity('ok', msg, { session: 'integrated' });
+      }
+      if (pc?.modulesTurnedOn?.length) proj.wfBuildLog += `<span class="ok">🧩 칸 지시가 쓰는 기능을 켰습니다: ${esc(pc.modulesTurnedOn.join(', '))}</span>\n`;
+      for (const i of (pc?.remaining || []).filter((x) => x.level === 'error')) proj.wfBuildLog += `<span class="err">⚠ 계획에 남은 점: ${esc(i.text)}</span>\n`;
     }
 
     const fullList = proj.wf.distributed || [];
@@ -2682,7 +2693,7 @@ inspector.addEventListener('input', (ev) => {
     renderInspector();
   } else if (t.dataset.reorg) {
     const [kind, i] = t.dataset.reorg.split(':');
-    const list = { new: proj.plan.newRegions, move: proj.plan.featureMoves, remove: proj.plan.removeRegions }[kind];
+    const list = { new: proj.plan.newRegions, move: proj.plan.featureMoves, remove: proj.plan.removeRegions, delete: proj.plan.deleteRegions }[kind];
     list[Number(i)].enabled = t.checked;
     saveProjectDraft();
     renderInspector();
@@ -5630,13 +5641,15 @@ document.addEventListener('click', (ev) => {
     if (opt.action === 'verify') return $('#btnAiQaBot')?.click();
     if (opt.action === 'export') return $('#btnExport')?.click();
     if (opt.action === 'run-plan') {
-      if (!proj.plan?.steps?.length) return toast('실행할 대기 중인 계획이 없습니다', true);
+      const pl = proj.plan;
+      const nStruct = pl ? [...(pl.newRegions || []), ...(pl.deleteRegions || []), ...(pl.removeRegions || []), ...(pl.featureMoves || [])].filter((x) => x.enabled && x.valid !== false).length + (pl.layout?.enabled && pl.layout.valid ? 1 : 0) : 0;
+      if (!pl || !(pl.steps?.length || nStruct)) return toast('실행할 대기 중인 계획이 없습니다', true);
       // 예전 답에 남은 "이 계획대로 실행"을 다시 누르면 지난 계획이 한 번 더 돌던 것을 막는다
-      if (opt.planUid && opt.planUid !== proj.plan.uid) return toast('지난 계획이에요. 가장 아래의 새 계획에서 골라 주세요', true);
-      if (proj.plan.ran) return toast('이 계획은 이미 실행했어요. 다시 하려면 요청을 새로 보내 주세요', true);
-      proj.plan.ran = true;
+      if (opt.planUid && opt.planUid !== pl.uid) return toast('지난 계획이에요. 가장 아래의 새 계획에서 골라 주세요', true);
+      if (pl.ran) return toast('이 계획은 이미 실행했어요. 다시 하려면 요청을 새로 보내 주세요', true);
+      pl.ran = true;
       setLiveState('계획 실행 중…', true);
-      pushLiveActivity('run', `⚡ 승인됨 — ${proj.plan.steps.length}개 단계 수정 실행 중…`, { session: 'integrated' });
+      pushLiveActivity('run', `⚡ 승인됨 — ${pl.steps.length + nStruct}개 단계 수정 실행 중…`, { session: 'integrated' });
       runPlan().then(() => {
         pushLiveActivity('ok', '✓ 승인된 수정 계획 실행 완료 — 미리보기를 갱신했습니다', { session: 'integrated' });
         reloadPreview();
@@ -5947,9 +5960,13 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const r = await api('POST', '/api/layout/ai-adjust', { instruction: execText, screenId, device });
       state.layout = r.layout;
       state.bpView = null;
+      const moved = r.screenId && r.screenId !== screenId;
+      if (moved) state.activeScreenId = r.screenId;
+      renderAll();
       if (inDesign) fitCanvas();
-      pushLiveActivity('ok', `✓ 배치 조정 완료: ${r.summary}`, { session: 'layout' });
-    } else if (targets.length === 1 && region(targets[0]) && !isContainer(region(targets[0]))) {
+      pushLiveActivity('ok', `✓ 배치 조정 완료${moved ? ` (말한 칸이 있는 '${getScreens(state.layout).find((x) => x.id === r.screenId)?.title || r.screenId}' 화면을 고쳤어요)` : ''}: ${r.summary}`, { session: 'layout' });
+    } else if (targets.length === 1 && region(targets[0]) && !isContainer(region(targets[0])) && !/지워|지우|삭제|없애|빼\s*(?:줘|주세요)|필요\s*없/.test(execText)) {
+      // (칸을 지우라는 말은 계획으로 보내 칸 통째로 지우기가 되게 한다)
       // 고칠 곳이 영역 하나로 정해졌으면 계획(AI 한 번 더 + 확인 클릭)을 건너뛰고 그 영역을 바로 고친다
       const rid = targets[0];
       pushLiveActivity('run', `✨ ${region(rid)?.title || rid} 고치는 중…`, { session: `region:${rid}`, region: rid });
@@ -5963,6 +5980,17 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}) });
       if (proj.plan) proj.plan.uid = `p${Date.now().toString(36)}`;
       const steps = proj.plan?.steps || [];
+      const pl = proj.plan || {};
+      // 칸 만들기·지우기·옮기기·배치만 있는 계획도 실행할 수 있어야 한다 (예: "이 칸 지워줘" → steps 는 비고 칸 지우기만)
+      const structural = [
+        ...(pl.newRegions || []).filter((n) => n.enabled).map((n) => `✚ 새 칸: ${n.title || n.id}`),
+        ...(pl.deleteRegions || []).filter((r) => r.enabled && r.valid).map((r) => `🗑 칸 지우기: ${region(r.id)?.title || r.title || r.id}`),
+        ...(pl.removeRegions || []).filter((r) => r.enabled && r.valid).map((r) => `🗑 빈 칸 지우기: ${region(r.id)?.title || r.id}`),
+        ...(pl.featureMoves || []).filter((m) => m.enabled && m.valid).map((m) => `↗ 기능 옮기기: ${m.name || m.feature}`),
+        ...(pl.layout?.enabled && pl.layout.valid ? ['📐 배치 바꾸기'] : []),
+      ];
+      const blocked = [...(pl.deleteRegions || []), ...(pl.removeRegions || [])].filter((r) => !r.valid && r.warn).map((r) => `⚠ ${region(r.id)?.title || r.id}: ${r.warn}`);
+      const nWork = steps.length + structural.length;
       const cleanDesc = (st) => {
         const raw = String(st.why || st.summary || st.prompt || '').split('\n')[0].trim();
         return raw.replace(/^(?:script\.js|style\.css|view\.html)(?:와|과|\s|,|만|\s*수정하세요\.?)+/i, '').trim().slice(0, 80) || '화면 동작·스타일 보완';
@@ -5975,12 +6003,14 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
           return `${i + 1}. [${label}] ${cleanDesc(st)}`;
         }),
       ];
-      if (!steps.length) lines.push('(변경할 세부 단계가 비어 있습니다. 요청을 조금 더 구체적으로 적어 주세요.)');
+      if (pl.modulesTurnedOn?.length) lines.push(`🧩 계획이 쓰는 기능을 켰습니다: ${pl.modulesTurnedOn.join(', ')}`);
+      lines.push(...structural, ...blocked);
+      if (!nWork) lines.push('(변경할 세부 단계가 비어 있습니다. 요청을 조금 더 구체적으로 적어 주세요.)');
       pushLiveActivity('ai', lines.join('\n'), {
         session: 'integrated',
         replyType: 'plan',
-        options: steps.length ? [
-          { title: `이 계획대로 실행 (${steps.length}개 단계)`, desc: '안내된 영역들을 순서대로 수정하고 미리보기에 반영합니다.', action: 'run-plan', prompt: '', planUid: proj.plan?.uid },
+        options: nWork ? [
+          { title: `이 계획대로 실행 (${nWork}개 단계)`, desc: '안내된 영역들을 순서대로 수정하고 미리보기에 반영합니다.', action: 'run-plan', prompt: '', planUid: proj.plan?.uid },
           { title: '방향 수정 의견 보내기', desc: '계획을 실행하지 않고 아래 입력창에 원하는 방향을 추가로 알려줍니다.', action: 'focus-input', prompt: '' },
           { title: '계획 취소', desc: '이번 수정 계획을 취소합니다.', action: 'cancel-plan', prompt: '' },
         ] : [],
