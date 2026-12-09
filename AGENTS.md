@@ -98,3 +98,19 @@ Gemini CLI 0.73 은 믿는 폴더에서만 GEMINI.md 를 읽고 믿지 않는 �
 - `main` 에 바로 올리지 말고 브랜치 → PR. PR 제목·본문은 한국어로, 무엇이 바뀌었고 화면에서 어떻게 보이는지·시험 결과를 적습니다.
 - 다른 PR 과 같은 파일(특히 `server.js`, `public/editor.js`)을 고치면 PR 본문에 적어 두세요.
 - 화면이 바뀌면 휴대폰·컴퓨터 화면 그림을 PR 에 붙이면 좋습니다.
+
+## 9. 연수 모드 지우기 (기간 한정 기능)
+
+`🎓 연수 모드`(lib/training.js)는 2027-01-19 ~ 01-22 교사 연수 한 번만 쓰는 기능입니다. 끝날이 지나면 **자료**(`training.json`: 강사 열쇠·연수자 이름·사용 기록·한도·안내 글·날짜)는 서버가 저절로 지웁니다. 주인이 코드까지 빼 달라고 하면 아래만 지우면 됩니다 (다른 기능은 이것에 기대지 않습니다).
+
+1. 파일 지우기: `lib/training.js`, `public/training-ui.js`, `public/training.css`, `test/training.test.js`
+2. `server.js` 에서 `[연수 모드]` 가 붙은 줄을 모두 지우거나 되돌리기 (`grep -n "연수 모드" server.js`):
+   - `import { createTraining }` 한 줄, `createTraining(...)`·`training.load()`·`training.startTimer()` 묶음
+   - `guardHost` 의 `/api/training/relay` 통과 한 줄
+   - `aiConnectionStatus` 의 `training.applySettings` 한 줄과 `training:` 이름표, 길잡이의 `aiReady`·`ready` 두 곳은 `PROVIDER_READY[s.provider]?.(s)` 로 되돌리기
+   - `── [연수 모드] … ──` 부터 `── [연수 모드] 끝 ──` 까지 주소 묶음
+   - `PROVIDER_READY.training`, `callSingleProvider` 의 `training:` 두 곳, `runProvider` 첫 두 줄은 `async function* runProvider(settings0, ctx, meta = {}) { const settings = routeSettings(settings0, meta.purpose);` 로
+3. `public/editor.js` 의 `[연수 모드]` 세 줄(가져오기·`initTraining()`·설정 창 버튼 연결)과 설정 창 맨 위 `btnTrainingOpen` 버튼 한 줄, `public/index.html` 의 `training.css` 한 줄
+4. `docs/builder-map.json` 의 `training` 기능, README 의 "🎓 기간 한정 연수 모드" 절, 이 9절
+5. `npm test` 로 확인 (`test/builder-map.test.js` 가 남은 주소·파일을 잡아 줍니다)
+
