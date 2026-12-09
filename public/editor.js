@@ -20,6 +20,7 @@ import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-pan
 import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat } from './guide-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { initShare, openShare } from './share-ui.js';
+import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 
@@ -4927,6 +4928,7 @@ const keyNote = (src, env) => (src === 'env' ? `환경변수 ${env} 사용 중` 
 $('#btnSettings').addEventListener('click', async () => {
   const s = await api('GET', '/api/settings');
   const pending = dialog('설정', `
+    ${window.__WEB_STANDALONE__ ? '' : '<button type="button" class="btn small" id="btnTrainingOpen" style="justify-self:start">🎓 연수 모드 (기간 한정)</button>'}
     <label>AI 제공자
       <select id="setProvider">
         <option value="gemini" ${s.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
@@ -5050,6 +5052,7 @@ $('#btnSettings').addEventListener('click', async () => {
   };
   showSection();
   $('#setProvider').addEventListener('change', showSection);
+  $('#btnTrainingOpen')?.addEventListener('click', () => openTraining()); // [연수 모드]
   if (!window.__WEB_STANDALONE__ && $('#cliDetectList')) {
     // 💻 구독 CLI 준비: Gemini CLI · Claude Code · Codex 는 ① 설치 → ② 로그인 → ③ 시험 을 버튼으로 (lib/cli-setup.js, /api/ai-bridge 와 같은 동작)
     // 설치는 관리자 권한 없이 사용자 폴더(.webapp-ide)에, 로그인은 공식 로그인 창 + 브라우저. 줄을 누르면 그 CLI 를 고른다.
@@ -6201,6 +6204,7 @@ async function boot() {
   });
   $('#btnFeatureMap')?.addEventListener('click', () => openFeatureMap());
   initShare();
+  initTraining(); // [연수 모드]
   initHistoryPanels();
   initFieldErrorsPanel({
     // 실사용 오류 → 검증 세션에서 다시 검증(오류 목록 포함) → 실패 영역 자동 수정 루프
