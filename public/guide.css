@@ -297,3 +297,23 @@
   /* 넓은 화면: 확인 목록 옆에 편집 화면을 좁혀 미리보기가 덮이지 않게 */
   body.gd-docked .workspace { margin-right: 424px; }
 }
+
+/* 🧪 실험 틀 미리보기 단계 (시트 안) · ✅ 알아들은 것 칩 */
+.gd-tplv-name { margin: 0 0 2px; font-size: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gd-tplv-name span { font-size: 24px; }
+.gd-tplv-name em { font-style: normal; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.gd-got { margin: 0 0 4px; padding: 10px 12px; border-radius: 14px; background: #eefaf3; border: 1px solid #bfe5cf; display: grid; gap: 8px; color: #173b29; }
+.gd-got > b { font-size: 14px; }
+.gd-got-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.gd-got-chip { padding: 5px 10px; border-radius: 999px; background: #fff; border: 1px solid #bfe5cf; font-size: 13px; line-height: 1.3; }
+.gd-got-chip.off { background: #fff4f4; border-color: #f0c2c2; color: #8a2c2c; }
+.gd-got small { font-size: 12px; line-height: 1.5; color: #3d6a52; }
+.gd-screens ~ .gd-got, .gd-quote + .gd-got { margin-bottom: 12px; }
+.gd-dnote { margin: -4px 0 12px; padding: 8px 12px; border-radius: 12px; background: var(--accent-soft); font-size: 13px; line-height: 1.5; }
+.gd-got > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 14px; }
+.gd-got > summary::-webkit-details-marker { display: none; }
+.gd-got > summary::after { content: '펼치기 ▾'; margin-left: auto; font-size: 12px; color: #3d6a52; white-space: nowrap; }
+.gd-got[open] > summary::after { content: '접기 ▴'; }
+.gd-mock-screens { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin: 8px 0 14px; font-size: 13px; }
+.gd-mock-screens b { color: var(--muted); font-weight: 600; }
+.gd-mock-screens span { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }

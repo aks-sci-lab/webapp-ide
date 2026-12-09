@@ -2705,8 +2705,8 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
   const cur = await readGuide();
   // 상태 색(--ok·--warn·--danger)·계열 색(--c1~--c6)도 채워 둔다: '색은 토큰만' 규칙과 '모둠마다 다른 색' 이 부딪치지 않게
   await project.writeShared('css', ensureSemanticTokens(upsertDesignCss(await project.readShared('css'), spec.design)));
-  // 🧪 실험 수업 앱이면 실험 수업 가이드라인 줄도 (아니게 바뀌면 뺀다)
-  const decisions = upsertTemplateDecisions(upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec)), spec.kind === 'lab' ? spec.template : '');
+  // 🧪 실험 수업 앱이면 실험 수업 가이드라인 줄도 (아니게 바뀌면 뺀다). 센서 장치(📶 블루투스)로 재면 틀의 안전 점검도 센서에 맞는 글로
+  const decisions = upsertTemplateDecisions(upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec)), spec.kind === 'lab' ? spec.template : '', { sensor: spec.skills.includes('bluetooth') });
   await project.writeDecisions(decisions);
   let workload = '';
   let skills = null;

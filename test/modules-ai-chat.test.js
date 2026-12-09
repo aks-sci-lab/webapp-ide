@@ -181,3 +181,49 @@ test('채팅 화면: 말풍선·추천 질문·검사 배지 팝업·새 대화'
     assert.equal(await page.locator('.ide-ai-msg').count(), 1);
   });
 });
+
+// float: 'phone' — 좁은 화면에서는 칸 대신 💬 단추와 아래에서 올라오는 시트 (같은 채팅, 질문 하나에 AI 호출 한 번)
+test("사용법: 글 쓰는 화면은 float: 'phone', 질문 하나에 AI 호출은 한 번", () => {
+  const g = skillsPromptSection(skills);
+  assert.match(g, /float: 'phone'/);
+  assert.match(g, /질문 하나에 AI 호출은 한 번\(답\)만/);
+  assert.match(g, /단추·시트를 직접 만들지 말 것/);
+});
+
+test("채팅 화면 float: 'phone': 휴대폰에서는 💬 단추 → 시트에서 묻고 답 받기(호출 1번), 검사 팝업의 Esc 는 시트를 닫지 않음", { skip: !chromium && 'playwright 없음' }, async () => {
+  await withPage(async (page) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await connect(page, { provider: 'gemini', key: 'k', model: 'm' });
+    await page.evaluate(() => {
+      const ta = document.createElement('textarea');
+      ta.id = 'memo';
+      document.body.insertBefore(ta, document.body.firstChild);
+      window.__c = app.ai.mount('#chat', { title: '💬 보고서 도우미', float: 'phone' });
+    });
+    assert.equal(await page.locator('.ide-ai').isVisible(), false, '칸은 접힘');
+    assert.equal(await page.locator('.ide-ai-fab').innerText(), '💬 도우미');
+    await page.locator('.ide-ai-fab').click();
+    assert.equal(await page.evaluate(() => window.__c.isOpen()), true);
+    await page.evaluate(() => window.__replies.push('가설부터 한 문장으로 적어 보세요'));
+    const before = await page.evaluate(() => window.__reqs.length);
+    await page.fill('.ide-ai-input textarea', '결론은 어떻게 시작해요?');
+    await page.keyboard.press('Enter');
+    await page.locator('.ide-ai-msg.ai .ide-ai-badge').waitFor();
+    assert.equal(await page.evaluate(() => window.__reqs.length) - before, 1, '질문 하나에 AI 호출 한 번');
+    await page.locator('.ide-ai-msg.ai .ide-ai-badge').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.ide-ai-pop').count(), 0);
+    assert.equal(await page.evaluate(() => window.__c.isOpen()), true, '검사 팝업만 닫힘');
+    await page.locator('.ide-ai-input textarea').press('Escape');
+    assert.equal(await page.evaluate(() => window.__c.isOpen()), false, 'Esc 로 시트 닫기');
+    // 다시 열면 대화가 그대로, 넓어지면 칸으로 돌아옴
+    await page.evaluate(() => window.__c.open());
+    assert.equal(await page.locator('.ide-ai-msg.user').count(), 1);
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.waitForFunction(() => !document.querySelector('#chat').classList.contains('ide-ai-floating'));
+    assert.equal(await page.evaluate(() => window.__c.isOpen()), false);
+    assert.equal(await page.locator('.ide-ai-fab').isVisible(), false);
+    assert.ok(await page.locator('#chat .ide-ai').isVisible());
+    assert.equal(await page.locator('.ide-ai-msg.user').count(), 1);
+  });
+});

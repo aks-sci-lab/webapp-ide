@@ -58,7 +58,7 @@
       "group": "start",
       "icon": "🧭",
       "title": "길잡이",
-      "what": "앱 종류 카드 → 눌러서 답하는 질문 → 보고 고르는 디자인 → 요청서(끌어 옮기기) → 만들기 → 원하는 대로 됐나요?",
+      "what": "앱 종류 카드 → (실험 수업: 실험 틀 미리보기 단계 · 처음 적은 말에서 알아들은 것 ✓ 칩) → 눌러서 답하는 질문 → 보고 고르는 디자인 → 요청서(끌어 옮기기) → 만들기 → 원하는 대로 됐나요?",
       "ui": [
         "상단 🧭 길잡이",
         "새 프로젝트 첫 화면 시작 카드"
@@ -68,7 +68,8 @@
         "public/guide.js",
         "public/lab-templates.js",
         "public/guide.css",
-        "public/guide-missing.js"
+        "public/guide-missing.js",
+        "public/guide-understood.js"
       ],
       "routes": [
         "GET /api/guide",
