@@ -386,7 +386,8 @@ function renderCheck() {
   if (!s) return { body: '<p class="gd-lead">아직 요청서가 없어요.</p>', foot: '<button type="button" class="gd-btn primary wide" data-gd="restart">🧭 처음부터 만들기</button>' };
   const down = s.screens.flatMap((sc) => sc.items).filter((it) => it.vote === 'down');
   return {
-    body: `${G.qualityHtml || ''}<p class="gd-lead">왼쪽 미리보기에서 직접 눌러 보고, 요청서 항목마다 <b>👍 됐어요</b> / <b>👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요.</p>
+    body: `${G.qualityHtml || ''}<p class="gd-lead">왼쪽 미리보기에서 직접 눌러 보고, <b>다른 것만 👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요. 나머지는 누르지 않아도 돼요.</p>
+      ${s.screens.flatMap((sc) => sc.items).some((it) => !it.vote) ? '<button type="button" class="gd-btn wide gd-allok" data-gd="allOk">👍 나머지는 전부 됐어요</button>' : ''}
       ${s.screens.map((sc) => `<div class="gd-cgroup"><b class="gd-cg-title">${esc(sc.title)}</b>${sc.items.map((it) => `<div class="gd-citem ${it.vote || ''}">
         <span class="gd-citem-t">${esc(it.text)}${it.vote === 'down' && it.reason ? `<small>${esc(FIX_REASONS.find((r) => r.id === it.reason)?.label || '')}</small>` : ''}</span>
         <button type="button" class="gd-vote up ${it.vote === 'up' ? 'on' : ''}" data-vote="up" data-item="${esc(it.id)}" aria-label="됐어요">👍</button>
@@ -622,6 +623,11 @@ async function onClick(ev) {
     return render();
   }
   const a = b.dataset.gd;
+  if (a === 'allOk' && G.spec) {
+    for (const sc of G.spec.screens) for (const it of sc.items) if (!it.vote) it.vote = 'up';
+    saveSpec();
+    return render();
+  }
   if (a === 'close') return G.building ? null : closeSheet();
   if (a === 'back') return back();
   if (a === 'toQuestions') {
