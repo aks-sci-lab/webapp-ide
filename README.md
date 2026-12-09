@@ -12,6 +12,12 @@ npm run verify-app # 만든 웹앱을 헤드리스 브라우저로 통합 검증
 ```
 
 또는 `웹앱제작기 실행.bat`을 더블클릭해 실행합니다.
+
+### 윈도우 설치 파일 (Node 등 준비 없이)
+
+`installer/build.sh` 가 리눅스에서 `웹앱제작기-설치-<버전>-<날짜>.exe` 를 만듭니다 (makensis · python3+Pillow · iconv 필요).
+설치 파일에는 윈도우용 Node(공식 zip, SHA256 확인)와 node_modules 가 들어 있고, 관리자 권한 없이 `%LOCALAPPDATA%\Programs\WebappIDE` 에 깔립니다.
+바탕화면·시작 메뉴 바로가기(열기 · 끄기 · 내가 만든 앱 폴더 · 지우기)를 만들고, 프로젝트·설정·기록은 `문서\웹앱제작기` 에 둬서 다시 깔거나 지워도 남습니다.
 브라우저에서 http://localhost:5180 접속 → ⚙️ 설정에서 AI 제공자와 **세션별 전용 모델**을 고릅니다.
 
 | 제공자 | 준비물 |

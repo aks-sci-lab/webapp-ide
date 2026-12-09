@@ -9,3 +9,4 @@ dist-web/
 .DS_Store
 Thumbs.db
 .firebase/
+dist-installer/
