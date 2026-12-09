@@ -69,6 +69,17 @@ export const APP_KINDS = [
     ],
   },
   {
+    id: 'lab', icon: '🧪', title: '과학 실험 수업', example: '모둠별로 측정값을 적고 그래프·추세선으로 비교한 뒤 보고서까지',
+    appTitle: '실험 수업 도우미',
+    purpose: '과학 실험 수업에서 준비·안전 점검 → 측정 기록 → 그래프 분석 → 결과 정리를 한 앱으로',
+    screens: [
+      { id: 'prep', title: '실험 준비', items: ['오늘 실험 목표·준비물 보기(실험을 골라 바꾸기)'] },
+      { id: 'measure', title: '측정 기록', items: ['모둠을 골라 측정값 표에 적기(단위가 붙은 열 이름)', '빈칸·글자·튀는 값은 색으로 표시'] },
+      { id: 'analysis', title: '그래프 분석', items: ['실험·모둠을 골라 측정값 그래프 보기'] },
+      { id: 'report', title: '결과 정리', items: ['결론·오차 원인 적는 칸', '모둠 결과 한눈에 비교'] },
+    ],
+  },
+  {
     id: 'custom', icon: '✏️', title: '직접 적을래요', example: '가게·가계부·모임 예약 등 무엇이든',
     purpose: '',
     screens: [{ id: 'main', title: '메인 화면', items: [] }],
@@ -210,6 +221,33 @@ export const KIND_QUESTIONS = {
       { id: 'print', label: '인쇄', icon: '🖨', feature: '고른 기록 인쇄', screen: 'list', skills: ['print'] },
     ], ['person', 'search']),
   ],
+  lab: [
+    Q('measure', '측정값은 어떻게 얻나요?', 'many', [
+      { id: 'type', label: '보고 직접 적기', icon: '⌨️', desc: '자·저울·온도계', feature: '측정값을 표 칸에 바로 적기(엔터로 다음 칸, 휴대폰은 숫자 자판)', screen: 'measure' },
+      { id: 'sensor', label: '센서 장치(블루투스)', icon: '📶', desc: 'micro:bit·아두이노', feature: '모둠마다 센서 장치를 연결해 값이 자동으로 들어오기(장치 없을 때 연습용 가짜 장치)', screen: 'measure', skills: ['bluetooth'] },
+      { id: 'repeat', label: '여러 번 재서 평균', icon: '🔁', feature: '같은 조건을 3번 재서 평균·표준편차 자동 계산', screen: 'measure', skills: ['labGraph'] },
+      { id: 'timer', label: '시간 재며 측정', icon: '⏱', feature: '측정용 초시계·타이머(정해진 시간마다 값 적기 알림)', screen: 'measure', skills: ['timer'] },
+      { id: 'photo', label: '사진·관찰 메모', icon: '📷', feature: '관찰 사진 한 장과 짧은 메모 붙이기(작게 줄여 저장)', screen: 'measure' },
+    ], ['type', 'repeat']),
+    Q('graph', '결과는 어떻게 분석할까요?', 'many', [
+      { id: 'fit', label: '그래프와 추세선', icon: '📈', desc: '비례·일차·이차', feature: '산점도에 추세선(비례·일차·이차 중 고르기)과 식·R²', screen: 'analysis', skills: ['labGraph'] },
+      { id: 'compare', label: '모둠끼리 비교', icon: '👥', feature: '모둠마다 다른 색으로 한 그래프에 겹쳐 비교', screen: 'analysis', skills: ['labGraph'] },
+      { id: 'error', label: '이론값과 오차율', icon: '🎯', feature: '이론값을 넣으면 기울기에서 구한 값과 오차율(%) 계산', screen: 'analysis', skills: ['labGraph'] },
+      { id: 'live', label: '실시간 그래프', icon: '📉', desc: '센서 값이 바로 그려짐', feature: '측정하는 동안 값이 들어오는 대로 그래프가 그려지기', screen: 'analysis', skills: ['labGraph'] },
+    ], ['fit', 'compare']),
+    Q('flow', '수업 진행도 도와줄까요?', 'many', [
+      { id: 'safety', label: '안전 점검', icon: '🦺', feature: '실험 전 안전 수칙 체크(보안경·장갑·불 끄기 등, 실험마다 고치기)', screen: 'prep' },
+      { id: 'steps', label: '단계 안내', icon: '🪜', feature: '실험 순서를 한 단계씩 크게 보여 주기(지금 단계 표시)', screen: 'prep' },
+      { id: 'groups', label: '모둠 나누기', icon: '🎲', feature: '명단으로 실험 모둠 편성(역할: 측정·기록·발표)', screen: 'prep', skills: ['groups', 'roster'] },
+      { id: 'board', label: '모둠 진행판', icon: '📺', feature: '모둠마다 지금 몇 단계인지 교사 화면에 한눈에', screen: 'report', design: 'big' },
+    ], ['safety', 'steps']),
+    Q('result', '결과는 어떻게 남길까요?', 'many', [
+      { id: 'report', label: '보고서 인쇄', icon: '🖨', feature: '가설·측정값 표·그래프·결론이 들어간 A4 실험 보고서 인쇄', screen: 'report', skills: ['print'] },
+      { id: 'csv', label: '엑셀 파일로', icon: '📄', feature: '측정값을 엑셀에서 여는 CSV 로 내려받기', screen: 'report', skills: ['labGraph'] },
+      { id: 'png', label: '그래프 그림 저장', icon: '🖼', feature: '그래프를 그림(PNG)으로 저장', screen: 'analysis', skills: ['labGraph'] },
+      { id: 'sheet', label: '선생님께 모으기', icon: '🟩', desc: '구글 시트', feature: '모둠 결과를 구글 시트 한곳에 모으기(학생 이름 대신 모둠·번호)', screen: 'report', skills: ['sheets'] },
+    ], ['report', 'csv']),
+  ],
   custom: [
     Q('parts', '꼭 있어야 할 것을 골라 주세요', 'many', [
       { id: 'list', label: '목록 보기', icon: '📋', feature: '항목 목록 보기' },
@@ -289,7 +327,7 @@ export function suggestDesign(answers = {}, kind = '') {
   }
   const phoneOnly = (answers.device || []).length === 1 && hints.has('phone');
   return {
-    mood: kind === 'quiz' || kind === 'classtools' ? 'fresh' : kind === 'poll' ? 'warm' : 'calm',
+    mood: kind === 'quiz' || kind === 'classtools' || kind === 'lab' ? 'fresh' : kind === 'poll' ? 'warm' : 'calm',
     size: hints.has('big') ? 'big' : 'normal',
     corner: kind === 'quiz' || answers.who?.includes('students') ? 'round' : 'soft',
     nav: hints.has('phone') && !hints.has('big') ? 'bottom' : phoneOnly ? 'bottom' : 'top',
@@ -357,6 +395,55 @@ export function upsertDesignDecisions(decisions, design) {
   return `${kept ? `${kept}\n` : ''}${designDecisionLines(design).join('\n')}\n`;
 }
 
+// ───────────── 🧪 실험 수업 가이드라인 ─────────────
+// 실험 수업 앱이면 결정 메모에 이 줄들을 넣는다 → 영역 AI·계획 AI·AGENTS.md 가 늘 읽는다.
+// 사람이 읽는 긴 판: docs/guidelines/실험수업.md (둘을 함께 고칠 것)
+export const LAB_RULES = [
+  '측정값 표: 열 이름에 단위를 괄호로 (예: 시간(s), 온도(°C)). 숫자 칸은 inputmode="decimal", 엔터로 다음 칸. 빈칸·글자·튀는 값은 지우지 말고 색으로 표시하고 계산에서만 뺄 것',
+  '원래 측정값은 반올림하지 말고 그대로 저장하고, 화면에 보일 때만 유효숫자 3자리로. 평균·표준편차·추세선·R²·오차율은 📈 실험 그래프 모듈(app.lab)이 켜져 있으면 그것으로 계산 (직접 짜지 말 것)',
+  '그래프: 축 이름에 단위, 점(측정값)과 추세선(점선)을 함께, 모둠마다 정해진 색 하나로 끝까지. 추세선 종류(비례·일차·이차)는 사람이 고르게 하고, 식과 R² 를 그래프 아래에 쉬운 풀이와 함께 ("R² 가 1에 가까울수록 선에 잘 맞아요")',
+  '자료는 실험(주제)마다, 그 안에서 모둠마다 따로 모은다. 모둠은 이름 대신 "1모둠" 처럼, 학생은 번호만으로도 쓸 수 있게. 예시 자료의 이름은 "학생01" 같은 가짜 이름',
+  '실험실은 인터넷이 끊길 수 있다: 그래프·계산은 바깥 라이브러리(CDN) 없이, 적는 즉시 이 기기에 자동 저장해 새로고침·꺼짐에도 측정값이 남게. 학생 자료를 바깥(구글 시트 등)으로 보내는 것은 사람이 고른 경우에만',
+  '실험 중에는 장갑 낀 손·태블릿으로 누른다: 버튼은 44px 이상, 측정 중 쓰는 버튼(기록·멈춤)은 크게, 지우기·다시 하기는 꼭 확인 팝업과 되돌리기',
+  '센서 장치(📶 app.ble)를 쓰면: 장치 없이도 연습용 가짜 장치로 수업 흐름 전체를 시험할 수 있게, 연결이 끊겨도 받은 값은 지우지 말 것, 모둠-장치 짝을 화면에 보이게',
+  '수업 흐름은 준비(목표·준비물·안전 점검) → 측정 → 분석 → 정리(결론·오차 원인) 순서. 안전 점검 항목과 실험 순서는 실험마다 교사가 고칠 수 있게',
+  '보고서 인쇄(A4): 실험 제목·모둠 → 가설 → 변인(바꾼 것·잰 것·같게 한 것) → 측정값 표 → 그래프 → 결론 → 오차 원인 순서. 화면 버튼은 인쇄에 나오지 않게',
+];
+
+export function labDecisionLines() {
+  return LAB_RULES.map((r) => `- [실험 수업] ${r}`);
+}
+
+// on=false 면 실험 수업 줄만 뺀다 (다른 결정 메모는 그대로)
+export function upsertLabDecisions(decisions, on = true) {
+  const kept = String(decisions || '').split('\n').filter((l) => !/\[실험 수업\]/.test(l)).join('\n').trim();
+  if (!on) return kept ? `${kept}\n` : '';
+  return `${kept ? `${kept}\n` : ''}${labDecisionLines().join('\n')}\n`;
+}
+
+// 한 줄 설명이 실험 수업 앱인지 (길잡이에서 "🧪 과학 실험 수업으로 맞출까요?" 를 띄우고, 적용할 때 규칙을 넣는 데 씀)
+// '실험' 이 들어가도 "A/B 실험"·"실험적인 디자인" 처럼 수업과 먼 말은 빼기 어렵지 않게 짧은 목록으로 둔다
+const LAB_WORDS = /(과학|화학|물리|생명|지구과학|탐구)\s*(실험|수업)|실험\s*(수업|결과|기록|보고서|데이터|용|실|모둠)|측정값|측정\s*기록|추세선|오차율|센서\s*(값|실험|측정)|마이크로비트|micro:?bit|아두이노|arduino/i;
+export function detectLab(text) {
+  const t = String(text || '');
+  if (/A\/B\s*실험|실험적/i.test(t) && !/과학|측정|센서/.test(t)) return false;
+  return LAB_WORDS.test(t);
+}
+
+// 한 줄 설명에 센서·실시간 같은 말이 있으면 실험 수업 질문의 처음 고른 값을 맞춰 둔다 (사용자가 바꿀 수 있음)
+export function labAnswersFor(text) {
+  const t = String(text || '');
+  const out = {};
+  if (/블루투스|bluetooth|센서|마이크로비트|micro:?bit|아두이노|arduino|esp32/i.test(t)) {
+    out.measure = ['sensor', 'repeat'];
+    out.graph = ['fit', 'compare', 'live'];
+  }
+  if (/보고서/.test(t)) out.result = ['report', 'csv'];
+  return out;
+}
+
+export const isLabSpec = (spec) => Boolean(spec) && (spec.kind === 'lab' || detectLab(`${spec.oneLiner || ''} ${spec.purpose || ''}`));
+
 // ───────────── 요청서 ─────────────
 let seq = 0;
 const fid = () => `f${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -391,7 +478,7 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
   }
   return {
     kind: k.id,
-    title: String(title || '').trim() || (k.id === 'custom' ? '내 앱' : `우리 반 ${k.title.split('·')[0]}`),
+    title: String(title || '').trim() || (k.id === 'custom' ? '내 앱' : k.appTitle || `우리 반 ${k.title.split('·')[0]}`),
     oneLiner: String(oneLiner || '').trim(),
     purpose: String(purpose || '').trim() || k.purpose || String(oneLiner || '').trim(),
     screens: screens.filter((s) => s.items.length || s.id === screens[0].id),
@@ -688,6 +775,7 @@ export const SKILL_API = {
   qr: /\bapp\.qr\b/,
   bluetooth: /\bapp\.ble\b/,
   aiChat: /\bapp\.ai\b/,
+  labGraph: /\bapp\.lab\b/,
 };
 
 // 앱 종류마다 먼저 추천하는 것
@@ -699,6 +787,7 @@ export const KIND_MODULES = {
   classtools: ['timer', 'groups', 'roster', 'qr'],
   schedule: ['backup', 'print'],
   record: ['backup', 'print'],
+  lab: ['backup', 'labGraph', 'print'],
   custom: ['backup'],
 };
 
@@ -710,6 +799,7 @@ export const MODULE_FEATURES = {
   qr: '🔳 QR 코드 크게 띄우기',
   groups: '🎲 모둠·자리 나누기',
   sheets: '🟩 구글 시트에 저장하기',
+  labGraph: '📈 측정값 그래프·추세선',
 };
 
 // kind·답·한 줄 설명(키워드 추천 결과 kw)으로 추천할 것 → id 목록 (known 에 있는 것만)

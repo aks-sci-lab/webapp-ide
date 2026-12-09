@@ -28,7 +28,7 @@ import { scanConnections, analyzeAppJs, extractFunction } from './lib/analysis.j
 import vm from 'node:vm';
 import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS, extractJson } from './lib/chat-harness.js';
 import {
-  APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions,
+  APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions, upsertLabDecisions, isLabSpec,
   GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API,
 } from './public/guide.js';
 import { makeOffline } from './lib/offline.js';
@@ -2299,7 +2299,8 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
   const designOnly = Boolean(req.body?.designOnly);
   const cur = await readGuide();
   await project.writeShared('css', upsertDesignCss(await project.readShared('css'), spec.design));
-  const decisions = upsertDesignDecisions(await project.readDecisions(), spec.design);
+  // 🧪 실험 수업 앱이면 실험 수업 가이드라인 줄도 (아니게 바뀌면 뺀다)
+  const decisions = upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec));
   await project.writeDecisions(decisions);
   let workload = '';
   let skills = null;
