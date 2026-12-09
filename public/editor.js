@@ -2106,6 +2106,7 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
         proj.wfBuildLog += `<span class="ok">${esc(msg)}</span>\n`;
         pushLiveActivity('ok', msg, { session: 'integrated' });
       }
+      if (pc?.modulesTurnedOn?.length) proj.wfBuildLog += `<span class="ok">🧩 칸 지시가 쓰는 기능을 켰습니다: ${esc(pc.modulesTurnedOn.join(', '))}</span>\n`;
       for (const i of (pc?.remaining || []).filter((x) => x.level === 'error')) proj.wfBuildLog += `<span class="err">⚠ 계획에 남은 점: ${esc(i.text)}</span>\n`;
     }
 
@@ -5822,8 +5823,11 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const r = await api('POST', '/api/layout/ai-adjust', { instruction: execText, screenId, device });
       state.layout = r.layout;
       state.bpView = null;
+      const moved = r.screenId && r.screenId !== screenId;
+      if (moved) state.activeScreenId = r.screenId;
+      renderAll();
       if (inDesign) fitCanvas();
-      pushLiveActivity('ok', `✓ 배치 조정 완료: ${r.summary}`, { session: 'layout' });
+      pushLiveActivity('ok', `✓ 배치 조정 완료${moved ? ` (말한 칸이 있는 '${getScreens(state.layout).find((x) => x.id === r.screenId)?.title || r.screenId}' 화면을 고쳤어요)` : ''}: ${r.summary}`, { session: 'layout' });
     } else {
       proj.request = execText;
       pushLiveActivity('run', '🧭 통합 세션에서 수정 계획 방향성을 정리하는 중…', { session: 'integrated' });
@@ -5854,6 +5858,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
           return `${i + 1}. [${label}] ${cleanDesc(st)}`;
         }),
       ];
+      if (pl.modulesTurnedOn?.length) lines.push(`🧩 계획이 쓰는 기능을 켰습니다: ${pl.modulesTurnedOn.join(', ')}`);
       lines.push(...structural, ...blocked);
       if (!nWork) lines.push('(변경할 세부 단계가 비어 있습니다. 요청을 조금 더 구체적으로 적어 주세요.)');
       pushLiveActivity('ai', lines.join('\n'), {

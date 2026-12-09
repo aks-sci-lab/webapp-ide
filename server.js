@@ -846,6 +846,17 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
   res.json({ layout: nextLayout, workflow: updated, skillsAdded: addSkills });
 }));
 
+// 계획(지시 분배·수정 계획)이 꺼진 모듈의 app.* 를 쓰라고 하면 그 모듈을 켠다.
+// (예: 지시에 app.store 가 있는데 💾 저장 모듈이 꺼져 있으면 앱에서 app.store 가 없어 저장이 안 되고 고치기만 반복됨)
+async function enableModulesUsedBy(texts) {
+  const cur = await project.readSkills().catch(() => null);
+  if (!cur) return [];
+  const on = new Set(cur.enabled || []);
+  const add = Object.entries(SKILL_API).filter(([id, re]) => !on.has(id) && texts.some((t) => re.test(String(t || '')))).map(([id]) => id);
+  if (add.length) await project.writeSkills({ ...cur, enabled: [...on, ...add] });
+  return add;
+}
+
 // Step 3 → 4: 사용자가 시각적으로 최종 편집한 layout.json 을 읽어 각 영역별 프롬프트 + 최종 기능 목록 분배
 app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const wf = await workflowStore().read();
@@ -879,7 +890,9 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
     }
   }
   const remaining = checkDistributePlan({ prompts: dist.prompts, leaves: leaves.map((r) => r.id), provides: skillsProvides(skillsNow) });
-  logger.event('plan-review', { issues: planIssues.map((i) => i.text), problems: review?.problems || [], fixes: review?.fixes || [], remaining: remaining.map((i) => i.text) });
+  const modulesTurnedOn = await enableModulesUsedBy(dist.prompts.map((p) => p.prompt));
+  if (modulesTurnedOn.length) await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `🧩 칸 지시가 쓰는 기능을 켰습니다: ${modulesTurnedOn.join(', ')}` }).catch(() => {});
+  logger.event('plan-review', { modulesTurnedOn, issues: planIssues.map((i) => i.text), problems: review?.problems || [], fixes: review?.fixes || [], remaining: remaining.map((i) => i.text) });
   for (const item of dist.prompts) {
     await project.writeRegion(item.region, { prompt: item.prompt }, { backup: false });
     const target = find(layout, item.region)?.region;
@@ -895,7 +908,7 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   });
   await sessionStore().append('integrated', { role: 'assistant', status: 'ok', summary: `④ 편집된 레이아웃 기준 ${dist.prompts.length}개 영역에 프롬프트 분배 완료 (기능 ${updated.checklist.length}개)` }).catch(() => {});
   if (review?.fixes?.length || remaining.length) await sessionStore().append('integrated', { role: 'assistant', status: remaining.some((i) => i.level === 'error') ? 'warn' : 'ok', summary: `🔎 계획 점검: ${review?.fixes?.length ? `빠진 것 ${review.fixes.length}곳 덧붙임 (${(review.problems || []).slice(0, 3).join(' / ')})` : '덧붙인 것 없음'}${remaining.length ? ` · 남은 점 ${remaining.length}개` : ''}` }).catch(() => {});
-  res.json({ workflow: updated, layout, summary: dist.summary, planCheck: { issues: planIssues, review, remaining } });
+  res.json({ workflow: updated, layout, summary: dist.summary, planCheck: { issues: planIssues, review, remaining, modulesTurnedOn } });
 }));
 
 // Step 5 → 6: 기능 목록 전수 점검 + 실제 브라우저 통합 검증
@@ -1044,7 +1057,15 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   const device = ['tablet', 'mobile'].includes(req.body?.device) ? req.body.device : '';
   const layout = await project.getLayout();
   const isMulti = Array.isArray(layout.screens) && layout.screens.length > 0;
-  const targetScreen = isMulti ? (layout.screens.find((s) => s.id === screenId) || layout.screens[0]) : layout;
+  let targetScreen = isMulti ? (layout.screens.find((s) => s.id === screenId) || layout.screens[0]) : layout;
+  // 말에 든 칸 이름이 지금 화면에 없고 다른 화면에만 있으면 그 화면을 고친다 ("회원 목록을 맨 위로" 를 회비 현황 화면에서 말한 경우)
+  if (isMulti) {
+    const mentions = (sc) => (sc.regions || []).filter((r) => (r.title && instruction.includes(r.title)) || instruction.includes(r.id)).length;
+    if (!mentions(targetScreen)) {
+      const other = layout.screens.find((sc) => sc !== targetScreen && mentions(sc));
+      if (other) targetScreen = other;
+    }
+  }
   const deskRegs = targetScreen.regions || [];
   if (!deskRegs.length) throw new Error('현재 화면에 배치할 영역이 없습니다');
   // 태블릿·휴대폰 배치를 보고 있으면 그 크기의 배치만 고친다 (컴퓨터 배치는 그대로)
@@ -1078,7 +1099,7 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
     };
     await project.saveLayout(layout);
     logger.event('layout-ai-adjust', { screen: screenId || 'main', device, instruction });
-    return res.json({ layout, summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
+    return res.json({ layout, screenId: targetScreen.id || '', summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
   }
   targetScreen.grid = { ...g, cols: nextGrid.cols || 12, rows: nextGrid.rows || 12, fill: nextGrid.fill !== false };
   targetScreen.regions = regs.map((r) => {
@@ -1091,7 +1112,7 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   }
   await project.saveLayout(layout);
   logger.event('layout-ai-adjust', { screen: screenId || 'main', instruction });
-  res.json({ layout, summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
+  res.json({ layout, screenId: targetScreen.id || '', summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
 }));
 
 // ── 화면 뼈대: 요구사항을 보고 영역에 들어갈 부품을 제안 (AI 가 없거나 실패하면 글에서 짐작) ──
@@ -1352,6 +1373,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     if (retry?.valid) plan.layout = { ...retry, retried: true };
   }
   if (plan.layout) plan.layout.enabled = plan.layout.valid;
+  plan.modulesTurnedOn = await enableModulesUsedBy(plan.steps.filter((s) => s.enabled).map((s) => s.prompt));
   logger.event('plan', {
     request,
     summary: plan.summary,
