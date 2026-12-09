@@ -485,7 +485,11 @@
         "public/modules/bluetooth.js",
         "public/modules/ai-chat.js",
         "public/modules/lab-graph.js",
-        "public/modules/camera-pulse.js"
+        "public/modules/camera-pulse.js",
+        "public/modules/sensor-kit.js",
+        "public/modules/phone-motion.js",
+        "public/modules/mic-sound.js",
+        "public/modules/light-meter.js"
       ],
       "routes": [
         "GET /api/skills",

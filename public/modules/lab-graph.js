@@ -153,7 +153,8 @@ const RUNTIME = String.raw`(() => {
           g += '<path class="fit" d="' + d + '" stroke="' + esc(s.color) + '"/>';
         }
         if (s.line && pts.length > 1) g += '<path class="conn" d="' + pts.map((p, k) => (k ? 'L' : 'M') + px(p.x).toFixed(1) + ' ' + py(p.y).toFixed(1)).join('') + '" stroke="' + esc(s.color) + '"/>';
-        for (const p of pts) g += '<circle class="pt" data-s="' + si + '" data-i="' + p.i + '" cx="' + px(p.x).toFixed(1) + '" cy="' + py(p.y).toFixed(1) + '" r="5" fill="' + esc(s.color) + '"/>';
+        // 실시간 센서처럼 점이 아주 많은 선은 점을 빼고 선만 (점 수백 개가 선을 가린다)
+        if (!(s.line && pts.length > 150)) for (const p of pts) g += '<circle class="pt" data-s="' + si + '" data-i="' + p.i + '" cx="' + px(p.x).toFixed(1) + '" cy="' + py(p.y).toFixed(1) + '" r="5" fill="' + esc(s.color) + '"/>';
       });
       plot.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' + g + '</svg>';
       plot.setAttribute('aria-label', o.y + ' 대 ' + o.x + ' 그래프');

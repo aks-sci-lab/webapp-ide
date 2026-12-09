@@ -1,0 +1,1566 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1c7ed6"><title>휴대폰 센서 실험실</title>
+<!-- 웹앱제작기 모듈: 📱 움직임(app.motion) · 🎤 소리(app.sound) · 💡 빛(app.light) · 📈 실험 그래프(app.lab). scripts/build-sensor-example.js 로 만듦 -->
+<style>.ide-lab { display: block; min-width: 0; }
+.ide-lab-plot { width: 100%; overflow: hidden; }
+.ide-lab-plot svg { display: block; max-width: 100%; touch-action: manipulation; }
+.ide-lab-plot text { font: 12px system-ui, sans-serif; fill: var(--muted, #666); }
+.ide-lab-plot text.lab { fill: var(--text, #222); font-weight: 600; }
+.ide-lab-plot .grid { stroke: var(--border, #e3e6ec); }
+.ide-lab-plot .axis { stroke: var(--muted, #888); }
+.ide-lab-plot .fit { fill: none; stroke-width: 2; stroke-dasharray: 6 4; }
+.ide-lab-plot .conn { fill: none; stroke-width: 1.5; opacity: .55; }
+.ide-lab-plot .pt { stroke: var(--surface, #fff); stroke-width: 1.5; cursor: pointer; }
+.ide-lab-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; font-size: .92em; }
+.ide-lab-key { display: inline-flex; align-items: center; gap: 6px; }
+.ide-lab-key i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+.ide-lab-key small { color: var(--muted, #666); }
+.ide-lab-tip { margin-top: 6px; padding: 6px 10px; border-radius: var(--radius, 8px); background: var(--bg, #f4f6fb); font-size: .92em; }
+.ide-sensor { display: block; min-width: 0; --ide-sensor-color: #1c7ed6; }
+.ide-sensor-top { display: flex; align-items: center; gap: 12px; }
+.ide-sensor-ic { font-size: 2em; flex: none; }
+.ide-sensor-num { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; flex: 1; min-width: 0; }
+.ide-sensor-num b { font-size: 2.8em; line-height: 1; font-variant-numeric: tabular-nums; }
+.ide-sensor-unit { color: var(--muted, #666); font-size: 1em; }
+.ide-sensor-sub { flex-basis: 100%; color: var(--muted, #666); font-size: .92em; }
+.ide-sensor-src { font-size: .8em; padding: 2px 8px; border-radius: 999px; background: var(--bg, #f1f3f5); color: var(--muted, #555); white-space: nowrap; }
+.ide-sensor-src:empty { display: none; }
+.ide-sensor-tabs { display: flex; gap: 6px; margin-top: 10px; overflow-x: auto; }
+.ide-sensor-tabs button { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border, #dde1e6); background: var(--surface, #fff); color: inherit; font: inherit; font-size: .92em; cursor: pointer; white-space: nowrap; }
+.ide-sensor-tabs button[aria-selected="true"] { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }
+.ide-sensor-graph { display: block; width: 100%; height: 120px; margin-top: 10px; border-radius: var(--radius, 10px); background: var(--bg, #f6f7fb); }
+.ide-sensor-msg { margin: 8px 0 0; min-height: 1.4em; font-size: .96em; }
+.ide-sensor[data-phase="error"] .ide-sensor-msg, .ide-sensor[data-phase="waiting"] .ide-sensor-msg { color: #c2410c; font-weight: 600; }
+.ide-sensor-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ide-sensor-btns button { min-height: 44px; padding: 8px 16px; border-radius: var(--radius, 10px); border: 1px solid var(--border, #ced4da); background: var(--surface, #fff); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.ide-sensor-btns .ide-sensor-go { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }
+.ide-sensor-btns .ide-sensor-go.on { background: var(--surface, #fff); color: inherit; border-color: var(--border, #ced4da); }
+.ide-sensor-btns button:disabled { opacity: .6; }
+.ide-sensor { display: block; min-width: 0; --ide-sensor-color: #1c7ed6; }
+.ide-sensor-top { display: flex; align-items: center; gap: 12px; }
+.ide-sensor-ic { font-size: 2em; flex: none; }
+.ide-sensor-num { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; flex: 1; min-width: 0; }
+.ide-sensor-num b { font-size: 2.8em; line-height: 1; font-variant-numeric: tabular-nums; }
+.ide-sensor-unit { color: var(--muted, #666); font-size: 1em; }
+.ide-sensor-sub { flex-basis: 100%; color: var(--muted, #666); font-size: .92em; }
+.ide-sensor-src { font-size: .8em; padding: 2px 8px; border-radius: 999px; background: var(--bg, #f1f3f5); color: var(--muted, #555); white-space: nowrap; }
+.ide-sensor-src:empty { display: none; }
+.ide-sensor-tabs { display: flex; gap: 6px; margin-top: 10px; overflow-x: auto; }
+.ide-sensor-tabs button { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border, #dde1e6); background: var(--surface, #fff); color: inherit; font: inherit; font-size: .92em; cursor: pointer; white-space: nowrap; }
+.ide-sensor-tabs button[aria-selected="true"] { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }
+.ide-sensor-graph { display: block; width: 100%; height: 120px; margin-top: 10px; border-radius: var(--radius, 10px); background: var(--bg, #f6f7fb); }
+.ide-sensor-msg { margin: 8px 0 0; min-height: 1.4em; font-size: .96em; }
+.ide-sensor[data-phase="error"] .ide-sensor-msg, .ide-sensor[data-phase="waiting"] .ide-sensor-msg { color: #c2410c; font-weight: 600; }
+.ide-sensor-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ide-sensor-btns button { min-height: 44px; padding: 8px 16px; border-radius: var(--radius, 10px); border: 1px solid var(--border, #ced4da); background: var(--surface, #fff); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.ide-sensor-btns .ide-sensor-go { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }
+.ide-sensor-btns .ide-sensor-go.on { background: var(--surface, #fff); color: inherit; border-color: var(--border, #ced4da); }
+.ide-sensor-btns button:disabled { opacity: .6; }
+.ide-sensor { display: block; min-width: 0; --ide-sensor-color: #1c7ed6; }
+.ide-sensor-top { display: flex; align-items: center; gap: 12px; }
+.ide-sensor-ic { font-size: 2em; flex: none; }
+.ide-sensor-num { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; flex: 1; min-width: 0; }
+.ide-sensor-num b { font-size: 2.8em; line-height: 1; font-variant-numeric: tabular-nums; }
+.ide-sensor-unit { color: var(--muted, #666); font-size: 1em; }
+.ide-sensor-sub { flex-basis: 100%; color: var(--muted, #666); font-size: .92em; }
+.ide-sensor-src { font-size: .8em; padding: 2px 8px; border-radius: 999px; background: var(--bg, #f1f3f5); color: var(--muted, #555); white-space: nowrap; }
+.ide-sensor-src:empty { display: none; }
+.ide-sensor-tabs { display: flex; gap: 6px; margin-top: 10px; overflow-x: auto; }
+.ide-sensor-tabs button { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border, #dde1e6); background: var(--surface, #fff); color: inherit; font: inherit; font-size: .92em; cursor: pointer; white-space: nowrap; }
+.ide-sensor-tabs button[aria-selected="true"] { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }
+.ide-sensor-graph { display: block; width: 100%; height: 120px; margin-top: 10px; border-radius: var(--radius, 10px); background: var(--bg, #f6f7fb); }
+.ide-sensor-msg { margin: 8px 0 0; min-height: 1.4em; font-size: .96em; }
+.ide-sensor[data-phase="error"] .ide-sensor-msg, .ide-sensor[data-phase="waiting"] .ide-sensor-msg { color: #c2410c; font-weight: 600; }
+.ide-sensor-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ide-sensor-btns button { min-height: 44px; padding: 8px 16px; border-radius: var(--radius, 10px); border: 1px solid var(--border, #ced4da); background: var(--surface, #fff); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.ide-sensor-btns .ide-sensor-go { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }
+.ide-sensor-btns .ide-sensor-go.on { background: var(--surface, #fff); color: inherit; border-color: var(--border, #ced4da); }
+.ide-sensor-btns button:disabled { opacity: .6; }</style><style>
+:root { --bg: #f4f6fa; --surface: #fff; --text: #1f2933; --muted: #66707a; --border: #dde2e8; --radius: 14px; --accent: #1c7ed6; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: var(--bg); color: var(--text); padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+header { padding: 16px 16px 4px; } header h1 { margin: 0; font-size: 1.3em; } header p { margin: 2px 0 0; color: var(--muted); font-size: .92em; }
+main { max-width: 760px; margin: 0 auto; padding: 8px 12px; display: grid; gap: 12px; }
+main > section { min-width: 0; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; min-width: 0; }
+.card h2 { margin: 0 0 8px; font-size: 1.08em; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+button.b { min-height: 44px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
+button.b.main { background: var(--accent); border-color: var(--accent); color: #fff; }
+.out { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--bg); min-height: 2.4em; }
+.safe { margin: 8px 0 0; font-size: .9em; color: #c2410c; }
+table { width: 100%; border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+th, td { border-bottom: 1px solid var(--border); padding: 6px 4px; text-align: left; }
+input[type=number] { width: 6em; min-height: 40px; font: inherit; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; }
+nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); z-index: 5; }
+nav.tabs button { min-height: 60px; border: 0; background: none; font: inherit; font-size: .9em; color: var(--muted); cursor: pointer; }
+nav.tabs button[aria-selected=true] { color: var(--accent); font-weight: 700; }
+nav.tabs b { display: block; font-size: 1.4em; }
+[data-tab][hidden] { display: none; }
+</style></head>
+<body>
+<header><h1>휴대폰 센서 실험실</h1><p>따로 장비 없이 휴대폰 안의 센서로 재요. 센서가 안 되는 기기는 "연습용"으로 흐름을 해 볼 수 있어요.</p></header>
+<main>
+  <section data-tab="motion">
+    <div class="card"><h2>📱 기울기·가속도</h2><div id="motionBox"></div></div>
+    <div class="card"><h2>진자 주기 재기</h2>
+      <p>휴대폰을 줄(또는 휴대폰 줄 고리)에 매달아 좌우로 흔든 뒤 10초쯤 지나 눌러요.</p>
+      <div class="row"><button class="b main" id="btnPeriod">⏱ 주기 구하기</button></div>
+      <p class="out" id="periodOut">아직 안 쟀어요.</p></div>
+    <div class="card"><h2>자유 낙하</h2>
+      <p>켜 둔 채로 휴대폰을 살짝 떨어뜨리면 떨어진 시간과 높이를 알려 줘요.</p>
+      <p class="safe">⚠ 꼭 푹신한 이불·쿠션 위에서, 50cm 이하로만 떨어뜨려요.</p>
+      <p class="out" id="fallOut">떨어뜨리기를 기다리는 중…</p></div>
+    <div class="card"><h2>가속도 그래프</h2><div id="motionChart"></div></div>
+  </section>
+  <section data-tab="sound" hidden>
+    <div class="card"><h2>🎤 소리 크기·높이</h2><div id="soundBox"></div></div>
+    <div class="card"><h2>박수 두 번 사이 시간</h2>
+      <p>켜 둔 채 박수를 두 번 쳐요. 큰 소리가 난 순간을 잡아 사이 시간을 알려 줘요.</p>
+      <p class="out" id="clapOut">박수를 기다리는 중…</p></div>
+    <div class="card"><h2>5초 평균 소리 크기</h2>
+      <div class="row"><button class="b main" id="btnNoise">🎚 5초 재기</button></div>
+      <p class="out" id="noiseOut">아직 안 쟀어요.</p></div>
+  </section>
+  <section data-tab="light" hidden>
+    <div class="card"><h2>💡 빛 세기</h2><div id="lightBox"></div></div>
+    <div class="card"><h2>거리에 따른 빛의 세기</h2>
+      <p>손전등에서 휴대폰까지 거리를 적고 3초 재기를 눌러요. 3번 이상 재면 그래프에 추세선이 나와요.</p>
+      <div class="row"><label>거리(cm) <input type="number" id="dist" inputmode="decimal" value="20" min="1"></label><button class="b main" id="btnLight">💡 3초 재기</button></div>
+      <table><thead><tr><th>거리(cm)</th><th>빛 세기</th><th>1/거리²</th></tr></thead><tbody id="lightRows"></tbody></table>
+      <div id="lightChart" style="margin-top:10px"></div></div>
+  </section>
+</main>
+<nav class="tabs" role="tablist">
+  <button role="tab" data-go="motion" aria-selected="true"><b>📱</b>기울기</button>
+  <button role="tab" data-go="sound" aria-selected="false"><b>🎤</b>소리</button>
+  <button role="tab" data-go="light" aria-selected="false"><b>💡</b>빛</button>
+</nav>
+<script>window.__ideApp = (() => {
+  const handlers = {};
+  const state = {};
+  let currentScreen = '';
+  // 앱이 시작되는 동안(모든 영역 스크립트가 실행될 때까지)은 영역 실행 순서 때문에 이벤트를 놓치지 않도록
+  // 먼저 보낸 이벤트를 기억했다가 늦게 듣기 시작한 영역에도 전해 준다. 공유 상태(state:키)는 지금 값을 바로 준다.
+  let booting = true;
+  const early = [];
+  // 지금 어느 영역 코드가 돌고 있는지 (점검 도구가 계산 실수를 영역에 붙일 때 씀)
+  const call = (fn, data) => {
+    const prev = window.__ideActiveRegion;
+    window.__ideActiveRegion = fn.__ideRegion || prev || null;
+    try { fn(data); } catch (e) { (window.__ideRegionError || ((id, err) => console.error(err)))(fn.__ideRegion || null, e); }
+    finally { window.__ideActiveRegion = prev; }
+  };
+  return {
+    state,
+    regions: {},
+    screens: [],
+    get ready() { return !booting; },
+    on(evt, fn) {
+      if (window.__ideCurrentRegion && !fn.__ideRegion) { try { fn.__ideRegion = window.__ideCurrentRegion; } catch {} }
+      (handlers[evt] ||= []).push(fn);
+      if (booting) {
+        if (evt.startsWith('state:')) {
+          const key = evt.slice(6);
+          if (Object.prototype.hasOwnProperty.call(state, key)) call(fn, state[key]);
+        } else {
+          early.filter((e) => e.evt === evt).forEach((e) => call(fn, e.data));
+        }
+      }
+      return () => this.off(evt, fn);
+    },
+    off(evt, fn) { handlers[evt] = (handlers[evt] || []).filter((f) => f !== fn); },
+    emit(evt, data) {
+      if (booting && !evt.startsWith('state:') && early.length < 200) early.push({ evt, data });
+      [...(handlers[evt] || [])].forEach((fn) => call(fn, data));
+    },
+    set(key, value) { state[key] = value; this.emit('state:' + key, value); },
+    get(key) { return state[key]; },
+    // 모든 영역 스크립트가 실행된 뒤 한 번 불린다 → 'app:ready'
+    __markReady() { if (!booting) return; booting = false; early.length = 0; this.emit('app:ready'); },
+    getScreen() { return currentScreen; },
+    navigate(screenId, opts) {
+      const nodes = [...document.querySelectorAll('#app > .ide-screen[data-screen]')];
+      if (!nodes.length) return false;
+      const target = nodes.find((el) => el.dataset.screen === screenId) || nodes[0];
+      currentScreen = target.dataset.screen;
+      nodes.forEach((el) => {
+        const on = el === target;
+        el.hidden = !on;
+        el.classList.toggle('active', on);
+      });
+      if (!opts?.silentHash) {
+        try { if (location.hash !== '#' + currentScreen) history.replaceState(null, '', '#' + currentScreen); } catch {}
+      }
+      this.set('screen', currentScreen);
+      this.emit('screen:change', currentScreen);
+      return true;
+    },
+    // 나눠진 여러 영역을 한 root 처럼 다루는 객체 (형제로 나눈 영역의 기존 script.js 용)
+    multiRoot(ids) {
+      const els = () => ids.map((id) => this.regions[id]).filter(Boolean);
+      return {
+        get elements() { return els(); },
+        get firstElement() { return els()[0]; },
+        querySelector(s) { for (const e of els()) { const m = e.querySelector(s); if (m) return m; } return null; },
+        querySelectorAll(s) { return els().flatMap((e) => [...e.querySelectorAll(s)]); },
+        getElementsByClassName(c) { return els().flatMap((e) => [...e.getElementsByClassName(c)]); },
+        addEventListener(...a) { els().forEach((e) => e.addEventListener(...a)); },
+        removeEventListener(...a) { els().forEach((e) => e.removeEventListener(...a)); },
+        contains(n) { return els().some((e) => e.contains(n)); },
+        get classList() { return els()[0].classList; },
+        get style() { return els()[0].style; },
+        get dataset() { return els()[0].dataset; },
+      };
+    },
+  };
+})();
+if (!window.app || window.app instanceof Element) window.app = window.__ideApp; // <div id="app"> 도 window.app 으로 잡히므로</script>
+<script>(() => {
+  const A = window.__ideApp;
+  if (A.lab) return;
+  const COLORS = ['#e8590c', '#1c7ed6', '#2f9e44', '#ae3ec9', '#f08c00', '#0ca678', '#d6336c', '#5c7cfa'];
+  const num = (v) => { if (v === null || v === undefined || v === '') return NaN; const n = typeof v === 'number' ? v : Number(String(v).replace(/,/g, '').trim()); return Number.isFinite(n) ? n : NaN; };
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // 유효숫자 n 개로 (0.000123 → '0.000123', 123456 → '1.23×10⁵' 처럼 너무 크거나 작으면 지수로)
+  const SUP = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+  function sig(v, n = 3) {
+    const x = num(v);
+    if (!Number.isFinite(x)) return '—';
+    if (x === 0) return '0';
+    const e = Math.floor(Math.log10(Math.abs(x)));
+    if (e >= 6 || e <= -5) {
+      const m = (x / Math.pow(10, e)).toFixed(Math.max(0, n - 1));
+      return m + '×10' + String(e).split('').map((c) => SUP[c]).join('');
+    }
+    const d = Math.max(0, n - 1 - e);
+    return x.toFixed(Math.min(d, 10));
+  }
+
+  function stats(list) {
+    const v = (list || []).map(num).filter(Number.isFinite);
+    const n = v.length;
+    if (!n) return { n: 0, mean: null, sd: null, min: null, max: null, outliers: [] };
+    const mean = v.reduce((a, b) => a + b, 0) / n;
+    const sd = n > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (n - 1)) : 0;
+    // 튀는 값: 4개 이상일 때 나머지 평균에서 2.5 표준편차보다 먼 값 (원래 목록의 자리 번호)
+    const outliers = [];
+    if (n >= 4) (list || []).forEach((raw, i) => {
+      const x = num(raw); if (!Number.isFinite(x)) return;
+      const rest = v.filter((_, j) => j !== v.indexOf(x));
+      const m = rest.reduce((a, b) => a + b, 0) / rest.length;
+      const s = Math.sqrt(rest.reduce((a, b) => a + (b - m) * (b - m), 0) / Math.max(1, rest.length - 1));
+      if (s > 0 ? Math.abs(x - m) > 2.5 * s : x !== m) outliers.push(i);
+    });
+    return { n, mean, sd, min: Math.min(...v), max: Math.max(...v), outliers };
+  }
+
+  function errorRate(measured, reference) {
+    const m = num(measured), r = num(reference);
+    if (!Number.isFinite(m) || !Number.isFinite(r) || r === 0) return null;
+    return Math.abs(m - r) / Math.abs(r) * 100;
+  }
+
+  function solve3(M0, b) {
+    const M = M0.map((r, i) => r.concat([b[i]]));
+    for (let c = 0; c < 3; c++) {
+      let p = c; for (let r = c + 1; r < 3; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+      if (Math.abs(M[p][c]) < 1e-12) return null;
+      [M[c], M[p]] = [M[p], M[c]];
+      for (let r = 0; r < 3; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let k = c; k < 4; k++) M[r][k] -= f * M[c][k]; }
+    }
+    return [M[0][3] / M[0][0], M[1][3] / M[1][1], M[2][3] / M[2][2]];
+  }
+
+  const TYPE_ALIAS = { prop: 'prop', proportional: 'prop', '비례': 'prop', linear: 'linear', lin: 'linear', '일차': 'linear', quad: 'quad', quadratic: 'quad', '이차': 'quad' };
+  // points: [{x, y}] 또는 [[x, y]] · type: 'prop'(y=ax) | 'linear'(y=ax+b) | 'quad'(y=ax²+bx+c) | 'auto'
+  function fit(points, type = 'linear') {
+    const pts = (points || []).map((p) => Array.isArray(p) ? { x: num(p[0]), y: num(p[1]) } : { x: num(p && p.x), y: num(p && p.y) })
+      .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+    if (type === 'auto') {
+      const l = fit(pts, 'linear'), q = fit(pts, 'quad');
+      if (l.err) return l;
+      return !q.err && q.r2 != null && l.r2 != null && q.r2 - l.r2 > 0.02 ? q : l;
+    }
+    const t = TYPE_ALIAS[type] || 'linear';
+    const n = pts.length;
+    const nd = new Set(pts.map((p) => p.x)).size;
+    let sx = 0, sy = 0, sxx = 0, sxy = 0, sx3 = 0, sx4 = 0, sx2y = 0;
+    for (const { x, y } of pts) { sx += x; sy += y; sxx += x * x; sxy += x * y; sx3 += x * x * x; sx4 += x * x * x * x; sx2y += x * x * y; }
+    const out = { type: t, n };
+    const sgn = (v) => (v < 0 ? ' − ' : ' + ') + sig(Math.abs(v));
+    if (t === 'prop') {
+      if (!n || sxx === 0) return { ...out, err: '0이 아닌 x 값이 1개 이상 필요해요' };
+      const a = sxy / sxx; Object.assign(out, { a, slope: a, f: (x) => a * x, eq: 'y = ' + sig(a) + 'x' });
+    } else if (t === 'linear') {
+      if (nd < 2) return { ...out, err: '서로 다른 x 값이 2개 이상 필요해요' };
+      const a = (n * sxy - sx * sy) / (n * sxx - sx * sx), b = (sy - a * sx) / n;
+      Object.assign(out, { a, b, slope: a, f: (x) => a * x + b, eq: 'y = ' + sig(a) + 'x' + sgn(b) });
+    } else {
+      if (nd < 3) return { ...out, err: '서로 다른 x 값이 3개 이상 필요해요' };
+      const s = solve3([[sx4, sx3, sxx], [sx3, sxx, sx], [sxx, sx, n]], [sx2y, sxy, sy]);
+      if (!s) return { ...out, err: '이 자료로는 이차 맞춤을 할 수 없어요' };
+      const [a, b, c] = s; Object.assign(out, { a, b, c, slope: a, f: (x) => a * x * x + b * x + c, eq: 'y = ' + sig(a) + 'x²' + sgn(b) + 'x' + sgn(c) });
+    }
+    const mean = sy / n; let sst = 0, ssr = 0;
+    for (const p of pts) { sst += (p.y - mean) ** 2; ssr += (p.y - out.f(p.x)) ** 2; }
+    out.r2 = sst > 0 ? 1 - ssr / sst : null;
+    return out;
+  }
+
+  // ── 표 → CSV (엑셀에서 한글이 안 깨지게 BOM) ──
+  function csv(rows, headers) {
+    const cell = (v) => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const body = (rows || []).map((r) => (Array.isArray(r) ? r : (headers || Object.keys(r)).map((h) => r[h])).map(cell).join(','));
+    return '﻿' + (headers ? [headers.map(cell).join(',')] : []).concat(body).join('\r\n');
+  }
+  function save(name, text, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/csv;charset=utf-8' }));
+    a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  const downloadCsv = (name, rows, headers) => save(/\.csv$/i.test(name) ? name : name + '.csv', csv(rows, headers));
+
+  // ── 산점도 + 추세선 (SVG). 칸 너비가 바뀌면 다시 그려 휴대폰에서도 글씨가 같은 크기 ──
+  function nice(lo, hi, count = 5) {
+    if (!(hi > lo)) { const d = Math.abs(lo) || 1; lo -= d * 0.5; hi += d * 0.5; }
+    const raw = (hi - lo) / count, p = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw) || raw;
+    const a = Math.floor(lo / step) * step, b = Math.ceil(hi / step) * step;
+    const ticks = []; for (let v = a; v <= b + step / 2; v += step) ticks.push(+v.toPrecision(12));
+    return { lo: a, hi: b, ticks };
+  }
+  function chart(target, opts = {}) {
+    const root = typeof target === 'string' ? document.querySelector(target) : target;
+    if (!root) throw new Error('그래프를 넣을 칸을 찾지 못했어요: ' + target);
+    let o = { x: 'x', y: 'y', fit: 'none', height: 300, maxPoints: 2000, series: [], ...opts };
+    let series = [];
+    const setSeries = (list) => { series = (list || []).map((s, i) => ({ label: s.label || ((i + 1) + '모둠'), color: s.color || COLORS[i % COLORS.length], points: (s.points || []).slice(), line: !!s.line, fit: s.fit })); };
+    setSeries(o.series);
+    root.classList.add('ide-lab');
+    root.innerHTML = '<div class="ide-lab-plot" role="img"></div><div class="ide-lab-legend"></div><div class="ide-lab-tip" hidden></div>';
+    const plot = root.querySelector('.ide-lab-plot'), legend = root.querySelector('.ide-lab-legend'), tip = root.querySelector('.ide-lab-tip');
+    let fits = [];
+    function draw() {
+      const W = Math.max(260, Math.round(plot.clientWidth || root.clientWidth || 600)), H = o.height;
+      const L = 56, R = 14, T = 14, B = 44;
+      const all = series.flatMap((s) => s.points.map((p) => ({ x: num(Array.isArray(p) ? p[0] : p.x), y: num(Array.isArray(p) ? p[1] : p.y) }))).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+      fits = series.map((s) => { const t = s.fit || o.fit; return t && t !== 'none' && s.points.length ? fit(s.points, t) : null; });
+      const xs = all.map((p) => p.x), ys = all.map((p) => p.y);
+      if (o.zero !== false) { xs.push(0); ys.push(0); }
+      const X = nice(xs.length ? Math.min(...xs) : 0, xs.length ? Math.max(...xs) : 1), Y = nice(ys.length ? Math.min(...ys) : 0, ys.length ? Math.max(...ys) : 1);
+      const px = (x) => L + (x - X.lo) / (X.hi - X.lo) * (W - L - R), py = (y) => H - B - (y - Y.lo) / (Y.hi - Y.lo) * (H - T - B);
+      let g = '';
+      for (const t of X.ticks) g += '<line class="grid" x1="' + px(t) + '" x2="' + px(t) + '" y1="' + T + '" y2="' + (H - B) + '"/><text class="tick" x="' + px(t) + '" y="' + (H - B + 16) + '" text-anchor="middle">' + esc(sig(t, 3).replace(/\.0+$|(\.\d*?)0+$/, '$1')) + '</text>';
+      for (const t of Y.ticks) g += '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + py(t) + '" y2="' + py(t) + '"/><text class="tick" x="' + (L - 6) + '" y="' + (py(t) + 4) + '" text-anchor="end">' + esc(sig(t, 3).replace(/\.0+$|(\.\d*?)0+$/, '$1')) + '</text>';
+      g += '<line class="axis" x1="' + L + '" x2="' + (W - R) + '" y1="' + (H - B) + '" y2="' + (H - B) + '"/><line class="axis" x1="' + L + '" x2="' + L + '" y1="' + T + '" y2="' + (H - B) + '"/>';
+      g += '<text class="lab" x="' + ((L + W - R) / 2) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(o.x) + '</text>';
+      g += '<text class="lab" transform="translate(14 ' + ((T + H - B) / 2) + ') rotate(-90)" text-anchor="middle">' + esc(o.y) + '</text>';
+      series.forEach((s, si) => {
+        const pts = s.points.map((p, i) => ({ x: num(Array.isArray(p) ? p[0] : p.x), y: num(Array.isArray(p) ? p[1] : p.y), i })).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+        const f = fits[si];
+        if (f && !f.err) {
+          let d = ''; for (let k = 0; k <= 40; k++) { const x = X.lo + (X.hi - X.lo) * k / 40, y = f.f(x); if (y >= Y.lo - (Y.hi - Y.lo) && y <= Y.hi + (Y.hi - Y.lo)) d += (d ? 'L' : 'M') + px(x).toFixed(1) + ' ' + py(Math.max(Y.lo, Math.min(Y.hi, y))).toFixed(1); }
+          g += '<path class="fit" d="' + d + '" stroke="' + esc(s.color) + '"/>';
+        }
+        if (s.line && pts.length > 1) g += '<path class="conn" d="' + pts.map((p, k) => (k ? 'L' : 'M') + px(p.x).toFixed(1) + ' ' + py(p.y).toFixed(1)).join('') + '" stroke="' + esc(s.color) + '"/>';
+        // 실시간 센서처럼 점이 아주 많은 선은 점을 빼고 선만 (점 수백 개가 선을 가린다)
+        if (!(s.line && pts.length > 150)) for (const p of pts) g += '<circle class="pt" data-s="' + si + '" data-i="' + p.i + '" cx="' + px(p.x).toFixed(1) + '" cy="' + py(p.y).toFixed(1) + '" r="5" fill="' + esc(s.color) + '"/>';
+      });
+      plot.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' + g + '</svg>';
+      plot.setAttribute('aria-label', o.y + ' 대 ' + o.x + ' 그래프');
+      legend.innerHTML = series.map((s, si) => { const f = fits[si]; return '<span class="ide-lab-key"><i style="background:' + esc(s.color) + '"></i>' + esc(s.label) + (f ? (f.err ? ' <small>' + esc(f.err) + '</small>' : ' <b>' + esc(f.eq) + '</b>' + (f.r2 != null ? ' <small>R² = ' + sig(f.r2, 4) + '</small>' : '')) : '') + '</span>'; }).join('');
+    }
+    // 점을 누르면 값 보기 (휴대폰에서도 손가락으로)
+    plot.addEventListener('click', (ev) => {
+      const c = ev.target.closest && ev.target.closest('circle.pt');
+      if (!c) { tip.hidden = true; return; }
+      const s = series[+c.dataset.s], p = s && s.points[+c.dataset.i];
+      if (!p) return;
+      const x = Array.isArray(p) ? p[0] : p.x, y = Array.isArray(p) ? p[1] : p.y;
+      tip.textContent = s.label + ' · ' + o.x + ' ' + sig(x, 4) + ' → ' + o.y + ' ' + sig(y, 4);
+      tip.hidden = false;
+    });
+    draw();
+    let ro = null;
+    if (window.ResizeObserver) { let last = 0; ro = new ResizeObserver(() => { const w = Math.round(plot.clientWidth); if (w && Math.abs(w - last) > 4) { last = w; draw(); } }); ro.observe(plot); }
+    let queued = false;
+    const redraw = () => { if (queued) return; queued = true; (window.requestAnimationFrame || setTimeout)(() => { queued = false; draw(); }); };
+    const api = {
+      update(next = {}) { if (Array.isArray(next)) setSeries(next); else { if (next.series) setSeries(next.series); o = { ...o, ...next, series: [] }; } draw(); return api; },
+      // 실시간: 이름이 같은 계열에 점 하나 더하기 (없으면 새 계열). color 를 주면 그 색으로 (app.ble 의 장치 색)
+      add(label, point, color) {
+        let s = series.find((x) => x.label === label);
+        if (!s) { s = { label, color: color || COLORS[series.length % COLORS.length], points: [], line: true }; series.push(s); }
+        s.points.push(point); if (s.points.length > o.maxPoints) s.points.splice(0, s.points.length - o.maxPoints);
+        redraw(); return api;
+      },
+      clear() { series.forEach((s) => { s.points = []; }); draw(); return api; },
+      fits: () => fits.map((f, i) => f && { label: series[i].label, ...f }),
+      series: () => series.map((s) => ({ label: s.label, color: s.color, points: s.points.slice() })),
+      svg: () => plot.innerHTML,
+      downloadPng(name = '그래프') {
+        const svg = plot.querySelector('svg'); if (!svg) return;
+        const css = getComputedStyle(root);
+        const clone = svg.cloneNode(true);
+        clone.insertAdjacentHTML('afterbegin', '<style>text{font:12px sans-serif;fill:' + css.color + '}.grid{stroke:#ddd}.axis{stroke:#555}.fit{fill:none;stroke-width:2;stroke-dasharray:6 4}.conn{fill:none;stroke-width:1.5;opacity:.6}</style><rect width="100%" height="100%" fill="#fff"/>');
+        const img = new Image(), w = +svg.getAttribute('width'), h = +svg.getAttribute('height');
+        img.onload = () => { const cv = document.createElement('canvas'); cv.width = w * 2; cv.height = h * 2; const cx = cv.getContext('2d'); cx.scale(2, 2); cx.drawImage(img, 0, 0); const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = name + '.png'; a.click(); };
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(clone));
+      },
+      destroy() { if (ro) ro.disconnect(); root.innerHTML = ''; root.classList.remove('ide-lab'); },
+    };
+    return api;
+  }
+
+  A.lab = { fit, stats, errorRate, sig, csv, downloadCsv, chart, colors: COLORS.slice() };
+})();
+(() => {
+  const A = window.__ideApp;
+  if (A.motion) return;
+
+  const sensorKit = (cfg) => {
+    const ns = cfg.ns, KEEP = cfg.keep || 60;
+    const buf = [];
+    const mounts = new Set();
+    let st = null, lastSet = 0, measureCancel = null;
+    const now = () => performance.now() / 1000;
+    const pub = () => st ? { running: true, practice: st.practice, phase: st.phase, source: st.source || null, latest: buf.length ? buf[buf.length - 1] : null } : { running: false, phase: 'stopped' };
+    const fmtNum = (v, d) => (v == null || !Number.isFinite(v)) ? '--' : (Math.abs(v) >= 100 || d === 0 ? Math.round(v).toString() : v.toFixed(d == null ? 1 : d));
+
+    function status(phase, message, force) {
+      if (!st) return;
+      const changed = st.phase !== phase || st.message !== message;
+      st.phase = phase; st.message = message || '';
+      if (changed || force) { A.set(ns, pub()); A.emit(ns + ':status', { ...pub(), message: st.message }); mounts.forEach((m) => m.status()); }
+    }
+    function push(s) {
+      if (!st) return;
+      if (s.t == null) s.t = now() - st.t0;
+      buf.push(s);
+      while (buf.length && s.t - buf[0].t > KEEP) buf.shift();
+      A.emit(ns + ':data', s);
+      if (s.t - lastSet > 0.5) { lastSet = s.t; A.set(ns, pub()); }
+      if (st.phase === 'starting' || st.phase === 'waiting') status('ok', cfg.messages.ok || '');
+    }
+    async function start(opts = {}) {
+      if (st) stop();
+      st = { practice: !!opts.practice, t0: now(), phase: 'starting', message: '', opts };
+      buf.length = 0; lastSet = 0;
+      A.set(ns, pub()); A.emit(ns + ':status', { ...pub(), message: '켜는 중…' }); mounts.forEach((m) => m.status());
+      if (st.practice) {
+        st.source = 'practice';
+        if (opts.manual !== true) st.stopPractice = cfg.practice(K, opts);
+        status('ok', cfg.messages.practice || '연습용 가짜 값이에요. 진짜 센서가 아니에요.', true);
+        return { ok: true, practice: true, source: 'practice' };
+      }
+      let r;
+      try { r = await cfg.start(opts, st); }
+      catch (e) { r = { ok: false, reason: 'error', message: (cfg.errMessage && cfg.errMessage(e)) || ('센서를 켜지 못했어요: ' + ((e && e.message) || e)) }; }
+      if (!st) return { ok: false, reason: 'stopped', message: '꺼졌어요.' };
+      if (!r || !r.ok) {
+        const res = { ok: false, reason: (r && r.reason) || 'error', message: (r && r.message) || '센서를 켜지 못했어요.' };
+        stop(); A.emit(ns + ':error', res); mounts.forEach((m) => m.status(res.message, true)); return res;
+      }
+      if (r.source) st.source = r.source;
+      status(buf.length ? 'ok' : 'waiting', r.note || (buf.length ? cfg.messages.ok : cfg.messages.waiting) || '', true);
+      return { ok: true, practice: false, ...r };
+    }
+    function stop() {
+      if (!st) return;
+      const was = st; st = null;
+      if (measureCancel) { const f = measureCancel; measureCancel = null; f(); }
+      if (was.stopPractice) try { was.stopPractice(); } catch (e) {}
+      try { cfg.stop && cfg.stop(was); } catch (e) {}
+      A.set(ns, pub()); A.emit(ns + ':status', { running: false, phase: 'stopped', message: '' });
+      mounts.forEach((m) => m.status());
+    }
+    const statOf = (vals) => {
+      const v = vals.filter((x) => x != null && Number.isFinite(x));
+      if (!v.length) return { n: 0, mean: null, min: null, max: null, sd: null };
+      const mean = v.reduce((a, b) => a + b, 0) / v.length;
+      const sd = v.length > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (v.length - 1)) : 0;
+      return { n: v.length, mean, min: Math.min(...v), max: Math.max(...v), sd };
+    };
+    // seconds 초 동안 들어온 값을 모아 돌려준다. onProgress({ left, done, latest })
+    function measure(seconds = 10, onProgress) {
+      return new Promise((resolve) => {
+        if (!st) { resolve({ ok: false, message: '먼저 켜기를 눌러 주세요.' }); return; }
+        if (measureCancel) { const f = measureCancel; measureCancel = null; f(); }
+        const need = Math.max(0.5, +seconds || 10), from = buf.length ? buf[buf.length - 1].t : 0, samples = [];
+        let done = false;
+        const off = A.on(ns + ':data', (s) => { if (s.t >= from) samples.push(s); });
+        const t0 = now();
+        const tick = setInterval(() => {
+          const el = now() - t0;
+          if (onProgress) try { onProgress({ left: Math.max(0, need - el), done: Math.min(1, el / need), latest: buf[buf.length - 1] || null }); } catch (e) {}
+          if (el >= need) finish(true);
+        }, 100);
+        function finish(ok, message) {
+          if (done) return; done = true; clearInterval(tick); off(); measureCancel = null;
+          const keys = {};
+          for (const s of samples) for (const k in s) if (k !== 't' && typeof s[k] === 'number') keys[k] = 1;
+          const stats = {}; for (const k in keys) stats[k] = statOf(samples.map((s) => s[k]));
+          const res = { ok: ok && samples.length > 0, seconds: Math.round((now() - t0) * 10) / 10, samples, stats };
+          if (!ok) res.message = message || '측정을 멈췄어요.';
+          else if (!samples.length) res.message = '값이 하나도 들어오지 않았어요. 센서가 켜졌는지 확인해 주세요.';
+          A.emit(ns + ':measured', res);
+          resolve(res);
+        }
+        measureCancel = () => finish(false, '측정을 멈췄어요.');
+      });
+    }
+    function cancelMeasure() { if (measureCancel) { const f = measureCancel; measureCancel = null; f(); } }
+    // 📈 app.lab 그래프에 실시간으로 점 더하기 → 그만 그리는 함수
+    function pipe(chart, o = {}) {
+      const v = cfg.views[o.view || cfg.view] || {};
+      const key = o.key || v.key, label = o.label || v.label || key, every = o.every == null ? 0.1 : +o.every;
+      let last = -1e9, t0 = o.t0 == null ? null : +o.t0;
+      return A.on(ns + ':data', (s) => {
+        if (s[key] == null || !Number.isFinite(s[key])) return;
+        if (t0 == null) t0 = s.t;
+        if (s.t - last < every) return;
+        last = s.t;
+        chart.add(label, { x: Math.round((s.t - t0) * 1000) / 1000, y: s[key] }, o.color);
+      });
+    }
+
+    // 화면 칸: 큰 숫자 + 단위 + 작은 설명 + 실시간 그림 + 안내 글 + (켜기/끄기/연습용 버튼)
+    function mount(sel, o = {}) {
+      const root = typeof sel === 'string' ? document.querySelector(sel) : sel;
+      if (!root) return null;
+      let viewName = o.show && cfg.views[o.show] ? o.show : cfg.view;
+      root.classList.add('ide-sensor');
+      root.setAttribute('data-ide-live', ns); // 제작기 자동 점검: 센서 상태 글은 저장 자료가 아님
+      root.innerHTML = '<div class="ide-sensor-top"><span class="ide-sensor-ic" aria-hidden="true">' + cfg.icon + '</span>' +
+        '<div class="ide-sensor-num"><b>--</b><small class="ide-sensor-unit"></small><span class="ide-sensor-sub"></span></div>' +
+        '<span class="ide-sensor-src"></span></div>' +
+        (Object.keys(cfg.views).length > 1 && o.tabs !== false ? '<div class="ide-sensor-tabs" role="tablist">' + Object.keys(cfg.views).map((k) => '<button type="button" role="tab" data-v="' + k + '">' + cfg.views[k].label + '</button>').join('') + '</div>' : '') +
+        '<canvas class="ide-sensor-graph" aria-label="실시간 그림"></canvas><p class="ide-sensor-msg" role="status"></p>' +
+        (o.buttons === false ? '' : '<div class="ide-sensor-btns"><button type="button" class="ide-sensor-go">▶ 켜기</button><button type="button" class="ide-sensor-practice" hidden>연습용으로 해 보기</button></div>');
+      const num = root.querySelector('.ide-sensor-num b'), unit = root.querySelector('.ide-sensor-unit'), sub = root.querySelector('.ide-sensor-sub');
+      const src = root.querySelector('.ide-sensor-src'), msg = root.querySelector('.ide-sensor-msg'), canvas = root.querySelector('canvas');
+      const go = root.querySelector('.ide-sensor-go'), prac = root.querySelector('.ide-sensor-practice');
+      if (o.height) canvas.style.height = o.height + 'px';
+      let raf = 0, lastErr = '';
+      const SRC = { practice: '연습용', sensor: '빛 센서', camera: '카메라로 어림', mic: '마이크', motion: '움직임 센서' };
+      const m = {
+        status(text, isErr) {
+          if (isErr) lastErr = text || '';
+          const p = st ? st.phase : 'stopped';
+          root.dataset.phase = isErr ? 'error' : p;
+          msg.textContent = isErr ? text : (st ? st.message : (lastErr || o.idle || cfg.messages.idle || ''));
+          src.textContent = st ? (SRC[st.source] || '') : '';
+          if (go) { go.textContent = st ? '■ 끄기' : '▶ 켜기'; go.classList.toggle('on', !!st); }
+          if (prac) prac.hidden = !(lastErr && !st);
+          if (!st) { num.textContent = '--'; sub.textContent = ''; }
+        },
+      };
+      const tabs = root.querySelector('.ide-sensor-tabs');
+      const markTab = () => { if (tabs) tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', b.dataset.v === viewName ? 'true' : 'false')); unit.textContent = cfg.views[viewName].unit || ''; };
+      markTab();
+      root.addEventListener('click', async (ev) => {
+        const b = ev.target.closest && ev.target.closest('button');
+        if (!b || !root.contains(b)) return;
+        if (b.dataset.v) { viewName = b.dataset.v; markTab(); return; }
+        if (b === go) { if (st) stop(); else { lastErr = ''; go.disabled = true; await start(o.startOptions || {}); go.disabled = false; } return; }
+        if (b === prac) { lastErr = ''; await start({ ...(o.startOptions || {}), practice: true }); }
+      });
+      function draw() {
+        raf = requestAnimationFrame(draw);
+        const v = cfg.views[viewName], last = buf[buf.length - 1];
+        if (st && last) { const t = v.fmt ? v.fmt(last) : fmtNum(last[v.key], v.digits); if (num.textContent !== t) num.textContent = t; const s2 = v.sub ? v.sub(last) : ''; if (sub.textContent !== s2) sub.textContent = s2; }
+        const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+        const c = canvas.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+        if (v.draw) { v.draw(c, w, h, K); return; }
+        const span = o.seconds || 10, keys = v.keys || [v.key];
+        if (buf.length < 2) return;
+        const tEnd = buf[buf.length - 1].t;
+        let lo = Infinity, hi = -Infinity;
+        for (const p of buf) { if (tEnd - p.t > span) continue; for (const k of keys) { const y = p[k]; if (y != null && Number.isFinite(y)) { lo = Math.min(lo, y); hi = Math.max(hi, y); } } }
+        if (v.range) { lo = Math.min(lo, v.range[0]); hi = Math.max(hi, v.range[1]); }
+        if (!Number.isFinite(lo)) return;
+        if (hi - lo < (v.minSpan || 1e-6)) { const mid = (hi + lo) / 2; lo = mid - (v.minSpan || 1) / 2; hi = mid + (v.minSpan || 1) / 2; }
+        const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+        c.font = '11px system-ui, sans-serif'; c.fillStyle = 'rgba(120,120,120,.9)';
+        c.fillText(fmtNum(hi, v.digits), 4, 12); c.fillText(fmtNum(lo, v.digits), 4, h - 4);
+        c.strokeStyle = 'rgba(128,128,128,.2)'; c.lineWidth = 1; c.beginPath(); c.moveTo(0, h / 2); c.lineTo(w, h / 2); c.stroke();
+        const colors = v.colors || [v.color || getComputedStyle(root).getPropertyValue('--ide-sensor-color').trim() || '#1c7ed6'];
+        keys.forEach((k, ki) => {
+          c.strokeStyle = colors[ki % colors.length]; c.lineWidth = 2.2; c.lineJoin = 'round'; c.beginPath();
+          let first = true;
+          for (const p of buf) { if (tEnd - p.t > span) continue; const y0 = p[k]; if (y0 == null || !Number.isFinite(y0)) { first = true; continue; } const x = w - (tEnd - p.t) / span * w, y = h - (y0 - lo) / (hi - lo) * h; if (first) { c.moveTo(x, y); first = false; } else c.lineTo(x, y); }
+          c.stroke();
+        });
+        if (v.legend) { c.font = '12px system-ui, sans-serif'; let x = 40; keys.forEach((k, ki) => { c.fillStyle = colors[ki % colors.length]; c.fillText('● ' + v.legend[ki], x, 13); x += c.measureText('● ' + v.legend[ki]).width + 10; }); }
+      }
+      draw();
+      mounts.add(m);
+      m.status();
+      return {
+        show(name) { if (cfg.views[name]) { viewName = name; markTab(); } },
+        destroy() { cancelAnimationFrame(raf); mounts.delete(m); root.innerHTML = ''; root.classList.remove('ide-sensor'); root.removeAttribute('data-ide-live'); },
+      };
+    }
+
+    const K = {
+      push, status, now, st: () => st, buf,
+      api: { start, stop, state: pub, mount, measure, cancelMeasure, pipe, samples: (sec) => { if (!sec || !buf.length) return buf.slice(); const e = buf[buf.length - 1].t; return buf.filter((p) => e - p.t <= sec); }, latest: () => buf[buf.length - 1] || null },
+    };
+    window.addEventListener('pagehide', stop);
+    return K;
+  };
+
+  const G = 9.80665;
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const proto = () => (window.location && window.location.protocol) || 'https:';
+  const MSG = {
+    file: "휴대폰에서 파일로 열면 움직임 센서가 안 켜져요. 선생님이 알려 준 https:// 로 시작하는 주소로 열어 주세요.",
+    insecure: "움직임 센서는 주소가 https:// 로 시작하는 곳(또는 이 컴퓨터에서 연 파일)에서만 켜져요. 선생님이 올린 https 주소로 열어 주세요.",
+    nosensor: '이 기기에서는 움직임 센서 값이 들어오지 않아요 (컴퓨터에는 보통 없어요). 휴대폰으로 열거나 연습용으로 해 보세요.',
+    denied: isIOS ? '움직임 센서가 막혀 있어요. 페이지를 새로 고친 뒤 켜기를 누르고 "허용"을 눌러 주세요. (안 되면 설정 › 앱 › Safari › "동작 및 방향 접근" 켜기)'
+      : '움직임 센서가 막혀 있어요. 주소창 옆 🔒(또는 ⓘ) › 사이트 설정 › "동작 센서"를 허용으로 바꿔 주세요.',
+    idle: '켜기를 누르면 휴대폰 기울기와 흔들림이 바로 그려져요.',
+    waiting: '센서 값을 기다리는 중… 휴대폰을 살짝 움직여 보세요.',
+    ok: '재고 있어요.',
+    practice: '연습용 가짜 값이에요. 진짜 센서가 아니에요.',
+  };
+
+  function supported() {
+    if (proto() === 'content:') return { ok: false, reason: 'file', message: MSG.file, ios: isIOS };
+    if (!window.isSecureContext) return { ok: false, reason: 'insecure', message: MSG.insecure, ios: isIOS };
+    if (!('DeviceMotionEvent' in window) && !('DeviceOrientationEvent' in window)) return { ok: false, reason: 'nosensor', message: MSG.nosensor, ios: isIOS };
+    return { ok: true, reason: null, message: '', ios: isIOS, needsPermission: typeof (window.DeviceMotionEvent && window.DeviceMotionEvent.requestPermission) === 'function' };
+  }
+
+  const r1 = (v) => Math.round(v * 10) / 10, r3 = (v) => Math.round(v * 1000) / 1000;
+  const deg = (r) => r * 180 / Math.PI;
+  let ori = { alpha: null, beta: null, gamma: null, heading: null };
+  let grav = null, listeners = [], fall = null, lastFall = null;
+
+  // 센서 값 하나 → 표준 모양으로. g: 중력 포함 가속도(m/s²), lin: 중력 뺀 가속도(없으면 null), rot: 회전 빠르기(°/s)
+  // 표준 모양 { t, a: 전체 가속도 크기(가만히 두면 9.8, 떨어지는 동안 0 근처), shake: 흔들림 크기(중력 뺀 가속도 크기),
+  //   ax, ay, az: 중력 뺀 가속도(휴대폰 기준 x 오른쪽·y 위쪽·z 화면 밖), gx, gy, gz: 중력 포함 가속도,
+  //   tilt: 바닥에서 기울어진 각(°, 평평히 놓으면 0, 세우면 90), tiltX: 앞뒤 기울기(°), tiltY: 좌우 기울기(°),
+  //   rot: 회전 빠르기 크기(°/s), heading: 나침반 방위(°, 북 0·동 90, 모르면 null) }
+  function feed(t, g, lin, rot) {
+    const K2 = K.st(); if (!K2) return;
+    if (!g || g.x == null) return;
+    const dtPrev = K.buf.length ? t - K.buf[K.buf.length - 1].t : 0.02;
+    if (dtPrev <= 0) return;
+    // 중력 방향(느린 흐름) 따로 모으기: 중력 뺀 값이 없는 기기용 + 기울기 계산용
+    const k = 1 - Math.exp(-Math.min(0.2, dtPrev) / 0.25);
+    grav = grav ? { x: grav.x + (g.x - grav.x) * k, y: grav.y + (g.y - grav.y) * k, z: grav.z + (g.z - grav.z) * k } : { ...g };
+    const L = lin && lin.x != null ? lin : { x: g.x - grav.x, y: g.y - grav.y, z: g.z - grav.z };
+    const a = Math.hypot(g.x, g.y, g.z), gm = Math.hypot(grav.x, grav.y, grav.z) || 1;
+    const tilt = deg(Math.acos(Math.min(1, Math.abs(grav.z) / gm)));
+    const tiltX = ori.beta != null ? ori.beta : deg(Math.atan2(Math.abs(grav.y) * Math.sign(grav.y || 1), Math.abs(grav.z)));
+    const tiltY = ori.gamma != null ? ori.gamma : deg(Math.atan2(Math.abs(grav.x) * Math.sign(grav.x || 1), Math.hypot(grav.y, grav.z)));
+    const s = {
+      t: r3(t), a: r3(a), shake: r3(Math.hypot(L.x, L.y, L.z)),
+      ax: r3(L.x), ay: r3(L.y), az: r3(L.z), gx: r3(g.x), gy: r3(g.y), gz: r3(g.z),
+      tilt: r1(tilt), tiltX: r1(tiltX), tiltY: r1(tiltY),
+      rot: rot ? r1(Math.hypot(rot.alpha || 0, rot.beta || 0, rot.gamma || 0)) : null,
+      heading: ori.heading != null ? Math.round(ori.heading) : null,
+    };
+    // 자유 낙하: 전체 가속도가 거의 0 인 동안 = 떨어지는 중. 다시 커지면(받힘) 떨어진 시간으로 높이 구하기
+    if (a < 3) { if (!fall) fall = { t0: t, min: a }; else fall.min = Math.min(fall.min, a); }
+    else if (fall) {
+      const d = t - fall.t0;
+      if (d >= 0.08 && d <= 2) {
+        lastFall = { t: r3(fall.t0), duration: r3(d), height: Math.round(0.5 * G * d * d * 1000) / 1000, heightCm: r1(0.5 * G * d * d * 100) };
+        A.emit('motion:fall', lastFall);
+      }
+      fall = null;
+    }
+    K.push(s);
+  }
+
+  function onMotion(e) {
+    const K2 = K.st(); if (!K2 || K2.practice) return;
+    const g = e.accelerationIncludingGravity, lin = e.acceleration;
+    if (!g || g.x == null) return;
+    // 아이폰 사파리는 중력 포함 가속도 부호가 안드로이드와 반대 → 안드로이드처럼(가만히 화면 위로 두면 z = +9.8) 맞춘다
+    const flip = isIOS ? -1 : 1;
+    feed(K.now() - K2.t0, { x: g.x * flip, y: g.y * flip, z: g.z * flip }, lin && lin.x != null ? { x: lin.x * flip, y: lin.y * flip, z: lin.z * flip } : null, e.rotationRate);
+  }
+  function onOrient(e) {
+    if (e.beta != null) { ori.beta = e.beta; ori.gamma = e.gamma; }
+    if (e.webkitCompassHeading != null) ori.heading = e.webkitCompassHeading;
+    else if (e.absolute && e.alpha != null) ori.heading = (360 - e.alpha) % 360;
+  }
+  const listen = (type, fn) => { window.addEventListener(type, fn); listeners.push([type, fn]); };
+
+  const K = sensorKit({
+    ns: 'motion', icon: '📱', messages: MSG, view: 'tilt',
+    views: {
+      tilt: { key: 'tilt', unit: '°', label: '기울기', digits: 0, keys: ['tiltX', 'tiltY'], colors: ['#1c7ed6', '#e8590c'], legend: ['앞뒤', '좌우'], range: [-10, 10],
+        fmt: (s) => String(Math.round(s.tilt)), sub: (s) => '앞뒤 ' + Math.round(s.tiltX) + '° · 좌우 ' + Math.round(s.tiltY) + '° (평평하면 0°)' },
+      accel: { key: 'a', unit: 'm/s²', label: '가속도', digits: 1, range: [0, 12], minSpan: 2,
+        sub: (s) => '흔들림 ' + s.shake.toFixed(1) + ' m/s² · 가만히 두면 약 9.8' },
+      xyz: { key: 'ax', unit: 'm/s²', label: 'x·y·z', digits: 1, keys: ['ax', 'ay', 'az'], colors: ['#e03131', '#2f9e44', '#1c7ed6'], legend: ['x', 'y', 'z'], minSpan: 2,
+        fmt: (s) => s.shake.toFixed(1), sub: (s) => '중력 뺀 가속도 x ' + s.ax.toFixed(1) + ' · y ' + s.ay.toFixed(1) + ' · z ' + s.az.toFixed(1) },
+      compass: { key: 'heading', unit: '°', label: '방위', digits: 0, range: [0, 360],
+        fmt: (s) => s.heading == null ? '--' : String(s.heading), sub: (s) => s.heading == null ? '이 기기는 나침반 값을 주지 않아요' : ['북', '북동', '동', '남동', '남', '남서', '서', '북서'][Math.round(s.heading / 45) % 8] + '쪽 (북 0° · 동 90°)' },
+    },
+    async start(opts, st) {
+      const sup = supported();
+      if (!sup.ok) return sup;
+      // 아이폰: 버튼을 누른 그 순간에 물어야 한다 (await 앞에 다른 await 를 두지 말 것)
+      if (sup.needsPermission) {
+        let p = 'denied';
+        try { p = await window.DeviceMotionEvent.requestPermission(); } catch (e) { p = 'denied'; }
+        if (p !== 'granted') return { ok: false, reason: 'denied', message: MSG.denied };
+        try { if (window.DeviceOrientationEvent && window.DeviceOrientationEvent.requestPermission) await window.DeviceOrientationEvent.requestPermission(); } catch (e) {}
+      }
+      grav = null; fall = null; ori = { alpha: null, beta: null, gamma: null, heading: null };
+      st.source = 'motion';
+      listen('devicemotion', onMotion);
+      listen('deviceorientation', onOrient);
+      if ('ondeviceorientationabsolute' in window) listen('deviceorientationabsolute', onOrient);
+      // 컴퓨터처럼 센서가 없으면 이벤트가 아예 안 오거나 값이 비어 온다 → 잠깐 기다려 보고 알려 준다
+      const t0 = K.now();
+      while (K.st() === st && !K.buf.length && K.now() - t0 < (opts.wait || 1.5)) await new Promise((r) => setTimeout(r, 100));
+      if (K.st() !== st) return { ok: false, reason: 'stopped', message: '꺼졌어요.' };
+      if (!K.buf.length) return { ok: false, reason: 'nosensor', message: MSG.nosensor };
+      return { ok: true, source: 'motion' };
+    },
+    stop() { listeners.forEach(([t, f]) => window.removeEventListener(t, f)); listeners = []; fall = null; },
+    // 연습용: 진자(기본)·낙하·기울이기·흔들기·가만히
+    practice(Kk, opts) {
+      let t = 0, nextDrop = 2;
+      const mode = () => (Kk.st() && Kk.st().practiceMode) || opts.mode || 'pendulum';
+      const period = () => (Kk.st() && Kk.st().practicePeriod) || opts.period || 1.6;
+      const id = setInterval(() => {
+        for (let k = 0; k < 5; k++) {
+          t += 0.02;
+          const n = () => (Math.random() - 0.5) * 0.15;
+          let g = { x: n(), y: n(), z: G + n() }, rot = { alpha: 0, beta: 0, gamma: 0 };
+          const m = mode();
+          if (m === 'pendulum') { // 줄에 매달아 흔들기: 화면이 앞을 보게 세운 채 좌우로
+            const th = 0.35 * Math.exp(-t / 60) * Math.sin(2 * Math.PI * t / period());
+            g = { x: G * Math.sin(th) + n(), y: G * Math.cos(th) + n(), z: n() };
+            rot = { alpha: 0, beta: 0, gamma: deg(0.35 * 2 * Math.PI / period() * Math.cos(2 * Math.PI * t / period())) };
+          } else if (m === 'tilt') { const th = (Math.sin(t * 0.4) * 0.5 + 0.5) * Math.PI / 3; g = { x: n(), y: G * Math.sin(th) + n(), z: G * Math.cos(th) + n() }; }
+          else if (m === 'shake') { const s = 6 * Math.sin(t * 2 * Math.PI * 3) * (Math.sin(t * 0.7) > 0 ? 1 : 0.1); g = { x: s + n(), y: n(), z: G + n() }; }
+          else if (m === 'drop' && t >= nextDrop) { // 0.32초 떨어짐 → 약 50cm
+            if (t < nextDrop + 0.32) g = { x: n() * 0.5, y: n() * 0.5, z: n() * 0.5 };
+            else if (t < nextDrop + 0.4) g = { x: n(), y: n(), z: 3.5 * G };
+            else nextDrop += 4;
+          }
+          feed(t, g, null, rot);
+        }
+      }, 100);
+      return () => clearInterval(id);
+    },
+    errMessage: (e) => (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) ? MSG.denied : '움직임 센서를 켜지 못했어요: ' + ((e && e.message) || e),
+  });
+
+  // 진자 주기: 최근 seconds 초 동안 가장 크게 흔들린 값(key, 기본은 알아서 고름)이 0 을 몇 번 지나는지로 주기를 구한다
+  // → { ok, period(초), freq(Hz), swings(왕복 수), key, message }
+  function period(o = {}) {
+    const sec = o.seconds || 10, pts = K.api.samples(sec);
+    if (pts.length < 20) return { ok: false, message: '자료가 모자라요. 몇 번 더 흔든 뒤 다시 눌러 주세요.' };
+    const cands = o.key ? [o.key] : ['gx', 'gy', 'gz', 'tiltX', 'tiltY'];
+    let key = cands[0], best = -1;
+    for (const k of cands) { const v = pts.map((p) => p[k]).filter(Number.isFinite); const m = v.reduce((a, b) => a + b, 0) / v.length; const s = v.reduce((a, b) => a + (b - m) * (b - m), 0); if (s > best) { best = s; key = k; } }
+    const v = pts.map((p) => p[key]), mean = v.reduce((a, b) => a + b, 0) / v.length;
+    const amp = Math.max(...v.map((x) => Math.abs(x - mean)));
+    if (!(amp > 0.05)) return { ok: false, key, message: '거의 흔들리지 않았어요. 조금 더 크게 흔들어 주세요.' };
+    const hy = amp * 0.15, cross = [];
+    let side = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const x = v[i] - mean;
+      const ns = x > hy ? 1 : x < -hy ? -1 : side;
+      if (side && ns !== side) {
+        // 0 을 지난 때를 앞뒤 두 점 사이에서 어림
+        let j = i; while (j > 0 && Math.sign(v[j - 1] - mean) === ns) j--;
+        const xa = v[j - 1] - mean, xb = v[j] - mean, ta = pts[j - 1].t, tb = pts[j].t;
+        cross.push(xb !== xa ? ta + (0 - xa) * (tb - ta) / (xb - xa) : tb);
+      }
+      side = ns;
+    }
+    if (cross.length < 3) return { ok: false, key, message: '왕복이 모자라요. 2~3번 이상 흔들린 뒤 다시 눌러 주세요.' };
+    const P = 2 * (cross[cross.length - 1] - cross[0]) / (cross.length - 1);
+    return { ok: true, key, period: r3(P), freq: r3(1 / P), swings: Math.floor((cross.length - 1) / 2) };
+  }
+
+  A.motion = {
+    supported, ...K.api, period,
+    lastFall: () => lastFall,
+    // 연습용 가짜 값 바꾸기: mode('pendulum'|'drop'|'tilt'|'shake'|'still'), period(초)
+    practice: { mode(m) { const s = K.st(); if (s && s.practice) s.practiceMode = m; }, period(p) { const s = K.st(); if (s && s.practice) s.practicePeriod = +p || 1.6; } },
+    messages: MSG,
+    __feed: (t, g, lin, rot) => feed(t, g, lin, rot), // 시험용
+  };
+  document.addEventListener('visibilitychange', () => { const s = K.st(); if (document.hidden && s && !s.practice) A.motion.stop(); });
+})();
+(() => {
+  const A = window.__ideApp;
+  if (A.sound) return;
+
+  const sensorKit = (cfg) => {
+    const ns = cfg.ns, KEEP = cfg.keep || 60;
+    const buf = [];
+    const mounts = new Set();
+    let st = null, lastSet = 0, measureCancel = null;
+    const now = () => performance.now() / 1000;
+    const pub = () => st ? { running: true, practice: st.practice, phase: st.phase, source: st.source || null, latest: buf.length ? buf[buf.length - 1] : null } : { running: false, phase: 'stopped' };
+    const fmtNum = (v, d) => (v == null || !Number.isFinite(v)) ? '--' : (Math.abs(v) >= 100 || d === 0 ? Math.round(v).toString() : v.toFixed(d == null ? 1 : d));
+
+    function status(phase, message, force) {
+      if (!st) return;
+      const changed = st.phase !== phase || st.message !== message;
+      st.phase = phase; st.message = message || '';
+      if (changed || force) { A.set(ns, pub()); A.emit(ns + ':status', { ...pub(), message: st.message }); mounts.forEach((m) => m.status()); }
+    }
+    function push(s) {
+      if (!st) return;
+      if (s.t == null) s.t = now() - st.t0;
+      buf.push(s);
+      while (buf.length && s.t - buf[0].t > KEEP) buf.shift();
+      A.emit(ns + ':data', s);
+      if (s.t - lastSet > 0.5) { lastSet = s.t; A.set(ns, pub()); }
+      if (st.phase === 'starting' || st.phase === 'waiting') status('ok', cfg.messages.ok || '');
+    }
+    async function start(opts = {}) {
+      if (st) stop();
+      st = { practice: !!opts.practice, t0: now(), phase: 'starting', message: '', opts };
+      buf.length = 0; lastSet = 0;
+      A.set(ns, pub()); A.emit(ns + ':status', { ...pub(), message: '켜는 중…' }); mounts.forEach((m) => m.status());
+      if (st.practice) {
+        st.source = 'practice';
+        if (opts.manual !== true) st.stopPractice = cfg.practice(K, opts);
+        status('ok', cfg.messages.practice || '연습용 가짜 값이에요. 진짜 센서가 아니에요.', true);
+        return { ok: true, practice: true, source: 'practice' };
+      }
+      let r;
+      try { r = await cfg.start(opts, st); }
+      catch (e) { r = { ok: false, reason: 'error', message: (cfg.errMessage && cfg.errMessage(e)) || ('센서를 켜지 못했어요: ' + ((e && e.message) || e)) }; }
+      if (!st) return { ok: false, reason: 'stopped', message: '꺼졌어요.' };
+      if (!r || !r.ok) {
+        const res = { ok: false, reason: (r && r.reason) || 'error', message: (r && r.message) || '센서를 켜지 못했어요.' };
+        stop(); A.emit(ns + ':error', res); mounts.forEach((m) => m.status(res.message, true)); return res;
+      }
+      if (r.source) st.source = r.source;
+      status(buf.length ? 'ok' : 'waiting', r.note || (buf.length ? cfg.messages.ok : cfg.messages.waiting) || '', true);
+      return { ok: true, practice: false, ...r };
+    }
+    function stop() {
+      if (!st) return;
+      const was = st; st = null;
+      if (measureCancel) { const f = measureCancel; measureCancel = null; f(); }
+      if (was.stopPractice) try { was.stopPractice(); } catch (e) {}
+      try { cfg.stop && cfg.stop(was); } catch (e) {}
+      A.set(ns, pub()); A.emit(ns + ':status', { running: false, phase: 'stopped', message: '' });
+      mounts.forEach((m) => m.status());
+    }
+    const statOf = (vals) => {
+      const v = vals.filter((x) => x != null && Number.isFinite(x));
+      if (!v.length) return { n: 0, mean: null, min: null, max: null, sd: null };
+      const mean = v.reduce((a, b) => a + b, 0) / v.length;
+      const sd = v.length > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (v.length - 1)) : 0;
+      return { n: v.length, mean, min: Math.min(...v), max: Math.max(...v), sd };
+    };
+    // seconds 초 동안 들어온 값을 모아 돌려준다. onProgress({ left, done, latest })
+    function measure(seconds = 10, onProgress) {
+      return new Promise((resolve) => {
+        if (!st) { resolve({ ok: false, message: '먼저 켜기를 눌러 주세요.' }); return; }
+        if (measureCancel) { const f = measureCancel; measureCancel = null; f(); }
+        const need = Math.max(0.5, +seconds || 10), from = buf.length ? buf[buf.length - 1].t : 0, samples = [];
+        let done = false;
+        const off = A.on(ns + ':data', (s) => { if (s.t >= from) samples.push(s); });
+        const t0 = now();
+        const tick = setInterval(() => {
+          const el = now() - t0;
+          if (onProgress) try { onProgress({ left: Math.max(0, need - el), done: Math.min(1, el / need), latest: buf[buf.length - 1] || null }); } catch (e) {}
+          if (el >= need) finish(true);
+        }, 100);
+        function finish(ok, message) {
+          if (done) return; done = true; clearInterval(tick); off(); measureCancel = null;
+          const keys = {};
+          for (const s of samples) for (const k in s) if (k !== 't' && typeof s[k] === 'number') keys[k] = 1;
+          const stats = {}; for (const k in keys) stats[k] = statOf(samples.map((s) => s[k]));
+          const res = { ok: ok && samples.length > 0, seconds: Math.round((now() - t0) * 10) / 10, samples, stats };
+          if (!ok) res.message = message || '측정을 멈췄어요.';
+          else if (!samples.length) res.message = '값이 하나도 들어오지 않았어요. 센서가 켜졌는지 확인해 주세요.';
+          A.emit(ns + ':measured', res);
+          resolve(res);
+        }
+        measureCancel = () => finish(false, '측정을 멈췄어요.');
+      });
+    }
+    function cancelMeasure() { if (measureCancel) { const f = measureCancel; measureCancel = null; f(); } }
+    // 📈 app.lab 그래프에 실시간으로 점 더하기 → 그만 그리는 함수
+    function pipe(chart, o = {}) {
+      const v = cfg.views[o.view || cfg.view] || {};
+      const key = o.key || v.key, label = o.label || v.label || key, every = o.every == null ? 0.1 : +o.every;
+      let last = -1e9, t0 = o.t0 == null ? null : +o.t0;
+      return A.on(ns + ':data', (s) => {
+        if (s[key] == null || !Number.isFinite(s[key])) return;
+        if (t0 == null) t0 = s.t;
+        if (s.t - last < every) return;
+        last = s.t;
+        chart.add(label, { x: Math.round((s.t - t0) * 1000) / 1000, y: s[key] }, o.color);
+      });
+    }
+
+    // 화면 칸: 큰 숫자 + 단위 + 작은 설명 + 실시간 그림 + 안내 글 + (켜기/끄기/연습용 버튼)
+    function mount(sel, o = {}) {
+      const root = typeof sel === 'string' ? document.querySelector(sel) : sel;
+      if (!root) return null;
+      let viewName = o.show && cfg.views[o.show] ? o.show : cfg.view;
+      root.classList.add('ide-sensor');
+      root.setAttribute('data-ide-live', ns); // 제작기 자동 점검: 센서 상태 글은 저장 자료가 아님
+      root.innerHTML = '<div class="ide-sensor-top"><span class="ide-sensor-ic" aria-hidden="true">' + cfg.icon + '</span>' +
+        '<div class="ide-sensor-num"><b>--</b><small class="ide-sensor-unit"></small><span class="ide-sensor-sub"></span></div>' +
+        '<span class="ide-sensor-src"></span></div>' +
+        (Object.keys(cfg.views).length > 1 && o.tabs !== false ? '<div class="ide-sensor-tabs" role="tablist">' + Object.keys(cfg.views).map((k) => '<button type="button" role="tab" data-v="' + k + '">' + cfg.views[k].label + '</button>').join('') + '</div>' : '') +
+        '<canvas class="ide-sensor-graph" aria-label="실시간 그림"></canvas><p class="ide-sensor-msg" role="status"></p>' +
+        (o.buttons === false ? '' : '<div class="ide-sensor-btns"><button type="button" class="ide-sensor-go">▶ 켜기</button><button type="button" class="ide-sensor-practice" hidden>연습용으로 해 보기</button></div>');
+      const num = root.querySelector('.ide-sensor-num b'), unit = root.querySelector('.ide-sensor-unit'), sub = root.querySelector('.ide-sensor-sub');
+      const src = root.querySelector('.ide-sensor-src'), msg = root.querySelector('.ide-sensor-msg'), canvas = root.querySelector('canvas');
+      const go = root.querySelector('.ide-sensor-go'), prac = root.querySelector('.ide-sensor-practice');
+      if (o.height) canvas.style.height = o.height + 'px';
+      let raf = 0, lastErr = '';
+      const SRC = { practice: '연습용', sensor: '빛 센서', camera: '카메라로 어림', mic: '마이크', motion: '움직임 센서' };
+      const m = {
+        status(text, isErr) {
+          if (isErr) lastErr = text || '';
+          const p = st ? st.phase : 'stopped';
+          root.dataset.phase = isErr ? 'error' : p;
+          msg.textContent = isErr ? text : (st ? st.message : (lastErr || o.idle || cfg.messages.idle || ''));
+          src.textContent = st ? (SRC[st.source] || '') : '';
+          if (go) { go.textContent = st ? '■ 끄기' : '▶ 켜기'; go.classList.toggle('on', !!st); }
+          if (prac) prac.hidden = !(lastErr && !st);
+          if (!st) { num.textContent = '--'; sub.textContent = ''; }
+        },
+      };
+      const tabs = root.querySelector('.ide-sensor-tabs');
+      const markTab = () => { if (tabs) tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', b.dataset.v === viewName ? 'true' : 'false')); unit.textContent = cfg.views[viewName].unit || ''; };
+      markTab();
+      root.addEventListener('click', async (ev) => {
+        const b = ev.target.closest && ev.target.closest('button');
+        if (!b || !root.contains(b)) return;
+        if (b.dataset.v) { viewName = b.dataset.v; markTab(); return; }
+        if (b === go) { if (st) stop(); else { lastErr = ''; go.disabled = true; await start(o.startOptions || {}); go.disabled = false; } return; }
+        if (b === prac) { lastErr = ''; await start({ ...(o.startOptions || {}), practice: true }); }
+      });
+      function draw() {
+        raf = requestAnimationFrame(draw);
+        const v = cfg.views[viewName], last = buf[buf.length - 1];
+        if (st && last) { const t = v.fmt ? v.fmt(last) : fmtNum(last[v.key], v.digits); if (num.textContent !== t) num.textContent = t; const s2 = v.sub ? v.sub(last) : ''; if (sub.textContent !== s2) sub.textContent = s2; }
+        const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+        const c = canvas.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+        if (v.draw) { v.draw(c, w, h, K); return; }
+        const span = o.seconds || 10, keys = v.keys || [v.key];
+        if (buf.length < 2) return;
+        const tEnd = buf[buf.length - 1].t;
+        let lo = Infinity, hi = -Infinity;
+        for (const p of buf) { if (tEnd - p.t > span) continue; for (const k of keys) { const y = p[k]; if (y != null && Number.isFinite(y)) { lo = Math.min(lo, y); hi = Math.max(hi, y); } } }
+        if (v.range) { lo = Math.min(lo, v.range[0]); hi = Math.max(hi, v.range[1]); }
+        if (!Number.isFinite(lo)) return;
+        if (hi - lo < (v.minSpan || 1e-6)) { const mid = (hi + lo) / 2; lo = mid - (v.minSpan || 1) / 2; hi = mid + (v.minSpan || 1) / 2; }
+        const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+        c.font = '11px system-ui, sans-serif'; c.fillStyle = 'rgba(120,120,120,.9)';
+        c.fillText(fmtNum(hi, v.digits), 4, 12); c.fillText(fmtNum(lo, v.digits), 4, h - 4);
+        c.strokeStyle = 'rgba(128,128,128,.2)'; c.lineWidth = 1; c.beginPath(); c.moveTo(0, h / 2); c.lineTo(w, h / 2); c.stroke();
+        const colors = v.colors || [v.color || getComputedStyle(root).getPropertyValue('--ide-sensor-color').trim() || '#1c7ed6'];
+        keys.forEach((k, ki) => {
+          c.strokeStyle = colors[ki % colors.length]; c.lineWidth = 2.2; c.lineJoin = 'round'; c.beginPath();
+          let first = true;
+          for (const p of buf) { if (tEnd - p.t > span) continue; const y0 = p[k]; if (y0 == null || !Number.isFinite(y0)) { first = true; continue; } const x = w - (tEnd - p.t) / span * w, y = h - (y0 - lo) / (hi - lo) * h; if (first) { c.moveTo(x, y); first = false; } else c.lineTo(x, y); }
+          c.stroke();
+        });
+        if (v.legend) { c.font = '12px system-ui, sans-serif'; let x = 40; keys.forEach((k, ki) => { c.fillStyle = colors[ki % colors.length]; c.fillText('● ' + v.legend[ki], x, 13); x += c.measureText('● ' + v.legend[ki]).width + 10; }); }
+      }
+      draw();
+      mounts.add(m);
+      m.status();
+      return {
+        show(name) { if (cfg.views[name]) { viewName = name; markTab(); } },
+        destroy() { cancelAnimationFrame(raf); mounts.delete(m); root.innerHTML = ''; root.classList.remove('ide-sensor'); root.removeAttribute('data-ide-live'); },
+      };
+    }
+
+    const K = {
+      push, status, now, st: () => st, buf,
+      api: { start, stop, state: pub, mount, measure, cancelMeasure, pipe, samples: (sec) => { if (!sec || !buf.length) return buf.slice(); const e = buf[buf.length - 1].t; return buf.filter((p) => e - p.t <= sec); }, latest: () => buf[buf.length - 1] || null },
+    };
+    window.addEventListener('pagehide', stop);
+    return K;
+  };
+
+  const proto = () => (window.location && window.location.protocol) || 'https:';
+  const ua = navigator.userAgent || '';
+  const MSG = {
+    file: "휴대폰에서 파일로 열면 마이크가 안 켜져요. 선생님이 알려 준 https:// 로 시작하는 주소로 열어 주세요.",
+    insecure: "마이크는 주소가 https:// 로 시작하는 곳(또는 이 컴퓨터에서 연 파일)에서만 켜져요. 선생님이 올린 https 주소로 열어 주세요.",
+    nomic: '이 기기·브라우저에서는 마이크를 쓸 수 없어요. 연습용 소리로 해 보세요.',
+    denied: '마이크 사용이 막혀 있어요. 주소창 옆 🔒(또는 ⓘ)을 눌러 마이크를 "허용"으로 바꾼 뒤 다시 눌러 주세요.',
+    busy: '다른 앱이 마이크를 쓰고 있어요. 통화·녹음 앱을 닫고 다시 해 보세요.',
+    idle: '켜기를 누르면 소리 크기와 높이가 바로 그려져요. 소리는 저장되지 않아요.',
+    waiting: '마이크를 켜는 중…',
+    ok: '듣고 있어요. 숫자는 대략의 dB 예요 (기기마다 조금씩 달라요).',
+    practice: '연습용 가짜 소리예요. 진짜 마이크가 아니에요.',
+  };
+  let offset = 100; // dBFS → 대략 dB. 조용한 교실 30~40, 말소리 60 근처가 되게
+  try { const v = +localStorage.getItem('ide.sound.offset'); if (Number.isFinite(v) && v > 40 && v < 160) offset = v; } catch (e) {}
+
+  function supported() {
+    if (proto() === 'content:') return { ok: false, reason: 'file', message: MSG.file };
+    if (!window.isSecureContext) return { ok: false, reason: 'insecure', message: MSG.insecure };
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) return { ok: false, reason: 'nomic', message: MSG.nomic };
+    return { ok: true, reason: null, message: '' };
+  }
+  function errMessage(e) {
+    const n = e && e.name;
+    if ((n === 'NotAllowedError' || n === 'SecurityError') && !/^https?:$/.test(proto()) && /Android|iPhone|iPad/i.test(ua)) return MSG.file;
+    if (n === 'NotAllowedError' || n === 'SecurityError') return MSG.denied;
+    if (n === 'NotFoundError' || n === 'OverconstrainedError') return MSG.nomic;
+    if (n === 'NotReadableError' || n === 'AbortError') return MSG.busy;
+    return '마이크를 켜지 못했어요: ' + ((e && e.message) || e);
+  }
+
+  let ac = null, an = null, srcNode = null, stream = null, timer = 0, td = null, fd = null;
+  let spec = null, base = null, lastLoud = -1, wasLoud = false;
+  const r1 = (v) => Math.round(v * 10) / 10;
+
+  // 소리 조각 하나(시간 영역 값 x, 샘플 빠르기 sr) → 크기(dB). 큰 소리가 처음 넘은 순간도 찾는다 (박수 시간 재기)
+  function levelOf(x) { let s = 0; for (let i = 0; i < x.length; i++) s += x[i] * x[i]; const rms = Math.sqrt(s / Math.max(1, x.length)); return rms > 1e-7 ? 20 * Math.log10(rms) : -140; }
+  // 주파수 칸(dB 목록) → 가장 센 진동수(Hz). 둘레보다 20dB 넘게 튀어나와야 '높이가 있는 소리'로 본다 (말소리·잡음이면 null)
+  function peakHz(f, sr, lo = 60, hi = 5000) {
+    const n = f.length, bw = sr / 2 / n;
+    const a = Math.max(2, Math.floor(lo / bw)), b = Math.min(n - 2, Math.ceil(hi / bw));
+    let best = a; for (let i = a; i <= b; i++) if (f[i] > f[best]) best = i;
+    const sorted = Array.prototype.slice.call(f, a, b + 1).sort((x, y) => x - y), med = sorted[sorted.length >> 1];
+    if (!(f[best] - med > 20) || f[best] < -100) return null;
+    const y0 = f[best - 1], y1 = f[best], y2 = f[best + 1], den = y0 - 2 * y1 + y2;
+    return (best + (den ? 0.5 * (y0 - y2) / den : 0)) * bw;
+  }
+
+  // 한 번의 값: db(대략 dB), dbfs(마이크 최대 대비 dB), hz(가장 센 진동수, 없으면 null). loudAt: 이번 조각 안에서 큰 소리가 시작된 때(초)
+  function feed(t, db, hz, loudAt) {
+    if (!K.st()) return;
+    db = Math.max(0, db); // 완전히 조용한(디지털 0) 조각은 0 dB 로
+    const s = { t: Math.round(t * 1000) / 1000, db: r1(db), dbfs: r1(db - offset), hz: hz == null ? null : r1(hz) };
+    // 큰 소리(박수 등): 최근 바탕 소리보다 20dB 넘게 커진 순간. 0.15초 안에 또 오면 같은 소리
+    base = base == null ? db : (db < base ? base + (db - base) * 0.3 : base + (db - base) * 0.02);
+    // 이미 큰 소리가 이어지는 중(wasLoud)이면 새 소리로 세지 않는다 → 소리가 '커지는 순간'만
+    const loud = db - base > 20 && db > 50;
+    if (loud && !wasLoud && t - lastLoud > 0.15) { lastLoud = t; A.emit('sound:loud', { t: Math.round((loudAt != null ? loudAt : t) * 10000) / 10000, db: s.db }); }
+    wasLoud = loud || (wasLoud && db - base > 10);
+    K.push(s);
+  }
+  function loop() {
+    const s0 = K.st(); if (!s0 || !an) return;
+    an.getFloatTimeDomainData(td);
+    // 최근 약 0.05초만 크기로 (박수처럼 짧은 소리도 잡게)
+    const sr = ac.sampleRate, n = Math.min(td.length, Math.round(sr * 0.05)), part = td.subarray(td.length - n);
+    const db = levelOf(part) + offset;
+    let loudAt = null;
+    const thr = Math.pow(10, ((base == null ? -60 : base - offset) + 20) / 20);
+    for (let i = 0; i < part.length; i++) if (Math.abs(part[i]) > thr * 1.4) { loudAt = (ac.currentTime - (part.length - i) / sr) - s0.acT0; break; }
+    an.getFloatFrequencyData(fd);
+    spec = fd;
+    feed(ac.currentTime - s0.acT0, db, peakHz(fd, sr), loudAt);
+  }
+
+  const K = sensorKit({
+    ns: 'sound', icon: '🎤', messages: MSG, view: 'level',
+    views: {
+      level: { key: 'db', unit: 'dB', label: '소리 크기', digits: 0, range: [30, 70], minSpan: 20, sub: (s) => s.db < 40 ? '조용해요' : s.db < 60 ? '보통 말소리 정도' : s.db < 80 ? '시끄러워요' : '아주 시끄러워요 (귀 조심)' },
+      pitch: { key: 'hz', unit: 'Hz', label: '소리 높이', digits: 0, minSpan: 50, fmt: (s) => s.hz == null ? '--' : String(Math.round(s.hz)), sub: (s) => s.hz == null ? '높이가 뚜렷한 소리(소리굽쇠·피리·"아—")를 내 보세요' : '가장 센 진동수 · 1초에 ' + Math.round(s.hz) + '번 떨려요' },
+      spectrum: { key: 'hz', unit: 'Hz', label: '진동수 나눠 보기', digits: 0, fmt: (s) => s.hz == null ? '--' : String(Math.round(s.hz)), sub: () => '가로: 진동수(Hz) · 세로: 그 진동수의 세기',
+        draw(c, w, h) {
+          const sp = spectrumOf(64);
+          if (!sp) return;
+          const max = 5000, bw = w / sp.hz.length;
+          c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ide-sensor-color').trim() || '#1c7ed6';
+          sp.db.forEach((d, i) => { const y = Math.max(0, Math.min(1, (d + 110) / 80)); c.fillRect(i * bw + 1, h - 14 - y * (h - 18), Math.max(1, bw - 2), y * (h - 18)); });
+          c.fillStyle = 'rgba(120,120,120,.9)'; c.font = '11px system-ui, sans-serif';
+          for (const f of [0, 1000, 2000, 3000, 4000]) c.fillText(f ? f / 1000 + 'k' : '0', f / max * w + 2, h - 2);
+        } },
+    },
+    async start(opts, st) {
+      const sup = supported();
+      if (!sup.ok) return sup;
+      // 소리 다듬기(메아리·잡음 없애기·크기 자동 맞춤)를 끄지 않으면 크기가 제멋대로 바뀐다
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false }); }
+      catch (e) { return { ok: false, reason: /NotAllowed|Security/.test(e && e.name) ? 'denied' : /NotFound|Overconstrained/.test(e && e.name) ? 'nomic' : /NotReadable|Abort/.test(e && e.name) ? 'busy' : 'error', message: errMessage(e) }; }
+      if (K.st() !== st) { stream.getTracks().forEach((x) => x.stop()); stream = null; return { ok: false, reason: 'stopped' }; }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      ac = new AC();
+      try { await ac.resume(); } catch (e) {}
+      srcNode = ac.createMediaStreamSource(stream);
+      an = ac.createAnalyser(); an.fftSize = 8192; an.smoothingTimeConstant = 0; an.minDecibels = -140; an.maxDecibels = 0;
+      srcNode.connect(an);
+      td = new Float32Array(an.fftSize); fd = new Float32Array(an.frequencyBinCount);
+      base = null; lastLoud = -1; wasLoud = false; st.acT0 = ac.currentTime;
+      timer = setInterval(loop, 40);
+      return { ok: true, source: 'mic' };
+    },
+    stop() {
+      clearInterval(timer); timer = 0;
+      try { srcNode && srcNode.disconnect(); } catch (e) {}
+      if (stream) stream.getTracks().forEach((x) => x.stop());
+      if (ac) ac.close().catch(() => {});
+      ac = an = srcNode = stream = null; spec = null;
+    },
+    // 연습용: 조용한 교실 바탕 소리 + 3초마다 박수 + 소리굽쇠(기본 440Hz)
+    practice(Kk, opts) {
+      let t = 0; base = null; lastLoud = -1; wasLoud = false;
+      const id = setInterval(() => {
+        for (let k = 0; k < 2; k++) {
+          t += 0.05;
+          const s = Kk.st(); if (!s) return;
+          const tone = s.practiceHz || opts.hz || 440, toneOn = (t % 6) > 3;
+          const clap = (t % 3) < 0.05;
+          const db = (clap ? 85 : toneOn ? 62 : 38 + 3 * Math.sin(t)) + (Math.random() - 0.5) * 2;
+          s.fakeHz = toneOn && !clap ? tone : null;
+          feed(t, db, toneOn && !clap ? tone * (1 + (Math.random() - 0.5) * 0.002) : null, clap ? t - 0.02 : null);
+        }
+      }, 100);
+      return () => clearInterval(id);
+    },
+    errMessage,
+  });
+
+  // 진동수 나눠 보기(스펙트럼): 0~maxHz 를 bins 칸으로 → { hz: [...], db: [...] } (켜져 있지 않으면 null)
+  function spectrumOf(bins = 64, maxHz = 5000) {
+    const s = K.st(); if (!s) return null;
+    const hz = [], db = [];
+    for (let i = 0; i < bins; i++) hz.push(Math.round((i + 0.5) * maxHz / bins));
+    if (s.practice) { for (const f of hz) db.push(-95 + (s.fakeHz ? 70 * Math.exp(-Math.pow((f - s.fakeHz) / 60, 2)) : 0) + Math.random() * 6); return { hz, db }; }
+    if (!spec || !ac) return null;
+    const bw = ac.sampleRate / 2 / spec.length;
+    for (let i = 0; i < bins; i++) { const a = Math.floor(i * maxHz / bins / bw), b = Math.max(a + 1, Math.floor((i + 1) * maxHz / bins / bw)); let m = -140; for (let j = a; j < b && j < spec.length; j++) m = Math.max(m, spec[j]); db.push(Math.round(m * 10) / 10); }
+    return { hz, db };
+  }
+
+  A.sound = {
+    supported, ...K.api,
+    spectrum: spectrumOf,
+    // 소리 크기 맞추기: 소음계(또는 앱)로 잰 지금 값을 넣으면 이 기기의 dB 가 그 값에 맞춰진다 (이 기기에 기억)
+    calibrate(knownDb) { const l = K.api.latest(); if (!l || !Number.isFinite(+knownDb)) return false; offset += +knownDb - l.db; try { localStorage.setItem('ide.sound.offset', String(offset)); } catch (e) {} return true; },
+    practice: { hz(v) { const s = K.st(); if (s && s.practice) s.practiceHz = +v || 440; } },
+    messages: MSG,
+    __feed: feed, __peakHz: peakHz, __level: levelOf, // 시험용
+  };
+  document.addEventListener('visibilitychange', () => { const s = K.st(); if (document.hidden && s && !s.practice) A.sound.stop(); });
+})();
+(() => {
+  const A = window.__ideApp;
+  if (A.light) return;
+
+  const sensorKit = (cfg) => {
+    const ns = cfg.ns, KEEP = cfg.keep || 60;
+    const buf = [];
+    const mounts = new Set();
+    let st = null, lastSet = 0, measureCancel = null;
+    const now = () => performance.now() / 1000;
+    const pub = () => st ? { running: true, practice: st.practice, phase: st.phase, source: st.source || null, latest: buf.length ? buf[buf.length - 1] : null } : { running: false, phase: 'stopped' };
+    const fmtNum = (v, d) => (v == null || !Number.isFinite(v)) ? '--' : (Math.abs(v) >= 100 || d === 0 ? Math.round(v).toString() : v.toFixed(d == null ? 1 : d));
+
+    function status(phase, message, force) {
+      if (!st) return;
+      const changed = st.phase !== phase || st.message !== message;
+      st.phase = phase; st.message = message || '';
+      if (changed || force) { A.set(ns, pub()); A.emit(ns + ':status', { ...pub(), message: st.message }); mounts.forEach((m) => m.status()); }
+    }
+    function push(s) {
+      if (!st) return;
+      if (s.t == null) s.t = now() - st.t0;
+      buf.push(s);
+      while (buf.length && s.t - buf[0].t > KEEP) buf.shift();
+      A.emit(ns + ':data', s);
+      if (s.t - lastSet > 0.5) { lastSet = s.t; A.set(ns, pub()); }
+      if (st.phase === 'starting' || st.phase === 'waiting') status('ok', cfg.messages.ok || '');
+    }
+    async function start(opts = {}) {
+      if (st) stop();
+      st = { practice: !!opts.practice, t0: now(), phase: 'starting', message: '', opts };
+      buf.length = 0; lastSet = 0;
+      A.set(ns, pub()); A.emit(ns + ':status', { ...pub(), message: '켜는 중…' }); mounts.forEach((m) => m.status());
+      if (st.practice) {
+        st.source = 'practice';
+        if (opts.manual !== true) st.stopPractice = cfg.practice(K, opts);
+        status('ok', cfg.messages.practice || '연습용 가짜 값이에요. 진짜 센서가 아니에요.', true);
+        return { ok: true, practice: true, source: 'practice' };
+      }
+      let r;
+      try { r = await cfg.start(opts, st); }
+      catch (e) { r = { ok: false, reason: 'error', message: (cfg.errMessage && cfg.errMessage(e)) || ('센서를 켜지 못했어요: ' + ((e && e.message) || e)) }; }
+      if (!st) return { ok: false, reason: 'stopped', message: '꺼졌어요.' };
+      if (!r || !r.ok) {
+        const res = { ok: false, reason: (r && r.reason) || 'error', message: (r && r.message) || '센서를 켜지 못했어요.' };
+        stop(); A.emit(ns + ':error', res); mounts.forEach((m) => m.status(res.message, true)); return res;
+      }
+      if (r.source) st.source = r.source;
+      status(buf.length ? 'ok' : 'waiting', r.note || (buf.length ? cfg.messages.ok : cfg.messages.waiting) || '', true);
+      return { ok: true, practice: false, ...r };
+    }
+    function stop() {
+      if (!st) return;
+      const was = st; st = null;
+      if (measureCancel) { const f = measureCancel; measureCancel = null; f(); }
+      if (was.stopPractice) try { was.stopPractice(); } catch (e) {}
+      try { cfg.stop && cfg.stop(was); } catch (e) {}
+      A.set(ns, pub()); A.emit(ns + ':status', { running: false, phase: 'stopped', message: '' });
+      mounts.forEach((m) => m.status());
+    }
+    const statOf = (vals) => {
+      const v = vals.filter((x) => x != null && Number.isFinite(x));
+      if (!v.length) return { n: 0, mean: null, min: null, max: null, sd: null };
+      const mean = v.reduce((a, b) => a + b, 0) / v.length;
+      const sd = v.length > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (v.length - 1)) : 0;
+      return { n: v.length, mean, min: Math.min(...v), max: Math.max(...v), sd };
+    };
+    // seconds 초 동안 들어온 값을 모아 돌려준다. onProgress({ left, done, latest })
+    function measure(seconds = 10, onProgress) {
+      return new Promise((resolve) => {
+        if (!st) { resolve({ ok: false, message: '먼저 켜기를 눌러 주세요.' }); return; }
+        if (measureCancel) { const f = measureCancel; measureCancel = null; f(); }
+        const need = Math.max(0.5, +seconds || 10), from = buf.length ? buf[buf.length - 1].t : 0, samples = [];
+        let done = false;
+        const off = A.on(ns + ':data', (s) => { if (s.t >= from) samples.push(s); });
+        const t0 = now();
+        const tick = setInterval(() => {
+          const el = now() - t0;
+          if (onProgress) try { onProgress({ left: Math.max(0, need - el), done: Math.min(1, el / need), latest: buf[buf.length - 1] || null }); } catch (e) {}
+          if (el >= need) finish(true);
+        }, 100);
+        function finish(ok, message) {
+          if (done) return; done = true; clearInterval(tick); off(); measureCancel = null;
+          const keys = {};
+          for (const s of samples) for (const k in s) if (k !== 't' && typeof s[k] === 'number') keys[k] = 1;
+          const stats = {}; for (const k in keys) stats[k] = statOf(samples.map((s) => s[k]));
+          const res = { ok: ok && samples.length > 0, seconds: Math.round((now() - t0) * 10) / 10, samples, stats };
+          if (!ok) res.message = message || '측정을 멈췄어요.';
+          else if (!samples.length) res.message = '값이 하나도 들어오지 않았어요. 센서가 켜졌는지 확인해 주세요.';
+          A.emit(ns + ':measured', res);
+          resolve(res);
+        }
+        measureCancel = () => finish(false, '측정을 멈췄어요.');
+      });
+    }
+    function cancelMeasure() { if (measureCancel) { const f = measureCancel; measureCancel = null; f(); } }
+    // 📈 app.lab 그래프에 실시간으로 점 더하기 → 그만 그리는 함수
+    function pipe(chart, o = {}) {
+      const v = cfg.views[o.view || cfg.view] || {};
+      const key = o.key || v.key, label = o.label || v.label || key, every = o.every == null ? 0.1 : +o.every;
+      let last = -1e9, t0 = o.t0 == null ? null : +o.t0;
+      return A.on(ns + ':data', (s) => {
+        if (s[key] == null || !Number.isFinite(s[key])) return;
+        if (t0 == null) t0 = s.t;
+        if (s.t - last < every) return;
+        last = s.t;
+        chart.add(label, { x: Math.round((s.t - t0) * 1000) / 1000, y: s[key] }, o.color);
+      });
+    }
+
+    // 화면 칸: 큰 숫자 + 단위 + 작은 설명 + 실시간 그림 + 안내 글 + (켜기/끄기/연습용 버튼)
+    function mount(sel, o = {}) {
+      const root = typeof sel === 'string' ? document.querySelector(sel) : sel;
+      if (!root) return null;
+      let viewName = o.show && cfg.views[o.show] ? o.show : cfg.view;
+      root.classList.add('ide-sensor');
+      root.setAttribute('data-ide-live', ns); // 제작기 자동 점검: 센서 상태 글은 저장 자료가 아님
+      root.innerHTML = '<div class="ide-sensor-top"><span class="ide-sensor-ic" aria-hidden="true">' + cfg.icon + '</span>' +
+        '<div class="ide-sensor-num"><b>--</b><small class="ide-sensor-unit"></small><span class="ide-sensor-sub"></span></div>' +
+        '<span class="ide-sensor-src"></span></div>' +
+        (Object.keys(cfg.views).length > 1 && o.tabs !== false ? '<div class="ide-sensor-tabs" role="tablist">' + Object.keys(cfg.views).map((k) => '<button type="button" role="tab" data-v="' + k + '">' + cfg.views[k].label + '</button>').join('') + '</div>' : '') +
+        '<canvas class="ide-sensor-graph" aria-label="실시간 그림"></canvas><p class="ide-sensor-msg" role="status"></p>' +
+        (o.buttons === false ? '' : '<div class="ide-sensor-btns"><button type="button" class="ide-sensor-go">▶ 켜기</button><button type="button" class="ide-sensor-practice" hidden>연습용으로 해 보기</button></div>');
+      const num = root.querySelector('.ide-sensor-num b'), unit = root.querySelector('.ide-sensor-unit'), sub = root.querySelector('.ide-sensor-sub');
+      const src = root.querySelector('.ide-sensor-src'), msg = root.querySelector('.ide-sensor-msg'), canvas = root.querySelector('canvas');
+      const go = root.querySelector('.ide-sensor-go'), prac = root.querySelector('.ide-sensor-practice');
+      if (o.height) canvas.style.height = o.height + 'px';
+      let raf = 0, lastErr = '';
+      const SRC = { practice: '연습용', sensor: '빛 센서', camera: '카메라로 어림', mic: '마이크', motion: '움직임 센서' };
+      const m = {
+        status(text, isErr) {
+          if (isErr) lastErr = text || '';
+          const p = st ? st.phase : 'stopped';
+          root.dataset.phase = isErr ? 'error' : p;
+          msg.textContent = isErr ? text : (st ? st.message : (lastErr || o.idle || cfg.messages.idle || ''));
+          src.textContent = st ? (SRC[st.source] || '') : '';
+          if (go) { go.textContent = st ? '■ 끄기' : '▶ 켜기'; go.classList.toggle('on', !!st); }
+          if (prac) prac.hidden = !(lastErr && !st);
+          if (!st) { num.textContent = '--'; sub.textContent = ''; }
+        },
+      };
+      const tabs = root.querySelector('.ide-sensor-tabs');
+      const markTab = () => { if (tabs) tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', b.dataset.v === viewName ? 'true' : 'false')); unit.textContent = cfg.views[viewName].unit || ''; };
+      markTab();
+      root.addEventListener('click', async (ev) => {
+        const b = ev.target.closest && ev.target.closest('button');
+        if (!b || !root.contains(b)) return;
+        if (b.dataset.v) { viewName = b.dataset.v; markTab(); return; }
+        if (b === go) { if (st) stop(); else { lastErr = ''; go.disabled = true; await start(o.startOptions || {}); go.disabled = false; } return; }
+        if (b === prac) { lastErr = ''; await start({ ...(o.startOptions || {}), practice: true }); }
+      });
+      function draw() {
+        raf = requestAnimationFrame(draw);
+        const v = cfg.views[viewName], last = buf[buf.length - 1];
+        if (st && last) { const t = v.fmt ? v.fmt(last) : fmtNum(last[v.key], v.digits); if (num.textContent !== t) num.textContent = t; const s2 = v.sub ? v.sub(last) : ''; if (sub.textContent !== s2) sub.textContent = s2; }
+        const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+        const c = canvas.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+        if (v.draw) { v.draw(c, w, h, K); return; }
+        const span = o.seconds || 10, keys = v.keys || [v.key];
+        if (buf.length < 2) return;
+        const tEnd = buf[buf.length - 1].t;
+        let lo = Infinity, hi = -Infinity;
+        for (const p of buf) { if (tEnd - p.t > span) continue; for (const k of keys) { const y = p[k]; if (y != null && Number.isFinite(y)) { lo = Math.min(lo, y); hi = Math.max(hi, y); } } }
+        if (v.range) { lo = Math.min(lo, v.range[0]); hi = Math.max(hi, v.range[1]); }
+        if (!Number.isFinite(lo)) return;
+        if (hi - lo < (v.minSpan || 1e-6)) { const mid = (hi + lo) / 2; lo = mid - (v.minSpan || 1) / 2; hi = mid + (v.minSpan || 1) / 2; }
+        const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+        c.font = '11px system-ui, sans-serif'; c.fillStyle = 'rgba(120,120,120,.9)';
+        c.fillText(fmtNum(hi, v.digits), 4, 12); c.fillText(fmtNum(lo, v.digits), 4, h - 4);
+        c.strokeStyle = 'rgba(128,128,128,.2)'; c.lineWidth = 1; c.beginPath(); c.moveTo(0, h / 2); c.lineTo(w, h / 2); c.stroke();
+        const colors = v.colors || [v.color || getComputedStyle(root).getPropertyValue('--ide-sensor-color').trim() || '#1c7ed6'];
+        keys.forEach((k, ki) => {
+          c.strokeStyle = colors[ki % colors.length]; c.lineWidth = 2.2; c.lineJoin = 'round'; c.beginPath();
+          let first = true;
+          for (const p of buf) { if (tEnd - p.t > span) continue; const y0 = p[k]; if (y0 == null || !Number.isFinite(y0)) { first = true; continue; } const x = w - (tEnd - p.t) / span * w, y = h - (y0 - lo) / (hi - lo) * h; if (first) { c.moveTo(x, y); first = false; } else c.lineTo(x, y); }
+          c.stroke();
+        });
+        if (v.legend) { c.font = '12px system-ui, sans-serif'; let x = 40; keys.forEach((k, ki) => { c.fillStyle = colors[ki % colors.length]; c.fillText('● ' + v.legend[ki], x, 13); x += c.measureText('● ' + v.legend[ki]).width + 10; }); }
+      }
+      draw();
+      mounts.add(m);
+      m.status();
+      return {
+        show(name) { if (cfg.views[name]) { viewName = name; markTab(); } },
+        destroy() { cancelAnimationFrame(raf); mounts.delete(m); root.innerHTML = ''; root.classList.remove('ide-sensor'); root.removeAttribute('data-ide-live'); },
+      };
+    }
+
+    const K = {
+      push, status, now, st: () => st, buf,
+      api: { start, stop, state: pub, mount, measure, cancelMeasure, pipe, samples: (sec) => { if (!sec || !buf.length) return buf.slice(); const e = buf[buf.length - 1].t; return buf.filter((p) => e - p.t <= sec); }, latest: () => buf[buf.length - 1] || null },
+    };
+    window.addEventListener('pagehide', stop);
+    return K;
+  };
+
+  const proto = () => (window.location && window.location.protocol) || 'https:';
+  const ua = navigator.userAgent || '';
+  const MSG = {
+    file: "휴대폰에서 파일로 열면 카메라가 안 켜져요. 선생님이 알려 준 https:// 로 시작하는 주소로 열어 주세요.",
+    insecure: "카메라는 주소가 https:// 로 시작하는 곳(또는 이 컴퓨터에서 연 파일)에서만 켜져요. 선생님이 올린 https 주소로 열어 주세요.",
+    nocamera: '이 기기에는 빛 센서도 카메라도 쓸 수 없어요. 연습용 값으로 해 보세요.',
+    denied: '카메라 사용이 막혀 있어요. 주소창 옆 🔒(또는 ⓘ)을 눌러 카메라를 "허용"으로 바꾼 뒤 다시 눌러 주세요.',
+    busy: '다른 앱이 카메라를 쓰고 있어요. 카메라·영상통화 앱을 닫고 다시 해 보세요.',
+    idle: '켜기를 누르면 빛의 세기가 바로 그려져요. 화면 쪽(앞) 카메라를 빛 쪽으로 향하게 두세요.',
+    waiting: '빛을 재는 중…',
+    sensor: '빛 센서로 재고 있어요 (단위 lx, 럭스).',
+    camera: '카메라로 밝기를 어림하고 있어요 (0~100, 같은 휴대폰끼리만 비교하세요). 앞 카메라를 빛 쪽으로 두세요.',
+    cameraAuto: '카메라로 어림 중이에요. 이 카메라는 밝기를 스스로 맞춰서 작은 차이는 잘 안 보여요. 같은 휴대폰으로, 크게 다른 곳끼리 비교하세요.',
+    practice: '연습용 가짜 값이에요. 진짜 센서가 아니에요.',
+  };
+
+  function supported() {
+    const sensor = 'AmbientLightSensor' in window;
+    if (proto() === 'content:') return { ok: false, reason: 'file', message: MSG.file, sensor };
+    if (!window.isSecureContext) return { ok: false, reason: 'insecure', message: MSG.insecure, sensor };
+    const camera = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    if (!sensor && !camera) return { ok: false, reason: 'nocamera', message: MSG.nocamera, sensor, camera };
+    return { ok: true, reason: null, message: '', sensor, camera };
+  }
+  function errMessage(e) {
+    const n = e && e.name;
+    if ((n === 'NotAllowedError' || n === 'SecurityError') && !/^https?:$/.test(proto()) && /Android|iPhone|iPad/i.test(ua)) return { reason: 'file', message: MSG.file };
+    if (n === 'NotAllowedError' || n === 'SecurityError') return { reason: 'denied', message: MSG.denied };
+    if (n === 'NotFoundError' || n === 'OverconstrainedError') return { reason: 'nocamera', message: MSG.nocamera };
+    if (n === 'NotReadableError' || n === 'AbortError') return { reason: 'busy', message: MSG.busy };
+    return { reason: 'error', message: '빛 세기를 켜지 못했어요: ' + ((e && e.message) || e) };
+  }
+
+  let sensor = null, stream = null, track = null, video = null, cv = null, cx = null, raf = null, locked = false;
+  const r1 = (v) => Math.round(v * 10) / 10;
+
+  // 값 하나: value(빛 센서면 lx, 카메라면 0~100 상대 밝기), unit('lx' | '%'), source('sensor'|'camera'|'practice')
+  function feed(t, value, source) {
+    if (!K.st() || !Number.isFinite(value)) return;
+    K.push({ t: Math.round(t * 1000) / 1000, value: source === 'camera' ? r1(value) : Math.round(value), unit: source === 'camera' ? '%' : 'lx', source });
+  }
+
+  function trySensor(st) {
+    return new Promise((resolve) => {
+      let s;
+      try { s = new window.AmbientLightSensor({ frequency: 10 }); } catch (e) { resolve(false); return; }
+      let done = false;
+      const fin = (ok) => { if (done) return; done = true; resolve(ok); };
+      s.addEventListener('reading', () => { if (K.st() !== st) return; feed(K.now() - st.t0, s.illuminance, 'sensor'); fin(true); });
+      s.addEventListener('error', () => { try { s.stop(); } catch (e) {} fin(false); });
+      try { s.start(); sensor = s; } catch (e) { fin(false); }
+      setTimeout(() => fin(false), 1500);
+    });
+  }
+
+  // 카메라가 밝기를 스스로 맞추면(자동 노출) 밝은 곳·어두운 곳이 비슷하게 보인다 → 켜고 잠깐 뒤 지금 노출로 잠근다 (되는 기기만)
+  async function lockExposure() {
+    try {
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      if (!caps.exposureMode || caps.exposureMode.indexOf('manual') < 0) return false;
+      const cur = track.getSettings ? track.getSettings() : {};
+      const adv = { exposureMode: 'manual' };
+      if (cur.exposureTime && caps.exposureTime) adv.exposureTime = cur.exposureTime;
+      if (cur.iso && caps.iso) adv.iso = cur.iso;
+      if (caps.whiteBalanceMode && caps.whiteBalanceMode.indexOf('manual') >= 0) adv.whiteBalanceMode = 'manual';
+      await track.applyConstraints({ advanced: [adv] });
+      return true;
+    } catch (e) { return false; }
+  }
+
+  async function startCamera(st, facing) {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing || 'user' }, width: { ideal: 320 }, height: { ideal: 240 } }, audio: false });
+    track = stream.getVideoTracks()[0];
+    if (!video) {
+      video = document.createElement('video');
+      video.setAttribute('playsinline', ''); video.muted = true; video.autoplay = true;
+      // 아이폰은 화면 밖·숨긴 영상은 멈추므로 아주 작게 둔다 (영상은 이 기기 밖으로 나가지 않음)
+      video.style.cssText = 'position:fixed;right:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none;';
+      document.body.appendChild(video);
+    }
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    cv = document.createElement('canvas'); cv.width = 32; cv.height = 24;
+    cx = cv.getContext('2d', { willReadFrequently: true });
+    let last = 0;
+    const grab = () => {
+      if (K.st() !== st) return;
+      raf = requestAnimationFrame(grab);
+      const t = K.now() - st.t0;
+      if (t - last < 0.1 || video.readyState < 2 || !video.videoWidth) return;
+      last = t;
+      cx.drawImage(video, 0, 0, cv.width, cv.height);
+      const d = cx.getImageData(0, 0, cv.width, cv.height).data;
+      let y = 0; for (let i = 0; i < d.length; i += 4) y += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+      feed(t, y / (d.length / 4) / 255 * 100, 'camera');
+    };
+    grab();
+    setTimeout(async () => { if (K.st() !== st) return; locked = await lockExposure(); K.status('ok', locked ? MSG.camera : MSG.cameraAuto, true); }, 1200);
+  }
+
+  const K = sensorKit({
+    ns: 'light', icon: '💡', messages: MSG, view: 'value',
+    views: {
+      value: { key: 'value', unit: '', label: '빛 세기', digits: 0, minSpan: 2,
+        fmt: (s) => String(Math.round(s.value)), sub: (s) => s.unit === 'lx' ? 'lx (럭스) · 교실 약 300~500, 맑은 날 밖 10000 넘음' : '상대 밝기 (0 깜깜 ~ 100 아주 밝음)' },
+    },
+    async start(opts, st) {
+      const sup = supported();
+      if (!sup.ok) return sup;
+      locked = false;
+      const want = opts.source || 'auto';
+      if (want !== 'camera' && sup.sensor && await trySensor(st)) return { ok: true, source: 'sensor', note: MSG.sensor };
+      if (K.st() !== st) return { ok: false, reason: 'stopped' };
+      if (want === 'sensor') return { ok: false, reason: 'nosensor', message: '이 기기는 웹에서 빛 센서를 쓸 수 없어요. 카메라로 어림하기를 써 주세요.' };
+      if (!sup.camera) return { ok: false, reason: 'nocamera', message: MSG.nocamera };
+      try { await startCamera(st, opts.camera); } catch (e) { return { ok: false, ...errMessage(e) }; }
+      return { ok: true, source: 'camera', note: MSG.camera };
+    },
+    stop() {
+      if (sensor) { try { sensor.stop(); } catch (e) {} sensor = null; }
+      if (raf) cancelAnimationFrame(raf); raf = null;
+      if (stream) stream.getTracks().forEach((x) => x.stop());
+      stream = null; track = null; if (video) video.srcObject = null;
+    },
+    // 연습용: 손전등을 천천히 멀리했다 가까이했다 하는 것처럼 (역제곱으로 바뀌는 lx). practice.distance(m) 로 고정
+    practice(Kk, opts) {
+      let t = 0;
+      const id = setInterval(() => {
+        t += 0.1;
+        const s = Kk.st(); if (!s) return;
+        const d = s.practiceDistance || (0.3 + 0.2 * (1 + Math.sin(t * 0.3)));
+        feed(t, 40 / (d * d) + 20 + (Math.random() - 0.5) * 4, 'practice');
+      }, 100);
+      return () => clearInterval(id);
+    },
+    errMessage: (e) => errMessage(e).message,
+  });
+
+  A.light = {
+    supported, ...K.api,
+    // 지금 쓰는 방법: 'sensor'(lx) | 'camera'(0~100) | 'practice' | null, 단위
+    source: () => { const s = K.st(); return s ? s.source || null : null; },
+    unit: () => { const l = K.api.latest(); return l ? l.unit : null; },
+    exposureLocked: () => locked,
+    practice: { distance(m) { const s = K.st(); if (s && s.practice) s.practiceDistance = +m || null; } },
+    messages: MSG,
+    __feed: feed, // 시험용
+  };
+  document.addEventListener('visibilitychange', () => { const s = K.st(); if (document.hidden && s && !s.practice) A.light.stop(); });
+})();</script>
+<script>
+(() => {
+  const app = window.__ideApp;
+  const $ = (s) => document.querySelector(s);
+  const sig = app.lab.sig;
+  // 아래 탭: 다른 탭으로 가면 그 센서는 끈다 (배터리·권한 아끼기)
+  const sensors = { motion: app.motion, sound: app.sound, light: app.light };
+  document.querySelector('nav.tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-go]'); if (!b) return;
+    document.querySelectorAll('nav.tabs button').forEach((x) => x.setAttribute('aria-selected', x === b ? 'true' : 'false'));
+    document.querySelectorAll('[data-tab]').forEach((s) => { const on = s.dataset.tab === b.dataset.go; s.hidden = !on; if (!on && sensors[s.dataset.tab].state().running) sensors[s.dataset.tab].stop(); });
+    window.scrollTo(0, 0);
+  });
+
+  // 📱
+  app.motion.mount('#motionBox', { startOptions: { mode: 'pendulum' } });
+  const mChart = app.lab.chart('#motionChart', { x: '시간 (s)', y: '가속도 (m/s²)', height: 220, zero: false });
+  let mOff = null;
+  app.on('motion:status', (d) => { if (d.running && !mOff) { mChart.clear(); mOff = app.motion.pipe(mChart, { key: 'a', label: '전체 가속도' }); } if (!d.running && mOff) { mOff(); mOff = null; } });
+  $('#btnPeriod').addEventListener('click', () => {
+    const r = app.motion.period();
+    $('#periodOut').textContent = r.ok ? '주기 ' + sig(r.period, 3) + '초 · 1초에 ' + sig(r.freq, 3) + '번 · ' + r.swings + '번 왕복을 보고 구했어요' : r.message;
+  });
+  app.on('motion:fall', (f) => { $('#fallOut').textContent = '떨어진 시간 ' + sig(f.duration, 3) + '초 → 높이 약 ' + sig(f.heightCm, 3) + 'cm (½ × 9.8 × 시간²)'; });
+
+  // 🎤
+  app.sound.mount('#soundBox');
+  let lastClap = null;
+  app.on('sound:loud', (e) => {
+    if (lastClap != null && e.t - lastClap < 5) { $('#clapOut').textContent = '두 박수 사이 ' + sig(e.t - lastClap, 3) + '초'; lastClap = null; }
+    else { lastClap = e.t; $('#clapOut').textContent = '첫 박수! 한 번 더 쳐 보세요…'; }
+  });
+  $('#btnNoise').addEventListener('click', async () => {
+    if (!app.sound.state().running) { $('#noiseOut').textContent = '먼저 위에서 ▶ 켜기를 눌러 주세요.'; return; }
+    const r = await app.sound.measure(5, (p) => { $('#noiseOut').textContent = '재는 중… ' + Math.ceil(p.left) + '초'; });
+    $('#noiseOut').textContent = r.ok ? '평균 ' + Math.round(r.stats.db.mean) + ' dB (가장 클 때 ' + Math.round(r.stats.db.max) + ' dB) · 대략의 값이에요' : r.message;
+  });
+
+  // 💡
+  app.light.mount('#lightBox');
+  const rows = [];
+  const lChart = app.lab.chart('#lightChart', { x: '1/거리² (1/m²)', y: '빛 세기', fit: 'linear', height: 220 });
+  $('#btnLight').addEventListener('click', async () => {
+    const d = parseFloat($('#dist').value);
+    if (!(d > 0)) { $('#dist').focus(); return; }
+    if (!app.light.state().running) { await app.light.start(); if (!app.light.state().running) return; }
+    const btn = $('#btnLight'); btn.disabled = true;
+    const r = await app.light.measure(3, (p) => { btn.textContent = '재는 중… ' + Math.ceil(p.left) + '초'; });
+    btn.disabled = false; btn.textContent = '💡 3초 재기';
+    if (!r.ok) return;
+    const unit = app.light.unit() === 'lx' ? 'lx' : '상대값';
+    rows.push({ d, v: r.stats.value.mean, unit });
+    $('#lightRows').innerHTML = rows.map((x) => '<tr><td>' + x.d + '</td><td>' + sig(x.v, 3) + ' ' + x.unit + '</td><td>' + sig(1 / Math.pow(x.d / 100, 2), 3) + '</td></tr>').join('');
+    lChart.update({ y: '빛 세기 (' + unit + ')', series: [{ label: '측정값', points: rows.map((x) => ({ x: 1 / Math.pow(x.d / 100, 2), y: x.v })) }] });
+    $('#dist').value = Math.round(d + 10);
+  });
+})();</script>
+<script>__ideApp.__markReady();</script>
+</body></html>
