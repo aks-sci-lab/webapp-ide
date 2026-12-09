@@ -445,9 +445,10 @@ async function* runAi(settings, ctx) {
 
 function parseCodeBlocks(text) {
   const out = {};
-  const re = /```(html|css|js|javascript)[^\n]*\n([\s\S]*?)\n```/g;
+  // 닫는 ``` 는 줄 맨 앞 것만 (빈 블록 "```html\n```" 이 다음 블록을 삼키지 않게 · lib/ai.js parseFiles 와 같음)
+  const re = /```(html|css|js|javascript)[^\n]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm;
   let m;
-  while ((m = re.exec(text))) out[m[1] === 'javascript' ? 'js' : m[1]] = m[2] + '\n';
+  while ((m = re.exec(text))) out[m[1] === 'javascript' ? 'js' : m[1]] = m[2].replace(/\n?$/, '\n');
   return out;
 }
 

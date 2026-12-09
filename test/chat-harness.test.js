@@ -156,3 +156,16 @@ test('시험 판정', () => {
   assert.equal(bad.fails.length, 5);
   assert.ok(DEFAULT_TESTS.length >= 3 && DEFAULT_TESTS.every((t) => t.question));
 });
+
+test('응답 검사: "모두 지우기"는 사용자가 한 말로 본다 (AI 지시의 "선·범례는 모두 없애세요"로 그래프 고치기를 막지 않음)', () => {
+  const ask = (question, executePrompt) => checkChatResponse(JSON.stringify({ replyType: 'execute', answer: '고칠게요', executePrompt, targets: ['chart'] }), { regionIds: ['chart'], question });
+  const graph = ask('그래프에 온도만 나오게 해줘. 빛은 필요없어', '그래프에서 온도만 그리세요. 빛의 선·범례·색 표시는 모두 없애세요.');
+  assert.equal(graph.reply.replyType, 'execute');
+  assert.doesNotMatch(graph.reply.answer, /되돌리기 어려운 일/);
+  const wipe = ask('기록 전부 지워줘', '기록 표를 비우세요.');
+  assert.equal(wipe.reply.replyType, 'clarify');
+  assert.match(wipe.reply.answer, /되돌리기 어려운 일/);
+  // 바깥으로 보내기·비밀값·저장소 비우기는 AI 지시도 그대로 본다
+  const clear = ask('새로 시작하고 싶어', 'localStorage.clear() 를 부르세요');
+  assert.equal(clear.reply.replyType, 'clarify');
+});
