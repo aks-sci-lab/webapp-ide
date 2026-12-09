@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFeatureMap, relatedRegions, regionLinksText, mapText, scanStorage, words } from '../lib/feature-map.js';
+import { buildFeatureMap, relatedRegions, regionLinksText, linkShapesText, mapText, scanStorage, words } from '../lib/feature-map.js';
 import { buildPlanPrompt } from '../lib/planner.js';
 import { buildChatPrompt, runChatHarness } from '../lib/chat-harness.js';
 
@@ -46,6 +46,12 @@ test('기능 지도: 고친 곳 → 이어진 곳, 영역 AI 에게 줄 약속, 
   assert.match(links, /check\(오늘 출결 체크\) 의 이벤트 "att:changed"/);
   assert.match(links, /저장 키 "attendance"/);
   assert.equal(regionLinksText(map, 'nope'), '');
+  // 받는 칸에게 보내는 칸의 코드(자료 모양)를 발췌해 준다
+  const shapes = linkShapesText(map, 'table', { check: "const rows = [];\nfunction save() {\n  const list = rows.map((r) => ({ no: r.no, state: r.state, at: Date.now() }));\n  app.store.set('attendance', list);\n}" });
+  assert.match(shapes, /저장 키 "attendance" — check 가 내보내는 곳/);
+  assert.match(shapes, /\{ no: r\.no, state: r\.state, at: Date\.now\(\) \}/, '모양이 보이는 앞줄까지');
+  assert.equal(linkShapesText(map, 'clock', { check: 'x' }), '');
+  assert.equal(linkShapesText(map, 'table', {}), '');
   const all = mapText(map);
   assert.match(all, /\[화면 오늘 출결\]/);
   assert.match(all, /이벤트 att:changed→table/);

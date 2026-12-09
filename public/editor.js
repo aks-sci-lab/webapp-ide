@@ -427,23 +427,42 @@ canvas.addEventListener('click', async (ev) => {
     const curId = activeScreenOf(state.layout, state.activeScreenId).id;
     const others = scrs.filter((s) => s.id !== curId);
     if (!others.length) return;
-    const dlg = await dialog('다른 화면으로 이동', `<div class="pick-list">${others.map((s, i) => `<label><input type="radio" name="pickScr" value="${esc(s.id)}" ${i ? '' : 'checked'}> 📄 ${esc(s.title || s.id)}</label>`).join('')}</div>`, '이동');
+    const srcScr = scrs.find((s) => s.id === curId);
+    const mates = srcScr.regions.filter((x) => x.id !== id);
+    // 한 번에 여러 칸: 같은 화면의 다른 칸도 함께 고를 수 있게 (칸마다 네 번씩 누르지 않도록)
+    const dlg = await dialog('다른 화면으로 이동', `<div class="pick-list">${others.map((s, i) => `<label><input type="radio" name="pickScr" value="${esc(s.id)}" ${i ? '' : 'checked'}> 📄 ${esc(s.title || s.id)}</label>`).join('')}</div>
+      ${mates.length ? `<p class="muted small-note" style="margin:10px 0 4px">함께 옮길 칸 (고르지 않아도 돼요)</p><div class="pick-list">${mates.map((m) => `<label><input type="checkbox" name="pickMate" value="${esc(m.id)}"> ${esc(m.title || m.id)}</label>`).join('')}</div>` : ''}`, '이동');
     const dstId = dlg?.querySelector('input[name=pickScr]:checked')?.value;
     if (!dstId) return;
-    const srcScr = scrs.find((s) => s.id === curId);
     const dstScr = scrs.find((s) => s.id === dstId);
-    const idx = srcScr.regions.findIndex((x) => x.id === id);
-    if (idx < 0 || !dstScr) return;
-    const [moved] = srcScr.regions.splice(idx, 1);
-    const maxY = dstScr.regions.reduce((m, x) => Math.max(m, x.y + x.h), 0);
+    const ids = [id, ...[...dlg.querySelectorAll('input[name=pickMate]:checked')].map((x) => x.value)];
+    if (!dstScr || !srcScr.regions.some((x) => x.id === id)) return;
     const g = dstScr.grid || { cols: 12, rows: 12 };
-    if (maxY + moved.h > g.rows) g.rows = maxY + Math.max(2, moved.h);
-    Object.assign(moved, { x: 0, y: maxY, w: g.cols, h: Math.max(2, Math.min(4, moved.h)) });
-    dstScr.regions.push(moved);
+    const movedAll = [];
+    for (const rid of [...srcScr.regions].sort((a, b) => a.y - b.y || a.x - b.x).map((x) => x.id).filter((x) => ids.includes(x))) {
+      const [moved] = srcScr.regions.splice(srcScr.regions.findIndex((x) => x.id === rid), 1);
+      const maxY = dstScr.regions.reduce((m, x) => Math.max(m, x.y + x.h), 0);
+      // 빈 화면으로 가는 첫 칸은 화면 가득, 그 뒤는 아래에 쌓는다
+      const h = !dstScr.regions.length && ids.length === 1 ? g.rows : Math.max(2, Math.min(6, moved.h));
+      if (maxY + h > g.rows) g.rows = maxY + h;
+      Object.assign(moved, { x: 0, y: maxY, w: g.cols, h });
+      dstScr.regions.push(moved);
+      movedAll.push(moved);
+    }
+    // 원래 화면: 칸이 빠져 통째로 빈 줄은 당겨 올리고 줄 수를 줄인다 (안 그러면 내보낸 앱 아래가 비고 남은 칸이 눌림)
+    if (srcScr.regions.length) {
+      const sg = srcScr.grid || state.layout.grid;
+      for (let y = (sg?.rows || 12) - 1; y >= 0; y--) {
+        if (srcScr.regions.some((x) => x.y <= y && y < x.y + x.h)) continue;
+        for (const x of srcScr.regions) if (x.y > y) x.y -= 1;
+      }
+      const used = srcScr.regions.reduce((m, x) => Math.max(m, x.y + x.h), 0);
+      if (sg && used >= 1 && used < sg.rows) sg.rows = used;
+    }
     state.selected = null;
     saveLayout(true);
     renderAll();
-    toast(`"${moved.title || moved.id}" 영역을 "${dstScr.title}" 화면으로 옮겼습니다`);
+    toast(`${movedAll.length > 1 ? `칸 ${movedAll.length}개를` : `"${movedAll[0].title || movedAll[0].id}" 영역을`} "${dstScr.title}" 화면으로 옮겼습니다`);
   }
 });
 
@@ -1089,7 +1108,7 @@ $('#btnAddScreen')?.addEventListener('click', async () => {
   saveLayout(true);
   renderAll();
   fitCanvas();
-  toast(`"${title.trim()}" 화면을 추가했습니다 (코드에서 app.navigate('${id}') 로 전환 가능)`);
+  toast(`"${title.trim()}" 화면을 더했어요. 대화창에 "이 화면으로 가는 버튼을 만들어 줘"라고 하면 앱에서 갈 수 있어요`);
 });
 
 function renderList() {
@@ -5319,12 +5338,13 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
       </div>
       ${qaBusy ? `<div class="wf-progress" style="margin-bottom:8px"><div class="wf-prog-head"><b>⏳ ${esc(qaStatus)}</b><span class="muted" id="qaElapsed">${elapsed}초 경과</span></div></div>` : qaStatus ? `<p class="small-note" style="margin:4px 0 8px"><b>${esc(qaStatus)}</b></p>` : ''}
       ${qaLogs.length ? `<pre class="log" id="qaLiveLog" style="max-height:130px;margin:0 0 8px">${esc(qaLogs.join('\n'))}</pre>` : ''}
+      ${c && !qaRanRounds && !qaBusy ? '<p class="small-note muted" style="margin:0 0 6px">⏱ 아래는 <b>지난번</b> 점검 결과예요. 그 뒤에 고친 것이 있으면 위 단추로 다시 점검해 주세요.</p>' : ''}
       ${c ? `<div class="wf-kpi-row" style="margin-bottom:8px">
         <div class="wf-kpi"><b style="color:${c.totalErrors ? 'var(--danger)' : 'var(--ok)'}">${c.totalErrors}건</b><span>발견된 오류</span></div>
         <div class="wf-kpi"><b>${c.testPass}/${c.testsTotal}</b><span>가상 시나리오 통과</span></div>
-        <div class="wf-kpi"><b style="color:${r.ok ? 'var(--ok)' : 'var(--danger)'}">${r.ok ? '배포 가능' : '수정 필요'}</b><span>최종 판정</span></div>
+        <div class="wf-kpi"><b style="color:${r.ok ? 'var(--ok)' : 'var(--danger)'}">${r.ok ? '배포 가능' : '수정 필요'}</b><span>${qaRanRounds || qaBusy ? '최종 판정' : '지난번 판정'}</span></div>
       </div>` : ''}
-      ${!qaBusy && r?.ok ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))"><b class="ok">✅ 가상 AI 검증을 모두 통과했습니다!</b><p class="muted small-note">지금 바로 내보내기하거나, 새 시나리오로 한 번 더 검증할 수 있습니다.</p></div>` : ''}
+      ${!qaBusy && r?.ok ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))"><b class="ok">${qaRanRounds ? '✅ 가상 AI 검증을 모두 통과했습니다!' : '✅ 지난번 점검은 모두 통과했어요'}</b><p class="muted small-note">지금 바로 내보내기하거나, 새 시나리오로 한 번 더 검증할 수 있습니다.</p></div>` : ''}
       ${!qaBusy && briefing ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--danger) 55%, var(--line))">
         <b class="err">📋 검증 미통과 원인 브리핑 (${briefing.reasons.length}건)</b>
         <p class="muted small-note" style="margin:4px 0">${esc(briefing.summary)}</p>

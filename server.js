@@ -48,7 +48,7 @@ import { apiRequestAllowed } from './lib/access.js';
 import { createTraining } from './lib/training.js'; // [연수 모드] 연수 뒤 지울 줄
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
-import { buildFeatureMap, relatedRegions, regionLinksText, mapText } from './lib/feature-map.js';
+import { buildFeatureMap, relatedRegions, regionLinksText, linkShapesText, mapText } from './lib/feature-map.js';
 import { buildProjectAgentsMd, writeAgentFiles } from './lib/agents-md.js';
 import { SKELETON_SYSTEM, parsePartsResponse, guessPartsFromText, normalizeParts } from './public/skeleton.js';
 import { designPromptSection } from './public/design-tokens.js';
@@ -1338,7 +1338,15 @@ async function regionPrompt(regionId, request, projectRequest = '', override = n
   const appNotes = skillsPromptSection(await project.readSkills())
     + designPromptSection(shared.css ?? await project.readShared('css').catch(() => ''));
   const regionNotes = await componentRefSection(project, layout, region.id).catch(() => '');
-  const links = await featureMap().then((m) => regionLinksText(m, region.id)).catch(() => '');
+  const links = await featureMap().then(async (m) => {
+    const text = regionLinksText(m, region.id);
+    if (!text) return '';
+    // 이어진 영역의 코드에서 주고받는 자료의 모양을 발췌해 함께 준다 (이름만으로는 읽는 칸이 모양을 짐작함)
+    const near = [...new Set(m.edges.filter((e) => e.kind !== 'module' && (e.from === region.id || e.to === region.id)).map((e) => (e.from === region.id ? e.to : e.from)))].slice(0, 8);
+    const sources = {};
+    for (const rid of near) sources[rid] = (await project.readRegion(rid).catch(() => ({ js: '' }))).js || '';
+    return text + linkShapesText(m, region.id, sources);
+  }).catch(() => '');
   const { stable, volatile } = buildPromptParts({ layout, region, files, request: request || files.prompt, shared, inherited, projectRequest, measured, decisions, history, links, appNotes, regionNotes });
   return { region, files, prompt: stable + volatile, stable };
 }
