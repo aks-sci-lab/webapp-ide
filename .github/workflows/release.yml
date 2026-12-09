@@ -13,8 +13,8 @@ on:
         description: '연수용을 만들 브랜치 (비우면 연수용 없음)'
         default: 'main'
       dist_ref:
-        description: '배포용을 만들 브랜치 (비우면 배포용 없음, 연수 모드가 빠진 판이어야 해요)'
-        default: 'main'
+        description: '배포용을 만들 브랜치·커밋 (비우면 배포용 없음). 연수 모드가 빠진 판이어야 해요. 기본값 31c0435 = 연수 모드 합치기 바로 앞 main. 연수 코드를 뺀 뒤에는 main'
+        default: '31c043543d40f579ec7e7c0063e4b66279c7badd'
       dist_note:
         description: '배포용 칸에 보일 안내 글 (비우면 기본 글)'
         default: ''
