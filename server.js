@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Project, FILES, PROJECT_RE, ID_RE } from './lib/project.js';
 import { buildApp, testRunnerScript } from './lib/build.js';
 import { importHtml } from './lib/importer.js';
+import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
 import { find, flatten, ancestors, isContainer, getScreens } from './public/tree.js';
 import { generate, parseFiles, parseMemo, normalizeFiles, buildPrompt, relatedCode, errorMessage, MODELS, SYSTEM } from './lib/ai.js';
@@ -18,11 +19,18 @@ import {
 import * as gemini from './lib/gemini.js';
 import * as local from './lib/local.js';
 import * as cli from './lib/cli.js';
+import * as aiBridge from './lib/ai-bridge.js';
+import * as cliSetup from './lib/cli-setup.js';
 import { Logger, requestContext, redact } from './lib/logger.js';
 import { Snapshots } from './lib/snapshots.js';
 import { checkRegionOutput, jsSyntaxError } from './lib/validate.js';
 import { scanConnections, analyzeAppJs, extractFunction } from './lib/analysis.js';
 import vm from 'node:vm';
+import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS, extractJson } from './lib/chat-harness.js';
+import {
+  APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions,
+  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API,
+} from './public/guide.js';
 import { makeOffline } from './lib/offline.js';
 import { exportElectronProject, buildElectronExe } from './lib/electron-export.js';
 import { shoot, onlyRegionStyle, findBrowser } from './lib/shot.js';
@@ -31,7 +39,14 @@ import { SessionStore } from './lib/sessions.js';
 import { ChatMemoryStore } from './lib/chat-memory.js';
 import { QuotaGuard, DEFAULT_FREE_MODE, normalizeFreeMode, isRateOrOverloadError, buildFallbackOrder } from './lib/quota-guard.js';
 import { spawn } from 'node:child_process';
-import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides } from './public/skills.js';
+import crypto from 'node:crypto';
+import { apiRequestAllowed } from './lib/access.js';
+import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
+import { runModuleEdit } from './lib/module-edit.js';
+import { buildFeatureMap, relatedRegions, regionLinksText, mapText } from './lib/feature-map.js';
+import { SKELETON_SYSTEM, parsePartsResponse, guessPartsFromText, normalizeParts } from './public/skeleton.js';
+import { designPromptSection } from './public/design-tokens.js';
+import { componentRefSection } from './lib/component-ref.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
   DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist,
@@ -53,12 +68,55 @@ const quotaGuard = new QuotaGuard();
 
 const app = express();
 
-// 다른 사이트가 DNS 리바인딩으로 이 서버를 부르는 것을 막는다: Host 가 이 컴퓨터 주소일 때만 응답
-const allowAnyHost = process.argv.includes('--host');
-app.use((req, res, next) => {
-  const host = String(req.headers.host || '').replace(/:\d+$/, '').toLowerCase();
-  if (allowAnyHost || ['localhost', '127.0.0.1', '[::1]', '::1'].includes(host)) return next();
-  res.status(403).send('localhost 로만 접속할 수 있습니다');
+// ── 접속 보호 ──
+// 1) Host 검사: 다른 사이트가 DNS 리바인딩으로 이 서버를 부르는 것을 막는다 (Host 가 이 컴퓨터 주소일 때만 응답)
+// 2) --host 로 다른 기기에 열면 접속 코드가 있어야 한다 (콘솔에 나오는 주소로 한 번 들어오면 쿠키로 기억)
+// 3) /api 는 IDE 화면(같은 출처)에서 온 요청만 받는다: 다른 웹사이트·미리보기 속 앱이 보내는 요청은 Origin / Sec-Fetch-Site 로 거른다
+const hostArg0 = process.argv.indexOf('--host');
+const allowAnyHost = hostArg0 > 0;
+const PREVIEW_PORT = Number(process.env.PREVIEW_PORT) || PORT + 1;
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]', '::1'];
+const ACCESS_CODE = allowAnyHost ? (process.env.IDE_ACCESS_CODE || crypto.randomBytes(9).toString('base64url')) : '';
+const hostName = (req) => String(req.headers.host || '').replace(/:\d+$/, '').toLowerCase();
+const isLoopback = (req) => /^(::1|127\.\d+\.\d+\.\d+|::ffff:127\.\d+\.\d+\.\d+)$/.test(req.socket?.remoteAddress || '');
+const readCookie = (req, name) => {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return '';
+};
+const sameSecret = (a, b) => {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+function guardHost(req, res, next) {
+  const host = hostName(req);
+  if (!allowAnyHost) {
+    if (LOCAL_HOSTS.includes(host)) return next();
+    return res.status(403).send('localhost 로만 접속할 수 있습니다');
+  }
+  // --host 모드: 이 컴퓨터에서 localhost 로 연 것만 코드 없이 통과 (리바인딩은 Host 가 달라 여기 안 걸린다)
+  if (isLoopback(req) && LOCAL_HOSTS.includes(host)) return next();
+  if (ACCESS_CODE && sameSecret(readCookie(req, 'ide_access'), ACCESS_CODE)) return next();
+  if (ACCESS_CODE && typeof req.query?.access === 'string' && sameSecret(req.query.access, ACCESS_CODE)) {
+    res.setHeader('Set-Cookie', `ide_access=${encodeURIComponent(ACCESS_CODE)}; Path=/; HttpOnly; SameSite=Strict`);
+    const u = new URL(req.originalUrl, 'http://x');
+    u.searchParams.delete('access');
+    return res.redirect(302, u.pathname + u.search);
+  }
+  res.status(401).type('text').send('접속 코드가 필요합니다. 웹앱제작기를 켠 컴퓨터의 콘솔 창에 나온 주소(…?access=…)로 접속하세요.');
+}
+// IDE 자신의 출처: http://<접속한 호스트>:PORT
+function ownOrigin(req) {
+  return `http://${String(req.headers.host || '').toLowerCase()}`;
+}
+app.use(guardHost);
+app.use('/api', (req, res, next) => {
+  const ok = apiRequestAllowed({ origin: req.headers.origin ? String(req.headers.origin) : '', fetchSite: String(req.headers['sec-fetch-site'] || ''), own: ownOrigin(req) });
+  if (ok) return next();
+  res.status(403).json({ error: '웹앱제작기 화면에서 보낸 요청만 받습니다' });
 });
 
 app.use(express.json({ limit: '30mb' }));
@@ -114,8 +172,6 @@ const DEFAULT_SETTINGS = {
   cliModel: '',
   logging: true, // 작업·AI 로그 남기기
   logKeepDays: 30,
-  // 미리보기를 다른 출처(127.0.0.1↔localhost)로 열어 저장소 분리. 기본은 끔: 켜면 그동안 미리보기에서 쓰던 데이터가 안 보이므로 사용자가 직접 켠다
-  previewIsolation: false,
   // 영역 화면을 그림으로 AI 에게 보내기: off(안 보냄) | auto(모양·배치 요청이거나 칸 문제가 잰 값에 보일 때만) | always
   // 그림 한 장 ≈ 수백~천 토큰이라 기본은 끔. 칸 크기·넘침은 글(측정값)로 늘 보낸다
   visualMode: 'off',
@@ -216,7 +272,7 @@ app.get('/api/settings', wrap(async (req, res) => {
     projectDir: project.root,
     logging: s.logging !== false,
     logKeepDays: s.logKeepDays,
-    previewIsolation: s.previewIsolation === true,
+    previewPort: PREVIEW_PORT,
     visualMode: s.visualMode || 'off',
     historyCount: s.historyCount ?? 8,
     browserFound: Boolean(await findBrowser()),
@@ -240,7 +296,6 @@ app.put('/api/settings', wrap(async (req, res) => {
   if (typeof b.geminiKey === 'string') s.geminiKey = b.geminiKey.trim();
   if (typeof b.localKey === 'string') s.localKey = b.localKey.trim();
   if (typeof b.logging === 'boolean') s.logging = b.logging;
-  if (typeof b.previewIsolation === 'boolean') s.previewIsolation = b.previewIsolation;
   if (['off', 'auto', 'always'].includes(b.visualMode)) s.visualMode = b.visualMode;
   if (b.historyCount !== undefined && Number(b.historyCount) >= 0) s.historyCount = Math.min(20, Math.round(Number(b.historyCount)));
   if (b.light && typeof b.light === 'object') s.light = { provider: PROVIDERS.includes(b.light.provider) ? b.light.provider : '', model: String(b.light.model || '').trim() };
@@ -619,8 +674,8 @@ app.post('/api/open-folder', wrap(async (req, res) => {
   }
   await fs.mkdir(sub, { recursive: true });
   if (process.platform === 'win32') {
-    // cmd /c start "" "<path>" 는 ShellExecute 로 탐색기를 최상단 포그라운드로 연다
-    spawn('cmd.exe', ['/c', 'start', '', sub], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    // cmd.exe 를 거치면 경로 속 & | 같은 글자가 명령으로 해석되므로 탐색기를 직접 실행한다
+    spawn('explorer.exe', [sub], { detached: true, stdio: 'ignore' }).unref();
   }
   res.json({ ok: true, path: sub });
 }));
@@ -683,6 +738,7 @@ app.post('/api/workflow/propose-layout', wrap(async (req, res) => {
     decisions: await project.readDecisions(),
     feedback,
     currentProposed: feedback ? (req.body.currentProposed || curWf.proposed) : null,
+    skills: ((await project.readSkills().catch(() => null))?.enabled || []).map((id) => SKILLS.find((k) => k.id === id)).filter(Boolean),
   });
   let text = '';
   for await (const ev of runProvider(await getSettings(), { prompt, system: PROPOSE_LAYOUT_SYSTEM }, { purpose: 'plan' })) {
@@ -724,8 +780,10 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
     for (const p of sc.layout?.regions || []) maxBottom = Math.max(maxBottom, (p.y || 0) + (p.h || 1));
     const placedRegs = scRegs.map((r) => {
       const pos = sc.layout?.regions?.find((p) => p.id === r.id);
-      if (pos) return { id: r.id, title: r.title, color: r.color, x: pos.x, y: pos.y, w: pos.w, h: pos.h, summary: r.purpose };
-      const placed = { id: r.id, title: r.title, color: r.color || '#5b5bd6', x: 0, y: maxBottom, w: cols, h: 2, summary: r.purpose };
+      const parts = normalizeParts(r.parts, 'ai');
+      const extra = parts.length ? { parts } : {};
+      if (pos) return { id: r.id, title: r.title, color: r.color, x: pos.x, y: pos.y, w: pos.w, h: pos.h, summary: r.purpose, ...extra };
+      const placed = { id: r.id, title: r.title, color: r.color || '#5b5bd6', x: 0, y: maxBottom, w: cols, h: 2, summary: r.purpose, ...extra };
       maxBottom += 2;
       return placed;
     });
@@ -764,8 +822,9 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
     .filter((f) => f && f.enabled !== false && String(f.name || '').trim())
     .map((f) => ({ ...f, region: activeIds.has(f.region) ? f.region : activeRegions[0].id }));
   // 요구사항에 명단·양식·저장·인쇄 같은 말이 있으면 맞는 스킬을 켜 둔다 (🧩 스킬에서 끌 수 있음)
+  // 🧭 길잡이에서 사용자가 넣을 기능을 직접 고른 경우(keepSkills)에는 낱말로 더 켜지 않는다 ("합계"·"이름" 만으로 성적·명단이 켜지던 문제)
   const skillsNow = await project.readSkills();
-  const addSkills = recommendSkills(wf.workload).filter((id) => !skillsNow.enabled.includes(id));
+  const addSkills = req.body?.keepSkills ? [] : recommendSkills(wf.workload).filter((id) => !skillsNow.enabled.includes(id));
   if (addSkills.length) await project.writeSkills({ ...skillsNow, enabled: [...skillsNow.enabled, ...addSkills] });
   const updated = await workflowStore().write({ step: 3, proposed: prop, checklist: nextChecklist, deployReady: false });
   await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `③ 추천 레이아웃을 캔버스에 반영 (${builtScreens.length}개 화면, ${activeRegions.length}개 영역, 기능 ${nextChecklist.length}개)` }).catch(() => {});
@@ -781,7 +840,7 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const layout = await project.getLayout();
   const leaves = flatten(layout).filter((e) => !isContainer(e.region)).map((e) => e.region);
   if (!leaves.length) throw new Error('캔버스에 영역이 없습니다. 먼저 영역을 배치하세요');
-  const prompt = buildDistributePrompt({ workload, layout, existingChecklist: wf.checklist || [], decisions: await project.readDecisions() });
+  const prompt = buildDistributePrompt({ workload, layout, existingChecklist: wf.checklist || [], decisions: await project.readDecisions(), skillsSection: skillsPromptSection(await project.readSkills().catch(() => null)) });
   let text = '';
   for await (const ev of runProvider(await getSettings(), { prompt, system: DISTRIBUTE_PROMPTS_SYSTEM }, { purpose: 'plan' })) {
     if (ev.type === 'final') text = ev.text;
@@ -850,7 +909,10 @@ app.post('/api/import', wrap(async (req, res) => {
   await project.saveLayout({ ...(await project.getLayout()), regions });
   for (const r of result.regions) await project.writeRegion(r.id, { html: r.html }, { backup: false });
   for (const key of ['css', 'js', 'head']) await project.writeShared(key, result.shared[key]);
-  res.json({ ok: true, regions: regions.length });
+  // 가져온 앱도 바로 보안 점검 (원본 파일 그대로)
+  let security = null;
+  try { security = checkHtmlSecurity(String(req.body.html || ''), req.body.fileName || 'index.html'); } catch (e) { security = { error: e.message }; }
+  res.json({ ok: true, regions: regions.length, security });
 }));
 
 // 입력한(또는 저장된) 키로 Gemini 모델 목록 조회
@@ -868,6 +930,71 @@ app.post('/api/local/models', wrap(async (req, res) => {
 
 app.get('/api/cli/detect', wrap(async (req, res) => {
   res.json({ clis: await cli.detectClis(req.query.force === '1') });
+}));
+
+// ── 💻 AI 연결 다리: 만든 앱(💬 AI 채팅 모듈)이 이 컴퓨터의 Gemini CLI · Claude Code · Codex 를 부르게 하는 작은 서버 ──
+// IDE 가 켜고 끈다 (혼자 켜려면 'AI 연결 다리 실행.bat'). 설정·연결 코드는 ~/.webapp-ide/ai-bridge.json
+let bridge = null;
+const bridgeStatus = async (withLogin = true) => {
+  const cfg = aiBridge.loadConfig();
+  return {
+    running: Boolean(bridge),
+    url: bridge ? bridge.url : `http://127.0.0.1:${cfg.port || aiBridge.DEFAULT_PORT}`,
+    code: bridge ? bridge.code : cfg.code,
+    autoStart: Boolean(cfg.autoStart),
+    allowOrigins: bridge ? bridge.allowOrigins : cfg.allowOrigins || [],
+    clis: bridge ? await bridge.clis(withLogin) : await aiBridge.detectClis({}, undefined, { withLogin }),
+    log: bridge ? bridge.log().slice(-20) : [],
+  };
+};
+async function startAiBridge() {
+  if (bridge) return bridge;
+  try {
+    bridge = await aiBridge.startBridge();
+  } catch (e) {
+    throw Object.assign(new Error(e.code === 'EADDRINUSE' ? '연결 다리 포트를 이미 쓰고 있습니다. 따로 켠 연결 다리(검은 창)가 있으면 그것을 쓰거나 닫고 다시 켜세요.' : e.message), { status: 409 });
+  }
+  return bridge;
+}
+app.get('/api/ai-bridge', wrap(async (req, res) => res.json(await bridgeStatus(req.query.login !== '0'))));
+app.post('/api/ai-bridge', wrap(async (req, res) => {
+  const action = String(req.body?.action || '');
+  const cliId = String(req.body?.cli || '');
+  if ((action === 'install' || action === 'login') && !aiBridge.CLIS[cliId]) return res.status(400).json({ error: '모르는 CLI' });
+  if (action === 'install') {
+    // 관리자 권한 없이 ~/.webapp-ide/cli-tools 에 npm 으로 설치 (몇 분 걸림 → 화면이 상태를 다시 읽어 진행을 보여 줌)
+    cliSetup.startInstall(cliId);
+    return res.json(await bridgeStatus());
+  }
+  if (action === 'login') {
+    // 그 CLI 의 공식 로그인 명령을 새 창으로 띄움 → 브라우저에서 계정 고르기 → 화면이 로그인 됐는지 다시 확인
+    await cliSetup.openLogin(cliId);
+    return res.json(await bridgeStatus());
+  }
+  if (action === 'start') await startAiBridge();
+  else if (action === 'stop') { if (bridge) { await bridge.close(); bridge = null; } }
+  else if (action === 'new-code') {
+    if (bridge) bridge.newCode();
+    else { const c = aiBridge.loadConfig(); c.code = aiBridge.newCode(); aiBridge.saveConfig(c); }
+  } else if (action === 'auto-start') {
+    const c = aiBridge.loadConfig(); c.autoStart = Boolean(req.body.on); aiBridge.saveConfig(c);
+  } else if (action === 'allow-origins') {
+    const list = (Array.isArray(req.body.origins) ? req.body.origins : []).map((o) => String(o).trim().replace(/\/+$/, '')).filter(Boolean);
+    const bad = list.filter((o) => !aiBridge.validOriginSetting(o));
+    if (bad.length) return res.status(400).json({ error: `https:// 로 시작하는 앱 주소만 더할 수 있습니다: ${bad.join(', ')}` });
+    if (bridge) bridge.setAllowOrigins(list);
+    else { const c = aiBridge.loadConfig(); c.allowOrigins = list; aiBridge.saveConfig(c); }
+  } else if (action === 'test') {
+    const id = String(req.body.cli || '');
+    if (!aiBridge.CLIS[id]) return res.status(400).json({ error: '모르는 CLI' });
+    try {
+      const r = await aiBridge.runCli({ cli: id, model: String(req.body.model || ''), system: '한국어로 아주 짧게 답하세요.', prompt: '연결 시험입니다. "연결됐어요" 한 마디만 답하세요.', timeoutMs: 120000 });
+      return res.json({ ...(await bridgeStatus()), test: { cli: id, ok: true, text: r.text.slice(0, 200), ms: r.ms } });
+    } catch (e) {
+      return res.json({ ...(await bridgeStatus()), test: { cli: id, ok: false, error: e.message } });
+    }
+  } else return res.status(400).json({ error: '모르는 동작' });
+  res.json(await bridgeStatus());
 }));
 
 // ── 레이아웃 ──
@@ -914,6 +1041,34 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   await project.saveLayout(layout);
   logger.event('layout-ai-adjust', { screen: screenId || 'main', instruction });
   res.json({ layout, summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
+}));
+
+// ── 화면 뼈대: 요구사항을 보고 영역에 들어갈 부품을 제안 (AI 가 없거나 실패하면 글에서 짐작) ──
+app.post('/api/regions/:id/skeleton', wrap(async (req, res) => {
+  const layout = await project.getLayout();
+  const hit = find(layout, req.params.id);
+  if (!hit) throw new Error('없는 영역입니다');
+  const r = hit.region;
+  const files = await project.readRegion(r.id);
+  const text = String(req.body?.prompt ?? files.prompt ?? '').trim() || String(r.summary || '');
+  const guess = () => guessPartsFromText(text, r.title || '');
+  // 요구사항이 없으면 코드(가져온 앱이면 app.js 의 관련 부분까지)를 보고 짐작하게 한다
+  const shared = text ? null : { js: await project.readShared('js').catch(() => '') };
+  const code = text ? '' : `${files.html || ''}\n${relatedCode(files.html || '', shared.js || '', 6000)}\n${files.js || ''}`.trim().slice(0, 9000);
+  if (!text && !code) return res.json({ parts: guess(), source: 'guess' });
+  const g = hit.parent?.grid || layout.grid || { cols: 12, rows: 12 };
+  const prompt = `# 앱\n${layout.name || ''}${layout.appPrompt ? `\n${String(layout.appPrompt).slice(0, 800)}` : ''}\n\n# 영역\n이름: ${r.title || r.id}\n크기: ${g.cols}열 중 ${r.w}칸 너비, ${g.rows}행 중 ${r.h}칸 높이 (${r.h <= 1 ? '한 줄짜리 띠' : r.w <= g.cols / 3 ? '좁은 세로 칸' : '넓은 칸'})\n\n${text ? `# 요구사항\n${text.slice(0, 1500)}` : `# 이 영역의 지금 코드 (이 코드가 화면에 그리는 모양을 부품으로 옮기세요)\n${code}`}\n\n이 영역에 들어갈 부품을 JSON 배열로만 답하세요.`;
+  try {
+    let out = '';
+    for await (const ev of runProvider(await getSettings(), { prompt, system: SKELETON_SYSTEM }, { purpose: 'describe' })) {
+      if (ev.type === 'final') out = ev.text;
+    }
+    const parts = parsePartsResponse(out);
+    if (!parts.length) throw new Error('빈 뼈대');
+    res.json({ parts, source: 'ai' });
+  } catch (e) {
+    res.json({ parts: guess(), source: 'guess', warn: errorMessage(e) });
+  }
 }));
 
 // ── 영역 파일 ──
@@ -993,9 +1148,13 @@ async function regionPrompt(regionId, request, projectRequest = '', override = n
   const current = String(request || '').split('\n\n# 고쳐야 할 문제')[0].trim();
   if (history.at(-1)?.text === current) history = history.slice(0, -1);
   history = history.slice(-n);
-  const skillNote = skillsPromptSection(await project.readSkills());
-  const prompt = buildPrompt({ layout, region, files, request: request || files.prompt, shared, inherited, projectRequest, measured, decisions, history });
-  // 켜 둔 스킬 사용법은 "# 요청" 바로 앞에 넣어 AI 가 직접 다시 만들지 않게 한다
+  // 켜 둔 스킬 사용법 + 🎨 디자인 토큰 + ⭐ 같은 공통 부품의 기존 코드
+  const skillNote = skillsPromptSection(await project.readSkills())
+    + designPromptSection(shared.css ?? await project.readShared('css').catch(() => ''))
+    + await componentRefSection(project, layout, region.id).catch(() => '');
+  const links = await featureMap().then((m) => regionLinksText(m, region.id)).catch(() => '');
+  const prompt = buildPrompt({ layout, region, files, request: request || files.prompt, shared, inherited, projectRequest, measured, decisions, history, links });
+  // 위 덧붙임은 "# 요청" 바로 앞에 넣는다 (스킬은 AI 가 직접 다시 만들지 않게, 토큰·공통 부품은 늘 지키게)
   const at = prompt.lastIndexOf('\n# 요청\n');
   return { region, files, prompt: skillNote ? (at >= 0 ? prompt.slice(0, at) + skillNote + prompt.slice(at) : prompt + skillNote) : prompt };
 }
@@ -1011,6 +1170,12 @@ async function skillsState() {
   };
 }
 app.get('/api/skills', wrap(async (req, res) => res.json(await skillsState())));
+
+// 점검용 예시 자료 (seed.json): 직접 조작 점검·화면 크기 점검이 빈 앱 대신 이 자료로 시작한다
+const seedSummary = (seed) => (seed ? { keys: Object.keys(seed.localStorage), bytes: Object.entries(seed.localStorage).reduce((n, [k, v]) => n + k.length + v.length, 0), savedAt: seed.savedAt || '' } : null);
+app.get('/api/seed', wrap(async (req, res) => res.json({ seed: seedSummary(await project.readSeed()) })));
+app.put('/api/seed', wrap(async (req, res) => res.json({ seed: seedSummary(await project.writeSeed(req.body?.localStorage || null)) })));
+app.delete('/api/seed', wrap(async (req, res) => { await project.writeSeed(null); res.json({ seed: null }); }));
 // 편집기에서 양식 파일을 미리 분석할 때 쓰는 스킬 런타임 코드 (앱에 들어가는 것과 같은 코드)
 app.get('/api/skills/runtime.js', (req, res) => {
   const ids = String(req.query.ids || '').split(',').filter(Boolean);
@@ -1093,7 +1258,12 @@ app.post('/api/project/plan', wrap(async (req, res) => {
   const userImages = normalizeUserImages(req.body.images);
   const prCtx = await new ChatMemoryStore(project).buildPrContext(4);
   const reqWithCtx = `${request}${userImages.length ? `\n\n(참고 이미지 ${userImages.length}장이 첨부되었습니다. 이미지의 레이아웃 구조·구성 요소를 참고해 영역과 배치를 계획하세요.)` : ''}${prCtx}`;
+  const planModules = (await moduleInfo()).filter((m) => m.on && m.editable);
+  const focus = focusBody(req.body.focus);
+  const fmap = await featureMap().catch(() => null);
   const prompt = buildPlanPrompt({
+    featureMap: fmap ? mapText(fmap, { focus: focus.regions, max: 2500 }) : '',
+    focus: fmap && (focus.regions.length || focus.modules.length) ? { ...focus, related: relatedRegions(fmap, focus.regions, { modules: focus.modules }) } : null,
     layout,
     regions,
     request: reqWithCtx,
@@ -1101,6 +1271,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     hasAppJs: Boolean((await project.readShared('js')).trim()),
     overlays,
     decisions: await project.readDecisions(),
+    modules: planModules,
   });
   let text = '';
   try {
@@ -1110,7 +1281,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
   } catch (err) {
     throw new Error(errorMessage(err));
   }
-  const valid = new Set(['shared:css', ...Object.keys(regions)]);
+  const valid = new Set(['shared:css', ...Object.keys(regions), ...planModules.map((m) => `module:${m.id}`)]);
   const { rawLayout, ...parsed } = parsePlan(text, valid, { layout, overlays, features });
   const plan = { request, createdAt: new Date().toISOString(), ...parsed };
   // 배치가 잘못됐으면(영역 빠짐·겹침 등) 오류를 알려 주고 한 번 더 고치게 한다
@@ -1652,7 +1823,7 @@ app.post('/api/regions/:id/generate', async (req, res) => {
       }
       if (attempt === 1 && !settings.freeMode?.enabled && cell && wantImage(settings.visualMode, request, measured) && saved.html.trim()) {
         try {
-          const im = await shoot(`http://127.0.0.1:${PORT}/preview?only=${encodeURIComponent(id)}&w=${cell.w}&h=${cell.h}&t=${Date.now()}`, cell.w, cell.h);
+          const im = await shoot(`http://127.0.0.1:${PREVIEW_PORT}/preview?only=${encodeURIComponent(id)}&w=${cell.w}&h=${cell.h}&t=${Date.now()}`, cell.w, cell.h);
           images.push(im);
           send({ type: 'delta', text: `📷 영역 화면을 그림으로 함께 보냅니다 (${im.width}×${im.height}px, 약 ${imageTokens(im)} 토큰)\n\n` });
         } catch (e) {
@@ -1665,7 +1836,7 @@ app.post('/api/regions/:id/generate', async (req, res) => {
       }
       const parsed = normalizeFiles(parseFiles(text));
       const candidate = { ...pick(base || saved), ...parsed };
-      const problems = checkRegionOutput({ before: saved, parsed, appJs });
+      const problems = checkRegionOutput({ before: saved, parsed, appJs, raw: text });
       if (!problems.length) {
         result = { candidate, parsed, usage, attempt, memo: parseMemo(text) };
         break;
@@ -1820,102 +1991,411 @@ app.get('/api/chat/memory/archive', wrap(async (req, res) => {
   res.json({ prId, entries: await chatMemory().readArchive(prId, limit) });
 }));
 
-// ── 미리보기 하단 프롬프트 양방향 의사소통 (질문 응답 · AI가 의견 묻기 · 명확하면 즉시 실행 판정) ──
-app.post('/api/chat/ask', wrap(async (req, res) => {
-  const question = String(req.body?.question || '').trim();
-  if (!question) throw new Error('내용을 입력하세요');
-  const screenId = String(req.body?.screenId || '').trim();
-  const inspected = req.body?.inspected || null;
-  const allowExecute = Boolean(req.body?.allowExecute);
-  const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
+// ── AI 채팅 (미리보기 아래 입력창 · 💬 AI 채팅 창 공통): 하네스가 프롬프트를 조립하고 응답을 검사한다 ──
+// .sessions/ 에 둔다: 파일 감시(미리보기 자동 새로고침)가 건너뛰는 폴더라 대화할 때마다 미리보기가 다시 뜨지 않는다
+const HARNESS_FILE = '.sessions/chat-harness.json';
+const HARNESS_TESTS_FILE = '.sessions/chat-harness-tests.json';
+const TRACES_FILE = '.sessions/chat-traces.json';
+const readProjectJson = async (name, fallback) => {
+  try { return JSON.parse(await fs.readFile(path.join(project.root, name), 'utf8')); } catch { return fallback; }
+};
+const writeProjectJson = async (name, data) => {
+  const p = path.join(project.root, name);
+  await fs.mkdir(path.dirname(p), { recursive: true });
+  await fs.writeFile(p, JSON.stringify(data, null, 2) + '\n', 'utf8');
+};
+const readHarness = async () => normalizeHarness(await readProjectJson(HARNESS_FILE, {}));
+const readHarnessTests = async () => {
+  const list = await readProjectJson(HARNESS_TESTS_FILE, null);
+  return Array.isArray(list) ? list.map(normalizeTestCase).filter((t) => t.question) : DEFAULT_TESTS;
+};
 
+// 채팅 AI 에게 줄 프로젝트 맥락 (하네스가 글자 예산 안에서 골라 넣는다)
+async function chatContext(screenId, inspected, focus = null) {
   const layout = await project.getLayout();
-  const screens = getScreens(layout);
+  const screens = getScreens(layout).map((sc) => ({
+    id: sc.id,
+    title: sc.title || sc.id,
+    regions: flatten(sc).filter((e) => !isContainer(e.region)).map((e) => ({ id: e.region.id, title: e.region.title || '', summary: e.region.summary || '' })),
+  }));
+  const regionIds = flatten(layout).map((e) => e.region.id);
   const wf = await new WorkflowStore(project).read().catch(() => null);
-  const prCtx = await chatMemory().buildPrContext(5);
-  const screenSummary = screens.map((sc) => {
-    const regs = flatten(sc).filter((e) => !isContainer(e.region)).map((e) => `${e.region.id}(${e.region.title || ''}${e.region.summary ? ': ' + e.region.summary.slice(0, 40) : ''})`);
-    return `- 화면 ${sc.id} (${sc.title || sc.id}): ${regs.join(', ') || '영역 없음'}`;
-  }).join('\n');
-
-  const inspNote = inspected ? `\n현재 선택된 요소: 영역 ${inspected.region}, 선택자 ${inspected.selector}, 태그 <${inspected.tag}>` : '';
-  const histNote = history.length ? `\n최근 대화:\n${history.map((h) => `${h.role === 'user' ? '사용자' : 'AI'}: ${String(h.text || '').slice(0, 220)}`).join('\n')}\n` : '';
-  const modeRule = allowExecute
-    ? `당신은 사용자와 일방적 명령이 아니라 **양방향 의사소통**을 하는 개발 파트너입니다. 사용자 메시지를 보고 아래 3가지 중 하나를 선택하세요:
-1. "answer": 사용자가 질문·상담·상태 확인을 한 경우 → 답변 + 선택 가능한 진행방향 2~3개 제안.
-2. "clarify": 수정/추가 요청이지만 방향이 모호하거나, 디자인·기능 선택지가 여러 갈래이거나, 여러 화면/데이터 구조에 큰 영향을 미쳐 **먼저 사용자 의견을 확인하는 것이 좋은 경우** → 바로 코드를 바꾸지 말고, 짧은 질문과 함께 선택 가능한 방향 2~3개(options)를 제안하세요.
-3. "execute": 수정/배치 요청이 구체적이고 모호함이 없는 경우(또는 이전 대화에서 이미 방향이 합의된 경우) → 실행할 계획 한 줄(answer)과 함께 executeAction("edit" 또는 "layout"), executePrompt(구체화된 실행 지시)를 반환하세요.`
-    : `사용자의 질문에 명확히 답하고, 클릭해서 바로 진행할 수 있는 다음 진행방향 2~3개(options)를 제안하세요. replyType은 "answer" 또는 "clarify"만 사용하세요.`;
-
-  const prompt = `현재 작업 중인 웹앱 정보:
-- 프로젝트 이름: ${layout.name || path.basename(project.root)}
-- 현재 보고 있는 화면: ${screenId || screens[0]?.id || 'main'}${inspNote}
-- 화면·영역 구성:
-${screenSummary}
-${wf?.workload ? `- 앱 요구사항 요약: ${wf.workload.trim().slice(0, 800)}` : ''}${prCtx}
-${histNote}
-사용자 입력:
-${question}
-
-${modeRule}
-
-반드시 아래 JSON 형식만 출력하세요:
-{
-  "replyType": "answer | clarify | execute",
-  "answer": "사용자에게 보여줄 친절한 한국어 응답 또는 의견 확인 질문 (2~5문장)",
-  "executeAction": "edit | layout",
-  "executePrompt": "replyType이 execute일 때 실행할 구체적 수정 지시",
-  "options": [
-    {
-      "title": "선택지 짧은 제목 (18자 이내)",
-      "desc": "이 방향을 선택하면 바뀌는 점 한 문장",
-      "action": "edit | layout | verify | export | ask",
-      "prompt": "클릭 시 바로 실행할 구체적 수정 지시 또는 후속 질문"
-    }
-  ]
-}`;
-
-  let text = '';
-  for await (const ev of runProvider(await getSettings(), {
-    prompt,
-    system: '당신은 웹앱제작기의 양방향 AI 개발 파트너입니다. 모호한 요청은 먼저 의견을 묻고(clarify), 질문에는 답하며(answer), 명확한 수정은 실행(execute)하는 JSON만 출력합니다.',
-  }, { purpose: 'chat-ask' })) {
-    if (ev.type === 'final') text = ev.text;
+  const skills = await project.readSkills().catch(() => null);
+  const skillNames = (skills?.enabled || []).map((id) => SKILLS.find((s) => s.id === id)?.title || id);
+  const modules = (await moduleInfo()).map(({ editable, ...m }) => m);
+  const verify = await sessionStore().read('verify').catch(() => null);
+  const lastVerify = verify?.entries?.at(-1);
+  let regionCode = null;
+  if (inspected?.region && regionIds.includes(inspected.region)) {
+    const f = await project.readRegion(inspected.region).catch(() => null);
+    if (f) regionCode = { id: inspected.region, html: f.html.slice(0, 4000), css: f.css.slice(0, 2500), js: f.js.slice(0, 5000) };
   }
+  const fmap = await featureMap().catch(() => null);
+  const focusRegions = (focus?.regions || []).filter((id) => regionIds.includes(id));
+  const focusModules = (focus?.modules || []).filter((id) => modules.some((m) => m.id === id && m.on));
+  return {
+    regionIds,
+    ctx: {
+      featureMap: fmap ? mapText(fmap, { focus: focusRegions, max: 2000 }) : '',
+      focus: focusRegions.length || focusModules.length ? {
+        regions: focusRegions.map((id) => ({ id, title: fmap?.regions[id]?.title || id })),
+        modules: focusModules.map((id) => { const m = modules.find((x) => x.id === id); return { id, title: `${m.icon} ${m.title}` }; }),
+        related: fmap ? relatedRegions(fmap, focusRegions, { modules: focusModules }).filter((id) => !focusRegions.includes(id)) : [],
+      } : null,
+      projectName: layout.name || path.basename(project.root),
+      screenId: screenId || screens[0]?.id || 'main',
+      screens,
+      inspected: inspected?.region ? { region: String(inspected.region), selector: String(inspected.selector || '').slice(0, 200), tag: String(inspected.tag || '').slice(0, 20) } : null,
+      workload: [wf?.workload || '', layout.appPrompt || ''].filter((s) => s.trim()).join('\n\n'),
+      decisions: await project.readDecisions(),
+      skills: skillNames,
+      modules,
+      fieldErrors: await project.activeFieldErrors().catch(() => []),
+      prContext: await chatMemory().buildPrContext(5),
+      verifySummary: lastVerify?.summary ? `${lastVerify.summary}${lastVerify.ts ? ` (${String(lastVerify.ts).slice(0, 16).replace('T', ' ')})` : ''}` : '',
+    },
+  };
+}
 
-  let parsed = null;
-  const s = text.indexOf('{');
-  const e = text.lastIndexOf('}');
-  if (s >= 0 && e > s) {
-    try { parsed = JSON.parse(text.slice(s, e + 1)); } catch {}
+// 질문 하나를 하네스로 돌린다. save=false 면 대화 기록에 남기지 않는다 (하네스 시험용)
+async function runChat({ question, screenId = '', inspected = null, focus = null, allowExecute = true, history = [], save = true, onStage = () => {} }) {
+  const harness = await readHarness();
+  const { ctx, regionIds } = await chatContext(screenId, inspected, focus);
+  const settings = await getSettings();
+  const out = await runChatHarness({
+    question,
+    allowExecute,
+    harness,
+    ctx,
+    history,
+    regionIds,
+    syntaxCheck: (js) => { try { new vm.Script(`(async function () {\n${js}\n})`); return null; } catch (e) { return e.message; } },
+    onStage,
+    call: async ({ system, prompt, attempt }) => {
+      let text = '';
+      for await (const ev of runProvider(settings, { prompt, system }, { purpose: attempt ? 'chat-repair' : 'chat-ask' })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+      return text;
+    },
+  });
+  const traceId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const counts = summarizeChecks(out.checks);
+  logger.event('chat-harness', { replyType: out.replyType, attempts: out.attempts, ms: out.trace.ms, ...counts, problems: out.checks.filter((c) => c.status !== 'ok').map((c) => `${c.id}:${c.status}`) });
+  if (save) {
+    const traces = (await readProjectJson(TRACES_FILE, [])).slice(-39);
+    traces.push({ id: traceId, ts: new Date().toISOString(), question: question.slice(0, 500), checks: out.checks, attempts: out.attempts, ...out.trace });
+    await writeProjectJson(TRACES_FILE, traces).catch(() => {});
   }
-  const rawType = String(parsed?.replyType || 'answer');
-  const replyType = allowExecute && rawType === 'execute' ? 'execute' : rawType === 'clarify' ? 'clarify' : 'answer';
-  const answer = String(parsed?.answer || text || '답변을 생성하지 못했습니다.').trim();
-  const executeAction = parsed?.executeAction === 'layout' ? 'layout' : 'edit';
-  const executePrompt = String(parsed?.executePrompt || question).trim();
-  const validActions = new Set(['edit', 'layout', 'verify', 'export', 'ask']);
-  const options = Array.isArray(parsed?.options)
-    ? parsed.options.slice(0, 4).filter((o) => o && o.title).map((o) => ({
-        title: String(o.title).slice(0, 40),
-        desc: String(o.desc || '').slice(0, 120),
-        action: validActions.has(o.action) ? o.action : 'edit',
-        prompt: String(o.prompt || o.title).slice(0, 400),
-      }))
-    : [];
+  return { ...out, traceId, counts };
+}
 
-  // 대화 기록을 프로젝트 영구 메모리에 저장 (상한선 초과 시 자동 PR 요약 + 원본 로그 아카이브)
+async function saveChatTurn(question, screenId, r) {
   await chatMemory().append({ kind: 'user', session: 'chat', screen: screenId, text: `💬 ${question}` }, { summarizeFn: aiSummarizePr }).catch(() => {});
-  const saved = await chatMemory().append({
+  return chatMemory().append({
     kind: 'ai',
     session: 'chat',
     screen: screenId,
-    text: answer,
-    replyType,
-    options: replyType === 'execute' ? [] : options,
+    text: r.answer,
+    replyType: r.replyType,
+    options: r.replyType === 'execute' ? [] : r.options,
+    harness: { traceId: r.traceId, attempts: r.attempts, checks: r.checks.map(({ id, label, status, note }) => ({ id, label, status, note })) },
   }, { summarizeFn: aiSummarizePr }).catch(() => null);
-  res.json({ replyType, answer, executeAction, executePrompt, options, memory: saved?.state || null, compactedPr: saved?.compactedPr || null });
+}
+
+const chatBody = (b = {}) => {
+  const question = String(b.question || '').trim().slice(0, 4000);
+  if (!question) throw new Error('내용을 입력하세요');
+  return {
+    question,
+    screenId: String(b.screenId || '').trim().slice(0, 60),
+    inspected: b.inspected && typeof b.inspected === 'object' ? b.inspected : null,
+    focus: focusBody(b.focus),
+    allowExecute: Boolean(b.allowExecute),
+    history: Array.isArray(b.history) ? b.history.slice(-20).map((h) => ({ role: h?.role === 'user' ? 'user' : 'assistant', text: String(h?.text || '').slice(0, 1000) })) : [],
+  };
+};
+const chatReply = (r, saved) => ({
+  replyType: r.replyType,
+  answer: r.answer,
+  executeAction: r.executeAction,
+  executePrompt: r.executePrompt,
+  targets: r.targets,
+  options: r.options,
+  modules: r.modules || [],
+  checks: r.checks,
+  counts: r.counts,
+  attempts: r.attempts,
+  traceId: r.traceId,
+  memory: saved?.state || null,
+  compactedPr: saved?.compactedPr || null,
+});
+
+// ── 🧩 모듈 고치기: 제작기 AI 가 켜 둔 모듈 자체를 이 프로젝트용으로 고친다 (module-overrides/) ──
+// 켜짐 여부, 그 기능을 쓰는 영역(코드에 app.ai. 같은 것), 사용법, 이 프로젝트에서 고쳤는지
+async function moduleInfo() {
+  const layout = await project.getLayout();
+  const skills = await project.readSkills().catch(() => null);
+  const overrides = await project.readModuleOverrides().catch(() => ({}));
+  const leafIds = flatten(layout).filter((e) => !isContainer(e.region)).map((e) => e.region.id);
+  const codes = await Promise.all(leafIds.map((id) => project.readRegion(id).then((f) => [id, `${f.html}\n${f.js}`]).catch(() => [id, ''])));
+  return SKILLS.map((k) => {
+    const on = Boolean(skills?.enabled?.includes(k.id));
+    const re = SKILL_API[k.id];
+    return {
+      id: k.id, icon: k.icon, title: k.title, on,
+      usedIn: re ? codes.filter(([, c]) => re.test(c)).map(([id]) => id) : [],
+      guide: on ? skillGuide(k.id) : '',
+      customized: Boolean(overrides[k.id]),
+      editable: Boolean(skillSource(k.id)),
+    };
+  });
+}
+
+app.get('/api/modules', wrap(async (req, res) => res.json({ modules: await moduleInfo() })));
+
+// 🗺 기능 지도 (코드에서 그대로 읽음, AI 안 씀)
+async function featureMap() {
+  const layout = await project.getLayout();
+  const leafIds = flatten(layout).filter((e) => !isContainer(e.region)).map((e) => e.region.id);
+  const files = {};
+  const notes = {};
+  for (const id of leafIds) {
+    // 작은 기능(블록)에 기능 ID 를 붙여 둔다 → 지도에서 끌어 옮길 수 있게 (이미 있으면 그대로)
+    files[id] = await ensureFeatureIds(id).catch(() => project.readRegion(id)).catch(() => ({ html: '', css: '', js: '', prompt: '' }));
+    notes[id] = await project.readFeatureNotes(id).catch(() => ({}));
+  }
+  const guide = await readProjectJson(GUIDE_FILE, null).catch(() => null);
+  return buildFeatureMap({
+    layout, files, notes, noteOf,
+    modules: await moduleInfo(),
+    provided: skillsProvides(await project.readSkills().catch(() => null)),
+    spec: guide?.spec || null,
+  });
+}
+const focusBody = (f) => ({
+  regions: (Array.isArray(f?.regions) ? f.regions : []).map(String).filter((x) => /^[a-z][a-z0-9-]{0,39}$/.test(x)).slice(0, 12),
+  modules: (Array.isArray(f?.modules) ? f.modules : []).map(String).filter((x) => /^[a-zA-Z]{2,20}$/.test(x)).slice(0, 6),
+});
+
+app.get('/api/feature-map', wrap(async (req, res) => res.json(await featureMap())));
+
+// 고친 곳 → 다시 점검할 곳 (고친 곳 + 이어진 곳)
+app.post('/api/feature-map/related', wrap(async (req, res) => {
+  const f = focusBody(req.body);
+  const map = await featureMap();
+  res.json({ regions: relatedRegions(map, f.regions, { modules: f.modules }), total: Object.keys(map.regions).length });
 }));
+
+app.post('/api/modules/:id/edit', wrap(async (req, res) => {
+  const id = String(req.params.id);
+  const request = String(req.body?.request || '').trim().slice(0, 2000);
+  if (!request) throw new Error('모듈을 어떻게 고칠지 적어 주세요');
+  const info = (await moduleInfo()).find((m) => m.id === id);
+  if (!info) throw new Error(`없는 모듈입니다: ${id}`);
+  if (!info.on) throw new Error(`${info.icon} ${info.title} 이(가) 꺼져 있어 고칠 수 없습니다. 먼저 켜 주세요`);
+  const src = skillSource(id, await project.readSkills());
+  if (!src) throw new Error('이 기능은 고칠 수 있는 모듈 코드가 없습니다');
+  const ov = (await project.readModuleOverrides())[id] || {};
+  const cur = { js: ov.js || src.js, css: ov.css ?? src.css };
+  const settings = await getSettings();
+  const out = await runModuleEdit({
+    id, title: `${info.icon} ${info.title}`, request, js: cur.js, css: cur.css, guide: skillGuide(id), usedIn: info.usedIn,
+    syntaxCheck: (js) => { try { new vm.Script(js); return null; } catch (e) { return e.message; } },
+    call: async ({ system, prompt, attempt }) => {
+      let text = '';
+      for await (const ev of runProvider(settings, { prompt, system }, { purpose: attempt ? 'module-edit-repair' : 'module-edit', region: `module-${id}` })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+      return text;
+    },
+  });
+  logger.event('module-edit', { module: id, ok: out.ok, attempts: out.attempts, problems: out.checks.filter((c) => c.status !== 'ok').map((c) => `${c.id}:${c.status}`) });
+  if (!out.ok) {
+    const e = new Error(`모듈을 고치지 못했습니다 (검사 통과 못 함: ${out.checks.filter((c) => c.status === 'fail').map((c) => `${c.label} — ${c.note || ''}`).join(' / ')})`);
+    throw e;
+  }
+  await project.writeModuleOverride(id, { js: out.js, css: out.css }, request);
+  res.json({ ok: true, module: id, title: `${info.icon} ${info.title}`, summary: out.summary, checks: out.checks, attempts: out.attempts });
+}));
+
+// 이 프로젝트에서 고친 모듈을 원래대로
+app.delete('/api/modules/:id/override', wrap(async (req, res) => {
+  const had = await project.clearModuleOverride(String(req.params.id));
+  res.json({ ok: true, cleared: had });
+}));
+
+// ── 🧭 초보 길잡이: 눌러서 고르는 질문 → 요청서 → 만들기 (.sessions/guide.json) ──
+const GUIDE_FILE = '.sessions/guide.json';
+const readGuide = async () => {
+  const g = await readProjectJson(GUIDE_FILE, null);
+  return g && typeof g === 'object' ? { ...g, spec: g.spec ? normalizeSpec(g.spec) : null } : { spec: null };
+};
+
+app.get('/api/guide', wrap(async (req, res) => {
+  const s = await getSettings();
+  res.json({ ...(await readGuide()), aiReady: Boolean(PROVIDER_READY[s.provider]?.(s)) });
+}));
+
+// 질문 만들기: 정해 둔 종류는 질문 모음을 쓰고, 직접 적은 말이 있으면 AI 에게 그 앱에 맞는 질문을 더 받는다.
+// AI 답은 하네스로 검사(형식·보기 수·코딩 용어)하고 틀리면 한 번 다시 묻는다. AI 가 없거나 실패하면 질문 모음만.
+app.post('/api/guide/questions', wrap(async (req, res) => {
+  const kind = APP_KINDS.some((k) => k.id === req.body?.kind) ? req.body.kind : 'custom';
+  const oneLiner = String(req.body?.oneLiner || '').trim().slice(0, 600);
+  const bank = questionsFor(kind);
+  const settings = await getSettings();
+  const ready = Boolean(PROVIDER_READY[settings.provider]?.(settings));
+  if (!oneLiner || !ready) {
+    return res.json({ source: 'bank', questions: bank, checks: [], note: !oneLiner ? '' : 'AI 가 연결되지 않아 기본 질문으로 물어요' });
+  }
+  const prompt0 = buildGuideQuestionPrompt({ oneLiner, kind });
+  let prompt = prompt0;
+  let got = null;
+  const raws = [];
+  try {
+    for (let attempt = 0; attempt <= 1; attempt++) {
+      let text = '';
+      for await (const ev of runProvider(settings, { prompt, system: GUIDE_QUESTION_SYSTEM }, { purpose: attempt ? 'guide-repair' : 'guide-questions' })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+      raws.push(text);
+      got = checkGuideQuestions(extractJson(text)?.value);
+      if (!got.repair.length) break;
+      prompt = `${prompt0}\n\n# 앞 응답의 문제 (하네스 검사 결과)\n${got.repair.map((p) => `- ${p}`).join('\n')}\n\n같은 내용으로, 위 형식에 맞는 JSON 하나만 다시 출력하세요.`;
+    }
+  } catch (err) {
+    logger.event('guide-questions', { kind, error: errorMessage(err) });
+    return res.json({ source: 'bank', questions: bank, checks: [], note: `AI 질문을 받지 못해 기본 질문으로 물어요 (${errorMessage(err).slice(0, 80)})` });
+  }
+  const v = got?.value;
+  const aiQs = v?.questions || [];
+  logger.event('guide-questions', { kind, attempts: raws.length, questions: aiQs.length, problems: (got?.checks || []).filter((c) => c.status !== 'ok').map((c) => `${c.id}:${c.status}`) });
+  if (!aiQs.length) return res.json({ source: 'bank', questions: bank, checks: got?.checks || [], attempts: raws.length, note: 'AI 질문이 쓸 만하지 않아 기본 질문으로 물어요' });
+  // 정해 둔 종류: 질문 모음 + AI 질문 2개까지(겹치는 질문 빼고). 직접 적기: AI 질문 + 공통 질문
+  const kindQs = kind === 'custom' ? [] : bank.filter((q) => !COMMON_QUESTIONS.some((c) => c.id === q.id));
+  const extra = kind === 'custom' ? aiQs : aiQs.filter((q) => !kindQs.some((k) => k.q === q.q || k.id === q.id)).slice(0, 2);
+  res.json({
+    source: 'ai',
+    title: v.title,
+    purpose: v.purpose,
+    screens: kind === 'custom' && v.screens.length ? v.screens : null,
+    questions: [...kindQs, ...extra, ...questionsFor('custom').filter((q) => COMMON_QUESTIONS.some((c) => c.id === q.id))],
+    checks: got.checks,
+    attempts: raws.length,
+  });
+}));
+
+app.put('/api/guide', wrap(async (req, res) => {
+  const cur = await readGuide();
+  const spec = normalizeSpec(req.body?.spec);
+  await writeProjectJson(GUIDE_FILE, { ...cur, spec, updatedAt: new Date().toISOString() });
+  res.json({ spec });
+}));
+
+// 요청서 적용: 앱 요구사항(①)·디자인 규칙(결정 메모)·공통 CSS 디자인 블록·스킬을 한 번에 넣는다.
+// designOnly 면 디자인(공통 CSS·결정 메모)만 바꾼다 — 만든 뒤 분위기만 바꿀 때 AI 없이 바로 바뀐다.
+app.post('/api/guide/apply', wrap(async (req, res) => {
+  const spec = normalizeSpec(req.body?.spec);
+  const designOnly = Boolean(req.body?.designOnly);
+  const cur = await readGuide();
+  await project.writeShared('css', upsertDesignCss(await project.readShared('css'), spec.design));
+  const decisions = upsertDesignDecisions(await project.readDecisions(), spec.design);
+  await project.writeDecisions(decisions);
+  let workload = '';
+  let skills = null;
+  if (!designOnly) {
+    workload = specToWorkload(spec);
+    await workflowStore().write({ step: 1, workload });
+    // 넣을 기능은 사용자가 길잡이에서 고른 그대로 (기본으로 켜져 있던 것도 고르지 않았으면 끈다)
+    const sk = await project.readSkills();
+    const known = new Set(SKILLS.map((x) => x.id));
+    const picked = [...new Set(spec.skills.filter((id) => known.has(id)))];
+    if (picked.join() !== sk.enabled.join()) await project.writeSkills({ ...sk, enabled: picked });
+    skills = picked.filter((id) => !sk.enabled.includes(id));
+    const layout = await project.getLayout();
+    if (spec.title && (!layout.name || layout.name === '내 웹앱')) await project.saveLayout({ ...layout, name: spec.title });
+    // 처음 쓰는 사람: AI 대화도 쉬운 말로 (하네스 설정을 따로 저장한 적이 없을 때만)
+    if (!(await readProjectJson(HARNESS_FILE, null))) await writeProjectJson(HARNESS_FILE, normalizeHarness({ tone: 'easy' }));
+  }
+  await writeProjectJson(GUIDE_FILE, { ...cur, spec, ...(designOnly ? {} : { startedAt: new Date().toISOString() }), updatedAt: new Date().toISOString() });
+  logger.event('guide-apply', { designOnly, kind: spec.kind, screens: spec.screens.length, items: spec.screens.reduce((n, s) => n + s.items.length, 0), skills, design: spec.design });
+  res.json({ spec, workload, decisions, skillsAdded: skills || [] });
+}));
+
+// 미리보기 아래 입력창 (한 번에 JSON 으로)
+app.post('/api/chat/ask', wrap(async (req, res) => {
+  const b = chatBody(req.body);
+  const r = await runChat(b);
+  res.json(chatReply(r, await saveChatTurn(b.question, b.screenId, r)));
+}));
+
+// 💬 AI 채팅 창: 하네스 단계를 NDJSON 으로 알려 주고 마지막에 답
+app.post('/api/chat/send', async (req, res) => {
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  const send = (obj) => res.write(JSON.stringify(obj) + '\n');
+  try {
+    const b = chatBody(req.body);
+    const r = await runChat({ ...b, onStage: (text) => send({ type: 'stage', text }) });
+    send({ type: 'done', ...chatReply(r, await saveChatTurn(b.question, b.screenId, r)) });
+  } catch (err) {
+    logger.event('error', { where: 'chat-send', message: errorMessage(err) });
+    send({ type: 'error', message: errorMessage(err) });
+  }
+  res.end();
+});
+
+// 이 답을 만들 때 보낸 프롬프트·받은 원문·검사 결과
+app.get('/api/chat/trace/:id', wrap(async (req, res) => {
+  const t = (await readProjectJson(TRACES_FILE, [])).find((x) => x.id === req.params.id);
+  if (!t) throw new Error('이 답의 기록이 없습니다 (최근 40개만 보관)');
+  res.json(t);
+}));
+
+// 하네스 설정 (프로젝트마다 chat-harness.json)
+app.get('/api/chat/harness', wrap(async (req, res) => {
+  res.json({ harness: await readHarness(), defaults: HARNESS_DEFAULTS, tones: TONES, contextLabels: CONTEXT_LABELS, tests: await readHarnessTests() });
+}));
+app.put('/api/chat/harness', wrap(async (req, res) => {
+  const out = {};
+  if (req.body?.harness) {
+    out.harness = normalizeHarness(req.body.harness);
+    await writeProjectJson(HARNESS_FILE, out.harness);
+  }
+  if (Array.isArray(req.body?.tests)) {
+    out.tests = req.body.tests.slice(0, 40).map(normalizeTestCase).filter((t) => t.question);
+    await writeProjectJson(HARNESS_TESTS_FILE, out.tests);
+  }
+  logger.event('chat-harness-saved', { harness: Boolean(out.harness), tests: out.tests?.length });
+  res.json({ harness: await readHarness(), tests: await readHarnessTests() });
+}));
+
+// 하네스 시험: 저장한 질문들을 차례로 돌려 기대한 대로 답하는지 (대화 기록에는 남기지 않음)
+app.post('/api/chat/harness/test', async (req, res) => {
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  const send = (obj) => res.write(JSON.stringify(obj) + '\n');
+  try {
+    const all = await readHarnessTests();
+    const only = Array.isArray(req.body?.ids) && req.body.ids.length ? new Set(req.body.ids.map(String)) : null;
+    const list = only ? all.filter((t) => only.has(t.id)) : all;
+    let passed = 0;
+    for (const tc of list) {
+      send({ type: 'start', id: tc.id });
+      try {
+        const r = await runChat({ question: tc.question, allowExecute: tc.allowExecute, save: false });
+        const ev = evaluateCase(tc, r);
+        if (ev.ok) passed++;
+        send({ type: 'result', id: tc.id, ok: ev.ok, fails: ev.fails, replyType: r.replyType, answer: r.answer, checks: r.checks, attempts: r.attempts });
+      } catch (e) {
+        send({ type: 'result', id: tc.id, ok: false, fails: [`실행 오류: ${errorMessage(e)}`] });
+      }
+    }
+    logger.event('chat-harness-test', { total: list.length, passed });
+    send({ type: 'done', total: list.length, passed });
+  } catch (err) {
+    send({ type: 'error', message: errorMessage(err) });
+  }
+  res.end();
+});
 
 // ── 동작 테스트 및 앱 통합 검증 ──
 const TEST_ACTIONS = ['navigate', 'click', 'type', 'wait', 'expectText', 'expectValue', 'expectVisible', 'expectCount'];
@@ -1985,7 +2465,8 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
 반드시 HTML 에 실제로 존재하는 CSS 선택자(#id, .class, [data-...], section[data-region="..."] 등)만 사용하세요.
 중요 규칙:
 - HTML 에 \`hidden\` 속성이나 \`display:none\` 으로 처음부터 숨겨진 요소(닫힌 모달, 조건부 타이머, 오류 배너 등)에는 사전 동작(클릭·입력) 없이 \`expectVisible\` 을 걸지 마세요.
-- 화면에 즉시 표시되는 요소이거나, 앞선 \`click\`/\`type\` 동작으로 표시되는 요소만 \`expectVisible\` 로 검증하세요.${screenGuide}${depthGuide}
+- 화면에 즉시 표시되는 요소이거나, 앞선 \`click\`/\`type\` 동작으로 표시되는 요소만 \`expectVisible\` 로 검증하세요.
+- 테스트는 하나씩 따로, 저장된 자료가 하나도 없는 처음 연 앱에서 시작합니다(앞 테스트가 넣은 자료는 남지 않음). 자료가 필요하면 그 테스트 안에서 먼저 넣으세요.${screenGuide}${depthGuide}
 
 사용 가능한 action:
 - "navigate": 다중 화면 앱에서 value 에 적힌 화면 ID 로 이동 (selector: "", value: "화면ID")
@@ -2017,7 +2498,16 @@ ${regions.join('\n\n')}
 }));
 
 app.post('/api/verify', wrap(async (req, res) => {
-  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false });
+  // focus: 고친 곳만 주면 기능 지도로 이어진 곳까지 넓혀 그곳만 다시 점검 (화면 크기 점검은 건너뜀)
+  const f = focusBody(req.body?.focus);
+  let focus = null;
+  if (f.regions.length || f.modules.length) {
+    const map = await featureMap();
+    focus = { changed: f.regions, modules: f.modules, regions: relatedRegions(map, f.regions, { modules: f.modules, direction: 'out' }), total: Object.keys(map.regions).length };
+    if (!focus.regions.length) focus = null;
+  }
+  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, ...(focus ? { focus: focus.regions, viewports: false } : {}) });
+  if (focus) report.focus = focus;
   await attachFieldErrors(report);
   logger.event('verify', { ok: report.ok, syntaxErrors: report.syntaxErrors.length, connectionIssues: report.connectionIssues.length, runtimeErrors: report.browser?.runtimeErrors?.length || 0 });
   const tests = report.browser?.testResults || [];
@@ -2026,7 +2516,7 @@ app.post('/api/verify', wrap(async (req, res) => {
     role: 'verify',
     status: report.ok ? 'ok' : 'error',
     summary: report.ok
-      ? `통합 검증 통과 (테스트 ${passed}/${tests.length}, 오류 0건)`
+      ? `${focus ? `🗺 이어진 곳만(${focus.regions.length}/${focus.total}) ` : ''}통합 검증 통과 (테스트 ${passed}/${tests.length}, 오류 0건)`
       : `검증 문제 발견 (문법 ${report.syntaxErrors.length}, 연결 ${report.connectionIssues.length}, 런타임 ${report.browser?.runtimeErrors?.length || 0}, 테스트 ${passed}/${tests.length})`,
   }).catch(() => {});
   res.json(report);
@@ -2078,7 +2568,8 @@ app.get('/api/watch', (req, res) => {
   let timer = null;
   let lastFile = '';
   let watcher = null;
-  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs)|\.tmp$/i.test(f);
+  // seed.json(점검용 예시 자료)·verify-shots(점검 화면 그림)는 앱 코드가 아니라 미리보기를 새로 그릴 필요가 없다
+  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs|seed\.json|verify-shots)|\.tmp$/i.test(f);
   try {
     watcher = fsWatch(rootDir, { recursive: true }, (_ev, filename) => {
       const f = String(filename || '').replace(/\\/g, '/');
@@ -2101,7 +2592,15 @@ app.get('/api/watch', (req, res) => {
 // ── 미리보기 / 내보내기 ──
 // ?project=<이름> 면 해당 프로젝트를 바로 미리보기 (현재 열린 프로젝트는 그대로 유지)
 // ?candidate=<영역ID> 면 그 영역의 검토 대기 결과를 넣어서 (저장하지 않고) 미리보기
-app.get('/preview', wrap(async (req, res) => {
+// 미리보기는 IDE 와 다른 포트(PREVIEW_PORT)에서만 연다: 미리보기 속 앱 코드(AI 가 만든 코드·가져온 HTML)가
+// IDE 와 다른 출처가 되어 /api 를 부르거나 IDE 화면을 건드리지 못한다. IDE 포트의 /preview 는 그쪽으로 보낸다
+app.get('/preview', (req, res) => {
+  const q = req.originalUrl.slice(req.path.length);
+  res.redirect(302, `http://${hostName(req)}:${PREVIEW_PORT}/preview${q}`);
+});
+const previewApp = express();
+previewApp.use(guardHost);
+previewApp.get('/preview', wrap(async (req, res) => {
   const targetName = String(req.query.project || '').trim();
   let targetProject = project;
   if (targetName && targetName !== path.basename(project.root)) {
@@ -2124,6 +2623,18 @@ app.get('/preview', wrap(async (req, res) => {
   // ?only=<영역>&w=&h= 면 그 영역만 보이게 (화면 찍기용)
   if (req.query.only) inject += onlyRegionStyle(String(req.query.only), Number(req.query.w) || 800, Number(req.query.h) || 600);
   res.type('html').send(await buildApp(targetProject, { preview: true, overrides, inject }));
+}));
+
+// 🛡 보안 점검: 지금 프로젝트 (?built=1 이면 완성본의 바깥 자원까지)
+app.get('/api/security-check', wrap(async (req, res) => {
+  const builtHtml = req.query.built === '1' ? await buildApp(project) : '';
+  res.json(await checkProjectSecurity(project, { builtHtml }));
+}));
+// 🛡 보안 점검: 아무 HTML 파일 (예전에 만든 앱 · 받은 앱). 실행하지 않고 코드만 읽는다
+app.post('/api/security-check/html', wrap(async (req, res) => {
+  const html = String(req.body?.html || '');
+  if (!html.trim()) throw new Error('HTML 내용이 비어 있습니다');
+  res.json(checkHtmlSecurity(html, path.basename(String(req.body?.fileName || 'index.html'))));
 }));
 
 // 로컬 단독 실행 호환성 사전 점검 (내보내기 모달용)
@@ -2181,6 +2692,10 @@ app.post('/api/export', wrap(async (req, res) => {
   let html = await buildApp(project);
 
   const customBase = String(req.body?.fileName || '').trim();
+  // 🛡 내보낼 때마다 보안 점검: 영역 코드 + 완성본의 바깥 자원 (오프라인이면 받아 넣은 뒤의 파일 기준)
+  const securityOf = async (finalHtml) => {
+    try { return await checkProjectSecurity(project, { builtHtml: finalHtml }); } catch (e) { return { error: e.message }; }
+  };
 
   if (req.body?.mode === 'electron' || req.body?.electron) {
     let report = null;
@@ -2207,6 +2722,7 @@ app.post('/api/export', wrap(async (req, res) => {
       exeOutDir: el.exeOutDir,
       report,
       localCompatibility,
+      security: await securityOf(html),
     });
   }
 
@@ -2214,14 +2730,14 @@ app.post('/api/export', wrap(async (req, res) => {
     const file = customBase ? `${sanitizeExportBase(customBase, 'index')}.html` : 'index.html';
     const out = path.join(dist, file);
     await fs.writeFile(out, html, 'utf8');
-    return res.json({ mode: 'online', outputDir: dist, path: out, file, downloadUrl: `/api/export/download?file=${encodeURIComponent(file)}&dir=${encodeURIComponent(dist)}`, bytes: Buffer.byteLength(html), localCompatibility });
+    return res.json({ mode: 'online', outputDir: dist, path: out, file, downloadUrl: `/api/export/download?file=${encodeURIComponent(file)}&dir=${encodeURIComponent(dist)}`, bytes: Buffer.byteLength(html), localCompatibility, security: await securityOf(html) });
   }
   const { html: offline, report } = await makeOffline(html);
   const file = customBase ? `${sanitizeExportBase(customBase, 'index-offline')}.html` : 'index-offline.html';
   const out = path.join(dist, file);
   await fs.writeFile(out, offline, 'utf8');
   logger.event('export-offline', { bytes: Buffer.byteLength(offline), downloaded: report.downloaded.length, failed: report.failed, outputDir: dist, file });
-  res.json({ mode: 'offline', outputDir: dist, path: out, file, downloadUrl: `/api/export/download?file=${encodeURIComponent(file)}&dir=${encodeURIComponent(dist)}`, bytes: Buffer.byteLength(offline), report, localCompatibility });
+  res.json({ mode: 'offline', outputDir: dist, path: out, file, downloadUrl: `/api/export/download?file=${encodeURIComponent(file)}&dir=${encodeURIComponent(dist)}`, bytes: Buffer.byteLength(offline), report, localCompatibility, security: await securityOf(offline) });
 }));
 
 // 단일 인스턴스 보장: 같은 포트에서 2개 이상 동시 실행 방지
@@ -2251,11 +2767,22 @@ await acquireSingleInstanceLock();
 // 꼭 다른 기기에서 열어야 하면 --host 0.0.0.0 으로 실행
 const hostArg = process.argv.indexOf('--host');
 const HOSTS = hostArg > 0 ? [process.argv[hostArg + 1]] : ['127.0.0.1', '::1'];
+if (aiBridge.loadConfig().autoStart) {
+  startAiBridge().then((b) => console.log(`💻 AI 연결 다리: ${b.url}  (연결 코드는 🧩 스킬 → 💬 AI 채팅 → 💻 내 컴퓨터 AI 에서)`)).catch((e) => console.error('AI 연결 다리를 켜지 못했습니다:', e.message));
+}
 for (const [i, host] of HOSTS.entries()) {
+  const pserver = previewApp.listen(PREVIEW_PORT, host);
+  pserver.on('error', (err) => {
+    if (host === '::1' && err.code !== 'EADDRINUSE') return; // IPv6 가 없는 PC
+    console.error(`미리보기 포트 ${PREVIEW_PORT} 를 열지 못했습니다 (${err.code || err.message}). PREVIEW_PORT 환경변수로 다른 포트를 정하세요.`);
+    if (i === 0) process.exit(1);
+  });
   const server = app.listen(PORT, host, () => {
     if (i === 0) {
       console.log(`웹앱제작기: http://localhost:${PORT}  (접속 허용: ${HOSTS.join(', ')})`);
       console.log(`프로젝트 폴더: ${project.root}`);
+      console.log(`미리보기 포트: ${PREVIEW_PORT}`);
+      if (ACCESS_CODE) console.log(`다른 기기에서는 이 주소로 접속하세요 (접속 코드 포함): http://<이 컴퓨터 IP>:${PORT}/?access=${ACCESS_CODE}`);
     }
   });
   server.on('error', (err) => {

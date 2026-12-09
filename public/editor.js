@@ -14,23 +14,63 @@ import { classifySmartRequest } from './smart-router.js';
 import { $, api, esc, toast, clientLog, setToastContext, dialog, confirmBox, promptBox } from './ui-core.js';
 import { initHistoryPanels } from './history-panels.js';
 import { initSkillsPanel } from './skills-panel.js';
+import { SKILLS } from './skills.js';
+import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
+import { initGuide, openGuide, refineVagueRequest, updateStartCard } from './guide-ui.js';
+import { initDesignUi } from './design-ui.js';
+import { normalizeComponents } from './skeleton.js';
+import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 
-// 미리보기 주소. localhost 와 127.0.0.1 은 브라우저에서 서로 다른 출처라 저장소(IndexedDB·localStorage)가 따로다.
-// 미리보기를 반대쪽 주소로 열어 미리보기 속 앱의 데이터가 IDE 와 섞이지 않게 한다 (⚙️ 설정에서 끌 수 있음)
+// 미리보기 주소: 미리보기는 늘 IDE 와 다른 포트(서버가 알려 주는 previewPort)에서 연다.
+// 출처가 달라서 미리보기 속 앱 코드(AI 가 만든 코드·가져온 HTML)가 IDE 화면이나 /api(설정·CLI 명령 등)를 건드리지 못한다.
+// 사용자가 보는 미리보기는 IDE 와 같은 호스트 이름, 실행 검사·동작 테스트용 숨은 미리보기는 반대쪽 이름(localhost ↔ 127.0.0.1)으로 열어
+// 테스트 클릭이 사용자가 보는 미리보기의 저장소(IndexedDB·localStorage)를 건드리지 않게 한다
 let PREVIEW_BASE = '';
+let HIDDEN_PREVIEW_BASE = '';
 let previewLoaded = false;
-// 실행 검사·동작 테스트용 숨은 미리보기는 IDE 와 같은 주소에서 연다:
-// 사용자가 보는 미리보기(분리된 저장소)의 데이터를 테스트 클릭이 건드리지 않고, 화면에 안 보여도 레이아웃이 계산된다
-function setPreviewBase(isolate) {
-  const other = location.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1';
-  PREVIEW_BASE = isolate && !window.__WEB_STANDALONE__ ? `${location.protocol}//${other}:${location.port}` : '';
+function setPreviewBase(port) {
+  if (window.__WEB_STANDALONE__) {
+    PREVIEW_BASE = HIDDEN_PREVIEW_BASE = '';
+  } else {
+    const p = Number(port) || Number(location.port || 80) + 1;
+    const h = location.hostname;
+    const other = h === '127.0.0.1' ? 'localhost' : h === 'localhost' ? '127.0.0.1' : h;
+    PREVIEW_BASE = `${location.protocol}//${h.includes(':') && !h.startsWith('[') ? `[${h}]` : h}:${p}`;
+    HIDDEN_PREVIEW_BASE = `${location.protocol}//${other.includes(':') && !other.startsWith('[') ? `[${other}]` : other}:${p}`;
+  }
   const link = document.querySelector('#previewNewTab');
-  if (link) link.href = `${PREVIEW_BASE}/preview`;
+  if (link && !window.__WEB_STANDALONE__) link.href = `${PREVIEW_BASE}/preview`;
 }
-async function previewUrl(pathAndQuery, useBase = false) {
-  if (window.__resolvePreviewUrl) return window.__resolvePreviewUrl(pathAndQuery);
-  return `${useBase ? PREVIEW_BASE : ''}${pathAndQuery}`;
+async function previewUrl(pathAndQuery, visible = false) {
+  if (window.__resolvePreviewUrl) return window.__resolvePreviewUrl(pathAndQuery, { visible });
+  return `${visible ? PREVIEW_BASE : HIDDEN_PREVIEW_BASE}${pathAndQuery}`;
+}
+
+// 브라우저판(서버 없음)은 미리보기를 blob 주소로 여는데 blob 은 IDE 와 같은 출처라서, sandbox 로 출처를 떼어 낸다.
+// 그러지 않으면 미리보기 속 앱 코드가 IDE 의 localStorage(API 키)를 읽을 수 있다
+const PREVIEW_SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups allow-downloads';
+function sandboxPreview(frame) {
+  if (window.__WEB_STANDALONE__ && frame) frame.setAttribute('sandbox', PREVIEW_SANDBOX);
+  return frame;
+}
+sandboxPreview(document.querySelector('#preview'));
+
+// 숨은 미리보기 안에서 함수를 실행하고 결과(복사 가능한 값)만 돌려받는다.
+// 미리보기는 출처가 달라 contentDocument 를 직접 읽을 수 없으므로, 미리보기에 들어 있는 작은 받는 쪽(ide-run)에 함수 소스를 보낸다
+function runInFrame(frame, fn, args = {}, helpers = {}, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const id = Math.random().toString(36).slice(2);
+    const done = (fnr) => { clearTimeout(timer); window.removeEventListener('message', onMsg); fnr(); };
+    const onMsg = (ev) => {
+      if (ev.source !== frame.contentWindow || ev.data?.type !== 'ide-run-result' || ev.data.id !== id) return;
+      done(() => (ev.data.error ? reject(new Error(ev.data.error)) : resolve(ev.data.result)));
+    };
+    const timer = setTimeout(() => done(() => reject(new Error('미리보기가 응답하지 않습니다'))), timeoutMs);
+    window.addEventListener('message', onMsg);
+    const pre = Object.entries(helpers).map(([k, f]) => `const ${k} = ${f.toString()};`).join('\n');
+    frame.contentWindow?.postMessage({ type: 'ide-run', id, src: `${pre}\nreturn (${fn.toString()})(document, window, args);`, args }, '*');
+  });
 }
 const COLORS = ['#5b5bd6', '#e5484d', '#12a594', '#f76b15', '#8e4ec6', '#0090ff', '#d6409f', '#46a758'];
 const FILE_TABS = [
@@ -202,6 +242,16 @@ function goTo(depth) {
   fitCanvas();
 }
 
+// ⭐ 공통 부품: 이 영역 코드가 원본의 지금 모양(rev)으로 만들어졌다고 적어 둔다 (🔄 반영 필요 표시용)
+function stampComponents(id) {
+  const r = region(id);
+  const used = [...new Set((r?.parts || []).filter((p) => p?.t === 'use').map((p) => p.ref))];
+  if (!r || !used.length) return;
+  const comps = normalizeComponents(state.layout.components);
+  r.cmpBuilt = Object.fromEntries(used.map((cid) => [cid, comps.find((c) => c.id === cid)?.rev || 1]));
+  saveLayout();
+}
+
 function hasCode(id) {
   const f = state.files[id];
   return f && (f.html.trim() || f.js.trim());
@@ -282,13 +332,14 @@ function renderCanvas() {
         ${multiScreens && atRoot() ? `<button type="button" data-rcmd="move-screen" title="다른 화면(페이지)으로 이동">↗</button>` : ''}
         <button type="button" class="del" data-rcmd="delete" title="영역 삭제">🗑</button>
       </div>` : '';
-    return `<div class="region${sel}${isSwapTarget ? ' swap-target' : ''}${container ? ' container' : ''}${invalid ? ' invalid' : ''}${state.busy.has(r.id) ? ' busy' : ''}"
+    const skel = !container && skelView() === 'skel';
+    return `<div class="region${sel}${skel ? ' skel' : ''}${isSwapTarget ? ' swap-target' : ''}${container ? ' container' : ''}${invalid ? ' invalid' : ''}${state.busy.has(r.id) ? ' busy' : ''}"
         data-id="${r.id}" style="--c:${r.color};${placeStyle(live)}">
       ${toolbar}
       ${state.busy.has(r.id) ? '<span class="busy-pill r-busy-tag">⚡ 작업 중</span>' : ''}
       <div class="r-title" data-rtitle="${r.id}" title="더블클릭해 이름 변경">${esc(r.title || r.id)}</div>
       <div class="r-id">#${esc(r.id)}${container ? ` · ▦ 안쪽 ${r.regions.length}개` : hasCode(r.id) ? ' · ✓ 구현됨' : ''}${isSwapTarget ? ' · 🔄 놓으면 자리 바꿈' : ''}</div>
-      ${container ? miniature(r) : featureChips(r.id) || `<div class="r-prompt">${esc(prompt)}</div>`}
+      ${container ? miniature(r) : skel ? regionSkeletonHtml(r, state.files[r.id]?.html || '') : featureChips(r.id) || `<div class="r-prompt">${esc(prompt)}</div>`}
       <div class="r-size">${live.w}×${live.h}</div>
       <div class="handle" data-handle="1"></div>
     </div>`;
@@ -311,6 +362,7 @@ function renderCanvas() {
       <div class="r-size">${state.drag.rect.w}×${state.drag.rect.h}</div></div>`;
   }
   canvas.innerHTML = lines + items.join('') + gutters + ghost;
+  markOverflow(canvas);
   renderCrumbs();
 }
 
@@ -387,7 +439,7 @@ canvas.addEventListener('click', async (ev) => {
 
 canvas.addEventListener('pointerdown', (ev) => {
   if (ev.button !== 0) return;
-  if (ev.target.closest('[data-drag-fid], [data-rcmd], .r-toolbar')) return;
+  if (ev.target.closest('[data-drag-fid], [data-rcmd], .r-toolbar, [data-skfill], [data-pk]')) return;
   const gut = ev.target.closest('[data-splitter]');
   if (gut) {
     const idx = Number(gut.dataset.splitter);
@@ -606,7 +658,7 @@ function fitCanvas() {
   if (!state.layout) return;
   const wrap = $('#canvasWrap');
   const { grid } = state.layout;
-  const W = wrap.clientWidth - 32;
+  const W = wrap.clientWidth - 32 - skelDrawerSpace();
   const H = wrap.clientHeight - 32;
   if (bpActive()) {
     // 태블릿·모바일: 기기 비율의 캔버스 (화면 채우기면 세로로 긴 화면, 아니면 행 수만큼)
@@ -784,6 +836,7 @@ function renderScreenBar() {
         <span class="muted" style="font-size:10px">${(sc.regions || []).length}</span>
         ${depth > 0 ? `<button type="button" class="sc-del" data-detach-screen="${esc(sc.id)}" title="하위 연결 해제 (독립 페이지로)">↗</button>` : ''}
         ${screens.length > 1 ? `<button type="button" class="sc-del" data-del-screen="${esc(sc.id)}" title="이 화면 삭제">✕</button>` : ''}
+        ${skelView() === 'skel' && screens.length <= 12 ? screenShotHtml(sc, sc.grid || state.layout.grid) : ''}
       </div>`;
     }).join('');
   }
@@ -1137,12 +1190,12 @@ async function switchSessionMode(mode) {
   renderAll();
 }
 
-async function runVerifySession() {
+async function runVerifySession({ focus = null } = {}) {
   if (state.verify.running) return state.verify.report;
   state.verify.running = true;
   renderInspector();
   try {
-    state.verify.report = await api('POST', '/api/verify', { runBrowser: true });
+    state.verify.report = await api('POST', '/api/verify', { runBrowser: true, ...(focus ? { focus } : {}) });
     const s = await api('GET', '/api/sessions/verify').catch(() => ({ entries: [] }));
     state.verify.history = s.entries || [];
   } catch (e) {
@@ -1495,6 +1548,12 @@ async function loadProject() {
 
 // 계획의 새 배치를 축소 그림으로
 function layoutPreview(lp, newRegions = []) {
+  if (skelView() === 'skel') {
+    return proposalShotHtml(lp, newRegions, (id) => {
+      const r = region(id);
+      return r ? { ...r, parts: effectiveParts(r, state.files[id]?.html || '') } : null;
+    });
+  }
   const boxes = lp.regions
     .map((p) => {
       const r = region(p.id);
@@ -1628,6 +1687,7 @@ window.addEventListener('beforeunload', () => flushAllPromptSaves(true));
 
 function stepTarget(s) {
   if (s.target === 'shared:css') return '🎨 공통 CSS';
+  if (String(s.target).startsWith('module:')) return `🧩 ${s.target.slice(7)} 모듈`;
   const r = region(s.target);
   const n = proj.plan?.newRegions?.find((x) => x.id === s.target);
   return r ? `${r.title || r.id}` : n ? `${n.title} (새 영역)` : `${s.target} (없는 영역)`;
@@ -1800,7 +1860,17 @@ async function runPlan() {
   // 1) 공통 CSS 단계는 먼저 순차 적용
   const activeSteps = plan.steps.map((s, i) => ({ s, i })).filter(({ s }) => s.enabled && s.valid);
   const cssSteps = activeSteps.filter(({ s }) => s.target === 'shared:css');
-  const regionSteps = activeSteps.filter(({ s }) => s.target !== 'shared:css');
+  const moduleSteps = activeSteps.filter(({ s }) => String(s.target).startsWith('module:'));
+  const regionSteps = activeSteps.filter(({ s }) => s.target !== 'shared:css' && !String(s.target).startsWith('module:'));
+  // 모듈 단계: 모듈 자체를 이 프로젝트용으로 고친다 (영역보다 먼저 — 영역이 새 옵션을 쓸 수 있게)
+  for (const { s, i } of moduleSteps) {
+    proj.status[i] = 'running';
+    projLog(`⏳ ${esc(stepTarget(s))} …\n`);
+    const res = await editModule(s.target.slice(7), s.prompt);
+    proj.status[i] = res.ok ? 'done' : 'error';
+    if (res.ok) ok++;
+    projLog(res.ok ? `<span class="ok">✓ ${esc(stepTarget(s))} 완료</span>\n` : `<span class="err">✗ ${esc(stepTarget(s))}: ${esc(res.error)}</span>\n`);
+  }
 
   for (const { s, i } of cssSteps) {
     proj.status[i] = 'running';
@@ -1845,9 +1915,16 @@ async function runPlan() {
     layout: plan.layout?.enabled ? proj.status.layout : 'skipped',
     steps: plan.steps.map((s, i) => ({ target: s.target, result: proj.status[i] || 'skipped' })),
   });
-  projLog(`\n${ok}단계 완료. 🧪 검증 세션으로 바통을 넘겨 통합 검증을 실행합니다…\n`);
+  // 🗺 화면 구조가 그대로면 고친 곳과 이어진 곳만 다시 점검한다 (기능 지도)
+  const reorganized = Boolean(reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.layout);
+  const changed = { regions: [...new Set(regionSteps.map(({ s }) => s.target))], modules: moduleSteps.map(({ s }) => s.target.slice(7)) };
+  const focus = !reorganized && !cssSteps.length && (changed.regions.length || changed.modules.length) ? changed : null;
+  projLog(focus
+    ? `\n${ok}단계 완료. 🗺 기능 지도로 고친 곳과 이어진 곳만 다시 점검합니다…\n`
+    : `\n${ok}단계 완료. 🧪 검증 세션으로 바통을 넘겨 통합 검증을 실행합니다…\n`);
   try {
-    const vr = await runVerifySession();
+    const vr = await runVerifySession({ focus });
+    if (vr?.focus) projLog(`🗺 점검한 곳 ${vr.focus.regions.length}/${vr.focus.total}개: ${vr.focus.regions.map((id) => esc(region(id)?.title || id)).join(', ')}\n`);
     const vc = vr ? countVerifyIssues(vr) : null;
     if (vc && vc.totalErrors === 0) {
       projLog(`<span class="ok">✅ 검증 세션 통과 (문법·연결·런타임 오류 0건, 테스트 ${vc.testPass}/${vc.testsTotal} 통과)</span>\n`);
@@ -2495,7 +2572,7 @@ inspector.addEventListener('click', async (ev) => {
     try {
       if (offline) toast('오프라인 파일 생성 중…');
       const r = await api('POST', '/api/export', { offline });
-      toast(`배포 파일 생성 완료: ${r.path}`);
+      toast(`배포 파일 생성 완료: ${r.path}${r.security?.label ? ` · 🛡 ${r.security.label}` : ''}`, r.security?.status === 'danger');
     } catch (e) { toast(e.message, true); }
     return;
   }
@@ -3337,6 +3414,7 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
             state.files[id] = ev.files;
             if (state.drafts[id]) state.drafts[id] = {};
             await loadRegion(id, true);
+            stampComponents(id);
             appendLog(`\n<span class="ok">✓ 저장됨: ${ev.updated.join(', ') || '변경 없음'}${tokens}${tries}</span>`);
             reloadPreview();
           }
@@ -3383,7 +3461,7 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
 // 숨은 iframe 으로 미리보기를 열어 2.5초 동안 이 영역에서 난 스크립트 오류를 모은다
 function runtimeCheck(id, candidate) {
   return new Promise((resolve) => {
-    const frame = document.createElement('iframe');
+    const frame = sandboxPreview(document.createElement('iframe'));
     frame.style.cssText = 'position:fixed;left:0;top:0;width:1200px;height:800px;opacity:0;pointer-events:none;z-index:-1;border:0';
     let error = '';
     const onMsg = (ev) => {
@@ -3473,6 +3551,7 @@ async function applyPending(id) {
     const { files } = await api('POST', `/api/regions/${id}/pending/apply`);
     state.files[id] = files;
     delete state.pending[id];
+    stampComponents(id);
     await loadRegion(id, true);
     toast('적용했습니다 (이전 버전은 "기록" 탭에)');
     reloadPreview();
@@ -3513,7 +3592,7 @@ function reloadPreview() {
       const url = await previewUrl(`/preview?t=${Date.now()}${sid}`, true);
       preview.src = url;
       const link = $('#previewNewTab');
-      if (link) link.href = window.__WEB_STANDALONE__ ? url : `${PREVIEW_BASE}/preview${state.activeScreenId ? `?screen=${encodeURIComponent(state.activeScreenId)}` : ''}`;
+      if (link) link.href = window.__WEB_STANDALONE__ ? await window.__resolvePreviewUrl(`/preview?t=${Date.now()}${sid}`, { tab: true }) : `${PREVIEW_BASE}/preview${state.activeScreenId ? `?screen=${encodeURIComponent(state.activeScreenId)}` : ''}`;
     }
   }, 150);
 }
@@ -3531,6 +3610,12 @@ $('#btnInspect')?.addEventListener('click', () => {
 });
 preview.addEventListener('load', () => {
   previewLoaded = true;
+  // 스크립트가 그린 뒤의 실제 모양을 뼈대로 읽어 둔다 (코드만으로 모양을 알 수 없는 가져온 앱용)
+  // 미리보기에 실제로 그려진 영역 모양을 읽어 뼈대 보기에 쓴다 (미리보기는 다른 출처라 ide-run 통로로 받아 온다)
+  setTimeout(async () => {
+    const live = await runInFrame(preview, (d) => Object.fromEntries([...d.querySelectorAll('section[data-region]')].map((el) => [el.dataset.region, el.innerHTML.length > 200000 ? '' : el.innerHTML])), {}, {}, 5000).catch(() => null);
+    if (live && captureLive(live) && skelView() === 'skel') { renderCanvas(); renderScreenBar(); }
+  }, 900);
   preview.contentWindow?.postMessage({ type: 'toggle-regions', on: $('#showBounds').checked }, '*');
   if (state.activeScreenId) preview.contentWindow?.postMessage({ type: 'switch-screen', screen: state.activeScreenId }, '*');
   if (state.inspectOn) preview.contentWindow?.postMessage({ type: 'toggle-inspect', on: true }, '*');
@@ -3659,10 +3744,54 @@ const contrast = (a, b) => {
   return (x + 0.05) / (y + 0.05);
 };
 
+// 숨은 미리보기 안에서 실행된다 (runInFrame): 바깥 변수를 쓰지 말 것
+function measureRegionInFrame(d, w, args) {
+  const s = d?.querySelector(`section[data-region="${CSS.escape(args.id)}"]`);
+  if (!s) return null;
+  const px = (n) => `${Math.round(n)}px`;
+  const sel = (el) => el.tagName.toLowerCase() + (el.id ? `#${el.id}` : '') + (el.classList.length ? `.${[...el.classList].slice(0, 2).join('.')}` : '');
+  let cell = null;
+  const lines = [`- 미리보기 화면 너비 ${args.W}px (${args.title})`];
+  if (w.getComputedStyle(s).display === 'contents') {
+    lines.push('- 이 영역은 칸 없이 문서 흐름으로 표시됩니다');
+  } else {
+    const r = s.getBoundingClientRect();
+    if (!r.width && !r.height) {
+      lines.push('- 이 영역은 미리보기에서 숨어 있어(다른 화면·접힌 칸) 크기를 재지 못했습니다');
+      return { lines, cell: null };
+    }
+    cell = { w: Math.round(r.width), h: Math.round(r.height) };
+    lines.push(`- 칸 크기: ${px(r.width)} × ${px(r.height)}`);
+    const overY = s.scrollHeight - s.clientHeight;
+    const overX = s.scrollWidth - s.clientWidth;
+    lines.push(`- 내용 크기: ${px(s.scrollWidth)} × ${px(s.scrollHeight)}${overY > 8 ? ` → 세로로 ${px(overY)} 넘쳐 칸 안에서 스크롤됨` : ''}${overX > 8 ? ` → 가로로 ${px(overX)} 넘침` : ''}${overY <= 8 && overX <= 8 ? ' (칸 안에 맞음)' : ''}`);
+    const outside = [];
+    const pinned = [];
+    for (const el of s.querySelectorAll('*')) {
+      if (el.closest('dialog')) continue;
+      const cs = w.getComputedStyle(el);
+      if ((cs.position === 'sticky' || cs.position === 'fixed') && pinned.length < 3) pinned.push(`${sel(el)} (position:${cs.position}${cs.position === 'sticky' ? `; top:${cs.top}` : ''})`);
+      const e = el.getBoundingClientRect();
+      if (e.width && outside.length < 3 && (e.right > r.right + 4 || e.left < r.left - 4)) outside.push(`${sel(el)} 너비 ${px(e.width)}`);
+    }
+    if (pinned.length) lines.push(`- 칸 안의 sticky/fixed 요소: ${pinned.join(', ')}`);
+    if (outside.length) lines.push(`- 칸 가로 밖으로 나간 요소: ${outside.join(', ')}`);
+    const first = s.firstElementChild;
+    if (first) {
+      // 제목의 기본 margin 같은 자기 바깥 여백은 빼고 본다
+      const gap = first.getBoundingClientRect().top - (r.top + parseFloat(w.getComputedStyle(s).paddingTop)) - Math.max(0, parseFloat(w.getComputedStyle(first).marginTop) || 0);
+      if (gap > 12) lines.push(`- 첫 요소(${sel(first)})가 칸 위에서 ${px(gap)} 떨어져 있음`);
+    }
+    const hidden = [...s.children].filter((c) => c.checkVisibility && !c.checkVisibility()).length;
+    if (hidden) lines.push(`- 지금 숨겨진 최상위 요소 ${hidden}개`);
+  }
+  return { lines, cell };
+}
+
 // AI 에게 보낼 "지금 화면에서 잰 이 영역" (그림 대신 글: 몇십 토큰)
 // 숨은 미리보기를 열어 칸 크기·내용 크기·넘침·sticky/fixed·칸 밖으로 나간 요소·실행 오류를 잰다
 async function measureRegion(id) {
-  const frame = document.createElement('iframe');
+  const frame = sandboxPreview(document.createElement('iframe'));
   const W = DEVICES[state.device]?.frame || 1280;
   frame.style.cssText = `position:fixed;left:0;top:0;width:${W}px;height:900px;opacity:0;pointer-events:none;z-index:-1;border:0`;
   const errors = [];
@@ -3680,43 +3809,22 @@ async function measureRegion(id) {
       new Promise((r) => setTimeout(r, 8000)),
     ]);
     await new Promise((r) => setTimeout(r, 800));
-    const d = frame.contentDocument;
-    const w = frame.contentWindow;
-    const s = d?.querySelector(`section[data-region="${CSS.escape(id)}"]`);
-    if (!s) return { text: '' };
-    const px = (n) => `${Math.round(n)}px`;
-    const sel = (el) => el.tagName.toLowerCase() + (el.id ? `#${el.id}` : '') + (el.classList.length ? `.${[...el.classList].slice(0, 2).join('.')}` : '');
-    let cell = null;
-    const lines = [`- 미리보기 화면 너비 ${W}px (${DEVICES[state.device]?.title || '데스크톱'})`];
-    if (w.getComputedStyle(s).display === 'contents') {
-      lines.push('- 이 영역은 칸 없이 문서 흐름으로 표시됩니다');
-    } else {
-      const r = s.getBoundingClientRect();
-      cell = { w: Math.round(r.width), h: Math.round(r.height) };
-      lines.push(`- 칸 크기: ${px(r.width)} × ${px(r.height)}`);
-      const overY = s.scrollHeight - s.clientHeight;
-      const overX = s.scrollWidth - s.clientWidth;
-      lines.push(`- 내용 크기: ${px(s.scrollWidth)} × ${px(s.scrollHeight)}${overY > 8 ? ` → 세로로 ${px(overY)} 넘쳐 칸 안에서 스크롤됨` : ''}${overX > 8 ? ` → 가로로 ${px(overX)} 넘침` : ''}${overY <= 8 && overX <= 8 ? ' (칸 안에 맞음)' : ''}`);
-      const outside = [];
-      const pinned = [];
-      for (const el of s.querySelectorAll('*')) {
-        if (el.closest('dialog')) continue;
-        const cs = w.getComputedStyle(el);
-        if ((cs.position === 'sticky' || cs.position === 'fixed') && pinned.length < 3) pinned.push(`${sel(el)} (position:${cs.position}${cs.position === 'sticky' ? `; top:${cs.top}` : ''})`);
-        const e = el.getBoundingClientRect();
-        if (e.width && outside.length < 3 && (e.right > r.right + 4 || e.left < r.left - 4)) outside.push(`${sel(el)} 너비 ${px(e.width)}`);
-      }
-      if (pinned.length) lines.push(`- 칸 안의 sticky/fixed 요소: ${pinned.join(', ')}`);
-      if (outside.length) lines.push(`- 칸 가로 밖으로 나간 요소: ${outside.join(', ')}`);
-      const first = s.firstElementChild;
-      if (first) {
-        // 제목의 기본 margin 같은 자기 바깥 여백은 빼고 본다
-        const gap = first.getBoundingClientRect().top - (r.top + parseFloat(w.getComputedStyle(s).paddingTop)) - Math.max(0, parseFloat(w.getComputedStyle(first).marginTop) || 0);
-        if (gap > 12) lines.push(`- 첫 요소(${sel(first)})가 칸 위에서 ${px(gap)} 떨어져 있음`);
-      }
-      const hidden = [...s.children].filter((c) => c.checkVisibility && !c.checkVisibility()).length;
-      if (hidden) lines.push(`- 지금 숨겨진 최상위 요소 ${hidden}개`);
+    // 다른 화면(탭)에 있는 영역은 숨어 있어 0×0 으로 재진다 → 그 화면으로 먼저 옮긴다
+    const sid = getScreens(state.layout).find((sc) => flatten(sc).some((e) => e.region.id === id))?.id;
+    if (sid) {
+      const moved = await runInFrame(frame, (d, w, a) => {
+        const s = d.querySelector(`section[data-region="${CSS.escape(a.id)}"]`);
+        if (!s) return false;
+        const r = s.getBoundingClientRect();
+        if (r.width || r.height) return false;
+        try { if (w.__ideApp?.navigate) { w.__ideApp.navigate(a.sid, { silentHash: true }); return true; } } catch {}
+        return false;
+      }, { id, sid }).catch(() => false);
+      if (moved) await new Promise((res) => setTimeout(res, 300));
     }
+    const measured = await runInFrame(frame, measureRegionInFrame, { id, W, title: DEVICES[state.device]?.title || '데스크톱' });
+    if (!measured) return { text: '' };
+    const { lines, cell } = measured;
     if (errors.length) lines.push(`- 실행 오류: ${errors.slice(0, 2).join(' / ')}`);
     return { text: lines.join('\n'), cell };
   } catch {
@@ -3728,7 +3836,7 @@ async function measureRegion(id) {
 }
 
 async function qualityCheck() {
-  const frame = document.createElement('iframe');
+  const frame = sandboxPreview(document.createElement('iframe'));
   frame.style.cssText = 'position:fixed;left:0;top:0;width:1280px;height:900px;opacity:0;pointer-events:none;z-index:-1;border:0';
   const started = performance.now();
   await new Promise(async (r) => {
@@ -3738,8 +3846,18 @@ async function qualityCheck() {
   });
   const loadMs = Math.round(performance.now() - started);
   await new Promise((r) => setTimeout(r, 1200)); // 앱 스크립트가 화면을 그릴 시간
-  const d = frame.contentDocument;
-  const w = frame.contentWindow;
+  try {
+    const q = await runInFrame(frame, qualityCheckInFrame, {}, { luminance, parseColor, contrast }, 20000);
+    if (!q.perf.loadMs) q.perf.loadMs = loadMs;
+    q.perf.regionJs = allRegions().map((r) => ({ id: r.id, bytes: (state.files[r.id]?.js || '').length })).filter((x) => x.bytes).sort((a, b) => b.bytes - a.bytes).slice(0, 5);
+    return q;
+  } finally {
+    frame.remove();
+  }
+}
+
+// 숨은 미리보기 안에서 실행된다 (runInFrame): luminance·parseColor·contrast 외의 바깥 변수를 쓰지 말 것
+function qualityCheckInFrame(d, w) {
   const issues = [];
   const where = (el) => el.closest?.('section[data-region]')?.dataset.region || '';
   const snip = (el) => el.outerHTML.replace(/\s+/g, ' ').slice(0, 140);
@@ -3829,19 +3947,18 @@ async function qualityCheck() {
   const htmlBytes = new Blob([d.documentElement.outerHTML]).size;
   const nav = w.performance.getEntriesByType('navigation')[0];
   const perf = {
-    loadMs: nav ? Math.round(nav.loadEventEnd || nav.duration) : loadMs,
+    loadMs: nav ? Math.round(nav.loadEventEnd || nav.duration) : 0,
     htmlBytes,
     resources: res.length,
     resourceBytes: res.reduce((s, r) => s + r.bytes, 0),
     heaviest: res.sort((a, b) => b.bytes - a.bytes).slice(0, 5),
     domNodes: d.getElementsByTagName('*').length,
-    regionJs: allRegions().map((r) => ({ id: r.id, bytes: (state.files[r.id]?.js || '').length })).filter((x) => x.bytes).sort((a, b) => b.bytes - a.bytes).slice(0, 5),
   };
   if (perf.domNodes > 3000) issues.push({ level: 'warn', rule: '요소가 너무 많음', region: '', snippet: '', extra: `DOM 요소 ${perf.domNodes}개 (1500개 이하 권장)` });
   if (htmlBytes + perf.resourceBytes > 3 * 1024 * 1024) issues.push({ level: 'warn', rule: '페이지가 무거움', region: '', snippet: '', extra: `${((htmlBytes + perf.resourceBytes) / 1048576).toFixed(1)}MB` });
-  frame.remove();
   return { issues, perf, contrastChecked: checked };
 }
+
 
 $('#btnQuality').addEventListener('click', async () => {
   const pending = dialog('♿ 접근성·성능 점검', `<div id="qBody"><p class="muted">미리보기를 열어 점검하는 중…</p></div>`, '닫기');
@@ -3889,7 +4006,7 @@ const TEST_ACTIONS = {
 // 숨은 미리보기에서 테스트 하나 실행 (candidate: 검토 중인 AI 결과로 실행할 영역 ID)
 function runTest(index, candidate) {
   return new Promise((resolve) => {
-    const frame = document.createElement('iframe');
+    const frame = sandboxPreview(document.createElement('iframe'));
     frame.style.cssText = 'position:fixed;left:0;top:0;width:1200px;height:800px;opacity:0;pointer-events:none;z-index:-1;border:0';
     let timer;
     const onMsg = (ev) => {
@@ -4485,6 +4602,21 @@ $('#btnNewProject').addEventListener('click', async () => {
   }
 });
 
+// 🛡 보안 점검 (도구 메뉴 · 내보내기 · 가져오기)
+import { initSecurityPanel, showSecurityDialog, securitySummaryHtml, bindSummary } from './security-panel.js';
+// 🧪 점검용 예시 자료 (도구 메뉴 · 점검 결과 화면)
+import { initSeedPanel } from './seed-panel.js';
+initSeedPanel();
+initSecurityPanel({
+  fixRegion: async (id, request) => {
+    if (!region(id)) return toast(`영역 ${id} 을(를) 찾지 못했습니다`, true);
+    try { await select(id); } catch {}
+    await generateRegion(id, request, '🛡 보안 점검 자동 수정', { review: state.reviewMode });
+    reloadPreview();
+  },
+  regionName: (id) => (region(id) ? regionName(id) : id),
+});
+
 $('#btnImport').addEventListener('click', () => $('#importFile').click());
 $('#importFile').addEventListener('change', async (ev) => {
   const file = ev.target.files[0];
@@ -4495,9 +4627,11 @@ $('#importFile').addEventListener('change', async (ev) => {
   if (!name?.trim()) return;
   try {
     const html = await file.text();
-    const { regions } = await api('POST', '/api/import', { name: name.trim(), fileName: file.name, html });
+    const { regions, security } = await api('POST', '/api/import', { name: name.trim(), fileName: file.name, html });
     try { localStorage.setItem('ide-view', 'preview'); } catch {}
     toast(`${regions}개 영역으로 가져왔습니다`);
+    // 가져온 앱에 보안 문제가 있으면 새로고침 전에 먼저 알려 준다
+    if (security && !security.error && security.status !== 'ok') await showSecurityDialog(security, `🛡 가져온 앱 보안 점검 · ${file.name}`);
     setTimeout(() => location.reload(), 600);
   } catch (e) {
     toast(e.message, true);
@@ -4655,7 +4789,8 @@ $('#btnExport').addEventListener('click', async () => {
               <button type="button" class="btn small" id="btnExpOpenElectron">📂 저장 폴더 열기</button>
             </div>
             <div id="expExeResult" class="small-note" style="margin-top:8px"></div>
-          </div>`;
+          </div>${securitySummaryHtml(r.security)}`;
+          bindSummary(doneBox, r.security);
           $('#btnExpOpenElectron')?.addEventListener('click', () => api('POST', '/api/open-folder', { target: 'electron', dir: r.path }).catch((e) => toast(e.message, true)));
           $('#btnExpBuildExe')?.addEventListener('click', async (ev2) => {
             const eb = ev2.currentTarget;
@@ -4692,7 +4827,8 @@ $('#btnExport').addEventListener('click', async () => {
               <button type="button" class="btn small" id="btnExpOpenFolder">📂 저장 폴더 열기</button>
               <a class="btn small" href="/preview" target="_blank" rel="noopener">🌐 새 탭에서 실행</a>
             </div>
-          </div>`;
+          </div>${securitySummaryHtml(r.security)}`;
+          bindSummary(doneBox, r.security);
           $('#btnExpOpenFolder')?.addEventListener('click', () => api('POST', '/api/open-folder', { target: 'dist', dir: r.outputDir }).catch((e) => toast(e.message, true)));
         }
       }
@@ -4817,8 +4953,6 @@ $('#btnSettings').addEventListener('click', async () => {
           <input id="setLightModel" class="mono" style="flex:1" placeholder="모델 이름 (예: gemini-…-flash, claude-haiku-5-5, qwen3-8b)" value="${esc(s.light?.model || '')}"></span>
         <span style="display:flex;flex-wrap:wrap;gap:10px">${[['describe', '기능 설명'], ['fix', '자동 고치기(재시도)'], ['css', '공통 CSS'], ['region', '영역 구현'], ['plan', '프로젝트 계획']].map(([k, l]) => `<label><input type="checkbox" data-route="${k}" ${s.routes?.[k] ? 'checked' : ''}> ${l}</label>`).join('')}</span>
       </div></details>
-    <label style="display:flex;gap:8px;align-items:center" title="미리보기를 다른 주소(127.0.0.1 ↔ localhost)로 열어 미리보기 속 앱의 데이터가 IDE 와 섞이지 않게 합니다. 끄면 예전처럼 같은 주소로 열려 그때 저장한 데이터가 다시 보입니다"><input type="checkbox" id="setPreviewIso" ${s.previewIsolation === true ? 'checked' : ''}>
-      미리보기 저장소 분리 <span class="muted">(미리보기 속 앱의 IndexedDB·localStorage 를 IDE 와 따로)</span></label>
     <label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap" title="칸 크기·넘침 같은 측정값은 늘 글로 보냅니다(토큰 적음). 그림은 영역 하나를 찍어 보내며 한 장에 수백~천 토큰이 듭니다">📷 영역 화면 그림을 AI 에게
       <select id="setVisual">${[['off', '보내지 않음 (측정값 글만)'], ['auto', '필요할 때만 (모양·배치 요청, 칸 문제 발견 시)'], ['always', '항상']].map(([v, l]) => `<option value="${v}" ${(s.visualMode || 'off') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       ${s.browserFound ? '' : '<span class="err small-note">화면을 찍을 Edge/Chrome 을 찾지 못했습니다</span>'}</label>
@@ -4838,25 +4972,89 @@ $('#btnSettings').addEventListener('click', async () => {
   showSection();
   $('#setProvider').addEventListener('change', showSection);
   if (!window.__WEB_STANDALONE__ && $('#cliDetectList')) {
-    const loadCliDetect = (force = false) => {
+    // 💻 구독 CLI 준비: Gemini CLI · Claude Code · Codex 는 ① 설치 → ② 로그인 → ③ 시험 을 버튼으로 (lib/cli-setup.js, /api/ai-bridge 와 같은 동작)
+    // 설치는 관리자 권한 없이 사용자 폴더(.webapp-ide)에, 로그인은 공식 로그인 창 + 브라우저. 줄을 누르면 그 CLI 를 고른다.
+    const READY_IDS = ['gemini', 'claude', 'codex'];
+    let cliState = null;
+    let cliOthers = [];
+    let cliBusy = '';
+    let cliPoll = null;
+    const cliWait = {};
+    const cliMsg = {};
+    const drawCli = () => {
+      const box = $('#cliDetectList');
+      if (!box || !cliState) return;
+      const pick = $('#setCliPreset')?.value;
+      box.style.display = 'grid';
+      box.innerHTML = cliState.filter((c) => READY_IDS.includes(c.id)).map((c) => {
+        const job = c.job && (c.job.state === 'running' || c.job.state === 'queued');
+        const step = !c.installed ? 1 : !c.loggedIn ? 2 : 3;
+        const btn = job ? `<button type="button" class="btn small" disabled><span class="bridge-spin"></span>${c.job.state === 'queued' ? '설치 대기 중…' : '설치 중…'}</button>`
+          : !c.installed ? `<button type="button" class="btn small primary" data-cli-do="install" data-cli="${c.id}" ${cliBusy ? 'disabled' : ''}>설치</button>`
+          : !c.loggedIn ? (cliWait[c.id] ? '<button type="button" class="btn small" disabled><span class="bridge-spin"></span>기다리는 중…</button>' : `<button type="button" class="btn small primary" data-cli-do="login" data-cli="${c.id}" ${cliBusy ? 'disabled' : ''}>로그인</button>`)
+          : `<button type="button" class="btn small" data-cli-do="test" data-cli="${c.id}" ${cliBusy ? 'disabled' : ''}>${cliBusy === 'test:' + c.id ? '시험 중…' : '시험'}</button>`;
+        const m = cliMsg[c.id] || (job ? { t: `인터넷에서 내려받는 중입니다 (${c.size}, 1~5분).` } : c.job && c.job.state === 'error' ? { t: c.job.error, err: true }
+          : cliWait[c.id] ? { t: '검은 창과 브라우저가 열려요. 브라우저에서 계정으로 로그인하고 [허용] 을 누르세요 (Gemini 는 창에 [Y/n] 이 나오면 Enter). 다 되면 여기가 저절로 바뀝니다.' } : null);
+        return `<div class="cli-ready${pick === c.id ? ' picked' : ''}${step === 3 ? ' ok' : ''}" data-cli-pick="${c.id}">
+          <span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}${pick === c.id ? ' · 사용 중' : ''}</span></span>${btn}
+          <span class="bridge-steps"><span class="${step > 1 ? 'done' : 'now'}">① 설치${step > 1 ? ' ✓' : ''}</span><span class="${step > 2 ? 'done' : step === 2 ? 'now' : ''}">② 로그인${step > 2 ? ' ✓' : ''}</span><span class="${step === 3 ? 'now' : ''}">③ 시험${cliMsg[c.id]?.ok ? ' ✓' : ''}</span></span>
+          ${m ? `<span class="cli-ready-msg ${m.err ? 'err' : m.ok ? 'ok' : ''}">${esc(m.t)}</span>` : ''}</div>`;
+      }).join('') + `<div class="cli-ready-more">${cliOthers.filter((c) => !READY_IDS.includes(c.id) && c.id !== 'custom').map((c) =>
+        `<button type="button" class="btn small ${c.installed ? '' : 'ghost'}" data-cli-pick="${esc(c.id)}" title="${esc(c.path || c.note)}">${c.installed ? '✅' : '○'} ${esc(c.bin)} ${c.installed ? '(설치됨)' : '(미설치)'}</button>`).join('')}
+        <button type="button" class="btn small ghost" id="btnCliRedetect" title="설치·로그인 다시 확인">↻</button>
+        <span class="muted small-note">줄을 누르면 그 CLI 로 바이브 코딩합니다.</span></div>`;
+    };
+    const pollCli = () => {
+      clearTimeout(cliPoll);
+      for (const [id, t0] of Object.entries(cliWait)) if (Date.now() - t0 > 600000) delete cliWait[id];
+      const busy = cliState && cliState.some((c) => (c.job && ['running', 'queued'].includes(c.job.state)) || (cliWait[c.id] && !c.loggedIn));
+      if (!busy) return;
+      cliPoll = setTimeout(() => loadCliDetect().then(pollCli), 2500);
+    };
+    const loadCliDetect = async (force = false) => {
       const box = $('#cliDetectList');
       if (!box) return;
-      box.innerHTML = '<span class="muted small-note">설치된 CLI 확인 중…</span>';
-      api('GET', `/api/cli/detect${force ? '?force=1' : ''}`).then(({ clis }) => {
+      if (!cliState) box.innerHTML = '<span class="muted small-note">설치된 CLI 확인 중…</span>';
+      try {
+        const [bridgeSt, det] = await Promise.all([api('GET', '/api/ai-bridge'), api('GET', `/api/cli/detect${force ? '?force=1' : ''}`)]);
         if (!$('#cliDetectList')) return;
-        box.innerHTML = (clis || []).filter((c) => c.id !== 'custom').map((c) =>
-          `<button type="button" class="btn small ${c.installed ? '' : 'ghost'}" data-cli-pick="${esc(c.id)}" title="${esc(c.path || c.note)}">${c.installed ? '✅' : '○'} ${esc(c.bin)} ${c.installed ? '(설치됨)' : '(미설치)'}</button>`,
-        ).join('') + '<button type="button" class="btn small ghost" id="btnCliRedetect" title="설치 여부 다시 확인">↻</button>';
-      }).catch((e) => {
+        cliState = bridgeSt.clis || [];
+        cliOthers = det.clis || [];
+        for (const c of cliState) if (cliWait[c.id] && c.loggedIn) { delete cliWait[c.id]; cliMsg[c.id] = { t: '로그인됐어요 ✓ [시험] 을 눌러 보세요. 열린 검은 창은 닫아도 됩니다.', ok: false }; }
+        drawCli();
+      } catch (e) {
         if (!$('#cliDetectList')) return;
         box.innerHTML = `<span class="err small-note">⚠ 자동 감지 실패 (${esc(e.message)}) — 웹앱제작기 서버를 재시작한 뒤 다시 열어 주세요.</span>`;
-      });
+      }
     };
-    $('#cliDetectList').addEventListener('click', (ev) => {
-      if (ev.target.closest('#btnCliRedetect')) return loadCliDetect(true);
+    $('#cliDetectList').addEventListener('click', async (ev) => {
+      if (ev.target.closest('#btnCliRedetect')) { loadCliDetect(true); return; }
+      const act = ev.target.closest('[data-cli-do]');
+      if (act) {
+        const id = act.dataset.cli;
+        const what = act.dataset.cliDo;
+        cliBusy = what + ':' + id;
+        if (what === 'test') cliMsg[id] = { t: '물어보는 중… (10~60초)' };
+        if (what === 'install') delete cliMsg[id];
+        drawCli();
+        try {
+          const st = await api('POST', '/api/ai-bridge', { action: what, cli: id });
+          cliState = st.clis || cliState;
+          if (what === 'login') { cliWait[id] = Date.now(); delete cliMsg[id]; }
+          if (st.test) cliMsg[id] = st.test.ok ? { t: `✓ 답함 (${(st.test.ms / 1000).toFixed(1)}초): ${st.test.text}`, ok: true } : { t: st.test.error, err: true };
+          if ($('#setCliPreset')) $('#setCliPreset').value = id;
+        } catch (e) {
+          cliMsg[id] = { t: e.message, err: true };
+        }
+        cliBusy = '';
+        drawCli();
+        pollCli();
+        return;
+      }
       const b = ev.target.closest('[data-cli-pick]');
-      if (b && $('#setCliPreset')) $('#setCliPreset').value = b.dataset.cliPick;
+      if (b && $('#setCliPreset')) { $('#setCliPreset').value = b.dataset.cliPick; drawCli(); }
     });
+    $('#setCliPreset')?.addEventListener('change', drawCli);
     loadCliDetect(false);
   }
 
@@ -4897,7 +5095,6 @@ $('#btnSettings').addEventListener('click', async () => {
     cliArgs: $('#setCliArgs')?.value || '',
     cliModel: $('#setCliModel')?.value || '',
     logging: $('#setLogging').checked,
-    previewIsolation: $('#setPreviewIso').checked,
     visualMode: $('#setVisual').value,
     historyCount: Number($('#setHistory').value),
     light: { provider: $('#setLightProv').value, model: $('#setLightModel').value },
@@ -4917,7 +5114,6 @@ $('#btnSettings').addEventListener('click', async () => {
   await api('PUT', '/api/settings', body);
   if (body.freeMode?.enabled || body.provider === 'cli') state.parallelMode = false;
   refreshQuotaBadge();
-  setPreviewBase(body.previewIsolation);
   reloadPreview();
   toast('설정을 저장했습니다');
 });
@@ -4961,6 +5157,7 @@ function renderAll() {
   renderList();
   renderInspector();
   syncPreviewBusy();
+  updateStartCard();
 }
 
 // ───────────── 내장 AI 검증 봇 (실시간 진행 로그 · 빠른 검증 · 2회 자가치유 · 에이전트용 리포트 복사) ─────────────
@@ -5304,6 +5501,13 @@ document.addEventListener('click', (ev) => {
     const [aiIdx, optIdx] = optBtn.dataset.plOpt.split(':').map(Number);
     const opt = liveActivities[aiIdx]?.options?.[optIdx];
     if (!opt) return;
+    if (opt.action === 'module' && opt.module) return applyModuleChanges([opt.module]);
+    if (opt.action === 'module-reset' && opt.moduleId) {
+      return api('DELETE', `/api/modules/${encodeURIComponent(opt.moduleId)}/override`).then(() => {
+        pushLiveActivity('ok', `↩ ${opt.moduleId} 모듈을 원래대로 되돌렸습니다`);
+        reloadPreview();
+      }).catch((e) => toast(e.message, true));
+    }
     if (opt.action === 'verify') return $('#btnAiQaBot')?.click();
     if (opt.action === 'export') return $('#btnExport')?.click();
     if (opt.action === 'run-plan') {
@@ -5362,18 +5566,100 @@ $('#btnCompactPr')?.addEventListener('click', async (ev) => {
   b.textContent = '📦 PR 요약';
 });
 
+// 🗺 고친 곳과 기능 지도로 이어진 곳만 다시 점검하고 결과를 대화 기록에 남긴다
+async function recheckConnected(focus) {
+  pushLiveActivity('run', '🗺 고친 곳과 이어진 곳만 다시 점검하는 중…', { session: 'integrated' });
+  const vr = await runVerifySession({ focus });
+  if (!vr) return null;
+  const vc = countVerifyIssues(vr);
+  const where = vr.focus ? `${vr.focus.regions.map((id) => region(id)?.title || id).join(', ')} (${vr.focus.regions.length}/${vr.focus.total}곳)` : '전체';
+  pushLiveActivity(vc.totalErrors ? 'err' : 'ok', vc.totalErrors
+    ? `⚠ 다시 점검(${where})에서 문제 ${vc.totalErrors}건 — 상단 "🤖 AI 검증 봇"에서 자동으로 고칠 수 있어요`
+    : `✅ 다시 점검(${where}): 문제 없음`, { session: 'integrated' });
+  return vr;
+}
+
+// 🗺 기능 지도에서 누른 곳: 입력창 위에 "📍 고칠 곳" 칩으로 보여 주고, 다음 대화에 함께 보낸다
+function renderMapFocus() {
+  const box = $('#mapFocusChip');
+  const f = state.mapFocus;
+  if (!f || (!f.regions?.length && !f.modules?.length)) { box?.remove(); return; }
+  const host = $('#previewPromptInput')?.parentElement;
+  if (!host) return;
+  const el = box || Object.assign(document.createElement('div'), { id: 'mapFocusChip', className: 'map-focus-chip' });
+  el.innerHTML = `<span>📍 고칠 곳: ${esc(f.label || [...(f.regions || []), ...(f.modules || [])].join(', '))}</span><button type="button" aria-label="고칠 곳 지우기">✕</button>`;
+  el.querySelector('button').onclick = () => { state.mapFocus = null; renderMapFocus(); };
+  if (!box) host.insertBefore(el, $('#ppModeSeg') || host.firstChild);
+}
+
+// 🧩 제작기 AI 가 모듈 자체를 이 프로젝트용으로 고친다 (원래 모듈은 그대로, ↩ 로 되돌리기)
+async function editModule(id, request) {
+  const name = SKILLS.find((k) => k.id === id);
+  const label = name ? `${name.icon} ${name.title}` : id;
+  pushLiveActivity('run', `🧩 넣은 기능 '${label}' 을(를) 고치는 중… (고친 뒤 원래 쓰던 방법이 그대로인지 검사)`, { session: 'integrated' });
+  try {
+    const r = await api('POST', `/api/modules/${encodeURIComponent(id)}/edit`, { request });
+    pushLiveActivity('ai', `✓ '${r.title || label}' 을(를) 이 앱에 맞게 고쳤어요${r.summary ? `: ${r.summary}` : ''}${r.attempts > 1 ? ` (검사에서 문제가 있어 ${r.attempts - 1}번 다시 물었어요)` : ''}`, {
+      session: 'integrated',
+      replyType: 'answer',
+      options: [{ title: '↩ 원래대로 되돌리기', desc: '이 앱에서 고친 내용을 지우고 처음 넣은 모양으로 돌아갑니다.', action: 'module-reset', moduleId: id, prompt: '' }],
+    });
+    reloadPreview();
+    return { ok: true };
+  } catch (e) {
+    pushLiveActivity('err', `✗ '${label}' 고치기 실패: ${e.message}`);
+    return { ok: false, error: e.message };
+  }
+}
+
+// 🧩 대화창 AI 가 고른 모듈 켜기·끄기를 적용 (skills.json → 미리보기 다시 그림)
+async function applyModuleChanges(changes = []) {
+  try {
+    const cur = await api('GET', '/api/skills');
+    const enabled = new Set(cur.enabled || []);
+    const done = [];
+    for (const c of changes) {
+      if (!c?.id) continue;
+      if (c.on && !enabled.has(c.id)) { enabled.add(c.id); done.push(`켬: ${c.id}`); }
+      if (!c.on && enabled.has(c.id)) { enabled.delete(c.id); done.push(`끔: ${c.id}`); }
+    }
+    if (!done.length) return;
+    const next = await api('PUT', '/api/skills', { enabled: [...enabled] });
+    const name = (id) => { const k = (next.catalog || next.skills || []).find?.((x) => x.id === id); return k ? `${k.icon} ${k.title}` : id; };
+    pushLiveActivity('ok', `🧩 넣은 기능 ${changes.map((c) => `${c.on ? '켬' : '끔'}: ${name(c.id)}`).join(', ')}`);
+    reloadPreview();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
 async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const inp = $('#previewPromptInput');
   const btn = $('#btnPreviewPromptRun');
-  const text = (overrideText || inp?.value || '').trim();
+  let text = (overrideText || inp?.value || '').trim();
   if (!text) return toast('질문하거나 수정할 내용을 아래 입력창에 적어 주세요', true);
   const forceMode = overrideMode || previewPromptMode;
+  // 🧭 "예쁘게", "안 돼" 같은 막연한 요청은 보내기 전에 눌러서 고르게 한다 (선택지·질문 모드·요소 찍기는 그대로)
+  if (!overrideText && forceMode !== 'question' && !state.inspected) {
+    const refined = await refineVagueRequest(text);
+    if (refined === null) return;
+    if (refined !== text) {
+      text = refined;
+      if (inp) inp.value = '';
+    }
+  }
   const route = classifySmartRequest(text, { hasInspected: Boolean(state.inspected), forceMode });
   const screenId = activeScreenOf(state.layout, state.activeScreenId).id;
   btn.disabled = true;
 
-  const executeEdit = async (execKind, execText) => {
+  const executeEdit = async (execKind, execText, targets = []) => {
     setLiveState('수정 중…', true);
+    if (execKind === 'module') {
+      let any = false;
+      for (const mid of targets) any = (await editModule(mid, execText)).ok || any;
+      if (any) await recheckConnected({ modules: targets });
+      return;
+    }
     if (execKind === 'inspect' && state.inspected?.region) {
       const rid = state.inspected.region;
       const fullReq = buildElementPrompt(state.inspected, execText);
@@ -5388,7 +5674,9 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
     } else {
       proj.request = execText;
       pushLiveActivity('run', '🧭 통합 세션에서 수정 계획 방향성을 정리하는 중…', { session: 'integrated' });
-      proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images) });
+      const focus = { regions: targets.filter((t) => region(t)), modules: [] };
+      if (focus.regions.length) pushLiveActivity('run', `🗺 기능 지도: ${focus.regions.map((t) => region(t)?.title || t).join(', ')} 와(과) 이어진 곳만 보고 계획합니다`, { session: 'integrated' });
+      proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}) });
       const steps = proj.plan?.steps || [];
       const cleanDesc = (st) => {
         const raw = String(st.why || st.summary || st.prompt || '').split('\n')[0].trim();
@@ -5398,7 +5686,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         proj.plan?.summary ? `요약: ${proj.plan.summary}` : '다음 순서로 수정을 진행할 계획입니다:',
         ...steps.map((st, i) => {
           const rid = st.target || st.region || st.id || st.regionId || '';
-          const label = rid === 'shared:css' ? '공통 스타일' : rid ? (region(rid)?.title || rid) : '전체 화면';
+          const label = rid === 'shared:css' ? '공통 스타일' : String(rid).startsWith('module:') ? `🧩 ${rid.slice(7)} 모듈` : rid ? (region(rid)?.title || rid) : '전체 화면';
           return `${i + 1}. [${label}] ${cleanDesc(st)}`;
         }),
       ];
@@ -5430,6 +5718,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         question: text,
         screenId,
         inspected: state.inspected,
+        focus: state.mapFocus || undefined,
         allowExecute: forceMode === 'auto',
         history: chatHistory.slice(-8),
       });
@@ -5437,12 +5726,19 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       if (r.memory) applyChatMemory(r.memory);
       else pushLiveActivity('ai', r.answer, { replyType: r.replyType, options: r.options || [], skipPersist: true });
       if (r.compactedPr) toast(`📦 대화가 상한선을 넘어 ${r.compactedPr.id}로 요약·아카이브되었습니다`);
+      if (r.modules?.length) await applyModuleChanges(r.modules);
+      state.mapFocus = null;
+      renderMapFocus();
       if (r.replyType === 'execute' && forceMode === 'auto') {
-        await executeEdit(r.executeAction === 'layout' ? 'layout' : 'feature', r.executePrompt || text);
+        await executeEdit(r.executeAction === 'layout' ? 'layout' : r.executeAction === 'module' ? 'module' : 'feature', r.executePrompt || text, r.targets || []);
       }
     } else {
       pushLiveActivity('run', `▶ [${route.label}] ${text}`);
-      await executeEdit(route.kind, text);
+      const mf = state.mapFocus;
+      state.mapFocus = null;
+      renderMapFocus();
+      if (mf?.modules?.length) await executeEdit('module', text, mf.modules);
+      else await executeEdit(route.kind, text, mf?.regions || []);
     }
   } catch (e) {
     pushLiveActivity('err', `✗ 오류: ${e.message}`);
@@ -5511,8 +5807,70 @@ function setProMode(on) {
 }
 $('#btnProMode')?.addEventListener('click', () => setProMode(!document.body.classList.contains('pro-mode')));
 
+// 🧭 길잡이 요청서로 만들기: ② 레이아웃 추천 → 캔버스 반영 → 원클릭 자동 제작(분배·제작·점검·고치기)
+async function guideBuild(workload, onStage) {
+  if (!proj.loaded) await loadProject();
+  proj.wf.workload = workload;
+  proj.wfBusy = true;
+  startWfProgress('화면을 설계하는 중… (AI 가 화면과 기능을 나누고 있어요)');
+  onStage?.(proj.wfProgress.label);
+  try {
+    proj.wf = await api('POST', '/api/workflow/propose-layout', { workload }, proj.wfAbortCtrl?.signal);
+    if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
+    proj.wfProgress.label = '화면을 배치하는 중…';
+    const r = await api('POST', '/api/workflow/apply-layout', { proposed: proj.wf.proposed, keepSkills: true }, proj.wfAbortCtrl?.signal);
+    state.layout = r.layout;
+    state.activeScreenId = activeScreenOf(state.layout).id;
+    proj.wf = r.workflow;
+    state.path = [];
+    await Promise.all([...allRegions().map((x) => loadRegion(x.id, true)), refreshSessions()]);
+  } finally {
+    stopWfProgress();
+    proj.wfBusy = false;
+  }
+  renderAll();
+  await runWfAutopilot({ skipDistribute: false });
+  if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
+  setView('preview');
+  reloadPreview();
+}
+
 async function boot() {
   setToastContext(() => ({ selected: state.selected }));
+  initGuide({
+    hasRegions: () => allRegions().some((r) => !isContainer(r)),
+    appName: () => state.layout?.name || '',
+    build: guideBuild,
+    progress: () => proj.wfProgress,
+    abort: () => {
+      proj.wfAborted = true;
+      try { proj.wfAbortCtrl?.abort(); } catch {}
+    },
+    reloadPreview: () => reloadPreview(),
+    afterDesign: () => api('GET', '/api/project').then((p) => { proj.decisions = p.decisions || ''; }).catch(() => {}),
+    startInspect: () => { if (!state.inspectOn) $('#btnInspect')?.click(); },
+    sendEdit: (text) => runPreviewPrompt({ overrideText: text, overrideMode: 'edit' }),
+  });
+  $('#btnGuide')?.addEventListener('click', () => openGuide());
+  // 🗺 기능 지도: 눌러서 이어진 곳 보기 → "이거 고쳐 줘"는 그 곳만 제작기 AI 에게
+  initFeatureMap({
+    api,
+    showRegion: (rid, sid) => {
+      setView('preview');
+      if (sid && sid !== state.activeScreenId) $(`#previewScreenBar [data-preview-screen="${CSS.escape(sid)}"]`)?.click();
+      setTimeout(() => preview.contentWindow?.postMessage({ type: 'highlight', region: rid }, '*'), 350);
+    },
+    sendFix: (text, focus) => {
+      setView('preview');
+      state.mapFocus = focus;
+      renderMapFocus();
+      runPreviewPrompt({ overrideText: text, overrideMode: 'auto' });
+    },
+    moveFeature: async (fid, from, to) => {
+      try { await moveFeature(fid, from, to); } catch (e) { toast(e.message, true); }
+    },
+  });
+  $('#btnFeatureMap')?.addEventListener('click', () => openFeatureMap());
   initHistoryPanels();
   initFieldErrorsPanel({
     // 실사용 오류 → 검증 세션에서 다시 검증(오류 목록 포함) → 실패 영역 자동 수정 루프
@@ -5539,10 +5897,53 @@ async function boot() {
   refreshQuotaBadge();
   const s = await api('GET', '/api/settings');
   if (s.freeMode?.enabled || s.provider === 'cli') state.parallelMode = false;
-  setPreviewBase(s.previewIsolation === true);
+  setPreviewBase(s.previewPort);
   state.layout = await api('GET', '/api/layout');
   state.activeScreenId = activeScreenOf(state.layout).id;
   await Promise.all([...allRegions().map((r) => loadRegion(r.id)), refreshSessions(), loadChatMemory()]);
+  // 화면 뼈대: 영역 안에 실제로 보일 부품을 그리고 끌어 놓는다 (skeleton-ui.js)
+  initSkeletonUi({
+    api,
+    toast,
+    getRegion: (id) => region(id),
+    selected: () => state.selected,
+    select: (id) => { if (state.selected !== id) select(id); },
+    canEdit: () => true,
+    htmlOf: (id) => state.files[id]?.html || '',
+    promptOf: (id) => state.files[id]?.prompt || region(id)?.summary || '',
+    currentRegions: () => flatten(currentScreen()).map((e) => e.region).filter((r) => !isContainer(r)),
+    save: () => saveLayout(),
+    rerender: () => { renderCanvas(); renderScreenBar(); },
+    fit: () => fitCanvas(),
+    // ⭐ 공통 부품
+    components: () => (state.layout.components ||= []),
+    layout: () => state.layout,
+    hasCode: (id) => Boolean(hasCode(id)),
+    regenerate: (id, request) => generateRegion(id, request, '', { review: false }),
+    goScreen: (sid) => {
+      if (!sid || sid === state.activeScreenId || !state.layout.screens?.length) return;
+      state.activeScreenId = sid;
+      state.layout.activeScreen = sid;
+      state.path = [];
+      state.multi.clear();
+      preview.contentWindow?.postMessage({ type: 'switch-screen', screen: sid }, '*');
+      renderAll();
+      fitCanvas();
+    },
+    confirm: (msg, ok) => confirmBox(msg, ok),
+  });
+  initDesignUi({
+    api,
+    toast,
+    confirm: (msg, ok) => confirmBox(msg, ok),
+    isFlow: () => state.layout?.mode === 'flow',
+    regionIds: () => allRegions().filter((r) => !isContainer(r)).map((r) => r.id),
+    // 편집기에 아직 안 불러온 영역은 빈 자리표시라서 늘 서버에서 읽는다
+    regionCss: async (id) => (await api('GET', `/api/regions/${id}`)).files?.css || '',
+    saveRegionCss: async (id, css) => { await api('PUT', `/api/regions/${id}`, { css }); await loadRegion(id, true); },
+    reloadPreview: () => reloadPreview(),
+    onSaved: () => reloadPreview(),
+  });
   let view = 'preview';
   try { view = localStorage.getItem('ide-view') || 'preview'; } catch {}
   if (!document.body.classList.contains('pro-mode') && !['design', 'preview'].includes(view)) view = 'preview';

@@ -1,0 +1,739 @@
+// 🧭 초보 길잡이 (순수 함수 — 브라우저·서버 공용)
+// 바이브 코딩을 모르는 사람도 원하는 디자인·기능을 얻도록:
+//  1) 앱 종류 카드 → 2) 눌러서 고르는 질문 → 3) 눈으로 보고 고르는 디자인 → 4) 쉬운 말 요청서 확인 → 만들기
+//  5) 만든 뒤 요청서 항목마다 👍/👎 → 👎 이유를 골라 고치기 지시로 바꾼다.
+// 대화창 쪽: 막연한 요청("예쁘게", "안 돼")은 AI 에게 보내기 전에 고르기 팝업으로 구체화하고,
+//            AI 답의 어려운 말은 쉬운 말(원래 말)로 바꾼다.
+
+// ───────────── 앱 종류 ─────────────
+// screens[].items: 기본으로 들어가는 기능(쉬운 말). 질문의 선택지가 기능을 더한다.
+export const APP_KINDS = [
+  {
+    id: 'attendance', icon: '✅', title: '출결·명단', example: '우리 반 출석을 휴대폰으로 체크하고 월별로 모아 보기',
+    purpose: '학급 학생의 출결을 날마다 체크하고 모아 보는 앱',
+    screens: [
+      { id: 'today', title: '오늘 출결', items: ['명단에서 학생마다 출결 버튼 한 번에 누르기', '오늘 출석·결석 인원 요약'] },
+      { id: 'summary', title: '모아 보기', items: ['날짜를 골라 지난 출결 다시 보기'] },
+      { id: 'roster', title: '명단 관리', items: ['학생 추가·이름 고치기·빼기'] },
+    ],
+  },
+  {
+    id: 'grades', icon: '📊', title: '성적·평가', example: '수행평가 점수를 넣으면 합계와 등급이 바로 나오기',
+    purpose: '학생 점수를 넣으면 합계·평균·등급을 계산해 보여 주는 앱',
+    screens: [
+      { id: 'input', title: '점수 넣기', items: ['학생마다 평가 항목 점수 칸', '잘못 넣은 점수(만점 초과·빈칸) 표시'] },
+      { id: 'result', title: '결과 보기', items: ['합계·평균이 자동으로 계산된 표'] },
+      { id: 'setting', title: '평가 설정', items: ['평가 항목 이름·만점 정하기'] },
+    ],
+  },
+  {
+    id: 'quiz', icon: '🎮', title: '퀴즈·문제 풀기', example: '학생이 퀴즈를 풀고 바로 점수와 오답을 확인',
+    purpose: '학생이 문제를 풀고 바로 결과를 확인하는 퀴즈 앱',
+    screens: [
+      { id: 'play', title: '문제 풀기', items: ['한 문제씩 크게 보여 주기', '몇 번째 문제인지 진행 막대'] },
+      { id: 'result', title: '결과', items: ['맞힌 개수와 점수', '다시 풀기 버튼'] },
+      { id: 'editor', title: '문제 만들기', items: ['문제·보기·정답 넣고 고치기'] },
+    ],
+  },
+  {
+    id: 'poll', icon: '📮', title: '설문·투표', example: '학급 회의 안건을 투표하고 결과를 그래프로',
+    purpose: '질문을 만들고 투표를 받아 결과를 바로 보여 주는 앱',
+    screens: [
+      { id: 'vote', title: '투표하기', items: ['질문과 보기를 크게 보여 주고 눌러서 투표'] },
+      { id: 'result', title: '결과', items: ['보기마다 몇 표인지'] },
+      { id: 'make', title: '질문 만들기', items: ['질문·보기 추가하고 고치기', '결과 처음부터 다시 하기(확인 후)'] },
+    ],
+  },
+  {
+    id: 'classtools', icon: '⏱', title: '수업 도구', example: '타이머, 발표자 뽑기, 모둠 나누기를 한 화면에',
+    purpose: '수업 시간에 칠판 화면에 띄워 쓰는 도구 모음',
+    screens: [
+      { id: 'tools', title: '도구', items: ['도구를 큰 버튼으로 골라 바로 쓰기'] },
+      { id: 'roster', title: '명단', items: ['우리 반 명단 넣어 두기'] },
+    ],
+  },
+  {
+    id: 'schedule', icon: '📅', title: '일정·할 일', example: '학년 행사 일정과 내 할 일을 달력으로',
+    purpose: '일정과 할 일을 정리하고 놓치지 않게 보여 주는 앱',
+    screens: [
+      { id: 'list', title: '할 일', items: ['할 일 추가·완료 체크·지우기'] },
+      { id: 'calendar', title: '달력', items: ['날짜마다 일정 표시'] },
+    ],
+  },
+  {
+    id: 'record', icon: '📝', title: '관찰·기록장', example: '학생 관찰 내용을 날짜별로 적고 학생별로 모아 보기',
+    purpose: '날짜별로 기록을 남기고 사람·날짜별로 모아 보는 기록장',
+    screens: [
+      { id: 'write', title: '기록하기', items: ['날짜·대상·내용 적고 저장'] },
+      { id: 'list', title: '모아 보기', items: ['지난 기록 목록'] },
+    ],
+  },
+  {
+    id: 'custom', icon: '✏️', title: '직접 적을래요', example: '가게·가계부·모임 예약 등 무엇이든',
+    purpose: '',
+    screens: [{ id: 'main', title: '메인 화면', items: [] }],
+  },
+];
+
+// "직접 적을래요"에서 눌러 바로 채우는 예시 (학교 밖 앱도 된다는 것을 보여 줌). 누른 뒤 고쳐 써도 된다
+export const IDEA_EXAMPLES = [
+  { icon: '☕', label: '가게 주문·재고', text: '작은 가게에서 주문을 받아 금액을 계산하고, 하루 매출과 재료 재고를 관리하기. 재고가 모자라면 알려 주기' },
+  { icon: '💰', label: '가계부', text: '집 수입·지출을 적고 분류별로 얼마 썼는지 그래프로 보고, 예산을 넘으면 알려 주기' },
+  { icon: '🏸', label: '모임·예약', text: '동호회 회원 명단과 회비 납부를 체크하고, 날짜·시간별 장소 예약이 겹치지 않게 받기' },
+  { icon: '📦', label: '물품 대여', text: '물품을 누가 언제 빌려 갔는지 적고, 반납 날짜가 지나면 빨갛게 보여 주기' },
+  { icon: '🧪', label: '실험 기록', text: '실험 결과를 모둠별로 적고 그래프로 비교하기' },
+];
+
+// ───────────── 질문 모음 ─────────────
+// 선택지: { id, label, icon?, desc?, feature?, screen?, skills?, text?, design? }
+//  feature: 요청서에 들어갈 기능(쉬운 말) · screen: 들어갈 화면 id(없으면 첫 화면)
+//  text: 요청서 "알아 둘 점"에 들어갈 문장 · skills: 켤 스킬 · design: 디자인 추천에 쓰는 힌트
+// merge: 여러 개 고른 보기를 기능 하나로 묶는 글('{}' 자리에 "출석·지각"처럼 들어감)
+const Q = (id, q, type, options, def, extra = {}) => ({ id, q, type, options, default: def, ...extra });
+
+export const KIND_QUESTIONS = {
+  attendance: [
+    Q('marks', '어떤 걸 표시할까요?', 'many', [
+      { id: 'present', label: '출석', icon: '🟢', feature: '출석 표시' },
+      { id: 'late', label: '지각', icon: '🟡', feature: '지각 표시' },
+      { id: 'early', label: '조퇴', icon: '🟠', feature: '조퇴 표시' },
+      { id: 'absent', label: '결석', icon: '🔴', feature: '결석 표시와 사유(질병·인정·기타) 고르기' },
+      { id: 'skip', label: '결과', icon: '⚪', feature: '결과(수업 빠짐) 표시' },
+    ], ['present', 'late', 'early', 'absent'], { merge: '학생마다 누르는 출결 버튼: {}' }),
+    Q('roster', '학생 명단은 어떻게 넣을까요?', 'one', [
+      { id: 'file', label: '엑셀·표 파일 올리기', icon: '📄', feature: '엑셀·CSV 명단 파일을 올려 한 번에 넣기', screen: 'roster', skills: ['roster'] },
+      { id: 'paste', label: '복사해서 붙여넣기', icon: '📋', feature: '이름 목록을 붙여넣어 한 번에 넣기', screen: 'roster', skills: ['roster'] },
+      { id: 'type', label: '한 명씩 입력', icon: '⌨️', feature: '이름을 한 명씩 입력해 추가', screen: 'roster' },
+    ], ['file']),
+    Q('views', '어떻게 모아 볼까요?', 'many', [
+      { id: 'month', label: '월별 표', icon: '🗓', feature: '한 달 출결을 학생×날짜 표로 보기', screen: 'summary' },
+      { id: 'student', label: '학생별 합계', icon: '🧑', feature: '학생별 지각·결석 횟수 합계', screen: 'summary' },
+      { id: 'print', label: '인쇄용 표', icon: '🖨', feature: '출결 표 인쇄하기', screen: 'summary', skills: ['print'] },
+    ], ['month', 'student']),
+  ],
+  grades: [
+    Q('calc', '무엇을 계산할까요?', 'many', [
+      { id: 'sum', label: '합계·평균', icon: '➕', feature: '학생별 합계와 평균', screen: 'result', skills: ['grades'] },
+      { id: 'weight', label: '반영 비율 환산', icon: '⚖️', feature: '항목마다 반영 비율(%)로 환산한 점수', screen: 'result', skills: ['grades'] },
+      { id: 'rank', label: '석차·등급', icon: '🏅', feature: '석차(동점은 같은 등수)와 등급', screen: 'result', skills: ['grades'] },
+      { id: 'stats', label: '항목별 통계', icon: '📈', feature: '항목별 평균·최고·최저 점수', screen: 'result', skills: ['grades'] },
+    ], ['sum']),
+    Q('input', '점수는 어떻게 넣을까요?', 'one', [
+      { id: 'type', label: '앱에서 직접 입력', icon: '⌨️', feature: '표 칸에 바로 점수 입력(엔터로 다음 칸)', screen: 'input' },
+      { id: 'file', label: '엑셀 파일 올리기', icon: '📄', feature: '엑셀·CSV 점수 파일을 올려 한 번에 넣기', screen: 'input', skills: ['grades'] },
+    ], ['type']),
+    Q('show', '결과는 어떻게 보여 줄까요?', 'many', [
+      { id: 'table', label: '표', icon: '📋', feature: '점수 높은 순·이름 순으로 바꿔 보는 표', screen: 'result' },
+      { id: 'chart', label: '그래프', icon: '📊', feature: '점수 분포 막대그래프', screen: 'result' },
+      { id: 'card', label: '학생별 성적표 인쇄', icon: '🖨', feature: '학생 한 명씩 성적표 인쇄', screen: 'result', skills: ['print'] },
+    ], ['table']),
+  ],
+  quiz: [
+    Q('types', '문제 종류는요?', 'many', [
+      { id: 'choice', label: '객관식', icon: '🔘', feature: '보기 4~5개 중 고르는 객관식' },
+      { id: 'ox', label: 'O / X', icon: '⭕', feature: 'O·X 문제' },
+      { id: 'short', label: '단답형', icon: '✍️', feature: '짧게 답을 적는 단답형(띄어쓰기 무시하고 채점)' },
+    ], ['choice', 'ox'], { merge: '문제 종류: {}' }),
+    Q('after', '다 풀고 나면?', 'many', [
+      { id: 'explain', label: '바로 정답·해설', icon: '💡', feature: '한 문제 풀 때마다 정답과 해설 보여 주기', screen: 'play' },
+      { id: 'wrong', label: '오답 노트', icon: '📒', feature: '틀린 문제만 모아 다시 풀기', screen: 'result' },
+      { id: 'timer', label: '시간 제한', icon: '⏱', feature: '문제마다 시간 제한', screen: 'play', skills: ['timer'] },
+      { id: 'rank', label: '점수 순위', icon: '🏆', feature: '이 기기에서 푼 사람들 점수 순위', screen: 'result' },
+    ], ['explain', 'wrong']),
+    Q('author', '문제는 어떻게 만들까요?', 'one', [
+      { id: 'app', label: '앱에서 직접', icon: '⌨️', feature: '앱 안에서 문제 추가·고치기', screen: 'editor' },
+      { id: 'file', label: '표 파일로 한꺼번에', icon: '📄', feature: '엑셀·CSV 문제 파일 올리기(문제·보기·정답 열)', screen: 'editor', skills: ['formScan'] },
+      { id: 'ai', label: 'AI가 만들어 줌', icon: '🤖', feature: '주제를 적으면 AI가 문제 초안 만들기(고친 뒤 저장)', screen: 'editor', skills: ['aiChat'] },
+    ], ['app']),
+  ],
+  poll: [
+    Q('qtype', '어떤 식으로 답하나요?', 'many', [
+      { id: 'one', label: '하나 고르기', icon: '🔘', feature: '보기 하나 고르기' },
+      { id: 'many', label: '여러 개 고르기', icon: '☑️', feature: '보기 여러 개 고르기' },
+      { id: 'text', label: '짧은 글', icon: '💬', feature: '짧은 의견 적기' },
+      { id: 'star', label: '별점', icon: '⭐', feature: '별 1~5개로 점수 주기' },
+    ], ['one'], { merge: '답하는 방법: {}' }),
+    Q('join', '어떻게 참여하나요?', 'one', [
+      { id: 'pass', label: '한 기기를 돌려 가며', icon: '📱', feature: '한 기기에서 차례로 투표(누를 때마다 화면 초기화)', screen: 'vote' },
+      { id: 'qr', label: 'QR 찍고 각자 휴대폰', icon: '🔳', feature: 'QR 코드를 띄우고 각자 휴대폰에서 투표(구글 시트에 모음)', screen: 'make', skills: ['qr', 'sheets'] },
+    ], ['pass']),
+    Q('show', '결과는요?', 'many', [
+      { id: 'bar', label: '막대그래프', icon: '📊', feature: '결과 막대그래프', screen: 'result' },
+      { id: 'pct', label: '비율(%)', icon: '％', feature: '보기마다 비율(%)', screen: 'result' },
+      { id: 'big', label: '칠판에 크게', icon: '📺', feature: '칠판·TV에 띄우는 큰 결과 화면', screen: 'result', design: 'big' },
+      { id: 'hide', label: '끝날 때까지 숨기기', icon: '🙈', feature: '투표가 끝날 때까지 결과 숨기기', screen: 'result' },
+    ], ['bar', 'pct']),
+  ],
+  classtools: [
+    Q('tools', '어떤 도구가 필요해요?', 'many', [
+      { id: 'timer', label: '타이머', icon: '⏱', feature: '큰 숫자 타이머(1·3·5분 버튼, 끝나면 소리)', skills: ['timer'] },
+      { id: 'pick', label: '발표자 뽑기', icon: '🎯', feature: '명단에서 발표자 무작위 뽑기(뽑힌 사람 다시 안 나오게)' },
+      { id: 'groups', label: '모둠 나누기', icon: '👥', feature: '명단을 원하는 모둠 수로 고르게 나누기', skills: ['groups'] },
+      { id: 'seats', label: '자리 바꾸기', icon: '🪑', feature: '자리표 무작위로 바꾸고 인쇄', skills: ['groups', 'print'] },
+      { id: 'qr', label: 'QR 띄우기', icon: '🔳', feature: '주소를 넣으면 QR 코드 크게 띄우기', skills: ['qr'] },
+    ], ['timer', 'pick', 'groups']),
+    Q('roster', '명단은 어떻게 넣을까요?', 'one', [
+      { id: 'file', label: '엑셀·표 파일', icon: '📄', feature: '명단 파일 올리기', screen: 'roster', skills: ['roster'] },
+      { id: 'paste', label: '붙여넣기', icon: '📋', feature: '이름 목록 붙여넣기', screen: 'roster', skills: ['roster'] },
+      { id: 'number', label: '번호만(1~30번)', icon: '🔢', feature: '이름 대신 번호만 쓰기(인원 수만 입력)', screen: 'roster' },
+    ], ['paste']),
+  ],
+  schedule: [
+    Q('what', '무엇을 관리할까요?', 'many', [
+      { id: 'todo', label: '할 일 체크', icon: '☑️', feature: '할 일 완료 체크와 오늘 완료율', screen: 'list' },
+      { id: 'due', label: '마감일', icon: '⏰', feature: '마감일과 마감 임박(3일 이내) 강조', screen: 'list' },
+      { id: 'repeat', label: '매주 반복', icon: '🔁', feature: '매주 반복되는 일정', screen: 'calendar' },
+      { id: 'tag', label: '분류(업무·수업·개인)', icon: '🏷', feature: '분류별 색과 분류로 걸러 보기', screen: 'list' },
+    ], ['todo', 'due']),
+    Q('view', '어떻게 볼까요?', 'many', [
+      { id: 'today', label: '오늘 목록', icon: '📋', feature: '오늘 할 일 목록', screen: 'list' },
+      { id: 'week', label: '이번 주', icon: '🗓', feature: '이번 주 일정 한눈에', screen: 'calendar' },
+      { id: 'month', label: '한 달 달력', icon: '📅', feature: '한 달 달력', screen: 'calendar' },
+    ], ['today', 'month']),
+  ],
+  record: [
+    Q('what', '무엇을 기록하나요?', 'one', [
+      { id: 'observe', label: '학생 관찰', icon: '👀', feature: '학생을 골라 관찰 내용 적기', screen: 'write' },
+      { id: 'counsel', label: '상담', icon: '💬', feature: '상담 날짜·학생·내용·후속 조치 적기', screen: 'write' },
+      { id: 'lab', label: '실험 결과', icon: '🧪', feature: '실험 날짜·모둠·측정값 적기', screen: 'write' },
+      { id: 'reading', label: '독서', icon: '📚', feature: '책 제목·읽은 날·느낀 점 적기', screen: 'write' },
+    ], ['observe']),
+    Q('how', '어떻게 적나요?', 'many', [
+      { id: 'text', label: '짧은 글', icon: '✍️', feature: '짧은 글 적기', screen: 'write' },
+      { id: 'check', label: '체크 항목', icon: '☑️', feature: '자주 쓰는 항목은 눌러서 체크', screen: 'write' },
+      { id: 'photo', label: '사진 붙이기', icon: '📷', feature: '사진 한 장 붙이기(작게 줄여 저장)', screen: 'write' },
+    ], ['text', 'check']),
+    Q('find', '나중에 어떻게 찾나요?', 'many', [
+      { id: 'person', label: '사람별로', icon: '🧑', feature: '사람별로 모아 보기', screen: 'list' },
+      { id: 'search', label: '낱말 검색', icon: '🔎', feature: '낱말로 찾기', screen: 'list' },
+      { id: 'export', label: '파일로 내보내기', icon: '📤', feature: '엑셀에서 여는 CSV 파일로 내보내기', screen: 'list' },
+      { id: 'print', label: '인쇄', icon: '🖨', feature: '고른 기록 인쇄', screen: 'list', skills: ['print'] },
+    ], ['person', 'search']),
+  ],
+  custom: [
+    Q('parts', '꼭 있어야 할 것을 골라 주세요', 'many', [
+      { id: 'list', label: '목록 보기', icon: '📋', feature: '항목 목록 보기' },
+      { id: 'form', label: '입력 칸', icon: '⌨️', feature: '입력 칸에 적고 저장' },
+      { id: 'search', label: '검색', icon: '🔎', feature: '낱말로 찾기' },
+      { id: 'chart', label: '그래프', icon: '📊', feature: '숫자를 그래프로 보기' },
+      { id: 'file', label: '파일 올리기', icon: '📄', feature: '엑셀·CSV 파일 올려 읽기', skills: ['formScan'] },
+      { id: 'print', label: '인쇄', icon: '🖨', feature: '화면 인쇄', skills: ['print'] },
+    ], ['list', 'form']),
+  ],
+};
+
+// 모든 앱에 공통으로 묻는 것 (종류별 질문 뒤에)
+export const COMMON_QUESTIONS = [
+  // 학교 밖(가게·가계부·모임)에서도 맞는 말로. id 는 예전 요청서와 맞추려고 그대로 둔다
+  Q('who', '누가 쓰나요?', 'one', [
+    { id: 'me', label: '나만 써요', icon: '🙋', desc: '선생님·사장님·총무 혼자', text: '한 사람이 관리하며 쓰는 앱' },
+    { id: 'team', label: '여럿이 같이', icon: '👥', desc: '가족·동료·운영진', text: '여러 사람이 함께 적고 보는 앱. 누가 적었는지 고를 수 있게' },
+    { id: 'both', label: '관리자와 쓰는 사람', icon: '🧑‍🏫', desc: '선생님과 학생, 가게와 손님', text: '관리하는 사람과 쓰는 사람(학생·손님·회원)이 함께 쓰는 앱. 쓰는 사람이 관리 기능(설정·지우기)을 실수로 누르지 않게 숨기거나 잠금' },
+    { id: 'students', label: '쓰는 사람만', icon: '🧒', desc: '학생·손님이 직접', text: '관리자 없이 쓰는 사람(학생·손님·회원)이 직접 쓰는 앱. 글은 짧고 쉽게, 버튼은 크게', design: 'big' },
+  ], ['me']),
+  Q('device', '주로 어디서 열까요?', 'many', [
+    { id: 'phone', label: '휴대폰', icon: '📱', text: '휴대폰 세로 화면에서 한 손으로 쓰기 쉽게(버튼 높이 44px 이상, 옆으로 밀리는 화면 없이)', design: 'phone' },
+    { id: 'tablet', label: '태블릿', icon: '📟', text: '태블릿 가로·세로 화면 모두에서 보기 좋게' },
+    { id: 'pc', label: '컴퓨터', icon: '💻', text: '컴퓨터 화면에서 넓게 보기' },
+    { id: 'tv', label: '큰 화면(TV·칠판)', icon: '📺', text: 'TV·전자칠판·매장 모니터에 띄워 멀리서도 보이게(글씨 크게)', design: 'big' },
+  ], ['pc', 'phone']),
+  Q('save', '적은 자료는 어떻게 남길까요?', 'one', [
+    { id: 'local', label: '이 기기에 자동 저장', icon: '💾', desc: '추천 · 백업 파일로 옮길 수 있어요', text: '적은 자료는 이 기기에 자동 저장하고, 백업 파일로 내려받기·불러오기', skills: ['backup'] },
+    { id: 'sheets', label: '구글 시트에도', icon: '🟩', desc: '여러 기기에서 모아 보기', text: '자료를 구글 시트에도 저장해 여러 기기에서 모아 보기', skills: ['backup', 'sheets'] },
+    { id: 'none', label: '남기지 않아도 돼요', icon: '🫧', text: '자료는 저장하지 않음(새로고침하면 처음부터)' },
+  ], ['local']),
+];
+
+export const DONT_KNOW = { id: '__auto', label: '잘 모르겠어요', icon: '🤷', desc: '추천대로 할게요' };
+
+export function questionsFor(kind) {
+  return [...(KIND_QUESTIONS[kind] || KIND_QUESTIONS.custom), ...COMMON_QUESTIONS].map((q) => JSON.parse(JSON.stringify(q)));
+}
+
+// ───────────── 디자인 고르기 (눈으로 보고 고름) ─────────────
+export const DESIGN_MOODS = [
+  { id: 'calm', label: '차분한 파랑', tokens: { '--bg': '#f4f6fb', '--surface': '#ffffff', '--text': '#1c2333', '--muted': '#64748b', '--primary': '#3b5bdb', '--border': '#dfe4ee' } },
+  { id: 'fresh', label: '산뜻한 초록', tokens: { '--bg': '#f2faf6', '--surface': '#ffffff', '--text': '#15302a', '--muted': '#5f7a70', '--primary': '#0f9d6b', '--border': '#d5ebe1' } },
+  { id: 'warm', label: '따뜻한 주황', tokens: { '--bg': '#fff8f1', '--surface': '#ffffff', '--text': '#3a2618', '--muted': '#8a6f5c', '--primary': '#e8590c', '--border': '#f1e0d0' } },
+  { id: 'cute', label: '귀여운 분홍', tokens: { '--bg': '#fff5f8', '--surface': '#ffffff', '--text': '#3b1f2b', '--muted': '#8f6878', '--primary': '#e64980', '--border': '#f6dbe5' } },
+  { id: 'mono', label: '깔끔한 흑백', tokens: { '--bg': '#f7f7f8', '--surface': '#ffffff', '--text': '#111111', '--muted': '#6b6b6b', '--primary': '#222222', '--border': '#e2e2e2' } },
+  { id: 'night', label: '어두운 화면', tokens: { '--bg': '#14161c', '--surface': '#1e2129', '--text': '#eef0f5', '--muted': '#9aa2b2', '--primary': '#7c9cff', '--border': '#2e3340' } },
+];
+export const DESIGN_SIZES = [
+  { id: 'normal', label: '보통', px: 15 },
+  { id: 'big', label: '크게', px: 18 },
+  { id: 'huge', label: '아주 크게(TV·칠판)', px: 22 },
+];
+export const DESIGN_CORNERS = [
+  { id: 'round', label: '둥글게', px: 16 },
+  { id: 'soft', label: '살짝 둥글게', px: 8 },
+  { id: 'square', label: '반듯하게', px: 2 },
+];
+export const DESIGN_NAVS = [
+  { id: 'bottom', label: '아래 탭', desc: '휴대폰 앱처럼 화면 아래에 탭 막대', rule: '화면 이동은 휴대폰 앱처럼 화면 아래쪽에 고정된 탭 막대(아이콘+짧은 이름)로' },
+  { id: 'top', label: '위쪽 탭', desc: '제목 아래에 탭 줄', rule: '화면 이동은 제목 아래 가로 탭 줄로(지금 탭은 색으로 표시)' },
+  { id: 'side', label: '왼쪽 메뉴', desc: '컴퓨터용 왼쪽 메뉴', rule: '화면 이동은 왼쪽 세로 메뉴로(좁은 화면에서는 위쪽 탭으로 바뀜)' },
+  { id: 'one', label: '한 화면에 모두', desc: '스크롤로 내려 보기', rule: '화면을 나누지 않고 한 페이지에 차례로 놓고 스크롤로 보기' },
+];
+
+const pick = (list, id) => list.find((x) => x.id === id) || list[0];
+
+// 답을 보고 디자인 추천 (사용자가 바꿀 수 있다)
+export function suggestDesign(answers = {}, kind = '') {
+  const hints = new Set();
+  for (const q of questionsFor(kind)) {
+    for (const id of answers[q.id] || []) {
+      const o = q.options.find((x) => x.id === id);
+      if (o?.design) hints.add(o.design);
+    }
+  }
+  const phoneOnly = (answers.device || []).length === 1 && hints.has('phone');
+  return {
+    mood: kind === 'quiz' || kind === 'classtools' ? 'fresh' : kind === 'poll' ? 'warm' : 'calm',
+    size: hints.has('big') ? 'big' : 'normal',
+    corner: kind === 'quiz' || answers.who?.includes('students') ? 'round' : 'soft',
+    nav: hints.has('phone') && !hints.has('big') ? 'bottom' : phoneOnly ? 'bottom' : 'top',
+  };
+}
+
+export function normalizeDesign(d = {}) {
+  return {
+    mood: pick(DESIGN_MOODS, d.mood).id,
+    size: pick(DESIGN_SIZES, d.size).id,
+    corner: pick(DESIGN_CORNERS, d.corner).id,
+    nav: pick(DESIGN_NAVS, d.nav).id,
+  };
+}
+
+// 공통 CSS 에 넣을 변수 값
+export function designTokens(design) {
+  const d = normalizeDesign(design);
+  return {
+    ...pick(DESIGN_MOODS, d.mood).tokens,
+    '--radius': `${pick(DESIGN_CORNERS, d.corner).px}px`,
+    '--font-size': `${pick(DESIGN_SIZES, d.size).px}px`,
+  };
+}
+
+// 공통 CSS 의 길잡이 블록: 변수(:root) + 변수를 실제로 쓰는 기본 규칙. 다시 고르면 이 블록만 바뀐다.
+export function designCssBlock(design) {
+  const d = normalizeDesign(design);
+  const t = designTokens(d);
+  const dark = d.mood === 'night';
+  const vars = Object.entries(t).map(([k, v]) => `  ${k}: ${v};`).join('\n');
+  return `/* @guide-design:start (🧭 길잡이에서 고른 디자인 — 다시 고르면 이 부분만 바뀝니다) */
+:root {
+${vars}
+  color-scheme: ${dark ? 'dark' : 'light'};
+}
+body { background: var(--bg); color: var(--text); font-size: var(--font-size); line-height: 1.55; }
+button, input, select, textarea { font-size: inherit; border-radius: var(--radius); }
+button { min-height: 44px; }
+/* @guide-design:end */`;
+}
+
+export function upsertDesignCss(css, design) {
+  const block = designCssBlock(design);
+  const s = String(css || '');
+  const re = /\/\* @guide-design:start[\s\S]*?@guide-design:end \*\//;
+  // 뒤에 둬야 앞쪽의 테마 변수보다 이긴다
+  return re.test(s) ? s.replace(re, block) : `${s.trim()}\n\n${block}\n`.replace(/^\n+/, '');
+}
+
+// 영역 AI 에게 늘 가는 결정 메모 줄
+export function designDecisionLines(design) {
+  const d = normalizeDesign(design);
+  const mood = pick(DESIGN_MOODS, d.mood);
+  return [
+    `- [디자인 길잡이] 분위기 "${mood.label}": 색은 직접 쓰지 말고 반드시 var(--primary)·var(--bg)·var(--surface)·var(--text)·var(--muted)·var(--border) 를 쓸 것 (그래야 나중에 분위기를 바꾸면 바로 바뀜)`,
+    `- [디자인 길잡이] 글씨 ${pick(DESIGN_SIZES, d.size).label}: 글씨 크기는 var(--font-size) 기준 em 으로, 모서리는 var(--radius)`,
+    `- [디자인 길잡이] ${pick(DESIGN_NAVS, d.nav).rule}`,
+    '- [디자인 길잡이] 쉬운 말: 화면 글은 코딩 용어 없이 짧은 우리말로, 버튼에는 아이콘과 짧은 이름을 함께',
+  ];
+}
+
+export function upsertDesignDecisions(decisions, design) {
+  const kept = String(decisions || '').split('\n').filter((l) => !/\[디자인 길잡이\]/.test(l)).join('\n').trim();
+  return `${kept ? `${kept}\n` : ''}${designDecisionLines(design).join('\n')}\n`;
+}
+
+// ───────────── 요청서 ─────────────
+let seq = 0;
+const fid = () => `f${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+// { kind, oneLiner, answers:{qid:[optionId]}, questions?, design } → 요청서
+// screens·purpose 를 주면(AI 가 제안한 화면) 종류의 기본 화면 대신 쓴다.
+export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questions = null, design = null, title = '', screens: baseScreens = null, purpose = '' } = {}) {
+  const k = APP_KINDS.find((x) => x.id === kind) || APP_KINDS.find((x) => x.id === 'custom');
+  const qs = Array.isArray(questions) && questions.length ? questions : questionsFor(k.id);
+  const srcScreens = Array.isArray(baseScreens) && baseScreens.length ? baseScreens : k.screens;
+  const screens = srcScreens.map((s) => ({ id: s.id, title: s.title, items: s.items.map((text) => ({ id: fid(), text })) }));
+  const notes = [];
+  const skills = new Set();
+  const chosen = [];
+  for (const q of qs) {
+    const ids = answers[q.id]?.length ? answers[q.id] : q.default || [];
+    const opts = ids.map((id) => q.options.find((o) => o.id === id)).filter(Boolean);
+    if (opts.length) chosen.push({ q: q.q, a: opts.map((o) => o.label) });
+    if (q.merge && opts.length) {
+      const sc = screens.find((x) => x.id === q.screen) || screens[0];
+      sc.items.push({ id: fid(), text: q.merge.replace('{}', opts.map((o) => o.label).join('·')) });
+    }
+    for (const o of opts) {
+      for (const s of o.skills || []) skills.add(s);
+      if (o.text) notes.push(o.text);
+      if (o.feature && !q.merge) {
+        const sc = screens.find((x) => x.id === o.screen) || screens[0];
+        const mod = (o.skills || []).find((x) => MODULE_FEATURES[x]);
+        if (!sc.items.some((it) => it.text === o.feature)) sc.items.push({ id: fid(), text: o.feature, ...(mod ? { module: mod } : {}) });
+      }
+    }
+  }
+  return {
+    kind: k.id,
+    title: String(title || '').trim() || (k.id === 'custom' ? '내 앱' : `우리 반 ${k.title.split('·')[0]}`),
+    oneLiner: String(oneLiner || '').trim(),
+    purpose: String(purpose || '').trim() || k.purpose || String(oneLiner || '').trim(),
+    screens: screens.filter((s) => s.items.length || s.id === screens[0].id),
+    notes: [...new Set(notes)],
+    chosen,
+    skills: [...skills],
+    design: normalizeDesign(design || suggestDesign(answers, k.id)),
+  };
+}
+
+export function normalizeSpec(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const screens = (Array.isArray(s.screens) ? s.screens : []).slice(0, 6).map((sc, i) => ({
+    id: String(sc?.id || `s${i + 1}`).replace(/[^a-z0-9-]/gi, '').slice(0, 30) || `s${i + 1}`,
+    title: String(sc?.title || `화면 ${i + 1}`).slice(0, 30),
+    items: (Array.isArray(sc?.items) ? sc.items : []).slice(0, 20).map((it) => ({
+      id: String(it?.id || fid()).slice(0, 40),
+      text: String(it?.text ?? it ?? '').trim().slice(0, 200),
+      ...(it?.vote === 'up' || it?.vote === 'down' ? { vote: it.vote } : {}),
+      ...(it?.fix ? { fix: String(it.fix).slice(0, 300) } : {}),
+      ...(it?.reason ? { reason: String(it.reason).slice(0, 20) } : {}),
+      ...(typeof it?.module === 'string' && /^[a-zA-Z]{2,20}$/.test(it.module) ? { module: it.module } : {}),
+    })).filter((it) => it.text),
+  })).filter((sc) => sc.items.length || sc.title);
+  return {
+    kind: String(s.kind || 'custom').slice(0, 30),
+    title: String(s.title || '내 앱').trim().slice(0, 40),
+    oneLiner: String(s.oneLiner || '').trim().slice(0, 500),
+    purpose: String(s.purpose || '').trim().slice(0, 300),
+    screens: screens.length ? screens : [{ id: 'main', title: '메인 화면', items: [] }],
+    notes: (Array.isArray(s.notes) ? s.notes : []).map((n) => String(n).trim().slice(0, 300)).filter(Boolean).slice(0, 20),
+    chosen: (Array.isArray(s.chosen) ? s.chosen : []).slice(0, 20),
+    skills: (Array.isArray(s.skills) ? s.skills : []).map(String).filter((x) => /^[a-zA-Z]{2,20}$/.test(x)).slice(0, 12),
+    design: normalizeDesign(s.design),
+  };
+}
+
+// 요청서 → AI 에게 갈 앱 요구사항 (기존 ② 레이아웃 추천의 입력)
+export function specToWorkload(spec) {
+  const s = normalizeSpec(spec);
+  const d = s.design;
+  const lines = [
+    `앱 이름: ${s.title}`,
+    s.oneLiner ? `만들고 싶은 것(사용자가 직접 쓴 말): ${s.oneLiner}` : '',
+    s.purpose ? `목적: ${s.purpose}` : '',
+    '',
+    `화면 ${s.screens.length}개 (이 순서·이 이름 그대로):`,
+    ...s.screens.map((sc, i) => `${i + 1}. ${sc.title}\n${sc.items.map((it) => `   - ${it.text}`).join('\n') || '   - (자유롭게)'}`),
+    '',
+    s.notes.length ? `알아 둘 점:\n${s.notes.map((n) => `- ${n}`).join('\n')}` : '',
+    `디자인: 분위기 "${pick(DESIGN_MOODS, d.mood).label}", 글씨 ${pick(DESIGN_SIZES, d.size).label}, 모서리 ${pick(DESIGN_CORNERS, d.corner).label}, ${pick(DESIGN_NAVS, d.nav).rule}.`,
+    '처음 여는 사람도 바로 알 수 있게: 빈 화면에는 "무엇을 하면 되는지" 안내 글과 예시 자료 넣기 버튼, 지우기 전에는 꼭 확인.',
+  ];
+  return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n').trim();
+}
+
+// ───────────── 만든 뒤 확인: 👎 이유 → 고치기 지시 ─────────────
+export const FIX_REASONS = [
+  { id: 'missing', icon: '🫥', label: '화면에 안 보여요', prompt: (t) => `"${t}" 기능이 화면에 보이지 않습니다. 사용자가 바로 찾을 수 있는 자리에 보이게 만들어 주세요.` },
+  { id: 'dead', icon: '👆', label: '눌러도 반응이 없어요', prompt: (t) => `"${t}" 기능의 버튼을 눌러도 아무 반응이 없습니다. 누르면 동작하고, 결과가 화면에 바로 보이게 고쳐 주세요.` },
+  { id: 'wrong', icon: '🔢', label: '결과가 틀려요', prompt: (t) => `"${t}" 기능의 결과(숫자·목록)가 틀립니다. 계산·처리 방법을 다시 확인해 고쳐 주세요.` },
+  { id: 'lost', icon: '💨', label: '저장이 안 돼요', prompt: (t) => `"${t}" 기능에서 입력한 내용이 새로고침하면 사라집니다. 자동 저장하고 다시 열면 그대로 보이게 고쳐 주세요.` },
+  { id: 'look', icon: '🎨', label: '모양이 생각과 달라요', prompt: (t) => `"${t}" 기능의 모양을 더 알아보기 쉽게 바꿔 주세요: 글씨와 버튼을 크게, 관련된 것끼리 카드로 묶고, 공통 색 변수(var(--primary) 등)를 써 주세요.` },
+  { id: 'hard', icon: '🤔', label: '쓰기 어려워요', prompt: (t) => `"${t}" 기능을 처음 쓰는 사람이 헷갈립니다. 단계를 줄이고, 무엇을 누르면 되는지 짧은 안내 글을 붙여 주세요.` },
+];
+
+export function fixPromptFor(itemText, reasonId, note = '') {
+  const r = FIX_REASONS.find((x) => x.id === reasonId) || FIX_REASONS[0];
+  const extra = String(note || '').trim();
+  return `${r.prompt(String(itemText || '').trim())}${extra ? `\n사용자가 덧붙인 말: ${extra.slice(0, 300)}` : ''}\n다른 기능은 그대로 두세요.`;
+}
+
+// ───────────── 대화창: 막연한 요청 → 고르기 팝업 ─────────────
+// 돌려주는 것: null(그대로 보내도 됨) 또는 { kind, q, options:[{ id, icon, label, prompt?, action? }] }
+//  action: 'design'(디자인 카드 열기) · 'inspect'(요소 찍기) · 'guide'(길잡이 열기)
+const LOOK_RE = /(예쁘게|이쁘게|멋지게|멋있게|깔끔하게|세련되게|보기\s*좋게|화려하게|귀엽게|고급스럽게|산뜻하게|디자인\s*(좀|을)?\s*(바꿔|고쳐|좋게|예쁘게)|꾸며)/;
+const BROKEN_RE = /(안\s*돼|안되|안\s*됨|이상해|이상하|고장|작동\s*(을\s*)?안|오류|에러|먹통|멈춰|안\s*나와|안\s*떠)/;
+const GENERIC_RE = /^(좀\s*)?(더\s*)?(좋게|낫게|잘|알아서|고쳐|바꿔|수정|개선|업그레이드|손봐)\s*(해\s*)?(줘|주세요|줄래|봐|요)?[.!?~ ]*$/;
+// 구체적인 대상(화면 부품·색·크기·숫자 등)이 들어 있으면 막연하지 않다
+const CONCRETE_RE = /(버튼|글씨|글자|색|제목|표|목록|칸|입력|그래프|차트|메뉴|탭|사진|그림|아이콘|배경|테두리|여백|간격|크기|위치|왼쪽|오른쪽|위쪽|아래쪽|위로|아래로|가운데|\d|#[0-9a-f]{3}|빨강|파랑|초록|노랑|검정|흰|회색|주황|분홍|보라|헤더|화면|명단|점수|합계|평균|저장|인쇄|타이머|달력)/i;
+
+export function detectVague(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const concrete = CONCRETE_RE.test(t);
+  if (LOOK_RE.test(t) && !concrete && t.length <= 30) {
+    return {
+      kind: 'look',
+      q: '어떻게 바꾸면 좋을까요?',
+      options: [
+        { id: 'mood', icon: '🎨', label: '색·분위기 고르기', action: 'design' },
+        { id: 'bigger', icon: '🔠', label: '글씨를 크게', prompt: '앱 전체 글씨를 한 단계 크게 하고 제목은 더 크고 굵게 해 주세요.' },
+        { id: 'buttons', icon: '👆', label: '버튼을 크고 누르기 쉽게', prompt: '모든 버튼을 높이 44px 이상으로 크게, 아이콘과 짧은 이름을 함께 넣어 누르기 쉽게 해 주세요.' },
+        { id: 'cards', icon: '🗂', label: '카드로 깔끔하게 묶기', prompt: '관련된 것끼리 흰 카드(둥근 모서리, 옅은 그림자)로 묶고 카드 사이 여백을 넉넉하게 해 주세요. 색은 var(--primary) 등 공통 변수만 쓰세요.' },
+        { id: 'point', icon: '🎯', label: '고칠 곳을 직접 찍기', action: 'inspect' },
+      ],
+    };
+  }
+  if (BROKEN_RE.test(t) && t.length <= 24) {
+    return {
+      kind: 'broken',
+      q: '어떤 일이 있었나요?',
+      options: [
+        { id: 'dead', icon: '👆', label: '눌러도 반응이 없어요', prompt: '버튼을 눌러도 아무 반응이 없습니다. 어느 버튼이 동작하지 않는지 찾아 누르면 동작하게 고쳐 주세요.' },
+        { id: 'blank', icon: '⬜', label: '화면이 비어 있어요', prompt: '화면 일부가 비어 보입니다. 내용이 안 그려지는 원인을 찾아 고치고, 자료가 없을 때는 안내 글을 보여 주세요.' },
+        { id: 'wrong', icon: '🔢', label: '숫자·결과가 틀려요', prompt: '계산 결과나 목록이 틀리게 나옵니다. 계산·정렬·합계 처리를 다시 확인해 고쳐 주세요.' },
+        { id: 'lost', icon: '💨', label: '저장한 게 사라져요', prompt: '입력한 내용이 새로고침하면 사라집니다. 자동 저장하고 다시 열면 그대로 보이게 고쳐 주세요.' },
+        { id: 'point', icon: '🎯', label: '문제 있는 곳을 찍을게요', action: 'inspect' },
+      ],
+      note: '어느 부분인지 한 줄 더 적어 주면 더 정확해요 (안 적어도 돼요)',
+    };
+  }
+  if ((GENERIC_RE.test(t) || (t.length <= 6 && !concrete))) {
+    return {
+      kind: 'general',
+      q: '무엇을 바꾸고 싶으세요?',
+      options: [
+        { id: 'look', icon: '🎨', label: '모양·색', action: 'design' },
+        { id: 'add', icon: '➕', label: '기능 더하기', action: 'guide' },
+        { id: 'fix', icon: '🛠', label: '안 되는 걸 고치기', next: 'broken' },
+        { id: 'point', icon: '🎯', label: '화면에서 찍어서 말하기', action: 'inspect' },
+      ],
+    };
+  }
+  return null;
+}
+
+// ───────────── AI 답: 어려운 말 → 쉬운 말(원래 말) ─────────────
+export const PLAIN_WORDS = [
+  [/localStorage|로컬\s*스토리지/i, '이 기기(브라우저) 저장 공간'],
+  [/IndexedDB/i, '이 기기(브라우저) 저장 공간'],
+  [/\bDOM\b/, '화면 요소'],
+  [/이벤트\s*리스너|event\s*listener/i, '누름·입력 감지 코드'],
+  [/렌더링/, '화면에 그리기'],
+  [/리렌더/, '다시 그리기'],
+  [/컴포넌트/, '화면 부품'],
+  [/\bAPI\b/, '바깥 서비스 연결'],
+  [/\bJSON\b/, '자료 파일 형식'],
+  [/\bCSV\b/, '엑셀에서 여는 표 파일'],
+  [/\bCSS\b/, '모양 코드'],
+  [/디버깅/, '오류 찾기'],
+  [/리팩(?:터|토)링/, '코드 정리'],
+  [/배포/, '공유용 파일 만들기'],
+  [/(?:반응형|responsive)/i, '화면 크기에 맞춰 바뀌는 배치'],
+  [/파싱|parsing/i, '글 읽어 나누기'],
+  [/비동기/, '기다렸다 이어서 하는 처리'],
+  [/콘솔/, '개발자 기록 창'],
+  [/뷰포트|viewport/i, '보이는 화면 크기'],
+  [/모달/, '팝업 창'],
+];
+
+// 처음 나온 어려운 말만 "쉬운 말(원래 말)" 로. 코드 블록(```)과 이미 괄호로 풀린 말은 건드리지 않는다.
+export function plainWords(text) {
+  const src = String(text || '');
+  const parts = src.split(/(```[\s\S]*?```|`[^`\n]*`)/);
+  const done = new Set();
+  let n = 0;
+  for (let i = 0; i < parts.length; i += 2) {
+    let seg = parts[i];
+    for (const [re, easy] of PLAIN_WORDS) {
+      if (done.has(easy)) continue;
+      const m = seg.match(re);
+      if (!m) continue;
+      const after = seg.slice(m.index + m[0].length, m.index + m[0].length + 1);
+      const before = seg.slice(Math.max(0, m.index - easy.length - 1), m.index);
+      if (after === ')' || before.endsWith(`${easy}(`)) { done.add(easy); continue; }
+      seg = `${seg.slice(0, m.index)}${easy}(${m[0]})${seg.slice(m.index + m[0].length)}`;
+      done.add(easy);
+      n++;
+    }
+    parts[i] = seg;
+  }
+  return { text: parts.join(''), count: n };
+}
+
+// ───────────── AI 가 만든 질문 검사 (하네스) ─────────────
+export const GUIDE_QUESTION_SYSTEM = `당신은 코딩을 모르는 사람(교사, 가게 주인, 동호회 총무, 집안 살림 등)이 원하는 웹앱을 정확히 얻도록 돕는 기획 도우미입니다.
+학교 앱이 아니면 학교 말(학생·반·선생님)을 쓰지 말고 그 분야의 말(손님·회원·메뉴·지출 등)로 물으세요.
+사용자가 짧게 적은 아이디어를 보고, 무엇을 만들지 정하는 데 꼭 필요한 질문 2~4개를 만드세요.
+- 질문은 글로 답하는 것이 아니라 "눌러서 고르는" 질문입니다. 질문마다 보기 2~6개.
+- 보기는 화면에서 눈으로 확인할 수 있는 구체적인 것(예: "월별 표", "막대그래프", "엑셀 파일 올리기")으로, 18자 이내 쉬운 우리말.
+- 코딩 용어(API, JSON, DOM, 데이터베이스, 프레임워크, 컴포넌트 등)를 쓰지 마세요.
+- 누가 쓰는지·어느 기기인지·저장 방법은 따로 묻습니다. 그것은 빼고 앱의 핵심 기능만 물으세요.
+- feature 는 그 보기를 고르면 앱에 들어갈 기능을 한 문장으로.
+반드시 JSON 만 출력하세요.`;
+
+export function buildGuideQuestionPrompt({ oneLiner, kind }) {
+  const k = APP_KINDS.find((x) => x.id === kind);
+  return `# 사용자가 적은 말
+${String(oneLiner || '').trim().slice(0, 600)}
+${k && k.id !== 'custom' ? `\n# 고른 앱 종류\n${k.title} (${k.purpose})\n` : ''}
+# 출력 형식 (JSON 하나만)
+{
+  "title": "앱 이름 제안 (12자 이내)",
+  "purpose": "앱 목적 한 문장",
+  "screens": [{ "id": "영문소문자", "title": "화면 이름(8자 이내)", "items": ["이 화면의 기본 기능 한 문장"] }],
+  "questions": [
+    { "id": "영문소문자", "q": "질문(20자 이내)", "type": "one | many",
+      "options": [{ "id": "영문소문자", "label": "보기(18자 이내)", "icon": "이모지 하나", "feature": "고르면 들어갈 기능 한 문장", "screen": "들어갈 화면 id" }],
+      "default": ["추천 보기 id"] }
+  ]
+}`;
+}
+
+const JARGON = /(API|JSON|DOM|데이터베이스|프레임워크|컴포넌트|백엔드|프론트엔드|서버리스|SDK|쿼리|스키마|로컬\s*스토리지|localStorage)/i;
+const SLUG = (s, d) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || d;
+
+// AI 응답(객체) → { value:{title,purpose,screens,questions}, checks:[], repair:[] }
+export function checkGuideQuestions(obj) {
+  const checks = [];
+  const repair = [];
+  const mark = (id, label, status, note = '') => checks.push({ id, label, status, ...(note ? { note } : {}) });
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    mark('format', '응답 형식', 'fail', 'JSON 객체가 아님');
+    repair.push('응답이 JSON 객체 하나가 아니었습니다');
+    return { value: null, checks, repair };
+  }
+  mark('format', '응답 형식', 'ok');
+  const fixes = [];
+  const screens = (Array.isArray(obj.screens) ? obj.screens : []).slice(0, 5).map((s, i) => ({
+    id: SLUG(s?.id, `s${i + 1}`),
+    title: String(s?.title || `화면 ${i + 1}`).trim().slice(0, 16),
+    items: (Array.isArray(s?.items) ? s.items : []).map((x) => String(x?.text ?? x ?? '').trim().slice(0, 120)).filter(Boolean).slice(0, 6),
+  }));
+  const screenIds = new Set(screens.map((s) => s.id));
+  let jargonHits = 0;
+  const questions = [];
+  const qSeen = new Set();
+  for (const [qi, q] of (Array.isArray(obj.questions) ? obj.questions : []).entries()) {
+    const text = String(q?.q || '').trim();
+    if (!text) { fixes.push('질문 글이 빈 것 뺌'); continue; }
+    let id = SLUG(q.id, `q${qi + 1}`);
+    while (qSeen.has(id) || ['who', 'device', 'save'].includes(id)) id = `${id}x`;
+    qSeen.add(id);
+    const oSeen = new Set();
+    const options = [];
+    for (const [oi, o] of (Array.isArray(q.options) ? q.options : []).entries()) {
+      let label = String(o?.label || '').trim();
+      if (!label) continue;
+      if (label.length > 18) { label = label.slice(0, 18); fixes.push('긴 보기 줄임'); }
+      if (JARGON.test(label)) jargonHits++;
+      if (oSeen.has(label)) { fixes.push('겹친 보기 뺌'); continue; }
+      oSeen.add(label);
+      const screen = screenIds.has(SLUG(o?.screen, '')) ? SLUG(o.screen, '') : undefined;
+      options.push({
+        id: SLUG(o?.id, `o${oi + 1}`) + (options.some((x) => x.id === SLUG(o?.id, `o${oi + 1}`)) ? `${oi}` : ''),
+        label,
+        icon: [...String(o?.icon || '•')].slice(0, 2).join(''),
+        ...(o?.feature ? { feature: String(o.feature).trim().slice(0, 140) } : { feature: label }),
+        ...(screen ? { screen } : {}),
+      });
+    }
+    if (options.length < 2) { fixes.push(`보기가 모자란 질문 뺌("${text.slice(0, 12)}")`); continue; }
+    if (options.length > 6) { options.length = 6; fixes.push('보기 6개로 줄임'); }
+    if (JARGON.test(text)) jargonHits++;
+    const type = q.type === 'many' ? 'many' : 'one';
+    let def = (Array.isArray(q.default) ? q.default : [q.default]).map((x) => SLUG(x, '')).filter((x) => options.some((o) => o.id === x));
+    if (!def.length) def = [options[0].id];
+    if (type === 'one') def = def.slice(0, 1);
+    questions.push({ id, q: text.slice(0, 40), type, options, default: def });
+  }
+  if (questions.length > 4) { questions.length = 4; fixes.push('질문 4개로 줄임'); }
+  if (!questions.length) {
+    mark('questions', '질문', 'fail', '쓸 수 있는 질문이 없음');
+    repair.push('"questions" 에 보기 2개 이상인 질문이 하나도 없었습니다');
+  } else mark('questions', '질문', fixes.length ? 'fixed' : 'ok', [...new Set(fixes)].join(', ') || `${questions.length}개`);
+  if (jargonHits) {
+    mark('plain', '쉬운 말', 'fail', `코딩 용어 ${jargonHits}곳`);
+    repair.push('질문·보기에 코딩 용어가 들어 있었습니다. 쉬운 우리말로 바꾸세요');
+  } else mark('plain', '쉬운 말', 'ok');
+  return {
+    value: {
+      title: String(obj.title || '').trim().slice(0, 20),
+      purpose: String(obj.purpose || '').trim().slice(0, 200),
+      screens,
+      questions,
+    },
+    checks,
+    repair,
+  };
+}
+
+// ───────────── 넣을 기능(모듈·스킬) ─────────────
+// 앱 코드에서 그 모듈을 쓰는지 알아보는 표시 (app.ai.mount → aiChat 을 쓰는 영역)
+export const SKILL_API = {
+  print: /\bapp\.print\s*\(/,
+  backup: /\bapp\.(?:store|persist|backup)\b/,
+  roster: /\bapp\.roster\b/,
+  formScan: /\bapp\.form\b/,
+  grades: /\bapp\.grades\b/,
+  groups: /\bapp\.groups\b/,
+  timer: /\bapp\.timer\b/,
+  sheets: /\bapp\.sheets\b/,
+  qr: /\bapp\.qr\b/,
+  bluetooth: /\bapp\.ble\b/,
+  aiChat: /\bapp\.ai\b/,
+};
+
+// 앱 종류마다 먼저 추천하는 것
+export const KIND_MODULES = {
+  attendance: ['backup', 'roster', 'print'],
+  grades: ['backup', 'grades', 'print'],
+  quiz: ['backup', 'timer', 'aiChat'],
+  poll: ['backup', 'qr'],
+  classtools: ['timer', 'groups', 'roster', 'qr'],
+  schedule: ['backup', 'print'],
+  record: ['backup', 'print'],
+  custom: ['backup'],
+};
+
+// 화면에 보이는 모듈은 요청서에 기능 한 줄로도 넣는다 (어느 화면에 둘지 사용자가 옮길 수 있게)
+export const MODULE_FEATURES = {
+  aiChat: '💬 AI 에게 물어보는 채팅 창',
+  bluetooth: '📶 블루투스 장치 연결과 받은 값 보기',
+  timer: '⏱ 큰 숫자 타이머',
+  qr: '🔳 QR 코드 크게 띄우기',
+  groups: '🎲 모둠·자리 나누기',
+  sheets: '🟩 구글 시트에 저장하기',
+};
+
+// kind·답·한 줄 설명(키워드 추천 결과 kw)으로 추천할 것 → id 목록 (known 에 있는 것만)
+export function recommendModules({ kind = 'custom', answers = {}, questions = null, kw = [], known = null } = {}) {
+  const out = new Set(KIND_MODULES[kind] || KIND_MODULES.custom);
+  const qs = Array.isArray(questions) && questions.length ? questions : questionsFor(kind);
+  for (const q of qs) {
+    const ids = answers[q.id]?.length ? answers[q.id] : q.default || [];
+    for (const id of ids) for (const s of q.options.find((o) => o.id === id)?.skills || []) out.add(s);
+  }
+  for (const s of kw) out.add(s);
+  const list = [...out];
+  return known ? list.filter((id) => known.includes(id)) : list;
+}
+
+// 고른 모듈을 요청서에 반영: skills 를 바꾸고, 화면에 보이는 모듈은 기능 줄이 없으면 첫 화면에 더한다
+export function applyModulesToSpec(spec, modules = []) {
+  const s = spec;
+  s.skills = [...new Set(modules)];
+  const all = () => s.screens.flatMap((sc) => sc.items);
+  for (const [id, text] of Object.entries(MODULE_FEATURES)) {
+    const has = all().find((it) => it.module === id);
+    if (s.skills.includes(id) && !has) s.screens[0].items.push({ id: fid(), text, module: id });
+    if (!s.skills.includes(id) && has) for (const sc of s.screens) sc.items = sc.items.filter((it) => it.module !== id);
+  }
+  return s;
+}

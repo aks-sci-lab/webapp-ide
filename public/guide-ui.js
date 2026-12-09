@@ -1,0 +1,846 @@
+// 🧭 초보 길잡이 화면: 휴대폰 앱처럼 아래에서 올라오는 시트 하나로
+//  종류 고르기 → 눌러서 답하는 질문(밀어서 넘기기) → 보고 고르는 디자인 → 요청서(기능 끌어 옮기기) → 만들기 → 원하는 대로 됐나요?
+// 대화창의 막연한 요청도 같은 모양의 작은 팝업으로 구체화한다. 순수 로직은 guide.js.
+import { $, api, esc, toast } from './ui-core.js';
+import {
+  APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
+  buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
+  recommendModules, applyModulesToSpec,
+} from './guide.js';
+import { SKILLS, recommendSkills } from './skills.js';
+
+let hooks = {};
+const G = {
+  step: 'kind', kind: '', oneLiner: '', questions: [], qi: 0, answers: {}, ai: null, source: '',
+  design: null, spec: null, specSig: '', loading: false, building: false, buildErr: '', designOnly: false, aiReady: false,
+  modules: null, recommended: [],
+};
+const skillOf = (id) => SKILLS.find((k) => k.id === id);
+const shortDesc = (d) => String(d || '').split(/(?<=[.。])\s|(?<=니다\.)/)[0].slice(0, 70);
+let sheet = null;
+let progTimer = null;
+
+const kindOf = (id) => APP_KINDS.find((k) => k.id === id);
+const answersSig = () => JSON.stringify([G.kind, G.oneLiner, G.answers, G.questions.map((q) => q.id)]);
+
+// ───────────── 시트 뼈대 ─────────────
+function ensureSheet() {
+  if (sheet) return sheet;
+  if (!document.querySelector('link[data-guide-css]')) {
+    const l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = '/guide.css';
+    l.dataset.guideCss = '1';
+    document.head.appendChild(l);
+  }
+  const wrap = document.createElement('div');
+  wrap.className = 'gd-root';
+  wrap.hidden = true;
+  wrap.innerHTML = `<div class="gd-scrim" data-gd="close"></div>
+    <section class="gd-sheet" role="dialog" aria-modal="true" aria-label="길잡이">
+      <div class="gd-grab" title="아래로 끌면 닫힙니다"><i></i></div>
+      <header class="gd-head"></header>
+      <div class="gd-body"></div>
+      <footer class="gd-foot"></footer>
+      <div class="gd-pop" hidden></div>
+    </section>`;
+  document.body.appendChild(wrap);
+  sheet = wrap;
+  wrap.addEventListener('click', onClick);
+  wrap.addEventListener('input', onInput);
+  bindGrabToClose(wrap.querySelector('.gd-grab'), wrap.querySelector('.gd-sheet'));
+  bindSwipe(wrap.querySelector('.gd-body'));
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || wrap.hidden) return;
+    if (!wrap.querySelector('.gd-pop').hidden) return closePop();
+    closeSheet();
+  });
+  return wrap;
+}
+
+function openSheet() {
+  ensureSheet();
+  sheet.hidden = false;
+  requestAnimationFrame(() => sheet.classList.add('on'));
+  render();
+}
+
+export function closeSheet() {
+  if (!sheet) return;
+  sheet.classList.remove('on');
+  closePop();
+  setTimeout(() => { if (!sheet.classList.contains('on')) sheet.hidden = true; }, 220);
+  updateStartCard();
+}
+
+// 손잡이를 아래로 끌면 닫힘 (휴대폰 바텀시트처럼)
+function bindGrabToClose(grab, panel) {
+  let y0 = null;
+  grab.addEventListener('pointerdown', (ev) => { y0 = ev.clientY; grab.setPointerCapture(ev.pointerId); panel.style.transition = 'none'; });
+  grab.addEventListener('pointermove', (ev) => {
+    if (y0 === null) return;
+    panel.style.transform = `translateY(${Math.max(0, ev.clientY - y0)}px)`;
+  });
+  const end = (ev) => {
+    if (y0 === null) return;
+    const dy = ev.clientY - y0;
+    y0 = null;
+    panel.style.transition = '';
+    panel.style.transform = '';
+    if (dy > 90 && !G.building) closeSheet();
+  };
+  grab.addEventListener('pointerup', end);
+  grab.addEventListener('pointercancel', end);
+}
+
+// 질문 화면에서 옆으로 밀면 다음/이전 질문
+function bindSwipe(body) {
+  let x0 = null;
+  let y0 = 0;
+  body.addEventListener('pointerdown', (ev) => {
+    if (G.step !== 'q' || ev.pointerType === 'mouse') return;
+    x0 = ev.clientX;
+    y0 = ev.clientY;
+  });
+  body.addEventListener('pointerup', (ev) => {
+    if (x0 === null) return;
+    const dx = ev.clientX - x0;
+    const dy = Math.abs(ev.clientY - y0);
+    x0 = null;
+    if (Math.abs(dx) < 70 || dy > 50) return;
+    if (dx < 0) nextQuestion();
+    else back();
+  });
+}
+
+// ───────────── 시트 안 작은 팝업 (동작 고르기·입력) ─────────────
+let popResolve = null;
+function pop({ title, sub = '', options = [], input = null, okLabel = '' }) {
+  ensureSheet();
+  const box = sheet.querySelector('.gd-pop');
+  box.innerHTML = `<div class="gd-pop-card">
+      <b class="gd-pop-title">${esc(title)}</b>${sub ? `<p class="gd-pop-sub">${esc(sub)}</p>` : ''}
+      ${options.length ? `<div class="gd-pop-opts">${options.map((o, i) => `<button type="button" class="gd-pop-opt ${o.danger ? 'danger' : ''}" data-pop="${i}">${o.icon ? `<span class="gd-ic">${esc(o.icon)}</span>` : ''}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ''}</span></button>`).join('')}</div>` : ''}
+      ${input ? `<input type="text" class="gd-pop-input" value="${esc(input.value || '')}" placeholder="${esc(input.placeholder || '')}" maxlength="200">` : ''}
+      <div class="gd-pop-foot"><button type="button" class="gd-btn ghost" data-pop="cancel">취소</button>${okLabel ? `<button type="button" class="gd-btn primary" data-pop="ok">${esc(okLabel)}</button>` : ''}</div>
+    </div>`;
+  box.hidden = false;
+  const inp = box.querySelector('.gd-pop-input');
+  if (inp) {
+    setTimeout(() => inp.focus(), 30);
+    inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); box.querySelector('[data-pop="ok"]')?.click(); } });
+  }
+  return new Promise((resolve) => {
+    popResolve = resolve;
+    box.onclick = (ev) => {
+      const b = ev.target.closest('[data-pop]');
+      if (!b && ev.target === box) return closePop();
+      if (!b) return;
+      const k = b.dataset.pop;
+      const text = (inp?.value || '').trim();
+      if (k === 'cancel') return closePop();
+      if (k === 'ok') return closePop({ ok: true, text });
+      closePop({ index: Number(k), option: options[Number(k)], text });
+    };
+  });
+}
+function closePop(result = null) {
+  const box = sheet?.querySelector('.gd-pop');
+  if (box) { box.hidden = true; box.innerHTML = ''; }
+  const r = popResolve;
+  popResolve = null;
+  r?.(result);
+}
+
+// ───────────── 화면 그리기 ─────────────
+const STEP_ORDER = ['kind', 'q', 'design', 'spec', 'build', 'check'];
+function dots() {
+  const total = 4 + G.questions.length;
+  const at = G.step === 'kind' ? 0 : G.step === 'q' ? 1 + G.qi : G.step === 'modules' ? 1 + G.questions.length : G.step === 'design' ? 2 + G.questions.length : total - 1;
+  if (['build', 'check'].includes(G.step)) return '';
+  return `<div class="gd-progress" aria-label="${at + 1}/${total}단계"><i style="width:${Math.round(((at + 1) / total) * 100)}%"></i></div>`;
+}
+
+function render() {
+  if (!sheet || sheet.hidden) return;
+  const head = sheet.querySelector('.gd-head');
+  const body = sheet.querySelector('.gd-body');
+  const foot = sheet.querySelector('.gd-foot');
+  sheet.classList.toggle('dock', G.step === 'check');
+  const canBack = !G.building && !['kind', 'check'].includes(G.step) && !(G.designOnly && G.step === 'design');
+  const titles = { kind: '무엇을 만들까요?', q: '골라 주세요', modules: '이런 기능도 넣을까요?', design: G.designOnly ? '디자인 바꾸기' : '어떤 모습이 좋아요?', spec: '이렇게 만들까요?', build: '만드는 중', check: '원하는 대로 됐나요?' };
+  head.innerHTML = `${canBack ? '<button type="button" class="gd-icon-btn" data-gd="back" aria-label="뒤로">‹</button>' : '<span class="gd-icon-sp"></span>'}
+    <b class="gd-title">🧭 ${esc(titles[G.step] || '')}</b>
+    ${G.building ? '<span class="gd-icon-sp"></span>' : '<button type="button" class="gd-icon-btn" data-gd="close" aria-label="닫기">✕</button>'}
+    ${dots()}`;
+  body.scrollTop = 0;
+  const r = { kind: renderKind, q: renderQuestion, modules: renderModules, design: renderDesign, spec: renderSpec, build: renderBuild, check: renderCheck }[G.step];
+  const out = r();
+  body.innerHTML = out.body;
+  foot.innerHTML = out.foot || '';
+  foot.hidden = !out.foot;
+  if (G.step === 'spec') bindSortable(body);
+}
+
+function renderKind() {
+  if (G.loading) {
+    return { body: `<div class="gd-wait"><span class="gd-spin"></span><b>알맞은 질문을 고르는 중…</b><p>${G.oneLiner ? 'AI 가 적어 준 말을 읽고 질문을 만들고 있어요.' : ''}</p></div>` };
+  }
+  const k = kindOf(G.kind);
+  return {
+    body: `<p class="gd-lead">가까운 것을 하나 눌러 주세요. 코딩은 몰라도 돼요.</p>
+      <div class="gd-kinds">${APP_KINDS.map((x) => `<button type="button" class="gd-kind ${x.id === G.kind ? 'on' : ''}" data-kind="${x.id}">
+        <span class="gd-kind-ic">${x.icon}</span><b>${esc(x.title)}</b>${x.example ? `<small>${esc(x.example)}</small>` : '<small>한 줄로 적어 주면 AI 가 질문을 골라요</small>'}</button>`).join('')}</div>
+      <label class="gd-field"><span>${G.kind === 'custom' ? '어떤 앱인지 한 줄로 적어 주세요' : '덧붙일 말 (안 적어도 돼요)'}</span>
+        <textarea data-gd-in="oneLiner" rows="2" maxlength="400" placeholder="${esc(G.kind === 'custom' ? '예) 작은 카페 주문과 재고 관리, 우리 집 가계부, 동호회 예약…' : k?.example || '')}">${esc(G.oneLiner)}</textarea></label>
+      ${G.kind === 'custom' ? `<div class="gd-ideas"><span>눌러서 채우기</span>${IDEA_EXAMPLES.map((x, i) => `<button type="button" class="gd-idea" data-idea="${i}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>` : ''}`,
+    foot: `<button type="button" class="gd-btn primary wide" data-gd="toQuestions" ${!G.kind || (G.kind === 'custom' && !G.oneLiner.trim()) ? 'disabled' : ''}>다음</button>`,
+  };
+}
+
+function renderQuestion() {
+  const q = G.questions[G.qi];
+  if (!q) return { body: '' };
+  // 여러 개 고르는 질문은 추천을 미리 켜 둔다 (하나만 눌러 추천이 모두 빠지는 일이 없게)
+  if (q.type === 'many' && !G.answers[q.id]) G.answers[q.id] = [...(q.default || [])];
+  const sel = new Set(G.answers[q.id] || []);
+  const many = q.type === 'many';
+  return {
+    body: `<div class="gd-qnum">${G.qi + 1} / ${G.questions.length}${G.source === 'ai' && G.qi === 0 ? ' · AI 가 고른 질문 포함' : ''}</div>
+      <h3 class="gd-q">${esc(q.q)}</h3>
+      <p class="gd-q-help">${many ? '추천을 미리 골라 두었어요. 더하거나 빼 주세요' : '하나만 골라 주세요'}</p>
+      <div class="gd-chips">${q.options.map((o) => `<button type="button" class="gd-chip ${sel.has(o.id) ? 'on' : ''}" data-opt="${esc(o.id)}" aria-pressed="${sel.has(o.id)}">
+        <span class="gd-ic">${esc(o.icon || '•')}</span><span class="gd-chip-t">${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ''}</span>${sel.has(o.id) ? '<span class="gd-check">✓</span>' : ''}</button>`).join('')}
+        <button type="button" class="gd-chip dk" data-opt="${DONT_KNOW.id}"><span class="gd-ic">${DONT_KNOW.icon}</span><span class="gd-chip-t">${DONT_KNOW.label}<small>${DONT_KNOW.desc}</small></span></button>
+      </div>
+      <p class="gd-swipe-hint">옆으로 밀어서 넘길 수도 있어요</p>`,
+    foot: many || sel.size ? `<button type="button" class="gd-btn primary wide" data-gd="next" ${many && !sel.size ? 'disabled' : ''}>다음</button>` : '',
+  };
+}
+
+function renderModules() {
+  const rec = new Set(G.recommended);
+  const on = new Set(G.modules || []);
+  const list = [...SKILLS].sort((a, b) => Number(rec.has(b.id)) - Number(rec.has(a.id)));
+  return {
+    body: `<p class="gd-lead">앱에 바로 끼워 넣을 수 있는 기능이에요. <b>추천</b>은 미리 골라 두었어요. 눌러서 더하거나 빼 주세요. 나중에 대화창에서 "AI 채팅 빼 줘"처럼 말해도 돼요.</p>
+      <div class="gd-mods">${list.map((k) => `<button type="button" class="gd-mod ${on.has(k.id) ? 'on' : ''}" data-mod="${esc(k.id)}" aria-pressed="${on.has(k.id)}">
+        <span class="gd-mod-ic">${esc(k.icon)}</span>
+        <span class="gd-mod-t"><b>${esc(k.title)}</b>${rec.has(k.id) ? '<em>추천</em>' : ''}<small>${esc(shortDesc(k.desc))}</small></span>
+        <span class="gd-mod-check">${on.has(k.id) ? '✓' : '＋'}</span>
+      </button>`).join('')}</div>`,
+    foot: `<span class="gd-foot-note">${on.size}개 넣기</span><button type="button" class="gd-btn primary wide" data-gd="toDesign">다음: 디자인</button>`,
+  };
+}
+
+function mockHtml(design, spec) {
+  const d = normalizeDesign(design);
+  const t = designTokens(d);
+  const style = Object.entries(t).map(([k, v]) => `${k}:${v}`).join(';');
+  const screens = (spec?.screens?.length ? spec.screens : [{ title: '첫 화면', items: [{ text: '기능 1' }, { text: '기능 2' }] }]).slice(0, 4);
+  const items = (screens[0].items || []).slice(0, 3);
+  const tabs = screens.map((s, i) => `<span class="${i === 0 ? 'on' : ''}">${esc(s.title)}</span>`).join('');
+  return `<div class="gd-mock nav-${d.nav}" style="${esc(style)}">
+    <div class="gd-mock-top">${esc(spec?.title || '내 앱')}</div>
+    ${d.nav === 'top' ? `<div class="gd-mock-tabs">${tabs}</div>` : ''}
+    <div class="gd-mock-mid">
+      ${d.nav === 'side' ? `<div class="gd-mock-side">${tabs}</div>` : ''}
+      <div class="gd-mock-main">
+        <div class="gd-mock-card"><b>${esc(screens[0].title)}</b>
+          ${items.map((it, i) => `<div class="gd-mock-row"><span>${esc(String(it.text).slice(0, 18))}</span><i class="${i === 0 ? 'p' : ''}">${i === 0 ? '저장' : '보기'}</i></div>`).join('')}
+        </div>
+        <div class="gd-mock-btn">＋ 새로 넣기</div>
+      </div>
+    </div>
+    ${d.nav === 'bottom' ? `<div class="gd-mock-tabs bottom">${tabs}</div>` : ''}
+  </div>`;
+}
+
+function renderDesign() {
+  const d = normalizeDesign(G.design || {});
+  const specForMock = G.spec || buildSpec({ kind: G.kind, oneLiner: G.oneLiner, answers: G.answers, questions: G.questions, design: d, title: G.ai?.title, screens: G.ai?.screens, purpose: G.ai?.purpose });
+  const row = (key, label, list, cell) => `<div class="gd-drow"><span class="gd-dlabel">${label}</span><div class="gd-dopts">${list.map((x) => `<button type="button" class="gd-dopt ${d[key] === x.id ? 'on' : ''}" data-design="${key}:${x.id}" aria-pressed="${d[key] === x.id}">${cell(x)}</button>`).join('')}</div></div>`;
+  return {
+    body: `<p class="gd-lead">${G.designOnly ? '고르면 바로 아래 그림이 바뀌어요. "바로 적용"을 누르면 앱에도 바로 바뀌어요(AI 없이).' : '눌러 보면 아래 그림이 바로 바뀌어요. 마음에 드는 걸로 골라 주세요.'}</p>
+      <div class="gd-mock-wrap">${mockHtml(d, specForMock)}</div>
+      ${row('mood', '분위기', DESIGN_MOODS, (x) => `<span class="gd-sw" style="background:${x.tokens['--bg']};border-color:${x.tokens['--border']}"><i style="background:${x.tokens['--primary']}"></i></span>${esc(x.label)}`)}
+      ${row('size', '글씨', DESIGN_SIZES, (x) => `<span class="gd-aa" style="font-size:${Math.round(x.px * 0.9)}px">가</span>${esc(x.label)}`)}
+      ${row('corner', '모서리', DESIGN_CORNERS, (x) => `<span class="gd-corner" style="border-radius:${Math.min(x.px, 12)}px"></span>${esc(x.label)}`)}
+      ${row('nav', '화면 이동', DESIGN_NAVS, (x) => `<span class="gd-navic n-${x.id}"><i></i></span>${esc(x.label)}`)}`,
+    foot: G.designOnly
+      ? '<button type="button" class="gd-btn ghost" data-gd="backToCheck">닫기</button><button type="button" class="gd-btn primary wide" data-gd="applyDesign">🎨 바로 적용</button>'
+      : '<button type="button" class="gd-btn primary wide" data-gd="toSpec">다음: 요청서 보기</button>',
+  };
+}
+
+function renderSpec() {
+  const s = G.spec;
+  const total = s.screens.reduce((n, sc) => n + sc.items.length, 0);
+  return {
+    body: `<p class="gd-lead">고른 내용을 쉬운 말 요청서로 정리했어요. 기능 카드를 <b>꾹 눌러 끌면</b> 순서나 화면을 옮길 수 있고, <b>누르면</b> 고치거나 뺄 수 있어요.</p>
+      <button type="button" class="gd-spec-title" data-gd="renameApp"><span>앱 이름</span><b>${esc(s.title)}</b><i>✏️</i></button>
+      ${s.oneLiner ? `<p class="gd-quote">“${esc(s.oneLiner)}”</p>` : ''}
+      <div class="gd-screens">${s.screens.map((sc, si) => `<div class="gd-screen" data-screen="${si}">
+        <div class="gd-screen-head"><span class="gd-screen-no">${si + 1}</span><button type="button" class="gd-link" data-gd="renameScreen" data-si="${si}">${esc(sc.title)} ✏️</button>
+          <span class="gd-sp"></span>
+          ${si > 0 ? `<button type="button" class="gd-mini" data-gd="screenUp" data-si="${si}" aria-label="화면 위로">▲</button>` : ''}
+          ${s.screens.length > 1 ? `<button type="button" class="gd-mini" data-gd="screenDel" data-si="${si}" aria-label="화면 빼기">🗑</button>` : ''}
+        </div>
+        <div class="gd-items" data-si="${si}">${sc.items.map((it) => `<div class="gd-item" data-item="${esc(it.id)}" tabindex="0"><span class="gd-grip">⠿</span><span class="gd-item-t">${esc(it.text)}</span></div>`).join('') || '<p class="gd-empty">여기로 기능을 끌어 놓을 수 있어요</p>'}</div>
+        <button type="button" class="gd-add" data-gd="addItem" data-si="${si}">＋ 기능 더하기</button>
+      </div>`).join('')}</div>
+      ${s.screens.length < 6 ? '<button type="button" class="gd-add screen" data-gd="addScreen">＋ 화면 더하기</button>' : ''}
+      ${s.notes.length ? `<div class="gd-notes"><b>알아 둘 점</b>${s.notes.map((n, i) => `<div class="gd-note"><span>${esc(n)}</span><button type="button" class="gd-mini" data-gd="noteDel" data-i="${i}" aria-label="빼기">✕</button></div>`).join('')}</div>` : ''}
+      <div class="gd-design-sum" data-gd="editDesign" role="button" tabindex="0">${mockHtml(s.design, s)}<span>🎨 디자인 다시 고르기</span></div>`,
+    foot: `<span class="gd-foot-note">화면 ${s.screens.length}개 · 기능 ${total}개</span><button type="button" class="gd-btn primary wide" data-gd="build">✨ 이대로 만들기</button>`,
+  };
+}
+
+function renderBuild() {
+  if (G.buildErr) {
+    return {
+      body: `<div class="gd-wait err"><b>😥 만들다가 멈췄어요</b><p>${esc(G.buildErr)}</p></div>`,
+      foot: `${/AI|연결|키|모델/.test(G.buildErr) ? '<button type="button" class="gd-btn" data-gd="openSettings">⚙️ AI 연결하기</button>' : ''}<button type="button" class="gd-btn ghost" data-gd="backToSpec">요청서로</button><button type="button" class="gd-btn primary" data-gd="build">다시 해 보기</button>`,
+    };
+  }
+  const p = hooks.progress?.() || {};
+  const pct = p.total ? Math.round((p.current / p.total) * 100) : null;
+  const stages = ['요청서 저장', '화면 설계', '화면 배치', '화면마다 만들기', '자동 점검·고치기'];
+  const at = stageIndex(p.label || G.stage || '');
+  return {
+    body: `<div class="gd-wait"><span class="gd-spin"></span><b>${esc(p.label || G.stage || '준비 중…')}</b>${pct !== null ? `<div class="gd-progress big"><i style="width:${pct}%"></i></div>` : ''}<p>${p.elapsedSec ? `${p.elapsedSec}초 지났어요. ` : ''}몇 분 걸려요. 창을 닫지 말고 기다려 주세요.</p></div>
+      <ol class="gd-stages">${stages.map((s, i) => `<li class="${i < at ? 'done' : i === at ? 'on' : ''}">${i < at ? '✓' : i === at ? '…' : '○'} ${s}</li>`).join('')}</ol>`,
+    foot: '<button type="button" class="gd-btn ghost wide" data-gd="abort">⏹ 그만 만들기</button>',
+  };
+}
+function stageIndex(label) {
+  if (/점검|검증|시나리오|수정 중/.test(label)) return 4;
+  if (/제작|만드는|구현/.test(label)) return 3;
+  if (/배치|반영|분배|백업/.test(label)) return 2;
+  if (/설계|추천|레이아웃/.test(label)) return 1;
+  return 0;
+}
+
+function renderCheck() {
+  const s = G.spec;
+  if (!s) return { body: '<p class="gd-lead">아직 요청서가 없어요.</p>', foot: '<button type="button" class="gd-btn primary wide" data-gd="restart">🧭 처음부터 만들기</button>' };
+  const down = s.screens.flatMap((sc) => sc.items).filter((it) => it.vote === 'down');
+  return {
+    body: `<p class="gd-lead">왼쪽 미리보기에서 직접 눌러 보고, 요청서 항목마다 <b>👍 됐어요</b> / <b>👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요.</p>
+      ${s.screens.map((sc) => `<div class="gd-cgroup"><b class="gd-cg-title">${esc(sc.title)}</b>${sc.items.map((it) => `<div class="gd-citem ${it.vote || ''}">
+        <span class="gd-citem-t">${esc(it.text)}${it.vote === 'down' && it.reason ? `<small>${esc(FIX_REASONS.find((r) => r.id === it.reason)?.label || '')}</small>` : ''}</span>
+        <button type="button" class="gd-vote up ${it.vote === 'up' ? 'on' : ''}" data-vote="up" data-item="${esc(it.id)}" aria-label="됐어요">👍</button>
+        <button type="button" class="gd-vote down ${it.vote === 'down' ? 'on' : ''}" data-vote="down" data-item="${esc(it.id)}" aria-label="달라요">👎</button>
+      </div>`).join('')}</div>`).join('')}
+      <div class="gd-check-tools">
+        <button type="button" class="gd-tool" data-gd="designOnly"><span>🎨</span>디자인 바꾸기</button>
+        <button type="button" class="gd-tool" data-gd="addFeature"><span>➕</span>기능 더하기</button>
+        <button type="button" class="gd-tool" data-gd="pointFix"><span>🎯</span>찍어서 고치기</button>
+        <button type="button" class="gd-tool" data-gd="restart"><span>🔄</span>처음부터</button>
+      </div>`,
+    foot: down.length
+      ? `<button type="button" class="gd-btn primary wide" data-gd="sendFixes">🛠 달라요 ${down.length}개 고치기</button>`
+      : '<span class="gd-foot-note">👎 를 누른 항목이 있으면 한 번에 고쳐요</span>',
+  };
+}
+
+// ───────────── 동작 ─────────────
+function back() {
+  if (G.step === 'q') {
+    if (G.qi > 0) { G.qi--; return render(); }
+    G.step = 'kind';
+    return render();
+  }
+  if (G.step === 'modules') { G.step = 'q'; G.qi = G.questions.length - 1; return render(); }
+  if (G.step === 'design') { G.step = 'modules'; return render(); }
+  if (G.step === 'spec') { G.step = 'design'; return render(); }
+}
+
+function nextQuestion() {
+  const q = G.questions[G.qi];
+  if (!q) return;
+  if (!G.answers[q.id]?.length) G.answers[q.id] = [...(q.default || [])];
+  if (G.qi < G.questions.length - 1) { G.qi++; return render(); }
+  if (!G.design) G.design = suggestDesign(G.answers, G.kind);
+  // 넣을 기능 추천: 앱 종류 + 고른 답 + 적어 준 말의 낱말. 사용자가 한 번 고친 뒤에는 그대로 둔다
+  G.recommended = recommendModules({ kind: G.kind, answers: G.answers, questions: G.questions, kw: recommendSkills(G.oneLiner), known: SKILLS.map((k) => k.id) });
+  if (!G.modulesTouched) G.modules = [...G.recommended];
+  G.step = 'modules';
+  render();
+}
+
+async function loadQuestions() {
+  G.loading = true;
+  render();
+  try {
+    const r = await api('POST', '/api/guide/questions', { kind: G.kind, oneLiner: G.oneLiner });
+    G.questions = r.questions || [];
+    G.source = r.source;
+    G.ai = r.source === 'ai' ? { title: r.title, purpose: r.purpose, screens: r.screens } : null;
+    if (r.note) toast(r.note);
+  } catch (e) {
+    toast(e.message, true);
+    G.loading = false;
+    return render();
+  }
+  G.loading = false;
+  // 이미 고른 답은 남기고, 없어진 질문의 답만 버린다
+  const ids = new Set(G.questions.map((q) => q.id));
+  for (const k of Object.keys(G.answers)) if (!ids.has(k)) delete G.answers[k];
+  G.qi = 0;
+  G.step = 'q';
+  render();
+}
+
+function ensureSpec() {
+  const sig = answersSig();
+  if (G.spec && G.specSig === sig) {
+    G.spec.design = normalizeDesign(G.design);
+    if (G.modules) applyModulesToSpec(G.spec, G.modules);
+    return;
+  }
+  G.spec = buildSpec({ kind: G.kind, oneLiner: G.oneLiner, answers: G.answers, questions: G.questions, design: G.design, title: G.ai?.title, screens: G.ai?.screens, purpose: G.ai?.purpose });
+  if (G.modules) applyModulesToSpec(G.spec, G.modules);
+  G.specSig = sig;
+}
+
+const saveSpec = () => api('PUT', '/api/guide', { spec: G.spec }).catch(() => {});
+const findItem = (id) => {
+  for (const sc of G.spec?.screens || []) {
+    const i = sc.items.findIndex((it) => it.id === id);
+    if (i >= 0) return { sc, i, it: sc.items[i] };
+  }
+  return null;
+};
+
+async function startBuild() {
+  if (hooks.hasRegions?.()) {
+    const ok = await pop({ title: '지금 화면을 새로 만들까요?', sub: '지금 있는 화면은 백업해 두고(↩ 되돌리기로 돌아갈 수 있어요) 요청서대로 새로 만들어요.', options: [{ icon: '✨', label: '네, 새로 만들어요' }] });
+    if (!ok || ok.index !== 0) return;
+  }
+  G.step = 'build';
+  G.building = true;
+  G.buildErr = '';
+  G.stage = '요청서를 저장하는 중…';
+  render();
+  clearInterval(progTimer);
+  progTimer = setInterval(() => G.step === 'build' && !G.buildErr && render(), 800);
+  try {
+    const st = await api('GET', '/api/guide');
+    if (!st.aiReady) throw new Error('AI 가 연결되어 있지 않아요. ⚙️ 설정에서 AI 를 연결한 뒤 "다시 해 보기"를 눌러 주세요. 요청서는 저장해 두었어요.');
+    const r = await api('POST', '/api/guide/apply', { spec: G.spec });
+    G.spec = r.spec;
+    G.stage = '화면을 설계하는 중…';
+    await hooks.build(r.workload, (label) => { G.stage = label; });
+    G.building = false;
+    clearInterval(progTimer);
+    G.step = 'check';
+    render();
+    toast('✨ 다 만들었어요! 미리보기에서 눌러 보고 원하는 대로 됐는지 알려 주세요');
+  } catch (e) {
+    clearInterval(progTimer);
+    G.building = false;
+    G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
+    render();
+  }
+}
+
+async function onClick(ev) {
+  const idea = ev.target.closest('[data-idea]');
+  if (idea) {
+    G.oneLiner = IDEA_EXAMPLES[Number(idea.dataset.idea)]?.text || G.oneLiner;
+    render();
+    const ta = sheet.querySelector('[data-gd-in="oneLiner"]');
+    if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    return;
+  }
+  const b = ev.target.closest('[data-gd], [data-kind], [data-opt], [data-mod], [data-design], [data-vote], [data-item]');
+  if (!b || ev.target.closest('.gd-pop')) return;
+  if (b.dataset.item && !b.dataset.vote) return itemMenu(b.dataset.item);
+  if (b.dataset.kind) {
+    G.kind = b.dataset.kind;
+    render();
+    if (G.kind === 'custom') sheet.querySelector('[data-gd-in="oneLiner"]')?.focus();
+    return;
+  }
+  if (b.dataset.opt) {
+    const q = G.questions[G.qi];
+    if (!q) return;
+    if (b.dataset.opt === DONT_KNOW.id) {
+      G.answers[q.id] = [...(q.default || [])];
+      return setTimeout(nextQuestion, 120);
+    }
+    const cur = new Set(G.answers[q.id] || []);
+    if (q.type === 'many') {
+      if (cur.has(b.dataset.opt)) cur.delete(b.dataset.opt);
+      else cur.add(b.dataset.opt);
+      G.answers[q.id] = [...cur];
+      return render();
+    }
+    G.answers[q.id] = [b.dataset.opt];
+    render();
+    return setTimeout(nextQuestion, 220);
+  }
+  if (b.dataset.mod) {
+    const set = new Set(G.modules || []);
+    if (set.has(b.dataset.mod)) set.delete(b.dataset.mod);
+    else set.add(b.dataset.mod);
+    G.modules = [...set];
+    G.modulesTouched = true;
+    return render();
+  }
+  if (b.dataset.design) {
+    const [k, v] = b.dataset.design.split(':');
+    G.design = { ...normalizeDesign(G.design || {}), [k]: v };
+    if (G.spec) G.spec.design = normalizeDesign(G.design);
+    return render();
+  }
+  if (b.dataset.vote) {
+    const f = findItem(b.dataset.item);
+    if (!f) return;
+    if (b.dataset.vote === 'up') {
+      f.it.vote = f.it.vote === 'up' ? undefined : 'up';
+      delete f.it.fix;
+      delete f.it.reason;
+    } else {
+      if (f.it.vote === 'down') { f.it.vote = undefined; delete f.it.fix; delete f.it.reason; }
+      else {
+        const r = await pop({ title: '어떻게 달라요?', sub: `“${f.it.text}”`, options: FIX_REASONS.map((x) => ({ icon: x.icon, label: x.label })), input: { placeholder: '한 줄 더 적어도 돼요 (안 적어도 돼요)' } });
+        if (!r || r.index === undefined) return;
+        const reason = FIX_REASONS[r.index];
+        f.it.vote = 'down';
+        f.it.reason = reason.id;
+        f.it.fix = fixPromptFor(f.it.text, reason.id, r.text);
+      }
+    }
+    saveSpec();
+    return render();
+  }
+  const a = b.dataset.gd;
+  if (a === 'close') return G.building ? null : closeSheet();
+  if (a === 'back') return back();
+  if (a === 'toQuestions') return loadQuestions();
+  if (a === 'next') return nextQuestion();
+  if (a === 'toDesign') { G.step = 'design'; return render(); }
+  if (a === 'toSpec') { ensureSpec(); G.step = 'spec'; saveSpec(); return render(); }
+  if (a === 'editDesign') { G.step = 'design'; return render(); }
+  if (a === 'build') return startBuild();
+  if (a === 'abort') { hooks.abort?.(); return; }
+  if (a === 'openSettings') { closeSheet(); return $('#btnSettings')?.click(); }
+  if (a === 'backToSpec') { G.step = 'spec'; G.buildErr = ''; return render(); }
+  if (a === 'renameApp') {
+    const r = await pop({ title: '앱 이름', input: { value: G.spec.title, placeholder: '예) 우리 반 출결부' }, okLabel: '바꾸기' });
+    if (r?.ok && r.text) { G.spec.title = r.text.slice(0, 40); saveSpec(); render(); }
+    return;
+  }
+  const si = Number(b.dataset.si);
+  if (a === 'renameScreen') {
+    const r = await pop({ title: '화면 이름', input: { value: G.spec.screens[si].title }, okLabel: '바꾸기' });
+    if (r?.ok && r.text) { G.spec.screens[si].title = r.text.slice(0, 30); saveSpec(); render(); }
+    return;
+  }
+  if (a === 'screenUp' && si > 0) {
+    const s = G.spec.screens;
+    [s[si - 1], s[si]] = [s[si], s[si - 1]];
+    saveSpec();
+    return render();
+  }
+  if (a === 'screenDel') {
+    const sc = G.spec.screens[si];
+    const r = await pop({ title: `"${sc.title}" 화면을 뺄까요?`, sub: sc.items.length ? `이 화면의 기능 ${sc.items.length}개는 첫 화면으로 옮겨요.` : '', options: [{ icon: '🗑', label: '빼기', danger: true }] });
+    if (r?.index !== 0) return;
+    G.spec.screens.splice(si, 1);
+    G.spec.screens[0].items.push(...sc.items);
+    saveSpec();
+    return render();
+  }
+  if (a === 'addItem') return addItemTo(si);
+  if (a === 'addScreen') {
+    const r = await pop({ title: '새 화면 이름', input: { placeholder: '예) 설정' }, okLabel: '더하기' });
+    if (r?.ok && r.text) { G.spec.screens.push({ id: `s${Date.now().toString(36)}`, title: r.text.slice(0, 30), items: [] }); saveSpec(); render(); }
+    return;
+  }
+  if (a === 'noteDel') { G.spec.notes.splice(Number(b.dataset.i), 1); saveSpec(); return render(); }
+  // 만든 뒤
+  if (a === 'designOnly') { G.designOnly = true; G.design = { ...G.spec.design }; G.step = 'design'; return render(); }
+  if (a === 'backToCheck') { G.designOnly = false; G.step = 'check'; return render(); }
+  if (a === 'applyDesign') {
+    G.spec.design = normalizeDesign(G.design);
+    try {
+      await api('POST', '/api/guide/apply', { spec: G.spec, designOnly: true });
+      hooks.reloadPreview?.();
+      hooks.afterDesign?.();
+      toast('🎨 디자인을 바꿨어요');
+    } catch (e) { return toast(e.message, true); }
+    G.designOnly = false;
+    G.step = G.spec && hooks.hasRegions?.() ? 'check' : 'spec';
+    if (!hooks.hasRegions?.()) return closeSheet();
+    return render();
+  }
+  if (a === 'addFeature') return addFeatureAfterBuild();
+  if (a === 'pointFix') { closeSheet(); hooks.startInspect?.(); return toast('🎯 미리보기에서 고칠 곳을 누른 뒤, 아래 입력창에 어떻게 바꿀지 적어 주세요'); }
+  if (a === 'restart') {
+    const r = await pop({ title: '처음부터 다시 고를까요?', sub: '지금 앱은 그대로 있어요. 새로 고른 요청서로 만들 때 백업한 뒤 바꿔요.', options: [{ icon: '🔄', label: '처음부터 고르기' }] });
+    if (r?.index !== 0) return;
+    Object.assign(G, { step: 'kind', kind: '', oneLiner: '', questions: [], qi: 0, answers: {}, ai: null, design: null, spec: null, specSig: '' });
+    return render();
+  }
+  if (a === 'sendFixes') {
+    const items = G.spec.screens.flatMap((sc) => sc.items.map((it) => ({ ...it, screen: sc.title }))).filter((it) => it.vote === 'down' && it.fix);
+    if (!items.length) return;
+    const text = `요청서와 비교해 보니 원하는 것과 다른 곳이 ${items.length}개 있습니다. 하나씩 고쳐 주세요.\n${items.map((it, i) => `${i + 1}. [${it.screen}] ${it.fix.replace(/\n다른 기능은 그대로 두세요\.$/, '')}`).join('\n')}\n다른 기능은 그대로 두세요.`;
+    for (const sc of G.spec.screens) for (const it of sc.items) if (it.vote === 'down') { it.vote = undefined; it.sent = true; delete it.fix; delete it.reason; }
+    saveSpec();
+    closeSheet();
+    hooks.sendEdit?.(text);
+    return;
+  }
+}
+
+async function addItemTo(si) {
+  const r = await pop({ title: `"${G.spec.screens[si].title}"에 더할 기능`, sub: '눈으로 보이는 결과로 적으면 좋아요. 예) 학생별 합계를 표 맨 아래에', input: { placeholder: '예) 이름으로 찾기' }, okLabel: '더하기' });
+  if (!r?.ok || !r.text) return;
+  G.spec.screens[si].items.push({ id: `f${Date.now().toString(36)}`, text: r.text.slice(0, 200) });
+  saveSpec();
+  render();
+}
+
+async function addFeatureAfterBuild() {
+  const opts = G.spec.screens.map((sc) => ({ icon: '📄', label: sc.title }));
+  const r = await pop({ title: '어느 화면에 더할까요?', options: opts, input: { placeholder: '더할 기능 (예: 이름으로 찾기)' } });
+  if (!r || r.index === undefined) return;
+  if (!r.text) return toast('더할 기능을 한 줄 적어 주세요', true);
+  const sc = G.spec.screens[r.index];
+  sc.items.push({ id: `f${Date.now().toString(36)}`, text: r.text.slice(0, 200) });
+  saveSpec();
+  closeSheet();
+  hooks.sendEdit?.(`"${sc.title}" 화면에 이 기능을 더해 주세요: ${r.text}\n처음 쓰는 사람도 찾기 쉬운 자리에 두고, 다른 기능은 그대로 두세요.`);
+}
+
+async function itemMenu(id) {
+  if (G.step !== 'spec' || dragging) return;
+  const f = findItem(id);
+  if (!f) return;
+  const moveTo = G.spec.screens.filter((sc) => sc !== f.sc).map((sc) => ({ icon: '➡️', label: `"${sc.title}" 화면으로`, sc }));
+  const r = await pop({ title: f.it.text, options: [{ icon: '✏️', label: '글 고치기' }, ...moveTo, { icon: '🗑', label: '빼기', danger: true }] });
+  if (!r || r.index === undefined) return;
+  const o = r.option;
+  if (o.label === '글 고치기') {
+    const e = await pop({ title: '기능 고치기', input: { value: f.it.text }, okLabel: '바꾸기' });
+    if (e?.ok && e.text) f.it.text = e.text.slice(0, 200);
+  } else if (o.sc) {
+    f.sc.items.splice(f.i, 1);
+    o.sc.items.push(f.it);
+  } else if (o.danger) {
+    f.sc.items.splice(f.i, 1);
+  }
+  saveSpec();
+  render();
+}
+
+function onInput(ev) {
+  const k = ev.target.dataset.gdIn;
+  if (!k) return;
+  G[k] = ev.target.value;
+  if (k === 'oneLiner') {
+    const btn = sheet.querySelector('[data-gd="toQuestions"]');
+    if (btn) btn.disabled = !G.kind || (G.kind === 'custom' && !G.oneLiner.trim());
+  }
+}
+
+// ───────────── 요청서: 기능 카드 끌어 옮기기 (꾹 누르거나 손잡이로) ─────────────
+let dragging = false;
+function bindSortable(root) {
+  root.querySelectorAll('.gd-item').forEach((el) => {
+    el.addEventListener('pointerdown', (ev) => startDrag(ev, el, root));
+    el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); itemMenu(el.dataset.item); } });
+  });
+}
+
+function startDrag(ev, el, root) {
+  if (ev.button !== 0) return;
+  const onGrip = Boolean(ev.target.closest('.gd-grip'));
+  const sx = ev.clientX;
+  const sy = ev.clientY;
+  let ghost = null;
+  let holdTimer = null;
+  let started = false;
+  let place = null;
+  const begin = () => {
+    started = true;
+    dragging = true;
+    const r = el.getBoundingClientRect();
+    ghost = el.cloneNode(true);
+    ghost.classList.add('gd-ghost');
+    Object.assign(ghost.style, { width: `${r.width}px`, left: `${r.left}px`, top: `${r.top}px` });
+    document.body.appendChild(ghost);
+    place = document.createElement('div');
+    place.className = 'gd-place';
+    place.style.height = `${r.height}px`;
+    el.after(place);
+    el.classList.add('gd-dragging');
+    navigator.vibrate?.(15);
+  };
+  // 마우스·손잡이는 조금 움직이면 바로, 손가락은 꾹(0.3초) 누르면 끌기 시작 (그냥 밀면 화면이 스크롤되게)
+  if (ev.pointerType !== 'mouse' && !onGrip) holdTimer = setTimeout(begin, 300);
+  const move = (e) => {
+    const dx = e.clientX - sx;
+    const dy = e.clientY - sy;
+    if (!started) {
+      if (Math.hypot(dx, dy) < 6) return;
+      if (ev.pointerType === 'mouse' || onGrip) begin();
+      else { clearTimeout(holdTimer); return cleanup(); }
+    }
+    e.preventDefault();
+    ghost.style.transform = `translate(${dx}px, ${dy}px)`;
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    const list = under?.closest?.('.gd-items');
+    if (!list || !root.contains(list)) return;
+    const others = [...list.querySelectorAll('.gd-item:not(.gd-dragging)')];
+    const after = others.find((o) => { const b = o.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+    list.querySelector('.gd-empty')?.remove();
+    if (after) after.before(place);
+    else list.appendChild(place);
+    // 시트 위·아래 끝에 가까우면 저절로 스크롤
+    const body = root;
+    const br = body.getBoundingClientRect();
+    if (e.clientY < br.top + 40) body.scrollTop -= 12;
+    else if (e.clientY > br.bottom - 40) body.scrollTop += 12;
+  };
+  const up = () => {
+    clearTimeout(holdTimer);
+    if (started) {
+      const list = place.closest('.gd-items');
+      const toSi = Number(list?.dataset.si);
+      const before = [...list.children].filter((c) => c.classList.contains('gd-item') && !c.classList.contains('gd-dragging') || c === place);
+      const idx = before.indexOf(place);
+      const f = findItem(el.dataset.item);
+      if (f && Number.isInteger(toSi)) {
+        f.sc.items.splice(f.i, 1);
+        G.spec.screens[toSi].items.splice(Math.max(0, idx), 0, f.it);
+        saveSpec();
+      }
+      setTimeout(() => { dragging = false; }, 50);
+      render();
+    }
+    cleanup();
+  };
+  const cleanup = () => {
+    ghost?.remove();
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+  };
+  window.addEventListener('pointermove', move, { passive: false });
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+}
+
+// ───────────── 빈 프로젝트 시작 카드 (미리보기 자리) ─────────────
+export function updateStartCard() {
+  // 미리보기와 대화 현황 칸을 함께 덮는다 (좁은 화면에서도 카드가 넉넉하게)
+  const col = document.querySelector('.preview-main') || document.querySelector('.preview-iframe-col');
+  if (!col) return;
+  let card = col.querySelector('.gd-start');
+  const show = !hooks.hasRegions?.() && !(sheet && !sheet.hidden);
+  if (!show) { if (card) card.hidden = true; return; }
+  if (!card) {
+    ensureSheet();
+    card = document.createElement('div');
+    card.className = 'gd-start';
+    card.innerHTML = `<div class="gd-start-in">
+        <div class="gd-start-ic">🧭</div>
+        <h2>어떤 앱을 만들까요?</h2>
+        <p>코딩을 몰라도 괜찮아요. 몇 가지만 눌러서 고르면 요청서를 만들어 드려요.</p>
+        <div class="gd-kinds">${APP_KINDS.map((x) => `<button type="button" class="gd-kind" data-start-kind="${x.id}"><span class="gd-kind-ic">${x.icon}</span><b>${esc(x.title)}</b></button>`).join('')}</div>
+        <div class="gd-ideas gd-start-ideas"><span>학교 밖 앱도 돼요</span>${IDEA_EXAMPLES.slice(0, 4).map((x, i) => `<button type="button" class="gd-idea" data-start-idea="${i}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>
+      </div>`;
+    card.addEventListener('click', (ev) => {
+      const idea = ev.target.closest('[data-start-idea]');
+      if (idea) return openGuide({ kind: 'custom', oneLiner: IDEA_EXAMPLES[Number(idea.dataset.startIdea)]?.text || '' });
+      const b = ev.target.closest('[data-start-kind]');
+      if (!b) return;
+      openGuide({ kind: b.dataset.startKind });
+    });
+    col.style.position = 'relative';
+    col.appendChild(card);
+  }
+  card.hidden = false;
+}
+
+// ───────────── 밖에서 부르는 것 ─────────────
+// opts: { kind } 종류를 고른 채로 시작 · { step:'design', designOnly:true } · 아무것도 없으면 알맞은 곳에서
+export async function openGuide(opts = {}) {
+  ensureSheet();
+  if (!G.spec) {
+    const st = await api('GET', '/api/guide').catch(() => ({}));
+    G.aiReady = Boolean(st.aiReady);
+    if (st.spec) { G.spec = normalizeSpec(st.spec); G.design = { ...G.spec.design }; G.kind = G.spec.kind; G.oneLiner = G.spec.oneLiner; }
+  }
+  if (opts.designOnly) {
+    if (!G.spec) G.spec = normalizeSpec({ title: hooks.appName?.() || '내 앱', design: suggestDesign({}, '') });
+    G.designOnly = true;
+    G.design = { ...G.spec.design };
+    G.step = 'design';
+  } else if (opts.kind) {
+    G.kind = opts.kind;
+    if (typeof opts.oneLiner === 'string') G.oneLiner = opts.oneLiner;
+    G.step = 'kind';
+    G.designOnly = false;
+  } else if (G.spec && hooks.hasRegions?.() && !G.building) {
+    G.step = 'check';
+  } else if (!G.building && G.step === 'check') {
+    G.step = G.spec ? 'spec' : 'kind';
+  }
+  openSheet();
+  if (opts.kind && opts.kind !== 'custom') loadQuestions();
+  else if (opts.kind === 'custom') setTimeout(() => sheet.querySelector('[data-gd-in="oneLiner"]')?.focus(), 60);
+}
+
+// 대화창에 막연한 요청을 쓰면 보내기 전에 눌러서 고르게 한다.
+// → 보낼 글(구체화한 글 또는 원래 글) · null(보내지 않음: 취소했거나 디자인·찍기·길잡이로 넘어감)
+export async function refineVagueRequest(text) {
+  let v = detectVague(text);
+  if (!v) return text;
+  ensureSheet();
+  // 시트를 열지 않고 팝업만 띄운다 (시트 뒤 미리보기가 보이게)
+  sheet.hidden = false;
+  sheet.classList.add('pop-only');
+  try {
+    for (;;) {
+      const r = await pop({
+        title: v.q,
+        sub: `“${text}” — 무엇을 원하는지 골라 주면 AI 가 헷갈리지 않아요.`,
+        options: [...v.options, { icon: '➡️', label: '그냥 이대로 보내기', raw: true }],
+        input: v.note ? { placeholder: v.note } : null,
+      });
+      if (!r || r.index === undefined) return null;
+      const o = r.option;
+      if (o.raw) return r.text ? `${text} (${r.text})` : text;
+      if (o.next) { v = detectVague('안 돼'); continue; }
+      if (o.action === 'design') { finishPopOnly(); openGuide({ designOnly: true }); return null; }
+      if (o.action === 'inspect') { hooks.startInspect?.(); toast('🎯 미리보기에서 고칠 곳을 누른 뒤, 아래 입력창에 어떻게 바꿀지 적어 주세요'); return null; }
+      if (o.action === 'guide') {
+        finishPopOnly();
+        if (G.spec || (await api('GET', '/api/guide').catch(() => ({}))).spec) { await openGuide(); addFeatureAfterBuild(); } else openGuide({});
+        return null;
+      }
+      return r.text ? `${o.prompt}\n덧붙인 말: ${r.text}` : o.prompt;
+    }
+  } finally {
+    finishPopOnly();
+  }
+}
+function finishPopOnly() {
+  if (!sheet?.classList.contains('pop-only')) return;
+  sheet.classList.remove('pop-only');
+  if (!sheet.classList.contains('on')) sheet.hidden = true;
+}
+
+export function initGuide(h = {}) {
+  hooks = h;
+  ensureSheet();
+  updateStartCard();
+}
+
+export const guideState = () => ({ step: G.step, building: G.building, spec: G.spec });

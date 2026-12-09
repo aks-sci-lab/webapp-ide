@@ -104,6 +104,15 @@ test('validate: syntax, brace matching, root layout restrictions, lostIds', () =
   assert.equal(out.length, 1);
   assert.equal(out[0].kind, 'lost-ids');
   assert.deepEqual(out[0].ids, ['saveBtn']);
+
+  // 중간에 끊긴 답(css 블록이 안 닫히고 js 없음)은 저장하지 않고 다시 묻는다 — 실제로 새 영역의 css·js 가 비어 버린 일이 있었음
+  const cut = '설명\n```html\n<nav id="t"><button>탭</button></nav>\n```\n```css\n:scope { height: 100%; }\n';
+  const tr = checkRegionOutput({ before: { html: '' }, parsed: parseFiles(cut), appJs: '', raw: cut });
+  assert.equal(tr.length, 1);
+  assert.equal(tr[0].kind, 'format');
+  assert.match(tr[0].text, /끊겼/);
+  const whole = cut + '```\n```js\nconst a = 1;\n```\n';
+  assert.equal(checkRegionOutput({ before: { html: '' }, parsed: parseFiles(whole), appJs: '', raw: whole }).length, 0);
 });
 
 test('ai: parseFiles, parseMemo, normalizeFiles, relatedCss/Code', () => {
@@ -138,6 +147,10 @@ test('ai: parseFiles, parseMemo, normalizeFiles, relatedCss/Code', () => {
   const rc = relatedCss('<div id="box" class="card"></div>', '.card{padding:8px} .other{color:red}');
   assert.match(rc, /\.card\{padding:8px\}/);
   assert.doesNotMatch(rc, /\.other/);
+  // @media 안의 규칙은 감싸개와 함께 (벗기면 늘 적용되는 규칙처럼 보여 AI 가 그대로 베낌)
+  const rm = relatedCss('<p class="hint"></p>', '.hint{color:gray}\n@media (max-width: 600px) { :scope .hint { display: none; } .other{x:1} }');
+  assert.match(rm, /@media \(max-width: 600px\) \{\n  :scope \.hint\{display: none;\}\n\}/);
+  assert.doesNotMatch(rm, /\.other/);
 
   const code = relatedCode('<button id="go" onclick="runTask()">Go</button>', 'function runTask() {\n  return 1;\n}\nfunction unused() {}');
   assert.match(code, /function runTask/);

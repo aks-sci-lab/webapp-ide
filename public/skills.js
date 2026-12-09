@@ -2,6 +2,7 @@
 // 켜 둔 스킬은 빌드할 때 앱 런타임(window.app)에 붙고, 영역을 만드는 AI 에게 사용법이 함께 전달된다.
 // 저장 위치: projects/<이름>/skills.json  { enabled: ['print', ...], options: { backupButton: true, sheetsUrl, sheetsScript } }
 import { GRADES_RUNTIME, GROUPS_RUNTIME, GROUPS_CSS, TIMER_RUNTIME, TIMER_CSS, SHEETS_RUNTIME, SHEETS_CSS, SHEETS_SCRIPT, QR_RUNTIME, QR_CSS } from './skills-more.js';
+import { MODULES } from './modules/index.js';
 
 export { SHEETS_SCRIPT };
 
@@ -78,7 +79,10 @@ export const SKILLS = [
     keywords: ['qr', '큐알', 'qr코드', '링크 공유', '접속 주소', '바코드'],
     default: false,
   },
+  // public/modules/ 의 모듈 (파일 하나 = 기능 하나)
+  ...MODULES.map(({ id, icon, title, desc, keywords, default: on }) => ({ id, icon: icon || '🧩', title, desc: desc || '', keywords: keywords || [], default: !!on })),
 ];
+const moduleOf = (id) => MODULES.find((m) => m.id === id);
 
 export const SKILL_IDS = SKILLS.map((s) => s.id);
 export const DEFAULT_SKILLS = { enabled: SKILLS.filter((s) => s.default).map((s) => s.id), options: { backupButton: true } };
@@ -93,6 +97,7 @@ export function normalizeSkills(raw) {
   const url = (v, re) => (typeof v === 'string' && re.test(v.trim()) ? v.trim() : '');
   if (url(options.sheetsUrl, SHEET_URL_RE)) out.sheetsUrl = url(options.sheetsUrl, SHEET_URL_RE);
   if (url(options.sheetsScript, SCRIPT_URL_RE)) out.sheetsScript = url(options.sheetsScript, SCRIPT_URL_RE);
+  for (const m of MODULES) if (typeof m.options === 'function') Object.assign(out, m.options(options) || {});
   return { enabled: [...new Set(enabled)], options: out };
 }
 export function validSheetsOption(key, value) {
@@ -422,8 +427,10 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       if (!file) return false;
       let data;
       try { data = JSON.parse(await file.text()); } catch { throw new Error('백업 파일(.json)을 읽지 못했습니다'); }
-      if (data?.kind !== 'webapp-backup' || !data.localStorage) throw new Error('이 앱의 백업 파일이 아닙니다');
-      if (ls) for (const [k, v] of Object.entries(data.localStorage)) { try { ls.setItem(k, v); } catch {} }
+      if (data?.kind !== 'webapp-backup' || !data.localStorage || typeof data.localStorage !== 'object') throw new Error('이 앱의 백업 파일이 아닙니다');
+      if (data.app !== APP) throw new Error('다른 앱(' + String(data.app || '이름 없음').slice(0, 40) + ')의 백업 파일입니다');
+      // 이 앱이 쓰는 칸만 되살린다: 다른 앱의 저장 칸이나 글자가 아닌 값은 건너뛴다
+      if (ls) for (const [k, v] of Object.entries(data.localStorage)) { if (otherApp(k) || k === '__ide_probe' || typeof v !== 'string') continue; try { ls.setItem(k, v); } catch {} }
       A.emit('backup:restored', data);
       if (reload) location.reload();
       return true;
@@ -436,9 +443,9 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       const wrap = document.createElement('div');
       wrap.id = '__ideBackupFab';
       wrap.className = 'no-print';
-      wrap.innerHTML = '<button type="button" data-b="toggle" title="데이터 백업">💾</button><div data-b="menu" hidden><button type="button" data-b="save">백업 파일 저장</button><button type="button" data-b="load">백업 불러오기</button><button type="button" data-b="errors" hidden>오류 기록 저장</button><small data-b="last"></small></div>';
+      wrap.innerHTML = '<button type="button" data-b="toggle" title="데이터 백업">💾</button><div data-b="menu" hidden><button type="button" data-b="save">백업 파일 저장</button><button type="button" data-b="load">백업 불러오기</button><button type="button" data-b="errors" hidden>오류 기록 저장</button><small data-b="last"></small><small>백업 파일에는 학생 정보가 그대로 들어 있어요. 학교 PC·개인 USB 등 안전한 곳에만 두세요.</small></div>';
       const css = document.createElement('style');
-      css.textContent = '#__ideBackupFab{position:fixed;right:14px;bottom:14px;z-index:2147483000;font:13px system-ui,"Malgun Gothic",sans-serif}#__ideBackupFab>button{width:40px;height:40px;border-radius:50%;border:1px solid #ccd;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:pointer;font-size:18px}#__ideBackupFab [data-b=menu]{position:absolute;right:0;bottom:48px;background:#fff;border:1px solid #ccd;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:150px;box-shadow:0 4px 16px rgba(0,0,0,.16);color:#222}#__ideBackupFab [data-b=menu][hidden]{display:none}#__ideBackupFab [data-b=menu] button{border:0;background:#f3f4f8;border-radius:6px;padding:7px 10px;text-align:left;cursor:pointer}#__ideBackupFab small{color:#777;padding:2px 4px}';
+      css.textContent = '#__ideBackupFab{position:fixed;right:14px;bottom:14px;z-index:2147483000;font:13px system-ui,"Malgun Gothic",sans-serif}#__ideBackupFab>button{width:40px;height:40px;border-radius:50%;border:1px solid #ccd;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:pointer;font-size:18px}#__ideBackupFab [data-b=menu]{position:absolute;right:0;bottom:48px;background:#fff;border:1px solid #ccd;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:150px;max-width:230px;box-shadow:0 4px 16px rgba(0,0,0,.16);color:#222}#__ideBackupFab [data-b=menu][hidden]{display:none}#__ideBackupFab [data-b=menu] button{border:0;background:#f3f4f8;border-radius:6px;padding:7px 10px;text-align:left;cursor:pointer}#__ideBackupFab small{color:#777;padding:2px 4px}';
       document.head.appendChild(css);
       document.body.appendChild(wrap);
       const menu = wrap.querySelector('[data-b=menu]');
@@ -502,21 +509,37 @@ export const PRINT_CSS = `@media print {
 .print-only { display: none; }`;
 
 // 빌드할 때 런타임 뒤에 붙일 코드 (켜 둔 스킬만)
-export function skillsRuntime(skills) {
+// 켜진 스킬·모듈의 런타임 조각 [{ id, js }] (순서대로). '_files' 는 공용 파일 읽기 도우미
+export function skillParts(skills) {
   const s = normalizeSkills(skills);
   const on = new Set(s.enabled);
   const parts = [];
-  if (on.has('backup')) parts.push(BACKUP_RUNTIME(s.options.backupButton));
-  if (on.has('roster') || on.has('formScan') || on.has('grades') || on.has('sheets')) parts.push(FILES_RUNTIME);
-  if (on.has('roster')) parts.push(ROSTER_RUNTIME);
-  if (on.has('formScan')) parts.push(FORM_RUNTIME);
-  if (on.has('grades')) parts.push(GRADES_RUNTIME);
-  if (on.has('groups')) parts.push(GROUPS_RUNTIME);
-  if (on.has('timer')) parts.push(TIMER_RUNTIME);
-  if (on.has('sheets')) parts.push(SHEETS_RUNTIME(s.options));
-  if (on.has('qr')) parts.push(QR_RUNTIME);
-  if (on.has('print')) parts.push(PRINT_RUNTIME);
-  return parts.join('\n');
+  const add = (id, js) => parts.push({ id, js });
+  if (on.has('backup')) add('backup', BACKUP_RUNTIME(s.options.backupButton));
+  if (on.has('roster') || on.has('formScan') || on.has('grades') || on.has('sheets') || MODULES.some((m) => m.needsFiles && on.has(m.id))) add('_files', FILES_RUNTIME);
+  if (on.has('roster')) add('roster', ROSTER_RUNTIME);
+  if (on.has('formScan')) add('formScan', FORM_RUNTIME);
+  if (on.has('grades')) add('grades', GRADES_RUNTIME);
+  if (on.has('groups')) add('groups', GROUPS_RUNTIME);
+  if (on.has('timer')) add('timer', TIMER_RUNTIME);
+  if (on.has('sheets')) add('sheets', SHEETS_RUNTIME(s.options));
+  if (on.has('qr')) add('qr', QR_RUNTIME);
+  for (const m of MODULES) if (on.has(m.id) && m.runtime) add(m.id, typeof m.runtime === 'function' ? m.runtime(s.options) : m.runtime);
+  if (on.has('print')) add('print', PRINT_RUNTIME);
+  return parts;
+}
+
+// moduleOverrides: { id: { js, css } } — 이 프로젝트에서 제작기 AI 가 고친 모듈 (projects/<이름>/module-overrides/)
+export function skillsRuntime(skills, moduleOverrides = {}) {
+  return skillParts(skills).map((p) => moduleOverrides?.[p.id]?.js || p.js).join('\n');
+}
+
+// 스킬·모듈 하나의 원래 코드 (고치기 전 바탕). 없는 것은 null
+export function skillSource(id, skills = null) {
+  const s = normalizeSkills({ ...(skills || {}), enabled: [id] });
+  const js = skillParts(s).find((p) => p.id === id)?.js || '';
+  const css = skillCssParts(s).find((p) => p.id === id)?.css || '';
+  return js ? { js, css } : null;
 }
 
 // 앱 런타임과 켜 둔 스킬이 스스로 보내는 이벤트·공유 상태 (연결 분석에서 "보내는 곳 없음" 오류로 보지 않게)
@@ -531,13 +554,25 @@ export function skillsProvides(skills) {
   if (on.has('groups')) { events.push('groups:made', 'seats:made'); states.push('groups', 'seats'); }
   if (on.has('timer')) events.push('timer:start', 'timer:pause', 'timer:tick', 'timer:end', 'timer:reset');
   if (on.has('sheets')) { events.push('sheets:loaded', 'sheets:saved', 'sheets:error', 'sheets:queued'); states.push('sheet'); }
+  for (const m of MODULES) if (on.has(m.id) && m.provides) { events.push(...(m.provides.events || [])); states.push(...(m.provides.states || [])); }
   if (on.has('print')) events.push('print:start');
   return { events, states };
 }
 
-export function skillsCss(skills) {
+export function skillCssParts(skills) {
   const on = new Set(normalizeSkills(skills).enabled);
-  return [on.has('groups') && GROUPS_CSS, on.has('timer') && TIMER_CSS, on.has('sheets') && SHEETS_CSS, on.has('qr') && QR_CSS, on.has('print') && PRINT_CSS].filter(Boolean).join('\n');
+  return [
+    ['groups', GROUPS_CSS], ['timer', TIMER_CSS], ['sheets', SHEETS_CSS], ['qr', QR_CSS],
+    ...MODULES.map((m) => [m.id, m.css]),
+    ['print', PRINT_CSS],
+  ].filter(([id, css]) => on.has(id) && css).map(([id, css]) => ({ id, css }));
+}
+
+export function skillsCss(skills, moduleOverrides = {}) {
+  const parts = skillCssParts(skills);
+  const ids = new Set(parts.map((p) => p.id));
+  const extra = Object.entries(moduleOverrides || {}).filter(([id, o]) => o?.css && !ids.has(id) && normalizeSkills(skills).enabled.includes(id)).map(([, o]) => o.css);
+  return [...parts.map((p) => (moduleOverrides?.[p.id]?.css ?? p.css)), ...extra].filter(Boolean).join('\n');
 }
 
 // 영역을 만드는 AI 에게 줄 사용법 (켜 둔 스킬만)
@@ -553,8 +588,11 @@ const GUIDE = {
   qr: `- 🔳 QR 코드: 외부 QR 라이브러리·API 를 쓰지 말고 app.qr.render('#칸', 주소, { size: 200, caption: true }) 로 그리세요. SVG 글자: app.qr.svg(글, { size }), 캔버스: app.qr.canvas(글, { size }), PNG 저장 버튼: app.qr.download(글, '파일이름.png'). 오류 정정 { ecc: 'L'|'M'|'Q'|'H' } (기본 M). 인터넷 없이 됩니다.`,
 };
 
+// 스킬·모듈 하나의 사용법 (채팅 AI 가 모듈로 넣은 기능을 고칠 때 씀)
+export const skillGuide = (id) => GUIDE[id] || moduleOf(id)?.guide || '';
+
 export function skillsPromptSection(skills) {
   const s = normalizeSkills(skills);
   if (!s.enabled.length) return '';
-  return `\n# 이 앱에 켜진 스킬 (window.app 에 이미 들어 있는 기능 — 직접 다시 만들지 말고 이것을 쓰세요)\n${s.enabled.map((id) => GUIDE[id]).join('\n')}\n`;
+  return `\n# 이 앱에 켜진 스킬 (window.app 에 이미 들어 있는 기능 — 직접 다시 만들지 말고 이것을 쓰세요)\n${s.enabled.map((id) => GUIDE[id] || moduleOf(id)?.guide).filter(Boolean).join('\n')}\n`;
 }
