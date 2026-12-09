@@ -4885,25 +4885,89 @@ $('#btnSettings').addEventListener('click', async () => {
   showSection();
   $('#setProvider').addEventListener('change', showSection);
   if (!window.__WEB_STANDALONE__ && $('#cliDetectList')) {
-    const loadCliDetect = (force = false) => {
+    // 💻 구독 CLI 준비: Gemini CLI · Claude Code · Codex 는 ① 설치 → ② 로그인 → ③ 시험 을 버튼으로 (lib/cli-setup.js, /api/ai-bridge 와 같은 동작)
+    // 설치는 관리자 권한 없이 사용자 폴더(.webapp-ide)에, 로그인은 공식 로그인 창 + 브라우저. 줄을 누르면 그 CLI 를 고른다.
+    const READY_IDS = ['gemini', 'claude', 'codex'];
+    let cliState = null;
+    let cliOthers = [];
+    let cliBusy = '';
+    let cliPoll = null;
+    const cliWait = {};
+    const cliMsg = {};
+    const drawCli = () => {
+      const box = $('#cliDetectList');
+      if (!box || !cliState) return;
+      const pick = $('#setCliPreset')?.value;
+      box.style.display = 'grid';
+      box.innerHTML = cliState.filter((c) => READY_IDS.includes(c.id)).map((c) => {
+        const job = c.job && (c.job.state === 'running' || c.job.state === 'queued');
+        const step = !c.installed ? 1 : !c.loggedIn ? 2 : 3;
+        const btn = job ? `<button type="button" class="btn small" disabled><span class="bridge-spin"></span>${c.job.state === 'queued' ? '설치 대기 중…' : '설치 중…'}</button>`
+          : !c.installed ? `<button type="button" class="btn small primary" data-cli-do="install" data-cli="${c.id}" ${cliBusy ? 'disabled' : ''}>설치</button>`
+          : !c.loggedIn ? (cliWait[c.id] ? '<button type="button" class="btn small" disabled><span class="bridge-spin"></span>기다리는 중…</button>' : `<button type="button" class="btn small primary" data-cli-do="login" data-cli="${c.id}" ${cliBusy ? 'disabled' : ''}>로그인</button>`)
+          : `<button type="button" class="btn small" data-cli-do="test" data-cli="${c.id}" ${cliBusy ? 'disabled' : ''}>${cliBusy === 'test:' + c.id ? '시험 중…' : '시험'}</button>`;
+        const m = cliMsg[c.id] || (job ? { t: `인터넷에서 내려받는 중입니다 (${c.size}, 1~5분).` } : c.job && c.job.state === 'error' ? { t: c.job.error, err: true }
+          : cliWait[c.id] ? { t: '검은 창과 브라우저가 열려요. 브라우저에서 계정으로 로그인하고 [허용] 을 누르세요 (Gemini 는 창에 [Y/n] 이 나오면 Enter). 다 되면 여기가 저절로 바뀝니다.' } : null);
+        return `<div class="cli-ready${pick === c.id ? ' picked' : ''}${step === 3 ? ' ok' : ''}" data-cli-pick="${c.id}">
+          <span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}${pick === c.id ? ' · 사용 중' : ''}</span></span>${btn}
+          <span class="bridge-steps"><span class="${step > 1 ? 'done' : 'now'}">① 설치${step > 1 ? ' ✓' : ''}</span><span class="${step > 2 ? 'done' : step === 2 ? 'now' : ''}">② 로그인${step > 2 ? ' ✓' : ''}</span><span class="${step === 3 ? 'now' : ''}">③ 시험${cliMsg[c.id]?.ok ? ' ✓' : ''}</span></span>
+          ${m ? `<span class="cli-ready-msg ${m.err ? 'err' : m.ok ? 'ok' : ''}">${esc(m.t)}</span>` : ''}</div>`;
+      }).join('') + `<div class="cli-ready-more">${cliOthers.filter((c) => !READY_IDS.includes(c.id) && c.id !== 'custom').map((c) =>
+        `<button type="button" class="btn small ${c.installed ? '' : 'ghost'}" data-cli-pick="${esc(c.id)}" title="${esc(c.path || c.note)}">${c.installed ? '✅' : '○'} ${esc(c.bin)} ${c.installed ? '(설치됨)' : '(미설치)'}</button>`).join('')}
+        <button type="button" class="btn small ghost" id="btnCliRedetect" title="설치·로그인 다시 확인">↻</button>
+        <span class="muted small-note">줄을 누르면 그 CLI 로 바이브 코딩합니다.</span></div>`;
+    };
+    const pollCli = () => {
+      clearTimeout(cliPoll);
+      for (const [id, t0] of Object.entries(cliWait)) if (Date.now() - t0 > 600000) delete cliWait[id];
+      const busy = cliState && cliState.some((c) => (c.job && ['running', 'queued'].includes(c.job.state)) || (cliWait[c.id] && !c.loggedIn));
+      if (!busy) return;
+      cliPoll = setTimeout(() => loadCliDetect().then(pollCli), 2500);
+    };
+    const loadCliDetect = async (force = false) => {
       const box = $('#cliDetectList');
       if (!box) return;
-      box.innerHTML = '<span class="muted small-note">설치된 CLI 확인 중…</span>';
-      api('GET', `/api/cli/detect${force ? '?force=1' : ''}`).then(({ clis }) => {
+      if (!cliState) box.innerHTML = '<span class="muted small-note">설치된 CLI 확인 중…</span>';
+      try {
+        const [bridgeSt, det] = await Promise.all([api('GET', '/api/ai-bridge'), api('GET', `/api/cli/detect${force ? '?force=1' : ''}`)]);
         if (!$('#cliDetectList')) return;
-        box.innerHTML = (clis || []).filter((c) => c.id !== 'custom').map((c) =>
-          `<button type="button" class="btn small ${c.installed ? '' : 'ghost'}" data-cli-pick="${esc(c.id)}" title="${esc(c.path || c.note)}">${c.installed ? '✅' : '○'} ${esc(c.bin)} ${c.installed ? '(설치됨)' : '(미설치)'}</button>`,
-        ).join('') + '<button type="button" class="btn small ghost" id="btnCliRedetect" title="설치 여부 다시 확인">↻</button>';
-      }).catch((e) => {
+        cliState = bridgeSt.clis || [];
+        cliOthers = det.clis || [];
+        for (const c of cliState) if (cliWait[c.id] && c.loggedIn) { delete cliWait[c.id]; cliMsg[c.id] = { t: '로그인됐어요 ✓ [시험] 을 눌러 보세요. 열린 검은 창은 닫아도 됩니다.', ok: false }; }
+        drawCli();
+      } catch (e) {
         if (!$('#cliDetectList')) return;
         box.innerHTML = `<span class="err small-note">⚠ 자동 감지 실패 (${esc(e.message)}) — 웹앱제작기 서버를 재시작한 뒤 다시 열어 주세요.</span>`;
-      });
+      }
     };
-    $('#cliDetectList').addEventListener('click', (ev) => {
-      if (ev.target.closest('#btnCliRedetect')) return loadCliDetect(true);
+    $('#cliDetectList').addEventListener('click', async (ev) => {
+      if (ev.target.closest('#btnCliRedetect')) { loadCliDetect(true); return; }
+      const act = ev.target.closest('[data-cli-do]');
+      if (act) {
+        const id = act.dataset.cli;
+        const what = act.dataset.cliDo;
+        cliBusy = what + ':' + id;
+        if (what === 'test') cliMsg[id] = { t: '물어보는 중… (10~60초)' };
+        if (what === 'install') delete cliMsg[id];
+        drawCli();
+        try {
+          const st = await api('POST', '/api/ai-bridge', { action: what, cli: id });
+          cliState = st.clis || cliState;
+          if (what === 'login') { cliWait[id] = Date.now(); delete cliMsg[id]; }
+          if (st.test) cliMsg[id] = st.test.ok ? { t: `✓ 답함 (${(st.test.ms / 1000).toFixed(1)}초): ${st.test.text}`, ok: true } : { t: st.test.error, err: true };
+          if ($('#setCliPreset')) $('#setCliPreset').value = id;
+        } catch (e) {
+          cliMsg[id] = { t: e.message, err: true };
+        }
+        cliBusy = '';
+        drawCli();
+        pollCli();
+        return;
+      }
       const b = ev.target.closest('[data-cli-pick]');
-      if (b && $('#setCliPreset')) $('#setCliPreset').value = b.dataset.cliPick;
+      if (b && $('#setCliPreset')) { $('#setCliPreset').value = b.dataset.cliPick; drawCli(); }
     });
+    $('#setCliPreset')?.addEventListener('change', drawCli);
     loadCliDetect(false);
   }
 
