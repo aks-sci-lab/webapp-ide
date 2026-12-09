@@ -263,7 +263,15 @@ test('채팅 하네스: 모듈 켜기는 바로, 끄기는 확인, 모르는 모
   assert.deepEqual(off.reply.modules, []);
   assert.equal(off.reply.options[0].action, 'module');
   assert.deepEqual(off.reply.options[0].module, { id: 'bluetooth', on: false });
-  assert.match(off.reply.options[0].desc, /sensor/);
+  // 끄면서 쓰던 칸도 함께 정리한다 (끄기만 하면 칸에 app.ble.mount 가 남아 오류)
+  assert.deepEqual(off.reply.options[0].targets, ['sensor']);
+  assert.match(off.reply.options[0].prompt, /app\.ble/);
+  assert.match(off.reply.options[0].desc, /1곳/);
+  // 끄면서 칸을 고치는 지시에 '모두 없애라'가 있어도 경고를 두 번 띄우지 않는다
+  const off2 = checkChatResponse(JSON.stringify({ replyType: 'execute', answer: '뺄게요', executeAction: 'edit', executePrompt: '타이머와 관련된 것을 모두 없애라', targets: ['sensor'], modules: [{ id: 'bluetooth', on: false }] }), { ...mods, regionIds: ['sensor'] });
+  assert.doesNotMatch(off2.reply.answer, /되돌리기 어려운 일/);
+  assert.equal(off2.reply.options[0].prompt, '타이머와 관련된 것을 모두 없애라');
+  assert.equal(off2.reply.options.filter((o) => o.prompt === '타이머와 관련된 것을 모두 없애라').length, 1);
   const q = checkChatResponse(JSON.stringify({ replyType: 'answer', answer: '켜기', modules: [{ id: 'timer', on: true }] }), { ...mods, allowExecute: false });
   assert.deepEqual(q.reply.modules, []);
   assert.equal(q.reply.options[0].module.id, 'timer');

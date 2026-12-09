@@ -1965,10 +1965,16 @@ function stopWfProgress() {
 async function quickUndoLatest() {
   try {
     const { list } = await api('GET', '/api/snapshots');
-    if (!list?.length) return toast('되돌릴 백업 기록이 아직 없습니다', true);
-    const latest = list[0];
+    // 되돌릴 때마다 '되돌리기 전 자동 저장'이 새로 생긴다 → 그것과 이미 되돌린 백업은 건너뛰어야
+    // 여러 번 누를 때 두 상태를 오가지 않고 점점 더 앞으로 간다
+    const usedKey = `ide-undo-used:${$('#projectSel')?.value || 'my-app'}`;
+    const used = new Set(JSON.parse(localStorage.getItem(usedKey) || '[]'));
+    const latest = (list || []).find((x) => !used.has(x.id) && !/^되돌리기 전 자동 저장/.test(x.label || ''));
+    if (!latest) return toast('더 되돌릴 백업 기록이 없습니다', true);
     if (!(await confirmBox(`가장 최근 백업으로 되돌릴까요?\n\n• ${latest.label || latest.id}\n• 시각: ${new Date(latest.createdAt).toLocaleString('ko-KR')}`, '되돌리기'))) return;
     await api('POST', `/api/snapshots/${encodeURIComponent(latest.id)}/restore`);
+    used.add(latest.id);
+    localStorage.setItem(usedKey, JSON.stringify([...used].slice(-200)));
     toast('이전 백업 상태로 되돌렸습니다');
     setTimeout(() => location.reload(), 400);
   } catch (e) {
@@ -5423,7 +5429,9 @@ function renderLivePanel() {
         <button type="button" class="btn tiny ghost" data-pr-archive="${esc(pr.id)}">📜 원본 로그 보기</button>
       </div>
     </details>`).join('');
+  const pro = document.body.classList.contains('pro-mode');
   const itemsHtml = liveActivities.map((a, idx) => {
+    if (!pro && /^↻ 파일 변경 감지/.test(String(a.text || ''))) return '';
     if (a.kind === 'ai') {
       const opts = (a.options || []).map((o, oi) => `
         <button type="button" class="pl-opt-btn" data-pl-opt="${idx}:${oi}">
@@ -5437,12 +5445,21 @@ function renderLivePanel() {
         ${opts ? `<div class="pl-opts"><span class="muted" style="font-size:11px">${a.replyType === 'plan' ? '이 방향으로 진행할까요?' : a.replyType === 'clarify' ? '원하는 방향을 고르거나 아래에 직접 답하세요:' : '진행방향을 선택하세요:'}</span>${opts}</div>` : ''}
       </div>`;
     }
+    // 쉬운 모드: "[세션 전달 완료 · rec-table] view.html: <div id=…>" 같은 코드 말 대신 어느 칸을 고쳤는지만
+    const hand = !document.body.classList.contains('pro-mode') && /^\[세션 전달 완료 · ([a-z][a-z0-9-]*)\]/.exec(String(a.text || ''));
+    if (hand) return `<div class="pl-item ok"><time>${esc(fmtTime(a.ts))}</time>✓ "${esc(region(hand[1])?.title || hand[1])}" 칸을 고쳤어요</div>`;
     return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)}</div>`;
   }).join('');
   box.innerHTML = (prHtml + itemsHtml) || '<span class="muted">아래 입력창에 <b>수정 요청</b>이나 <b>질문</b>을 적으면 변경 진행 상황과 AI 답변·진행방향 선택지가 여기에 표시됩니다.</span>';
   box.scrollTop = box.scrollHeight;
 }
+// 휴대폰 너비에서 대화 현황 칸은 머리를 눌러 접고 펼친다 (AI 답이 오면 저절로 펼침)
+$('#previewLivePanel .pl-head')?.addEventListener('click', (ev) => {
+  if (ev.target.closest('button')) return;
+  $('#previewLivePanel').classList.toggle('folded');
+});
 function pushLiveActivity(kind, text, extra = {}) {
+  if (kind === 'ai' || kind === 'err') $('#previewLivePanel')?.classList.remove('folded');
   const now = new Date();
   const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
   liveActivities.push({ kind, ts, text, ...extra });
@@ -5501,7 +5518,12 @@ document.addEventListener('click', (ev) => {
     const [aiIdx, optIdx] = optBtn.dataset.plOpt.split(':').map(Number);
     const opt = liveActivities[aiIdx]?.options?.[optIdx];
     if (!opt) return;
-    if (opt.action === 'module' && opt.module) return applyModuleChanges([opt.module]);
+    if (opt.action === 'module' && opt.module) {
+      // 기능을 빼면서 그 기능을 쓰던 칸도 함께 정리 (끄기만 하면 칸에 버튼·호출이 남는다)
+      const tg = (opt.targets || []).filter((id) => region(id));
+      if (opt.module.on || !opt.prompt || !tg.length) return applyModuleChanges([opt.module]);
+      return moduleOffWithCleanup(opt.module.id, opt.prompt, tg);
+    }
     if (opt.action === 'module-reset' && opt.moduleId) {
       return api('DELETE', `/api/modules/${encodeURIComponent(opt.moduleId)}/override`).then(() => {
         pushLiveActivity('ok', `↩ ${opt.moduleId} 모듈을 원래대로 되돌렸습니다`);
@@ -5633,12 +5655,49 @@ async function applyModuleChanges(changes = []) {
   }
 }
 
+// 넣은 기능(모듈)을 빼면서 그 기능을 쓰던 칸의 코드·버튼도 함께 정리한다
+// (끄기만 하면 칸에 app.ble.mount 같은 호출이 남아 "Cannot read properties of undefined" 오류 글이 앱에 보인다)
+const MODULE_API = { bluetooth: 'ble', aiChat: 'ai' };
+async function moduleOffWithCleanup(moduleId, prompt, targets) {
+  const tg = targets.filter((id) => region(id));
+  const req = prompt || `넣은 기능 "${moduleId}" 를 앱에서 뺐습니다. 이 영역에서 그 기능을 부르는 코드(app.${MODULE_API[moduleId] || moduleId}.… 호출)와 그 기능을 보여 주던 칸·버튼·안내 글을 지우고, 나머지 기능·자료 처리는 그대로 두세요.`;
+  setLiveState('기능 빼는 중…', true);
+  try {
+    await api('POST', '/api/snapshots', { label: `기능 빼기 전: ${moduleId}`, auto: true }).catch(() => {});
+    await applyModuleChanges([{ id: moduleId, on: false }]);
+    for (const rid of tg) {
+      const res = await generateRegion(rid, req, '', { review: false });
+      pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ ${region(rid)?.title || rid} 칸에서도 지웠어요` : `✗ ${region(rid)?.title || rid} 칸 정리 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
+    }
+    if (tg.length) await recheckConnected({ regions: tg }).catch(() => {});
+    reloadPreview();
+    renderAll();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    setLiveState('대기 중', false);
+  }
+}
+// 🧩 스킬 창에서 쓰는 칸이 있는 기능을 끌 때
+async function offerModuleOff(moduleId, title, used) {
+  const names = used.map((id) => `"${region(id)?.title || id}"`).join(', ');
+  const ok = await confirmBox(`${title} 기능을 쓰는 칸이 ${used.length}곳 있어요: ${names}\n\n끄기만 하면 그 칸에 오류 글이 보일 수 있어요. 기능을 끄면서 그 칸에서도 함께 지울까요? (AI 가 칸마다 고쳐요. ↩ 되돌리기로 돌아올 수 있어요)`, '함께 지우고 끄기');
+  if (ok) await moduleOffWithCleanup(moduleId, '', used);
+}
+
 async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const inp = $('#previewPromptInput');
   const btn = $('#btnPreviewPromptRun');
   let text = (overrideText || inp?.value || '').trim();
   if (!text) return toast('질문하거나 수정할 내용을 아래 입력창에 적어 주세요', true);
   const forceMode = overrideMode || previewPromptMode;
+  // 아직 만든 화면이 없으면 대화로 보내지 않는다 (답이 시작 카드에 가려 안 보이고, 고칠 영역도 없음)
+  // → 적은 한 줄을 그대로 🧭 길잡이 '직접 적기'에 넣고 바로 질문으로
+  if (!overrideText && forceMode !== 'question' && !allRegions().some((r) => !isContainer(r))) {
+    if (inp) inp.value = '';
+    toast('🧭 아직 만든 화면이 없어요. 적은 내용으로 몇 가지만 물어보고 바로 만들게요');
+    return openGuide({ kind: 'custom', oneLiner: text, go: true });
+  }
   // 🧭 "예쁘게", "안 돼" 같은 막연한 요청은 보내기 전에 눌러서 고르게 한다 (선택지·질문 모드·요소 찍기는 그대로)
   if (!overrideText && forceMode !== 'question' && !state.inspected) {
     const refined = await refineVagueRequest(text);
@@ -5787,7 +5846,8 @@ function startLiveWatch() {
       badge.classList.add('pulse');
       setTimeout(() => { badge.textContent = '● 자동 갱신'; badge.classList.remove('pulse'); }, 1800);
     }
-    pushLiveActivity('ok', `↻ 파일 변경 감지: ${msg.file}`);
+    // 파일 이름은 코딩을 모르는 사용자에게 뜻이 없다 → 전문가 모드에서만 남긴다
+    if (document.body.classList.contains('pro-mode')) pushLiveActivity('ok', `↻ 파일 변경 감지: ${msg.file}`);
     if (msg.file === 'layout.json') {
       state.layout = await api('GET', '/api/layout').catch(() => state.layout);
       renderAll();
@@ -5883,6 +5943,8 @@ async function boot() {
   });
   initSkillsPanel({
     reloadPreview: () => reloadPreview(),
+    moduleUsedIn: async (id) => ((await api('GET', '/api/modules')).modules.find((m) => m.id === id)?.usedIn || []).filter((rid) => region(rid)),
+    offerModuleOff: (id, title, used) => offerModuleOff(id, title, used),
     appendAppPrompt: (text) => {
       // 같은 양식을 다시 넣으면 앞에 넣은 것을 새 분석으로 바꾼다 (설명에 같은 표가 여러 번 쌓이지 않게)
       const head = text.split('\n')[0];

@@ -1037,3 +1037,20 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 .dlg-body .cli-ready-msg.ok { color: var(--ok); }
 .dlg-body .cli-ready-msg.err { color: var(--danger); }
 .dlg-body .cli-ready-more { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* ── 휴대폰 너비: 제작기 화면이 조각나지 않게 (위 도구줄은 한 줄 가로 밀기, 미리보기 위·대화 현황 아래) ── */
+@media (max-width: 760px) {
+  .topbar { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .topbar::-webkit-scrollbar { display: none; }
+  .topbar > * { flex: none; }
+  .topbar .spacer { display: none; }
+  .topbar .app-name { width: 9em; }
+  .preview-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .preview-live-panel { border-left: 0; border-top: 1px solid var(--line); max-height: 36vh; }
+  .preview-live-panel.folded .pl-log, .preview-live-panel.folded .pl-target { display: none; }
+  .preview-live-panel .pl-head { cursor: pointer; }
+  .preview-live-panel .pl-head::after { content: '▾ 접기'; font-size: 11px; color: var(--muted); }
+  .preview-live-panel.folded .pl-head::after { content: '▴ 펼치기'; }
+  .preview-prompt-bar .pp-mode-seg { display: none; }
+  .preview-prompt-bar #previewPromptInput { min-width: 0; flex: 1; }
+}

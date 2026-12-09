@@ -754,6 +754,7 @@ export function updateStartCard() {
         <p>코딩을 몰라도 괜찮아요. 몇 가지만 눌러서 고르면 요청서를 만들어 드려요.</p>
         <div class="gd-kinds">${APP_KINDS.map((x) => `<button type="button" class="gd-kind" data-start-kind="${x.id}"><span class="gd-kind-ic">${x.icon}</span><b>${esc(x.title)}</b></button>`).join('')}</div>
         <div class="gd-ideas gd-start-ideas"><span>학교 밖 앱도 돼요</span>${IDEA_EXAMPLES.slice(0, 4).map((x, i) => `<button type="button" class="gd-idea" data-start-idea="${i}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>
+        <p class="gd-start-tip">💬 아래 입력창에 만들고 싶은 앱을 한 줄로 적어도 돼요. 몇 가지만 골라 주면 바로 만들어요.</p>
       </div>`;
     card.addEventListener('click', (ev) => {
       const idea = ev.target.closest('[data-start-idea]');
@@ -793,7 +794,7 @@ export async function openGuide(opts = {}) {
     G.step = G.spec ? 'spec' : 'kind';
   }
   openSheet();
-  if (opts.kind && opts.kind !== 'custom') loadQuestions();
+  if (opts.kind && (opts.kind !== 'custom' || (opts.go && G.oneLiner.trim()))) loadQuestions();
   else if (opts.kind === 'custom') setTimeout(() => sheet.querySelector('[data-gd-in="oneLiner"]')?.focus(), 60);
 }
 
