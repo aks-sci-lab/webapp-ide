@@ -216,7 +216,7 @@ export function templateDecisionLines(tpl) {
     `- [실험 틀] ${t.title}: 표 열 ${t.table.join(' · ')} — 열 이름·단위를 그대로 쓸 것`,
     t.graph.shape === 'bar'
       ? `- [실험 틀] 그래프는 app.lab.bars 로 조건별 평균 막대(±표준편차)와 각 회 점. 가로 ${t.graph.x}, 세로 ${t.graph.y}`
-      : `- [실험 틀] 그래프는 app.lab.chart 에 fit '${g.fit}' (${g.label}). 가로 ${t.graph.x}, 세로 ${t.graph.y}`,
+      : `- [실험 틀] 그래프는 app.lab.chart 에 fit '${g.fit}' (${g.label}). 가로 ${t.graph.x}, 세로 ${t.graph.y}${g.fit === 'exp' ? `. fit 'exp' 에는 꼭 base: ${t.rest ? '쉴 때 심박수' : t.room ? '방 온도' : '다가가는 값'}(사람이 적은 값)을 넘기고, app.lab.fit 도 같은 base 로 — 안 넘기면 바닥값이 엉뚱하게 잡혀 반쯤 돌아온 시간이 틀려요` : ''}`,
     `- [실험 틀] 안전 점검 항목: ${t.safety.join(' / ')} (교사가 고칠 수 있게)`,
     ...(t.theory ? [`- [실험 틀] 이론값: ${t.theory.how}`] : []),
     ...(t.derive?.length ? [`- [실험 틀] 계산해 보일 것(분석 화면 한 영역이 한 번 계산해 app.set('lab:result', …) 로 나누고, 다른 화면은 그 값을 읽기 — 숫자가 서로 다르지 않게): ${t.derive.join(' / ')}`] : []),
