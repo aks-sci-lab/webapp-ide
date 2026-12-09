@@ -169,3 +169,9 @@ test('응답 검사: "모두 지우기"는 사용자가 한 말로 본다 (AI �
   const clear = ask('새로 시작하고 싶어', 'localStorage.clear() 를 부르세요');
   assert.equal(clear.reply.replyType, 'clarify');
 });
+
+test('빈 칸 18개를 모두 채우는 execute 는 targets 를 10개로 자르지 않는다', () => {
+  const ids = Array.from({ length: 18 }, (_, i) => `r${i + 1}`);
+  const r = checkChatResponse(JSON.stringify({ replyType: 'execute', answer: '빈 칸을 모두 채울게요.', executeAction: 'edit', executePrompt: '정해 둔 할 일대로 처음부터 만드세요.', targets: ids }), { regionIds: ids, syntaxCheck });
+  assert.equal(r.reply.targets.length, 18);
+});
