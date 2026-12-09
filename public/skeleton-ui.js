@@ -162,8 +162,32 @@ export function regionSkeletonHtml(r, html = '') {
 }
 
 // 넘치는 영역은 아래를 흐리게 (renderCanvas 뒤에 부름)
+// 1줄 머리글처럼 낮은 영역에서 부품이 위아래로 쌓이면 눌려서 안 보이고 누를 수도 없다 → 옆으로 늘어놓는다
+const ROW_MAX_H = 90;
+const watched = new WeakSet();
 export function markOverflow(root) {
-  root.querySelectorAll('.sk-parts').forEach((el) => el.classList.toggle('fade', el.scrollHeight > el.clientHeight + 2));
+  // 캔버스가 숨어 있을 때 그려지면 높이를 잴 수 없다 → 크기가 바뀌면(보이게 되면) 다시 잰다
+  if (!watched.has(root) && typeof ResizeObserver === 'function') {
+    watched.add(root);
+    let raf = 0;
+    new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => markOverflow(root)); }).observe(root);
+  }
+  root.querySelectorAll('.sk-parts').forEach((el) => {
+    if (!el.clientWidth) return;
+    el.classList.remove('row');
+    const over = el.scrollHeight > el.clientHeight + 2;
+    if (over && el.clientHeight < ROW_MAX_H && el.children.length > 1) el.classList.add('row');
+    el.classList.toggle('fade', !el.classList.contains('row') && el.scrollHeight > el.clientHeight + 2);
+  });
+}
+// 부품을 넣은 뒤에도 영역이 좁아 다 안 보이면 알려 준다
+function warnIfCramped(id) {
+  setTimeout(() => {
+    const el = document.querySelector(`#canvas [data-id="${CSS.escape(id)}"] .sk-parts`);
+    if (!el) return;
+    const cramped = el.classList.contains('row') ? el.scrollWidth > el.clientWidth + 2 : el.scrollHeight > el.clientHeight + 2;
+    if (cramped) H.toast('이 칸이 좁아서 부품이 다 안 보여요. 칸 아래쪽 가장자리를 끌어 늘리거나, 부품을 다른 칸으로 옮겨 주세요', true);
+  }, 60);
 }
 
 // ── 축소 그림 ──
@@ -314,10 +338,11 @@ function dropTarget(ev) {
   const r = H.getRegion(el.dataset.id);
   if (!r) return null;
   const kids = [...el.querySelectorAll('.sk-parts > .sk-part')];
+  const row = Boolean(el.querySelector('.sk-parts.row'));
   let idx = kids.length;
   for (let i = 0; i < kids.length; i++) {
     const b = kids[i].getBoundingClientRect();
-    if (ev.clientY < b.top + b.height / 2) { idx = i; break; }
+    if (row ? ev.clientX < b.left + b.width / 2 : ev.clientY < b.top + b.height / 2) { idx = i; break; }
   }
   return { el, r, idx, kids };
 }
@@ -389,6 +414,7 @@ function onUp() {
     H.select(to.id);
     commit();
     H.toast(`"${to.title || to.id}"에 ⭐ ${c.name}을(를) 넣었어요 · 원본을 고치면 여기도 같이 바뀌어요`);
+    warnIfCramped(to.id);
     return;
   }
   if (d.kind === 'tile') {
@@ -400,6 +426,7 @@ function onUp() {
     H.select(to.id);
     commit();
     H.toast(`"${to.title || to.id}"에 ${PART_KINDS[d.t].name}을(를) 넣었어요 · 누르면 글자를 고칠 수 있어요`);
+    warnIfCramped(to.id);
     return;
   }
   const from = H.getRegion(d.rid);

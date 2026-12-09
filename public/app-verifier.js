@@ -66,7 +66,8 @@ export function countVerifyIssues(report) {
   const viewportErr = vp ? vp.errorCount : 0;
   const viewportWarn = vp ? vp.warnCount : 0;
   const storeWarn = (report.storeKeyIssues || []).length;
-  const totalErrors = syntax + connErr + localErr + runtime + blankScreens + testFail + exploreErr + fieldErr + security + viewportErr;
+  const staleTests = report.staleTests ? 1 : 0;
+  const totalErrors = syntax + connErr + localErr + runtime + blankScreens + testFail + exploreErr + fieldErr + security + viewportErr + staleTests;
   return { viewportErr, viewportWarn, viewportRan: Boolean(vp), syntax, connErr, connWarn, localErr, localWarn, runtime, blankScreens, testsTotal: tests.length, testPass, testFail, testSuspect, exploreErr, exploreWarn, exploreRan: Boolean(ex), fieldErr, security, storeWarn, totalErrors };
 }
 
@@ -105,6 +106,7 @@ export function renderVerifyReport(report, esc, chip) {
       <div><b class="ok">${mounted.filter((m) => m.width > 0 && m.height > 0).length} / ${mounted.length || report.regions}</b><span>렌더링된 영역</span></div>
     </div>
 
+    ${report.staleTests ? `<div class="q-group error"><b>⚠ ${esc(report.staleTests)}</b></div>` : ''}
     ${report.browserError ? `<div class="q-group"><b>⚠ ${esc(report.browserError)}</b><div class="q-item"><span class="muted">문법·연결·로컬 실행 검사 결과는 아래에 그대로 있습니다.</span></div></div>` : ''}
 
     ${report.explore ? (report.explore.error ? `<div class="q-group"><b>🖱 직접 조작 점검을 끝내지 못했습니다</b><div class="q-item"><span class="muted">${esc(report.explore.error)}</span></div></div>` : `
