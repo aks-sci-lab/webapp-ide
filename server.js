@@ -1488,6 +1488,8 @@ const PURPOSE_SESSION = {
   plan: 'integrated', 'plan-layout-fix': 'integrated', 'shared-css': 'integrated', region: 'region', 'region-fix': 'region', 'tests-gen': 'verify',
   'describe-workload': 'integrated', 'skeleton-read': 'region', 'feature-names': 'verify', 'chat-summary': 'integrated',
   'chat-ask': 'integrated', 'chat-repair': 'integrated', 'guide-questions': 'integrated', 'guide-repair': 'integrated', 'module-edit': 'region', 'module-edit-repair': 'region',
+  // 계획 검토는 계획을 쓴 모델과 따로: 가벼운 모델 칸(PURPOSE_ROUTE)에는 넣지 않고, 검증 세션 전용 모델이 있으면 그 모델이 본다
+  'plan-review': 'verify',
 };
 function applyModelOverride(settings, override, tier) {
   const s = { ...settings, provider: override.provider, tier };
