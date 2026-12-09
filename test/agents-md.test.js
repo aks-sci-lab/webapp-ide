@@ -35,6 +35,7 @@ test('buildProjectAgentsMd: 앱 설명·지도·켜고 끈 기능·결정 메모
   assert.match(md, /- 학생 이름을 답에 쓰지 않기/);
   assert.match(md, /`layout\.json` \| ⛔/);
   assert.match(md, /if \(A\.<이름>\) return;/);
+  assert.match(md, /## 8\. 파일 하나가 기본[\s\S]*사이트 프로젝트[\s\S]*사람에게 제안/);
   assert.match(md, /app-verify\.js" "출석부"/);
   assert.ok(md.length < 24000, 'Codex 기본 한도(32KiB) 안');
 });
