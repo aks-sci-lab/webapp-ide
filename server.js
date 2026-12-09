@@ -898,6 +898,7 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
       grid: { ...cur.grid, cols, rows, fill: sc.layout?.fill !== false, gap: cur.grid.gap ?? 8 },
       regions: placedRegs,
       breakpoints: { mobile },
+      ...(sc.audience === 'teacher' ? { audience: 'teacher' } : {}), // 🧑‍🏫 선생님 화면
     };
   };
 
@@ -1892,8 +1893,8 @@ app.post('/api/project/reorganize', wrap(async (req, res) => {
         layout.screens = [{ id: 'main', title: '메인 화면', grid: { ...(layout.grid || { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }) }, regions: layout.regions || [] }];
         layout.activeScreen = 'main';
       }
-      layout.screens.push({ id: wantScreen, title: String(n.screenTitle || n.title || wantScreen).slice(0, 30), grid: { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }, regions: [] });
-      log.push({ ok: true, text: `새 화면 "${String(n.screenTitle || n.title || wantScreen).slice(0, 30)}" 만듦` });
+      layout.screens.push({ id: wantScreen, title: String(n.screenTitle || n.title || wantScreen).slice(0, 30), grid: { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }, regions: [], ...(n.screenAudience === 'teacher' ? { audience: 'teacher' } : {}) });
+      log.push({ ok: true, text: `새 화면 "${String(n.screenTitle || n.title || wantScreen).slice(0, 30)}" 만듦${n.screenAudience === 'teacher' ? ' (🧑‍🏫 선생님 화면)' : ''}` });
     }
     const scr = layout.screens?.length ? (layout.screens.find((sc) => sc.id === wantScreen) || layout.screens[0]) : null;
     if (scr) {

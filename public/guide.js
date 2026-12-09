@@ -505,7 +505,7 @@ const fid = () => `f${Date.now().toString(36)}${(seq++).toString(36)}`;
 // 보기를 고르면 따로 생기는 화면 (예: 전자칠판에 띄울 선생님 수업 화면). 학생 화면과 섞지 않고 화면 하나로 둔다
 export const EXTRA_SCREENS = {
   board: {
-    id: 'board', title: '수업 화면(칠판)', items: [
+    id: 'board', title: '수업 화면(칠판)', teacher: true, items: [
       '전자칠판에 띄울 선생님 화면: 오늘 실험 목표·실험 순서(지금 단계 강조)·남은 시간 타이머를 멀리서도 보이게 아주 큰 글씨로 (⛶ 전체 화면 버튼)',
       '모둠별 진행(측정 완료·보고서 제출)을 선생님이 눌러 표시하기 — 다른 기기 값은 저절로 오지 않으니, 모둠 백업 파일을 불러오면 함께 채우기',
     ],
@@ -611,7 +611,7 @@ export function specToWorkload(spec) {
     labTemplate(s.template) ? `실험 틀: ${labTemplate(s.template).icon} ${labTemplate(s.template).title} (표 열·그래프 모양·안전 점검 항목은 아래 화면 줄 그대로)` : '',
     '',
     `화면 ${s.screens.length}개 (이 순서·이 이름 그대로):`,
-    ...s.screens.map((sc, i) => `${i + 1}. ${sc.title}\n${sc.items.map((it) => `   - ${it.text}`).join('\n') || '   - (자유롭게)'}`),
+    ...s.screens.map((sc, i) => `${i + 1}. ${sc.title}${EXTRA_SCREENS[sc.id]?.teacher ? ' — 🧑‍🏫 선생님 화면(학생에게는 숨김, 전자칠판에 띄움)' : ''}\n${sc.items.map((it) => `   - ${it.text}`).join('\n') || '   - (자유롭게)'}`),
     '',
     s.notes.length ? `알아 둘 점:\n${s.notes.map((n) => `- ${n}`).join('\n')}` : '',
     `디자인: 분위기 "${pick(DESIGN_MOODS, d.mood).label}", 글씨 ${pick(DESIGN_SIZES, d.size).label}, 모서리 ${pick(DESIGN_CORNERS, d.corner).label}, ${pick(DESIGN_NAVS, d.nav).rule}.`,
