@@ -541,6 +541,42 @@
       "uses": []
     },
     {
+      "id": "agent-mode",
+      "group": "edit",
+      "icon": "🧠",
+      "title": "큰 AI 에게 통째로 맡기기",
+      "what": "PC 에 로그인한 구독 CLI(Claude Code·Codex·Gemini CLI)가 프로젝트 폴더를 직접 고친다(앱 전체를 봄). 제작기는 시작 전 스냅샷 → 고쳐도 되는 파일(영역 3파일·shared/global.css) 밖 변경 되돌리기 → 바뀐 영역 자동 검사 → 문제면 한 번 더 부르기 → 그래도 나쁘면 그 영역만 원래대로 → 꺼 둔 기능 켜기.",
+      "ui": [
+        "위 막대 🧠 통째로 맡기기 (쉬운 모드: ⋯ 더 보기 카드)"
+      ],
+      "client": [
+        "public/agent-ui.js",
+        "public/agent.css"
+      ],
+      "routes": [
+        "GET /api/agent/ready",
+        "POST /api/agent/run"
+      ],
+      "lib": [
+        "lib/agent-mode.js"
+      ],
+      "ai": [
+        "agent",
+        "agent-repair"
+      ],
+      "data": [
+        ".snapshots/",
+        "AGENTS.md (통째로 맡기기 안내)"
+      ],
+      "next": [
+        "history"
+      ],
+      "uses": [
+        "app-map",
+        "region-build"
+      ]
+    },
+    {
       "id": "app-map",
       "group": "edit",
       "icon": "🗺",
@@ -782,7 +818,7 @@
         "POST /api/share/token",
         "POST /api/share/publish",
         "POST /api/share/manual",
-                "GET /api/share/zip"
+        "GET /api/share/zip"
       ],
       "lib": [
         "lib/share.js"

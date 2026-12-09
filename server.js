@@ -24,6 +24,7 @@ import * as aiBridge from './lib/ai-bridge.js';
 import * as cliSetup from './lib/cli-setup.js';
 import { Logger, requestContext, redact } from './lib/logger.js';
 import { Snapshots } from './lib/snapshots.js';
+import { runAgentTask, agentReady, isAgentRunning } from './lib/agent-mode.js';
 import { checkRegionOutput, jsSyntaxError, offSkillsUsed } from './lib/validate.js';
 import { scanConnections, analyzeAppJs, extractFunction } from './lib/analysis.js';
 import vm from 'node:vm';
@@ -1546,6 +1547,7 @@ const PURPOSE_ROUTE = {
   region: 'region', 'region-fix': 'fix', plan: 'plan', 'plan-layout-fix': 'plan', 'shared-css': 'css', 'tests-gen': 'describe',
   'describe-workload': 'describe', 'skeleton-read': 'describe', 'feature-names': 'describe', 'chat-summary': 'describe',
   'chat-repair': 'fix', 'guide-questions': 'describe', 'guide-repair': 'fix', 'module-edit': 'region', 'module-edit-repair': 'fix',
+  agent: 'plan', 'agent-repair': 'fix', // 🧠 통째로 맡기기: 구독 CLI 일 때만 쓰므로, 다른 제공자로 길이 바뀌면 주 설정의 CLI 를 그대로 씀
 };
 const PURPOSE_SESSION = {
   plan: 'integrated', 'plan-layout-fix': 'integrated', 'shared-css': 'integrated', region: 'region', 'region-fix': 'region', 'tests-gen': 'verify',
@@ -1553,6 +1555,7 @@ const PURPOSE_SESSION = {
   'chat-ask': 'integrated', 'chat-repair': 'integrated', 'guide-questions': 'integrated', 'guide-repair': 'integrated', 'module-edit': 'region', 'module-edit-repair': 'region',
   // 계획 검토는 계획을 쓴 모델과 따로: 가벼운 모델 칸(PURPOSE_ROUTE)에는 넣지 않고, 검증 세션 전용 모델이 있으면 그 모델이 본다
   'plan-review': 'verify',
+  agent: 'integrated', 'agent-repair': 'integrated',
 };
 function applyModelOverride(settings, override, tier) {
   const s = { ...settings, provider: override.provider, tier };
@@ -2090,6 +2093,45 @@ app.post('/api/regions/:id/generate', async (req, res) => {
     }
   } catch (err) {
     logger.event('error', { where: 'generate', region: req.params.id, message: errorMessage(err) });
+    send({ type: 'error', message: errorMessage(err) });
+  }
+  res.end();
+});
+
+// ── 🧠 큰 AI 에게 통째로 맡기기 (lib/agent-mode.js): 구독 CLI 가 프로젝트 폴더를 직접 고치고, 제작기가 되돌리기·검사로 지킨다 ──
+app.get('/api/agent/ready', wrap(async (req, res) => {
+  res.json({ ...agentReady(await getSettings()), running: isAgentRunning() });
+}));
+
+app.post('/api/agent/run', async (req, res) => {
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  const send = (obj) => { try { res.write(JSON.stringify(obj) + '\n'); } catch {} };
+  try {
+    const settings0 = await getSettings();
+    // 세션별 모델(통합 세션)이 구독 CLI 면 그 모델을, 아니면 주 설정의 CLI 를 그대로
+    const routed = routeSettings(settings0, 'agent');
+    const settings = routed.provider === 'cli' ? routed : settings0;
+    const ready = agentReady(settings);
+    if (!ready.ok) throw new Error(ready.message);
+    const request = String(req.body.request || '').slice(0, 6000);
+    let brief = req.body.brief ?? null;
+    if (!brief) {
+      // 🧭 길잡이로 만든 요청서가 있으면 체크리스트로 함께 보낸다
+      try { brief = JSON.parse(await fs.readFile(path.join(project.root, '.sessions', 'guide.json'), 'utf8'))?.spec || null; } catch {}
+    }
+    const dev = String(settings.agentCommand || '').trim(); // 시뮬레이션용 (scripts/agent-relay-cli.js 등)
+    const model = `${settings.cliPreset || 'cli'}${settings.cliModel ? `:${settings.cliModel}` : ''}`;
+    send({ type: 'stage', text: `🧠 ${ready.label} 에게 맡겨요` });
+    const result = await runAgentTask({
+      project, settings, request, brief,
+      command: dev, args: dev ? cli.splitArgs(settings.agentArgs || '') : null,
+      onEvent: (e) => send(e),
+      startLog: ({ round: attempt, prompt }) => logger.startAi({ purpose: attempt > 1 ? 'agent-repair' : 'agent', provider: 'cli', tier: settings.tier, model: dev ? `dev:${dev}` : model, system: '', prompt }),
+    });
+    logger.event('agent-run', { changed: result.changed, reverted: result.reverted, restored: result.restoredRegions, problems: result.problems.length, snapshot: result.snapshotId, error: result.error || undefined });
+    send({ type: 'done', ...result });
+  } catch (err) {
+    logger.event('error', { where: 'agent-run', message: errorMessage(err) });
     send({ type: 'error', message: errorMessage(err) });
   }
   res.end();

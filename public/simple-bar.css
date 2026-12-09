@@ -1,5 +1,5 @@
 /* 쉬운 모드 위쪽 막대: 꼭 쓰는 것만 남기고 나머지는 ⋯ 더 보기 시트로 (simple-bar.js) */
-body:not(.pro-mode) :is(#btnFeatureMap, #btnGuide, #btnQuickUndo, #btnSkills, #btnFieldErrors, #btnProMode, #btnSettings, #btnProjectHub, #btnManageProject) { display: none !important; }
+body:not(.pro-mode) :is(#btnFeatureMap, #btnGuide, #btnQuickUndo, #btnSkills, #btnFieldErrors, #btnProMode, #btnSettings, #btnProjectHub, #btnManageProject, #btnAgent) { display: none !important; }
 body.pro-mode #btnMore { display: none; }
 .more-btn { font-weight: 600; }
 
