@@ -55,6 +55,9 @@
 .gd-kind small { color: var(--muted); font-size: 12px; line-height: 1.4; }
 .gd-ideas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .gd-ideas > span { color: var(--muted); font-size: 12px; margin-right: 2px; }
+.gd-labhint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); font-size: 13px; }
+.gd-labhint[hidden] { display: none; }
+.gd-labhint > span { flex: 1 1 200px; }
 .gd-idea { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel, transparent); color: inherit; font-size: 13px; cursor: pointer; }
 .gd-idea:active { transform: scale(.97); }
 .gd-start-ideas { justify-content: center; margin-top: 12px; }

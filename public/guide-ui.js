@@ -5,7 +5,7 @@ import { $, api, esc, toast } from './ui-core.js';
 import {
   APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
   buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
-  recommendModules, applyModulesToSpec,
+  recommendModules, applyModulesToSpec, detectLab, labAnswersFor,
 } from './guide.js';
 import { SKILLS, recommendSkills } from './skills.js';
 
@@ -193,6 +193,8 @@ function renderKind() {
         <span class="gd-kind-ic">${x.icon}</span><b>${esc(x.title)}</b>${x.example ? `<small>${esc(x.example)}</small>` : '<small>한 줄로 적어 주면 AI 가 질문을 골라요</small>'}</button>`).join('')}</div>
       <label class="gd-field"><span>${G.kind === 'custom' ? '어떤 앱인지 한 줄로 적어 주세요' : '덧붙일 말 (안 적어도 돼요)'}</span>
         <textarea data-gd-in="oneLiner" rows="2" maxlength="400" placeholder="${esc(G.kind === 'custom' ? '예) 작은 카페 주문과 재고 관리, 우리 집 가계부, 동호회 예약…' : k?.example || '')}">${esc(G.oneLiner)}</textarea></label>
+      ${G.kind === 'custom' ? `<div class="gd-labhint" ${detectLab(G.oneLiner) ? '' : 'hidden'}><span>🧪 과학 실험 수업 앱 같아요. 측정·그래프·안전 점검에 맞춘 질문으로 물어볼까요?</span>
+        <button type="button" class="gd-btn" data-gd="toLab">실험 수업으로</button></div>` : ''}
       ${G.kind === 'custom' ? `<div class="gd-ideas"><span>눌러서 채우기</span>${IDEA_EXAMPLES.map((x, i) => `<button type="button" class="gd-idea" data-idea="${i}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>` : ''}`,
     foot: `<button type="button" class="gd-btn primary wide" data-gd="toQuestions" ${!G.kind || (G.kind === 'custom' && !G.oneLiner.trim()) ? 'disabled' : ''}>다음</button>`,
   };
@@ -519,7 +521,12 @@ async function onClick(ev) {
   const a = b.dataset.gd;
   if (a === 'close') return G.building ? null : closeSheet();
   if (a === 'back') return back();
-  if (a === 'toQuestions') return loadQuestions();
+  if (a === 'toQuestions') {
+    // 🧪 실험 수업 카드를 바로 누르고 "심장박동"·"센서" 같은 말을 덧붙였을 때도 알맞은 측정 방법을 미리 골라 둔다
+    if (G.kind === 'lab') G.answers = { ...labAnswersFor(G.oneLiner), ...G.answers };
+    return loadQuestions();
+  }
+  if (a === 'toLab') { G.kind = 'lab'; G.answers = { ...labAnswersFor(G.oneLiner), ...G.answers }; return render(); }
   if (a === 'next') return nextQuestion();
   if (a === 'toDesign') { G.step = 'design'; return render(); }
   if (a === 'toSpec') { ensureSpec(); G.step = 'spec'; saveSpec(); return render(); }
@@ -645,6 +652,12 @@ function onInput(ev) {
   if (k === 'oneLiner') {
     const btn = sheet.querySelector('[data-gd="toQuestions"]');
     if (btn) btn.disabled = !G.kind || (G.kind === 'custom' && !G.oneLiner.trim());
+    const hint = sheet.querySelector('.gd-labhint');
+    if (hint) {
+      const was = hint.hidden;
+      hint.hidden = !detectLab(G.oneLiner);
+      if (was && !hint.hidden) hint.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
   }
 }
 
@@ -796,6 +809,17 @@ export async function openGuide(opts = {}) {
   openSheet();
   if (opts.kind && (opts.kind !== 'custom' || (opts.go && G.oneLiner.trim()))) loadQuestions();
   else if (opts.kind === 'custom') setTimeout(() => sheet.querySelector('[data-gd-in="oneLiner"]')?.focus(), 60);
+}
+
+// 아직 빈 앱인데 아래 대화창에 "카메라로 심장박동 재는 실험 앱" 처럼 실험 앱을 한 줄로 적으면
+// 일반 대화(시작 카드에 가려 답이 안 보임)로 보내지 않고 🧪 실험 수업 길잡이를 그 말로 바로 시작한다 → true 면 처리함
+export async function guideFromChat(text) {
+  const t = String(text || '').trim();
+  if (!t || hooks.hasRegions?.() || G.building || !detectLab(t)) return false;
+  G.answers = labAnswersFor(t);
+  await openGuide({ kind: 'lab', oneLiner: t });
+  toast('🧪 실험 수업 앱으로 알아들었어요. 몇 가지만 눌러서 골라 주세요');
+  return true;
 }
 
 // 대화창에 막연한 요청을 쓰면 보내기 전에 눌러서 고르게 한다.
