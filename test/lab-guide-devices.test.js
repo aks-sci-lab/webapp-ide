@@ -11,14 +11,14 @@ test('초음파·블루투스 수레 실험: 휴대폰 기울기·마이크를 �
   assert.ok(a.measure.includes('sensor'));
   assert.ok(!a.measure.includes('motion'), '가속도 낱말로 휴대폰 기울기를 고르면 안 됨');
   assert.ok(!a.measure.includes('sound'), "'초음파'의 '음파'로 마이크를 고르면 안 됨");
-  assert.deepEqual(a.use, ['tabletBoard']);
+  assert.deepEqual(a.use, ['tablet', 'board']);
   assert.deepEqual(a.result, ['report', 'csv']);
 });
 
 test('휴대폰을 직접 말하면 휴대폰 센서는 그대로', () => {
   assert.ok(labAnswersFor('휴대폰으로 진자의 가속도 재기').measure.includes('motion'));
   assert.ok(labAnswersFor('소리굽쇠 진동수 재기').measure.includes('sound'));
-  assert.deepEqual(labAnswersFor('모둠 휴대폰으로 재고 칠판에 모아 보기 낙하 실험').use, ['board']);
+  assert.deepEqual(labAnswersFor('모둠 휴대폰으로 재고 칠판에 모아 보기 낙하 실험').use, ['groupPhone', 'board']);
 });
 
 test('답한 측정 방법이 센서 모듈을 정함 (한 줄 낱말로 다시 켜지지 않음)', () => {
@@ -37,7 +37,7 @@ test('칠판 보기 → 선생님 수업 화면이 첫 화면으로 따로 생�
   assert.match(spec.screens[0].title, /칠판/);
   assert.ok(spec.screens.length >= 5);
   assert.ok(spec.skills.includes('timer'));
-  assert.ok(questionsFor('lab').find((q) => q.id === 'use').options.some((o) => o.id === 'tabletBoard'));
+  assert.ok(questionsFor('lab').find((q) => q.id === 'use').options.find((o) => o.id === 'board').screenAdd);
   // 태블릿만이면 칠판 화면 없음
   const plain = buildSpec({ kind: 'lab', answers: { use: ['tablet'] }, questions: labQuestions('') });
   assert.ok(!plain.screens.some((s) => s.id === 'board'));

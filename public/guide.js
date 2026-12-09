@@ -254,6 +254,8 @@ export const KIND_QUESTIONS = {
       { id: 'csv', label: '엑셀 파일로', icon: '📄', feature: '측정값을 엑셀에서 여는 CSV 로 내려받기', screen: 'report', skills: ['labGraph'] },
       { id: 'png', label: '그래프 그림 저장', icon: '🖼', feature: '그래프를 그림(PNG)으로 저장', screen: 'analysis', skills: ['labGraph'] },
       { id: 'sheet', label: '선생님께 모으기', icon: '🟩', desc: '구글 시트', feature: '모둠 결과를 구글 시트 한곳에 모으기(학생 이름 대신 모둠·번호)', screen: 'report', skills: ['sheets'] },
+      // 주인 요청(2026-12-09): 보고서를 AI 와 대화하며 쓰고, 붙여넣기 감점·질문(프롬프트) 평가·결론 디펜스 평가까지
+      { id: 'aiReport', label: 'AI 와 보고서 쓰기', icon: '💬', desc: '붙여넣기 감점·디펜스', feature: '보고서(가설·방법·결과·결론·검토)를 직접 쓰면서 AI 도우미에게 물어보기(AI 는 답을 대신 써 주지 않고 생각을 도움). 붙여넣은 글자는 표시·감점, 학생이 한 질문을 AI 가 평가, 마지막에 결론·검토를 AI 심사 위원이 질문하는 디펜스식 평가, 점수표', screen: 'report', skills: ['aiChat'] },
     ], ['report', 'csv']),
   ],
   custom: [
@@ -293,11 +295,11 @@ export const COMMON_QUESTIONS = [
 export const DONT_KNOW = { id: '__auto', label: '잘 모르겠어요', icon: '🤷', desc: '추천대로 할게요' };
 
 // 실험 수업은 "누가·어느 기기" 두 질문 대신 하나로 묻는다 (질문 수를 줄이려고). 저장은 묻지 않고 자동 저장(실험실은 인터넷이 끊길 수 있음)
-export const LAB_USE = Q('use', '누가 어디서 쓰나요?', 'one', [
+export const LAB_USE = Q('use', '누가 어디서 쓰나요? (여러 개 골라도 돼요)', 'many', [
   { id: 'groupPhone', label: '모둠이 휴대폰으로', icon: '📱', desc: '학생이 직접 재고 적어요', text: '모둠 학생이 휴대폰 세로 화면에서 직접 측정·기록(버튼 크게, 한 손으로, 옆으로 밀리는 화면 없이)', design: 'phone' },
-  { id: 'board', label: '모둠 휴대폰 + 선생님 큰 화면', icon: '📺', desc: '칠판에 모둠 결과 모아 보기', text: '모둠은 휴대폰으로 적고, 선생님은 큰 화면(TV·칠판)에 모둠 결과를 모아 크게 보여 주기(모둠 값은 백업 파일·QR 로 모으기)', design: 'phone', screenAdd: 'board', skills: ['timer'] },
   { id: 'tablet', label: '모둠마다 태블릿·노트북', icon: '💻', desc: '넓은 화면에서 표와 그래프를 함께', text: '모둠마다 태블릿·노트북 한 대로, 가로 화면에서 표와 그래프를 나란히' },
-  { id: 'tabletBoard', label: '모둠 노트북 + 선생님 칠판', icon: '🖥', desc: '학생은 기기로 재고, 칠판엔 수업 화면', text: '모둠마다 태블릿·노트북 한 대로 가로 화면에서 측정·기록하고, 선생님은 전자칠판(큰 화면)에 따로 수업 화면을 띄우기(모둠 값은 백업 파일·QR 로 모으기)', screenAdd: 'board', skills: ['timer'] },
+  // 예전에는 '모둠 휴대폰 + 선생님 큰 화면' 한 칸이라 태블릿과 칠판을 함께 고를 수 없었다 (LED 실험 시뮬, 2026-12-09) → 여러 개 고르기로
+  { id: 'board', label: '선생님 큰 화면(전자칠판)도', icon: '📺', desc: '칠판에 식·단계·모둠 결과', text: '선생님은 전자칠판·TV 에 실험 식과 단계, 모둠 결과를 크게 모아 보여 주기(멀리서 보이는 글씨, 모둠 값은 결과 파일·QR 로 모으기). 학생 화면과 같은 앱이면 선생님 화면에는 모둠 고르기·입력 칸을 숨기기', screenAdd: 'board', skills: ['timer'] },
   { id: 'teacher', label: '선생님 혼자', icon: '🧑‍🏫', desc: '시연·모둠 값 받아 적기', text: '선생님이 컴퓨터에서 모둠 값을 받아 적고 칠판에 크게 띄우기(글씨 크게)', design: 'big' },
 ], ['groupPhone']);
 const LAB_SAVE = Q('save', '적은 자료는 어떻게 남길까요?', 'one', [
@@ -489,8 +491,8 @@ export function labAnswersFor(text) {
   // 누가 어디서: 적어 준 말에 기기·큰 화면이 있으면 그 보기를 미리 고른다
   const big = /전자\s*칠판|칠판|큰\s*화면|tv|티비|프로젝터|빔/i.test(t);
   const wide = /노트북|태블릿|크롬북|패드/.test(t);
-  if (wide) out.use = [big ? 'tabletBoard' : 'tablet'];
-  else if (big) out.use = [/휴대폰|폰/.test(t) ? 'board' : 'teacher'];
+  if (wide) out.use = big ? ['tablet', 'board'] : ['tablet'];
+  else if (big) out.use = /휴대폰|폰/.test(t) ? ['groupPhone', 'board'] : ['teacher'];
   return out;
 }
 
