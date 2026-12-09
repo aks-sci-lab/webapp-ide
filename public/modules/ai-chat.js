@@ -259,14 +259,15 @@ const RUNTIME = String.raw`(() => {
       let res;
       for (let net = 0; net < 2; net++) {
         const ac = new AbortController();
-        const timer = setTimeout(() => ac.abort(), c.provider === 'cli' ? Math.max(o.timeoutMs, 190000) : o.timeoutMs);
+        // 로컬 LLM(주소 직접 넣기)은 느린 노트북에서 1분을 넘기기 쉬워 3분까지 기다린다
+        const timer = setTimeout(() => ac.abort(), c.provider === 'cli' ? Math.max(o.timeoutMs, 190000) : c.provider === 'openai' ? Math.max(o.timeoutMs, 180000) : o.timeoutMs);
         try {
           attempts++;
           countUse();
           res = await call(c, system, messages, o, ac.signal);
           break;
         } catch (e) {
-          const err = e.name === 'AbortError' ? Object.assign(new Error('AI 답이 너무 늦어 멈췄습니다. 다시 물어보세요.'), { retry: true }) : e.status || e.bridgeDown ? e : Object.assign(new Error((navigator.onLine === false ? '인터넷 연결이 없습니다. ' : '') + 'AI 에 연결하지 못했습니다.' + (c.provider === 'openai' ? ' 로컬 LLM 이 켜져 있고 CORS 가 허용되어 있는지 확인하세요.' : '')), { retry: true });
+          const err = e.name === 'AbortError' ? Object.assign(new Error('AI 답이 너무 늦어 멈췄습니다. 다시 물어보세요.'), { retry: false }) : e.status || e.bridgeDown ? e : Object.assign(new Error((navigator.onLine === false ? '인터넷 연결이 없습니다. ' : '') + 'AI 에 연결하지 못했습니다.' + (c.provider === 'openai' ? ' 로컬 LLM 이 켜져 있고 CORS 가 허용되어 있는지 확인하세요.' : '')), { retry: true });
           if (!err.retry || net === 1) { mark('connect', 'AI 연결', 'fail', err.message); A.emit('ai:error', { message: err.message }); throw err; }
           await new Promise((r) => setTimeout(r, 1500));
         } finally { clearTimeout(timer); }
@@ -574,7 +575,10 @@ const RUNTIME = String.raw`(() => {
         }
         dl.innerHTML = '';
         for (const n of names) { const o = el('option'); o.value = n; dl.appendChild(o); }
-        msg.textContent = names.length + '개 모델을 찾았습니다. 모델 칸을 눌러 고르세요.';
+        // 모델 칸이 비었거나 목록에 없는 이름이면 첫 모델을 바로 골라 준다 (하나뿐이면 더 고를 것이 없음)
+        const cur = fields.model.i.value.trim();
+        if (provider !== 'cli' && names.length && (!cur || !names.includes(cur))) fields.model.i.value = names[0];
+        msg.textContent = names.length === 1 ? '모델 ' + names[0] + ' 을(를) 골랐습니다.' : names.length + '개 모델을 찾았습니다.' + (names.length ? ' ' + fields.model.i.value + ' 을(를) 골라 두었어요. 바꾸려면 모델 칸을 누르세요.' : '');
       } catch (e) { msg.textContent = (provider === 'cli' ? '' : '불러오지 못했습니다: ') + (e.message || e); }
     };
     f.append(loadBtn, msg, note);

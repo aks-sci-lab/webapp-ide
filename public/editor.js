@@ -3398,7 +3398,10 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
   if (state.busy.has(id)) return { ok: false, error: '이미 구현 중입니다' };
   let result = { ok: false, error: '응답이 끝나지 않았습니다' };
   const r = region(id);
-  r.summary = request.split('\n')[0].slice(0, 100);
+  // 칸 설명(기능 지도·다른 AI 가 읽음): 고치기 지시의 머리 줄('🔍 다듬기…', '공통: …')로 덮지 않는다.
+  // 설명이 이미 있으면 두고, 없을 때만 요청의 첫 '내용 줄'로
+  const firstLine = request.split('\n').map((x) => x.replace(/^[-•\s]+/, '').trim()).find((x) => x && !/^(🔍|🔧|공통\s*:|다듬기|\[(꼭|되도록|여유 있으면)\])/.test(x)) || '';
+  if (!String(r.summary || '').trim() || opts.setSummary) r.summary = (firstLine || request.split('\n')[0]).slice(0, 100);
   clearTimeout(saveTimer);
   await api('PUT', '/api/layout', state.layout);
 
@@ -5525,7 +5528,7 @@ function renderLivePanel() {
   const actionLabel = { edit: '✨ 수정', layout: '📐 배치', verify: '🤖 검증', export: '📦 내보내기', ask: '💬 질문', 'run-plan': '✅ 계획 실행', 'cancel-plan': '✕ 취소', 'focus-input': '💬 의견 입력' };
   const prHtml = prSummaries.map((pr) => `
     <details class="pl-pr-card">
-      <summary><span>📌 ${esc(pr.title)}</span><span class="spacer"></span><span class="muted">${pr.itemCount || 0}건</span></summary>
+      <summary><span>📌 ${esc(String(pr.title || "").replace(/^PR #(\d+)/, "지난 대화 묶음 $1"))}</span><span class="spacer"></span><span class="muted">${pr.itemCount || 0}건</span></summary>
       <ul>${(pr.changes || []).map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
       <div class="pl-pr-meta">
         ${(pr.regions || []).slice(0, 4).map((r) => `<span class="badge-soft">${esc(r)}</span>`).join('')}
