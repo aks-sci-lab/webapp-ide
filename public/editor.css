@@ -1037,3 +1037,8 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 .dlg-body .cli-ready-msg.ok { color: var(--ok); }
 .dlg-body .cli-ready-msg.err { color: var(--danger); }
 .dlg-body .cli-ready-more { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* 긴 창(설정 등)에서도 취소·저장 버튼이 늘 보이게: 창 높이를 화면 안으로 묶고 내용만 굴린다 */
+dialog#dlg { max-height: calc(100vh - 24px); overflow: hidden; }
+dialog#dlg > .dlg-body { max-height: calc(100vh - 24px); grid-template-rows: auto minmax(0, 1fr) auto; box-sizing: border-box; }
+dialog#dlg #dlgContent { overflow: auto; min-height: 0; overscroll-behavior: contain; }

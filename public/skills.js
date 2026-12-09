@@ -19,7 +19,7 @@ export const SKILLS = [
     id: 'backup',
     icon: '💾',
     title: '데이터 저장·백업',
-    desc: '앱 데이터를 브라우저에 자동 저장(app.store, app.persist)하고, 💾 버튼으로 백업 파일(.json)을 내려받거나 다시 불러옵니다. 다른 PC 로 옮길 때 씁니다.',
+    desc: '적은 내용을 이 기기에 자동으로 저장하고, 💾 버튼으로 백업 파일을 내려받거나 다시 불러옵니다. 다른 PC 로 옮길 때 씁니다.',
     keywords: ['저장', '백업', '기록', '누적', '불러오기', '새로고침', '유지', 'localstorage'],
     default: false,
   },

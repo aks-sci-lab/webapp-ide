@@ -1888,11 +1888,17 @@ async function runPlan() {
   }
 
   // 2) 영역별 세션 실행 (병렬 실행 모드면 모든 독립 영역 세션을 동시에 실행!)
+  // 대화창에서 승인한 사람이 지금 몇 번째를 고치는지 알 수 있게 단계마다 현황에 한 줄씩 남긴다
+  let stepNo = 0;
   const runOneRegionStep = async ({ s, i }) => {
     if (!region(s.target)) {
       projLog(`<span class="err">✗ ${esc(stepTarget(s))}: 영역이 없어 건너뜀</span>\n`);
       return;
     }
+    stepNo++;
+    const where = region(s.target)?.title || s.target;
+    setLiveState(`고치는 중 ${stepNo}/${regionSteps.length}`, true);
+    pushLiveActivity('run', `🔧 ${stepNo}/${regionSteps.length} "${where}" 고치는 중… (한 곳에 1~3분쯤 걸려요)`, { session: 'integrated' });
     proj.status[i] = 'running';
     projLog(`⏳ [영역 세션] ${esc(stepTarget(s))} …\n`);
     const res = await generateRegion(s.target, s.prompt, projectRequest);
@@ -1922,6 +1928,8 @@ async function runPlan() {
   projLog(focus
     ? `\n${ok}단계 완료. 🗺 기능 지도로 고친 곳과 이어진 곳만 다시 점검합니다…\n`
     : `\n${ok}단계 완료. 🧪 검증 세션으로 바통을 넘겨 통합 검증을 실행합니다…\n`);
+  setLiveState('고친 것 확인 중…', true);
+  pushLiveActivity('run', `🔎 ${ok}곳 고쳤어요. 고친 것이 잘 되는지 직접 눌러 보며 확인하는 중… (1~3분)`, { session: 'integrated' });
   try {
     const vr = await runVerifySession({ focus });
     if (vr?.focus) projLog(`🗺 점검한 곳 ${vr.focus.regions.length}/${vr.focus.total}개: ${vr.focus.regions.map((id) => esc(region(id)?.title || id)).join(', ')}\n`);
@@ -1996,7 +2004,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
 
   // 1단계: 빠른 검증 (기본 스모크 + 문법·연결·로컬 호환성)
   if (!forceRegenTests) {
-    startWfProgress('⚡ [1단계/2] 빠른 검증 (문법 · 연결 · 로컬호환 · 기본 스모크)…');
+    startWfProgress('⚡ [1단계/2] 앱이 열리고 버튼이 이어지는지 빠르게 보는 중…');
     onLog('⚡ [1단계: 빠른 검증] 문법·연결·로컬 호환성·기본 렌더링 스모크를 점검합니다…\n');
     renderInspector();
     await api('POST', '/api/tests/auto', { append: false }).catch(() => {});
@@ -2018,7 +2026,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
   }
 
   // 2단계: 심층 시나리오 검증 (요구사항 기반 AI 시나리오 6~10개 + 최대 5회 자동 수정)
-  startWfProgress('🔬 [2단계/2] 심층 사용자 시나리오 생성 중…');
+  startWfProgress('🔬 [2단계/2] 실제로 써 보는 순서를 만들어 하나씩 눌러 보는 중…');
   onLog('🔬 [2단계: 심층 시나리오 검증] 요구사항과 전체 화면 코드를 분석해 심층 시나리오를 생성합니다…\n');
   renderInspector();
   try {
@@ -2040,7 +2048,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
 
     const failing = extractFailingRegions(vr.report, leafIds, state.files);
     if (!failing.size) break;
-    startWfProgress(`🩺 [2단계] ${round}차 미통과 → ${failing.size}개 영역 자동 수정 중…`);
+    startWfProgress(`🩺 [2단계] ${round}번째 써 보기(최대 ${VERIFY_MAX_ROUNDS}번)에서 안 되는 곳 ${failing.size}군데를 고치는 중…`);
     onLog(`🩺 [2단계 ${round}차] ${failing.size}개 영역 문제 발견 → 자동 수정 후 ${round + 1}차 검증을 실행합니다…\n`);
     renderInspector();
     for (const [rid, issues] of failing.entries()) {
@@ -2083,7 +2091,7 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
 
     if ((!skipDistribute && !resumeOnly) || !(proj.wf.distributed || []).length) {
       if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
-      tickWfProgress(0, '2/4 영역별 구현 지시 자동 분배 중…');
+      tickWfProgress(0, '2/4 화면 칸마다 할 일을 나누는 중…');
       proj.wfBuildLog += '🧭 각 영역에 구현 지시를 자동 분배하는 중…\n';
       renderInspector();
       const dr = await api('POST', '/api/workflow/distribute', { workload: proj.wf.workload }, proj.wfAbortCtrl?.signal);
@@ -4559,15 +4567,15 @@ $('#btnNewProject').addEventListener('click', async () => {
   let pickedTpl = APP_TEMPLATES[0].id;
   let pickedTheme = THEME_PRESETS[0].id;
   const pending = dialog('새 프로젝트 만들기', `
-    <label>프로젝트 이름
-      <input type="text" id="newProjName" placeholder="예: my-dashboard" autocomplete="off">
+    <label>앱 이름
+      <input type="text" id="newProjName" placeholder="예: 우리반 퀴즈" autocomplete="off">
     </label>
     <div>
-      <div class="muted small-note" style="margin-bottom:6px">시작 레이아웃 템플릿</div>
+      <div class="muted small-note" style="margin-bottom:6px">처음 화면 모양 <span class="muted">(잘 모르면 그대로 두세요)</span></div>
       <div class="tpl-grid" id="tplGrid">${APP_TEMPLATES.map((t) => `<button type="button" class="tpl-card ${t.id === pickedTpl ? 'on' : ''}" data-tpl="${esc(t.id)}"><b>${esc(t.name)}</b><span>${esc(t.desc)}</span></button>`).join('')}</div>
     </div>
     <div>
-      <div class="muted small-note" style="margin-bottom:6px">기본 디자인 토큰 테마</div>
+      <div class="muted small-note" style="margin-bottom:6px">기본 색 <span class="muted">(나중에 🎨 디자인에서 바꿀 수 있어요)</span></div>
       <div class="theme-row" id="newProjThemes">${THEME_PRESETS.map((th) => `<button type="button" class="theme-pill ${th.id === pickedTheme ? 'on' : ''}" data-theme="${esc(th.id)}"><span class="swatches">${th.swatches.map((c) => `<i style="background:${c}"></i>`).join('')}</span>${esc(th.name)}</button>`).join('')}</div>
     </div>`, '만들기');
   $('#dlg').classList.add('wide');
@@ -4588,7 +4596,7 @@ $('#btnNewProject').addEventListener('click', async () => {
   $('#dlg').classList.remove('wide');
   if (!ok) return;
   const name = ($('#newProjName')?.value || '').trim();
-  if (!name) return toast('프로젝트 이름을 입력하세요', true);
+  if (!name) return toast('앱 이름을 적어 주세요', true);
   const tpl = APP_TEMPLATES.find((t) => t.id === pickedTpl);
   const theme = THEME_PRESETS.find((th) => th.id === pickedTheme);
   const payload = tpl && tpl.id !== 'blank'
@@ -4596,6 +4604,9 @@ $('#btnNewProject').addEventListener('click', async () => {
     : { name, template: { layout: APP_TEMPLATES[0].layout, files: {}, sharedCss: buildThemeBaseCss(theme) } };
   try {
     await api('POST', '/api/projects', payload);
+    // 새 앱은 늘 미리보기(🧭 "어떤 앱을 만들까요?" 시작 카드)에서 연다.
+    // 지난번에 📐 레이아웃을 보고 있었으면 빈 격자만 보여 처음 쓰는 사람이 길을 잃는다.
+    try { localStorage.setItem('ide-view', 'preview'); } catch {}
     location.reload();
   } catch (e) {
     toast(e.message, true);
@@ -4646,36 +4657,35 @@ $('#btnExport').addEventListener('click', async () => {
     savedName = localStorage.getItem('ide-export-filename') || '';
   } catch {}
   const defaultName = savedName || state.layout?.name || $('#projectSel')?.value || 'webapp';
-  const pending = dialog('📦 내보내기 · 로컬 실행 호환성 점검', `
+  const pending = dialog('📦 앱을 파일로 저장하기', `
     <div id="expLocalBox" class="wf-fold" style="margin-bottom:8px">
-      <span class="muted small-note">🔍 로컬 단독 실행(HTML 1개) 호환성을 분석하는 중…</span>
+      <span class="muted small-note">🔍 이 앱을 파일 하나로 열 수 있는지 살펴보는 중…</span>
     </div>
     <div style="display:grid;gap:8px;margin-bottom:10px">
       <label style="display:grid;gap:4px">
-        <span><b>📂 저장 폴더</b> <span class="muted small-note">(비우면 프로젝트 기본 dist 폴더에 저장)</span></span>
+        <span><b>📂 저장 폴더</b> <span class="muted small-note">(비워 두면 이 앱의 기본 폴더에 저장돼요)</span></span>
         <span style="display:flex;gap:6px">
-          <input type="text" id="expOutputDir" class="mono" style="flex:1" value="${esc(savedDir)}" placeholder="예: C:\\Users\\user\\Desktop\\my-webapp (비우면 기본 dist)">
+          <input type="text" id="expOutputDir" class="mono" style="flex:1" value="${esc(savedDir)}" placeholder="예: C:\\Users\\user\\Desktop\\my-webapp (비워 두면 기본 폴더)">
           <button type="button" class="btn small" id="btnExpPickDir">📁 폴더 찾아보기</button>
-          <button type="button" class="btn small ghost" id="btnExpResetDir" title="기본 dist 폴더로 되돌리기">기본값</button>
+          <button type="button" class="btn small ghost" id="btnExpResetDir" title="기본 폴더로 되돌리기">기본값</button>
         </span>
       </label>
       <label style="display:grid;gap:4px">
-        <span><b>📄 파일 이름</b> <span class="muted small-note">(확장자 제외 — HTML은 <code>이름.html</code>, Electron 빌드는 <code>이름.exe</code>로 저장)</span></span>
+        <span><b>📄 파일 이름</b> <span class="muted small-note">(끝의 .html · .exe 는 저절로 붙어요)</span></span>
         <input type="text" id="expFileName" value="${esc(defaultName)}" placeholder="예: 수행평가-관리프로그램">
       </label>
     </div>
     <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="electron" checked>
-      <span><b>🖥️ 일렉트론 데스크톱 앱 (Electron · Windows .exe 지원)</b><br><span class="muted small-note">dist/electron/ — 내장 로컬 서버로 감싼 독립 데스크톱 앱을 만듭니다. <code>file://</code> 제약 없이 localStorage·IndexedDB가 안정적으로 동작하며, 바로 Windows <code>.exe</code>로 빌드할 수 있습니다.</span>
-        <label style="display:flex;gap:6px;align-items:center;margin-top:4px;font-size:12px"><input type="checkbox" id="expElectronOffline" checked> CDN·폰트도 함께 내장 (인터넷 없는 교실 PC용)</label>
+      <span><b>🖥️ 컴퓨터 프로그램으로</b> <span class="muted small-note">(윈도우에서 두 번 눌러 여는 앱 · .exe)</span><br><span class="muted small-note">인터넷 없이도 열리고 적은 내용이 잘 남아요. 파일이 큰 편이에요.</span>
+        <label style="display:flex;gap:6px;align-items:center;margin-top:4px;font-size:12px"><input type="checkbox" id="expElectronOffline" checked> 글꼴 등도 함께 넣기 (인터넷 없는 교실 PC용)</label>
       </span></label>
     <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="online">
-      <span><b>기본 (HTML 1개)</b><br><span class="muted small-note">dist/index.html — 라이브러리는 인터넷(CDN)에서 불러옵니다. 파일이 작습니다.</span></span></label>
+      <span><b>🌐 웹 파일 1개 (가볍게)</b> <span class="muted small-note">(.html)</span><br><span class="muted small-note">파일이 작아 메일·메신저로 보내기 좋아요. 휴대폰·컴퓨터 브라우저에서 열리고, 열 때 인터넷이 있어야 해요.</span></span></label>
     <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="offline">
-      <span><b>오프라인 (HTML 1개, 모든 것 포함)</b><br><span class="muted small-note">dist/index-offline.html — pdf.js·xlsx·KaTeX·폰트까지 내려받아 파일 하나에 넣습니다.
-        인터넷 없는 교실 PC 에서도 열립니다. 만들 때만 인터넷이 필요하고, 파일이 수 MB 로 커집니다.</span></span></label>
+      <span><b>💼 웹 파일 1개 (인터넷 없이도)</b> <span class="muted small-note">(.html)</span><br><span class="muted small-note">필요한 것을 모두 파일 하나에 넣어요. 인터넷 없는 교실 PC 에서도 열려요. 파일이 몇 MB 로 커져요.</span></span></label>
     <div class="actions" style="margin-top:8px;flex-wrap:wrap">
-      <button type="button" class="btn primary" id="btnExportNow">📦 지금 내보내기 생성</button>
-      <button type="button" class="btn small" id="btnExportVerify">✅ 내보내기 전 앱 검증 실행</button>
+      <button type="button" class="btn primary" id="btnExportNow">📦 지금 파일 만들기</button>
+      <button type="button" class="btn small" id="btnExportVerify">✅ 만들기 전에 앱 점검하기</button>
       <span id="expResult" class="small-note"></span>
     </div>
     <div id="expDoneBox" style="margin-top:8px"></div>`, '닫기');
@@ -4837,7 +4847,7 @@ $('#btnExport').addEventListener('click', async () => {
       toast(e.message, true);
     }
     b.disabled = false;
-    b.textContent = '📦 지금 내보내기 생성';
+    b.textContent = '📦 지금 파일 만들기';
   });
 
   await pending;
@@ -5246,7 +5256,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     try {
       // ── 1단계: 빠른 검증 (문법 · 중복 ID · 영역 연결 · 로컬 호환성 · 기본 스모크) ──
       if (!forceRegen) {
-        startQaTimer('1단계/2 ⚡ 빠른 검증 (문법 · 연결 · 로컬호환 · 기본 스모크) 중…');
+        startQaTimer('1단계/2 ⚡ 앱이 열리고 버튼이 이어지는지 빠르게 보는 중…');
         renderBot();
         pushLog('⚡ [1단계: 빠른 검증] 기본 스모크 테스트 준비 및 정적·로컬 호환성 점검 시작…');
         await api('POST', '/api/tests/auto', { append: false }).catch(() => {});
