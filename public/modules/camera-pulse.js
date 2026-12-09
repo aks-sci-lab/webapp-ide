@@ -9,6 +9,7 @@ const RUNTIME = String.raw`(() => {
   if (A.pulse) return;
   const MIN_IBI = 60 / 200, MAX_IBI = 60 / 40; // 40~200 회/분만 박동으로 본다
   const ua = navigator.userAgent || '';
+  const proto = () => (window.location && window.location.protocol) || 'https:';
   const isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 
   let st = null;           // 켜져 있는 동안의 상태
@@ -17,6 +18,7 @@ const RUNTIME = String.raw`(() => {
   const mounts = new Set();
 
   const MSG = {
+    file: '휴대폰에서 파일로 열면 카메라가 안 켜져요. 선생님이 알려 준 https:// 로 시작하는 주소로 열어 주세요.',
     insecure: '카메라는 주소가 https:// 로 시작하는 곳(또는 이 컴퓨터에서 연 파일)에서만 켜져요. 선생님이 올린 https 주소로 열어 주세요.',
     nocamera: '이 기기·브라우저에서는 카메라를 쓸 수 없어요. 연습용 맥박으로 해 보거나, 손목 맥박을 직접 세어 적어 주세요.',
     denied: '카메라 사용이 막혀 있어요. 주소창 옆 🔒(또는 ⓘ)을 눌러 카메라를 "허용"으로 바꾼 뒤 다시 눌러 주세요.',
@@ -30,6 +32,7 @@ const RUNTIME = String.raw`(() => {
   };
 
   function supported() {
+    if (proto() === 'content:') return { ok: false, reason: 'file', message: MSG.file, torch: false, ios: isIOS };
     if (!window.isSecureContext) return { ok: false, reason: 'insecure', message: MSG.insecure, torch: false, ios: isIOS };
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return { ok: false, reason: 'nocamera', message: MSG.nocamera, torch: false, ios: isIOS };
     return { ok: true, reason: null, message: '', torch: !isIOS, ios: isIOS };
@@ -221,6 +224,7 @@ const RUNTIME = String.raw`(() => {
 
   function errMessage(e) {
     const n = e && e.name;
+    if ((n === 'NotAllowedError' || n === 'SecurityError') && !/^https?:$/.test(proto()) && (isIOS || /Android/i.test(ua))) return { reason: 'file', message: MSG.file };
     if (n === 'NotAllowedError' || n === 'SecurityError') return { reason: 'denied', message: MSG.denied };
     if (n === 'NotFoundError' || n === 'OverconstrainedError') return { reason: 'nocamera', message: MSG.nocamera };
     if (n === 'NotReadableError' || n === 'AbortError') return { reason: 'busy', message: MSG.busy };

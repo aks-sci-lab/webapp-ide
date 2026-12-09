@@ -8,11 +8,12 @@ import { SKILLS, recommendSkills, skillsPromptSection } from '../public/skills.j
 import { recommendModules, labAnswersFor, detectLab } from '../public/guide.js';
 import mod from '../public/modules/camera-pulse.js';
 
-function makeApp({ secure = true, gum = null, ua = 'Mozilla/5.0 (Linux; Android 14)' } = {}) {
+function makeApp({ secure = true, gum = null, ua = 'Mozilla/5.0 (Linux; Android 14)', protocol = 'https:' } = {}) {
   const ctx = {
     console, setInterval, clearInterval, setTimeout, clearTimeout, performance,
     navigator: { userAgent: ua, maxTouchPoints: 5, mediaDevices: gum ? { getUserMedia: gum, enumerateDevices: async () => [] } : undefined },
     isSecureContext: secure,
+    location: { protocol },
     document: { addEventListener() {}, hidden: false },
     requestAnimationFrame: () => 0, cancelAnimationFrame() {},
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
@@ -104,6 +105,13 @@ test('❤ 카메라가 안 될 때: https 아님·권한 막힘·카메라 없�
     assert.equal(errs.length, 1);
     assert.equal(app.pulse.state().running, false);
   }
+  // 휴대폰에서 파일로 연 경우: 권한 바꾸라는 말 대신 https 주소로 열라는 말
+  app = makeApp({ protocol: 'content:' });
+  r = await app.pulse.start();
+  assert.equal(r.reason, 'file'); assert.match(r.message, /파일로 열면/);
+  app = makeApp({ protocol: 'file:', gum: async () => { const e = new Error('x'); e.name = 'NotAllowedError'; throw e; } });
+  r = await app.pulse.start();
+  assert.equal(r.reason, 'file');
   app = makeApp({ ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' });
   assert.match(app.pulse.messages.notorch, /아이폰/);
   assert.equal(app.pulse.supported().torch, false);
