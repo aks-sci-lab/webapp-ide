@@ -88,11 +88,18 @@ export function startGuideMockAi({ jargonFirst = true } = {}) {
       const scores = (n) => ({ 기능: n, 정확성: n, 쓰기쉬움: n, 휴대폰: n, 모양: n });
       reply = JSON.stringify(round >= 2
         ? { scores: scores(8), met: ['m1', 'm2', 'm3', 'm4'], missing: [], issues: [], done: true }
-        : { scores: scores(5), met: ['m1'], missing: ['m2', 'm3'], done: false, issues: [
+        : { scores: scores(5), met: ['m1'], missing: ['m2', 'm3', 'm4'], done: false, newRegions: [{ id: 'report', title: '보고서', screen: '', purpose: '모둠·번호와 그래프를 담은 인쇄 보고서' }], issues: [
           { target: reviewAsked === 1 ? 'no-such-region' : first, level: 'high', problem: '회복 곡선이 없어요', fix: '그래프에 회복 곡선과 반쯤 돌아온 시간을 그리세요' },
           { target: first, level: 'mid', problem: '튀는 값을 지울 수 없어요', fix: '표 줄마다 지우기 버튼' },
           { target: 'shared:css', level: 'low', problem: '머리글 모양이 제각각', fix: '칸 머리글 글꼴 크기를 맞추세요' },
         ] });
+    } else if (/웹앱 QA 엔지니어/.test(sys)) {
+      // 🤖 시험 만들기: 설계서 [m…] 이 있으면 그 번호를 붙인 시험 (일부러 틀린 기대 값 하나)
+      kind = 'tests-gen';
+      reply = JSON.stringify([
+        { name: '[m1] 기준선 숫자', steps: [{ action: 'expectText', selector: '.big', value: '72' }] },
+        { name: '처음 화면', steps: [{ action: 'expectVisible', selector: '.big', value: '' }] },
+      ]);
     } else if (/웹앱 아키텍트/.test(sys)) {
       kind = 'propose';
       reply = JSON.stringify({
