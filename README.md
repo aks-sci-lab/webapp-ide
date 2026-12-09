@@ -213,6 +213,32 @@ GitHub **Actions → 설치 파일 릴리스 → Run workflow** 를 누르면 �
 - **받는 쪽**: JSON 형식(울타리·끝 쉼표 정리), 필수 항목, 답 종류(질문만 모드의 실행 막기), 선택지 정리, 없는 영역을 고치려는 실행 → 확인 질문, 지우기·초기화·바깥으로 보내기 같은 실행 → "네, 그대로 실행 / 하지 않기" 확인, 답 속 예시 JS 문법, 비밀값 숨김, 길이. 형식이 틀리면 문제를 알려 주고 다시 묻습니다(기본 1번).
 - 설정·시험: `.sessions/chat-harness.json`(말투·답 길이·규칙·넣을 맥락·예산·다시 묻기·위험 확인), `.sessions/chat-harness-tests.json`(질문 모음 + 기대 답 종류·들어갈/빠질 낱말), `POST /api/chat/harness/test` 로 돌림. 답마다 보낸 프롬프트·받은 원문·검사 결과는 `GET /api/chat/trace/<id>`(최근 40개).
 
+## ✨ 꼼꼼하게 만들기 (설계서 + 앱 전체를 보며 다듬기)
+
+칸마다 AI 를 따로 부르면 칸 AI 는 자기 칸만 보므로, 앱 전체가 갖출 핵심(예: 운동 뒤 회복 곡선)이 빠지거나 칸마다 같은 값을 따로 계산해 숫자가 달라지기 쉽습니다. 🧭 길잡이로 만들 때 **꼼꼼하게**(기본 켬)를 두면 AI 를 더 부르는 대신 이것을 막습니다.
+
+- ① **📋 전문가 설계서** (만들기 전): 그 분야를 아는 선배 교사·디자이너 역할의 AI 가 "꼭 갖출 것(확인하는 법과 함께)·사용 순서·화면마다 핵심·다듬을 점·하지 말 것"을 쓰고 요청서 끝에 붙입니다. 화면 설계·칸 지시·칸마다 코드를 쓰는 AI 가 모두 같은 목표를 봅니다. 본보기 앱에서 모은 "잘 만든 앱의 특징"(첫 화면 할 일 하나·큰 숫자와 단위·빈 화면 안내·핵심 값은 한 곳에서 계산·튀는 값은 반복값에만 등)이 지침에 들어 있습니다.
+- ② **🔍 통째로 보고 다듬기** (다 만든 뒤 2바퀴 + 마지막 확인): 검토자 AI 가 **앱 전체 코드 + 휴대폰·컴퓨터 화면 그림 + 점검 결과**를 한꺼번에 보고 설계서와 맞대어 점수(기능·정확성·쓰기 쉬움·휴대폰·모양)·빠진 것·고칠 곳을 줍니다. 고칠 곳은 계획 단계로 바뀌어 기존 실행기(칸마다 코드 → 검사 → 점검)가 고칩니다. 점수가 떨어지면 더 돌리지 않습니다.
+- 답은 모양 검사(없는 칸·점수 빠짐·코딩 용어) 후 한 번 다시 묻고, 요청서·코드는 `<자료>` 울타리 안에 넣습니다.
+- 입구: 길잡이 요청서 아래 **☑ 꼼꼼하게** (끄면 예전처럼 빠르게), 다 만든 뒤 "원하는 대로 됐나요?" 위 결과 카드(설계서 몇 개 중 몇 개 됨·점수 변화)와 **✨ 한 번 더 다듬기**.
+- 저장: `.sessions/quality.json` (설계서·바퀴마다 점수와 고칠 곳). 서버: `POST /api/quality/brief`, `POST /api/quality/review`, `GET /api/quality` (`lib/quality.js`, 화면 `public/quality-ui.js`).
+- 시간: 심장 박동 실험 앱 기준 진짜 AI 로 20분 → 23~28분, AI 호출 24번 → 33~43번.
+
+## 🧠 큰 AI 에게 통째로 맡기기 (시험 중)
+
+보통 제작기는 칸(영역)마다 AI 를 따로 부르고, 그 AI 는 자기 칸 파일 3개와 요약만 봅니다. **통째로 맡기기**는 PC 에 로그인한 구독 AI(Claude Code · Codex · Gemini CLI)가 프로젝트 폴더를 **앱 전체를 보면서 직접 고치게** 하고, 제작기는 앞뒤에서 지킵니다.
+
+- 입구: 위 막대 **🧠 통째로 맡기기** (쉬운 모드에서는 **⋯ 더 보기** 카드). 아래에서 올라오는 시트에 "무엇을 더 좋게 할까요?"를 적거나 보기를 누르고 [맡기기] → 진행 줄 → 바뀐 곳 목록과 **↩ 되돌리기**.
+- ⚙ 설정에서 AI 를 **구독 CLI**(Claude Code·Codex·Gemini CLI)로 연결해야 쓸 수 있습니다. 아니면 시트가 이유를 알려 주고 설정을 여는 버튼을 보여 줍니다.
+- 제작기가 하는 일(`lib/agent-mode.js`): 시작 전 프로젝트 전체 스냅샷 → CLI 를 프로젝트 폴더에서 실행(요청 글은 표준입력으로만, 길잡이 요청서가 있으면 체크리스트로, 최근 점검 화면 그림 경로도 함께) → **고쳐도 되는 파일**(있는 영역의 `view.html`·`style.css`·`script.js`, `shared/global.css`) 밖의 변경은 되돌리고 새 파일·새 영역 폴더는 지움 → 바뀐 영역마다 저장 전 검사(문법·사라진 id·칸 배치·`<script>` 태그·바깥 주소) → 문제가 있으면 문제 목록을 주고 **한 번 더** 부름 → 그래도 나쁘면 **그 영역만** 원래대로 → 코드가 꺼 둔 기능(`app.timer` 등)을 쓰면 그 기능을 켬.
+- CLI 인자 (파일 고치기만 허락, 명령 실행·인터넷은 막음):
+  - Claude Code: `-p --output-format text --permission-mode acceptEdits --allowedTools Read,Edit,Write,Glob,Grep --disallowedTools Bash,WebFetch,WebSearch`
+  - Codex: `exec --skip-git-repo-check --sandbox workspace-write -`
+  - Gemini CLI: `-p "" --approval-mode auto_edit` (+ `GEMINI_CLI_TRUST_WORKSPACE=true`)
+- 프로젝트 AGENTS.md 의 "누가 불렀나요?" 에 이 모드가 적혀 있어, 지침이 "통째로 맡기기"라고 하면 CLI 가 답으로 코드를 내놓는 대신 파일을 직접 고칩니다.
+- API: `GET /api/agent/ready`, `POST /api/agent/run { request, brief? }` (진행 줄 `stage`·`delta` 와 마지막 `done { changed, regions, reverted, restoredRegions, problems, skillsOn, summary, snapshotId }`). AI 기록 목적은 `agent`·`agent-repair`(통합 세션 모델).
+- 진짜 CLI 없이 시험: `settings.json` 에 `"agentCommand": "node", "agentArgs": "\"<제작기>/scripts/agent-relay-cli.js\""` 를 적고 `AGENT_RELAY_DIR=/tmp/agent-relay` 로 제작기를 켜면, 지침이 `agent-q-001.md`(첫 줄 `<!-- cwd: 프로젝트 폴더 -->`)로 나옵니다. 파일 도구가 있는 다른 AI 세션이 그 폴더를 직접 고치고 요약을 `agent-a-001.md` 에 쓰면 이어서 진행됩니다(최대 40분). 시험: `node --test test/agent-mode.test.js` (가짜 CLI `test/fixtures/fake-agent-cli.js`).
+
 ## 🐞 버그 잡기: AI 테스트에만 기대지 않기 · 실제 사용 중 오류 모으기
 
 - **🖱 직접 조작 점검**: 검증(✅ 전체 자동 점검, ⑥ 기능 검증)을 할 때마다 AI 가 쓴 테스트와 별개로, 실제 브라우저에서 영역마다 입력칸을 채우고 버튼·체크박스를 눌러 보고 새로고침까지 합니다.
@@ -334,7 +360,7 @@ projects/<이름>/
 
 제작기는 프로젝트 폴더에 `AGENTS.md` 를 쓰고 `CLAUDE.md`(`@AGENTS.md`) · `GEMINI.md`(`@./AGENTS.md`) 가 그것을 가져오게 합니다. 그래서 제작기가 구독 CLI 로 바이브 코딩할 때도, 사람이 그 폴더를 CLI 로 직접 열 때도 같은 규칙을 읽습니다 (Codex 는 AGENTS.md 를 바로, Claude Code 는 CLAUDE.md 를, Gemini CLI 는 GEMINI.md 를 읽음).
 
-- 들어가는 것: 누가 불렀는지에 따른 행동(제작기가 부르면 지침의 출력 형식으로만 답하고 파일을 고치지 않기), 앱 설명, 🗺 기능 지도(화면·영역·이어짐), 고쳐도 되는 파일 표(⛔ `layout.json`·`skills.json`·`module-overrides/`…), 영역 코드 규칙, 켜 둔·꺼 둔 스킬과 모듈 사용법, 결정 메모, 💬 대화 하네스 규칙, 하지 말 것, 고친 뒤 확인.
+- 들어가는 것: 누가 불렀는지에 따른 행동(제작기가 부르면 지침의 출력 형식으로만 답하고 파일을 고치지 않기 — 단 🧠 통째로 맡기기 모드면 고쳐도 되는 파일을 직접 고치기), 앱 설명, 🗺 기능 지도(화면·영역·이어짐), 고쳐도 되는 파일 표(⛔ `layout.json`·`skills.json`·`module-overrides/`…), 영역 코드 규칙, 켜 둔·꺼 둔 스킬과 모듈 사용법, 결정 메모, 💬 대화 하네스 규칙, 하지 말 것, 고친 뒤 확인.
 - 프로젝트를 열 때와 레이아웃·스킬·모듈 고침·결정 메모·영역 코드·하네스 설정이 바뀔 때 다시 씁니다(`lib/agents-md.js`). 내용이 같으면 쓰지 않고, 미리보기도 다시 그리지 않습니다.
 - 내 규칙은 AGENTS.md 맨 아래 **"직접 적는 곳"** 줄 아래에 적으면 다시 써도 남습니다. 이미 사람이 쓴 `CLAUDE.md`·`GEMINI.md` 는 지우지 않고 맨 위에 가져오기 줄만 더합니다. 예전 제작기가 쓴 `CLAUDE.md`(프로젝트 구조 안내)는 가져오기 안내로 바뀝니다.
 - 확인한 것: Codex 0.175 `codex debug prompt-input` 과 Gemini CLI 0.73 `--debug` 에서 이 내용이 실제로 들어감. Gemini 는 믿는 폴더에서만 읽으므로 제작기가 부를 때 `GEMINI_CLI_TRUST_WORKSPACE=true` 가 필요합니다.

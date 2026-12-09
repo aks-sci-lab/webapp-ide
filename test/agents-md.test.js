@@ -26,6 +26,7 @@ test('buildProjectAgentsMd: 앱 설명·지도·켜고 끈 기능·결정 메모
   });
   assert.match(md, /^# AGENTS\.md — 출석부/);
   assert.match(md, /\[시스템 지침\]/, '제작기가 부를 때는 지침의 출력 형식만 따르라는 안내');
+  assert.match(md, /통째로 맡기기.*직접 고치세요/, '통째로 맡기기 모드에서는 고쳐도 되는 파일을 직접 고친다는 안내');
   assert.match(md, /우리 반 출석을 누르면 저장/);
   assert.match(md, /list:pick→detail/);
   assert.match(md, /⏱ \*\*타이머\*\* \(`timer`\) — 쓰는 영역: list\n  - 사용법: app\.timer\.mount/);

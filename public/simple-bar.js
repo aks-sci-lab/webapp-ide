@@ -7,6 +7,7 @@ export const MORE_GROUPS = [
     title: '만들기 · 고치기',
     items: [
       { target: '#btnGuide', icon: '🧭', title: '길잡이', desc: '눌러서 고르며 새로 만들거나, 원하는 대로 됐는지 확인해요' },
+      { target: '#btnAgent', icon: '🧠', title: '큰 AI 에게 통째로 맡기기', desc: '구독 AI 가 앱 전체를 보고 한꺼번에 고쳐요' },
       { target: '#btnFeatureMap', icon: '🗺', title: '기능 지도', desc: '기능이 어느 화면에 있는지 보고 눌러서 고쳐요' },
       { target: '#btnQuickUndo', icon: '↩', title: '되돌리기', desc: '바로 전 상태로 돌아가요' },
     ],

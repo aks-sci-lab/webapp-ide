@@ -541,6 +541,84 @@
       "uses": []
     },
     {
+      "id": "polish",
+      "group": "start",
+      "icon": "✨",
+      "title": "꼼꼼하게 만들기 (설계서·다듬기)",
+      "what": "길잡이로 만들 때: 만들기 전에 📋 전문가 설계서(꼭 갖출 것·확인법·화면마다 핵심)를 AI 가 쓰고 요청서 끝에 붙여 모든 AI 가 같은 목표를 봄. 다 만든 뒤 🔍 검토자 AI 가 앱 전체 코드 + 휴대폰·컴퓨터 화면 그림 + 점검 결과를 보고 설계서와 맞대어 점수·고칠 곳을 줌 → 계획 실행기(runPlan)로 칸마다 고침 (2바퀴 + 마지막 확인).",
+      "ui": [
+        "길잡이 요청서 아래 ☑ 꼼꼼하게",
+        "길잡이 '원하는 대로 됐나요?' → ✨ 한 번 더 다듬기"
+      ],
+      "client": [
+        "public/quality-ui.js"
+      ],
+      "routes": [
+        "POST /api/quality/brief",
+        "GET /api/quality",
+        "POST /api/quality/review"
+      ],
+      "lib": [
+        "lib/quality.js"
+      ],
+      "ai": [
+        "quality-brief",
+        "quality-brief-repair",
+        "quality-review",
+        "quality-review-repair"
+      ],
+      "data": [
+        ".sessions/quality.json",
+        "verify-shots/"
+      ],
+      "next": [
+        "project-plan",
+        "verify"
+      ],
+      "uses": [
+        "guide",
+        "workflow",
+        "verify",
+        "project-plan"
+      ]
+    },
+    {
+      "id": "agent-mode",
+      "group": "edit",
+      "icon": "🧠",
+      "title": "큰 AI 에게 통째로 맡기기",
+      "what": "PC 에 로그인한 구독 CLI(Claude Code·Codex·Gemini CLI)가 프로젝트 폴더를 직접 고친다(앱 전체를 봄). 제작기는 시작 전 스냅샷 → 고쳐도 되는 파일(영역 3파일·shared/global.css) 밖 변경 되돌리기 → 바뀐 영역 자동 검사 → 문제면 한 번 더 부르기 → 그래도 나쁘면 그 영역만 원래대로 → 꺼 둔 기능 켜기.",
+      "ui": [
+        "위 막대 🧠 통째로 맡기기 (쉬운 모드: ⋯ 더 보기 카드)"
+      ],
+      "client": [
+        "public/agent-ui.js",
+        "public/agent.css"
+      ],
+      "routes": [
+        "GET /api/agent/ready",
+        "POST /api/agent/run"
+      ],
+      "lib": [
+        "lib/agent-mode.js"
+      ],
+      "ai": [
+        "agent",
+        "agent-repair"
+      ],
+      "data": [
+        ".snapshots/",
+        "AGENTS.md (통째로 맡기기 안내)"
+      ],
+      "next": [
+        "history"
+      ],
+      "uses": [
+        "app-map",
+        "region-build"
+      ]
+    },
+    {
       "id": "app-map",
       "group": "edit",
       "icon": "🗺",

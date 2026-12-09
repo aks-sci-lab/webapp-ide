@@ -18,8 +18,10 @@ import { SKILLS } from './skills.js';
 import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
 import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat } from './guide-ui.js';
+import { qualityBrief, qualityPolish, DEFAULT_ROUNDS } from './quality-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { initShare, openShare } from './share-ui.js';
+import { initAgent } from './agent-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
@@ -6153,8 +6155,10 @@ function setProMode(on) {
 $('#btnProMode')?.addEventListener('click', () => setProMode(!document.body.classList.contains('pro-mode')));
 
 // 🧭 길잡이 요청서로 만들기: ② 레이아웃 추천 → 캔버스 반영 → 원클릭 자동 제작(분배·제작·점검·고치기)
-async function guideBuild(workload, onStage) {
+async function guideBuild(workload, onStage, opts = {}) {
   if (!proj.loaded) await loadProject();
+  // ✨ 꼼꼼하게 만들기: 만들기 전에 📋 전문가 설계서를 요청서에 붙인다 (public/quality-ui.js)
+  if (opts.quality) workload = (await qualityBrief(api, workload, onStage)).workload;
   proj.wf.workload = workload;
   proj.wfBusy = true;
   startWfProgress('화면을 설계하는 중… (AI 가 화면과 기능을 나누고 있어요)');
@@ -6176,8 +6180,20 @@ async function guideBuild(workload, onStage) {
   renderAll();
   await runWfAutopilot({ skipDistribute: false });
   if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
+  if (opts.quality) await guidePolish(onStage, { rounds: DEFAULT_ROUNDS });
   setView('preview');
   reloadPreview();
+}
+
+// ✨ 🔍 통째로 보고 다듬기: 검토자가 준 고칠 곳을 기존 계획 실행기(runPlan)로 처리
+async function guidePolish(onStage = () => {}, { rounds = 1, startRound = 1 } = {}) {
+  return qualityPolish({
+    api, rounds, startRound, onStage, aborted: () => proj.wfAborted,
+    runSteps: async (steps, request) => {
+      proj.plan = { request, summary: request, steps: steps.map((x) => ({ ...x, enabled: true, valid: true })) };
+      await runPlan();
+    },
+  });
 }
 
 async function boot() {
@@ -6186,6 +6202,11 @@ async function boot() {
     hasRegions: () => allRegions().some((r) => !isContainer(r)),
     appName: () => state.layout?.name || '',
     build: guideBuild,
+    polish: async (onStage) => {
+      const q = await api('GET', '/api/quality').catch(() => ({}));
+      await guidePolish(onStage, { rounds: 1, startRound: (q.reviews?.length || 0) + 1 });
+      reloadPreview();
+    },
     progress: () => proj.wfProgress,
     abort: () => {
       proj.wfAborted = true;
@@ -6217,6 +6238,14 @@ async function boot() {
   });
   $('#btnFeatureMap')?.addEventListener('click', () => openFeatureMap());
   initShare();
+  // 🧠 큰 AI 에게 통째로 맡기기: 끝나면 바뀐 칸(되돌리면 모든 칸)을 다시 읽고 미리보기를 새로 그림
+  initAgent({
+    refresh: async (ids) => {
+      if (!ids) state.layout = await api('GET', '/api/layout').catch(() => state.layout);
+      for (const id of ids || allRegions().map((r) => r.id)) await loadRegion(id, true).catch(() => {});
+      reloadPreview();
+    },
+  });
   initTraining(); // [연수 모드]
   initHistoryPanels();
   initFieldErrorsPanel({
