@@ -752,8 +752,46 @@
       "data": [
         "dist/"
       ],
-      "next": [],
+      "next": [
+        "share"
+      ],
       "uses": []
+    },
+    {
+      "id": "share",
+      "group": "ship",
+      "icon": "📲",
+      "title": "학생에게 나눠 주기",
+      "what": "만든 앱을 https 주소(Netlify·GitHub Pages·직접 넣은 주소)에 올리고 큰 QR 로 나눠 줌. 카메라·센서는 https 에서만 켜짐. 올리기 전 확인·비밀 열쇠 막기, 같은 주소에 다시 올리기.",
+      "ui": [
+        "상단 📲 나눠 주기",
+        "💾 저장·내보내기 창 맨 위 카드"
+      ],
+      "client": [
+        "public/share-ui.js",
+        "public/share.css"
+      ],
+      "routes": [
+        "GET /api/share",
+        "POST /api/share/prepare",
+        "POST /api/share/token",
+        "POST /api/share/publish",
+        "POST /api/share/manual",
+                "GET /api/share/zip"
+      ],
+      "lib": [
+        "lib/share.js"
+      ],
+      "ai": [],
+      "data": [
+        "share.json",
+        "settings.json (shareNetlifyToken·shareGithubToken)"
+      ],
+      "next": [],
+      "uses": [
+        "export",
+        "security"
+      ]
     },
     {
       "id": "import",

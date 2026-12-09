@@ -21,6 +21,7 @@ export const MORE_GROUPS = [
   {
     title: '내 앱',
     items: [
+      { target: '#btnShare', icon: '📲', title: '학생에게 나눠 주기', desc: 'https 주소와 QR 을 만들어 학생 휴대폰에서 열게 해요' },
       { target: '#btnProjectHub', icon: '🗂', title: '모든 앱 보기', desc: '만든 앱을 한눈에 보고 골라요' },
       { target: '#btnManageProject', icon: '✏️', title: '이 앱 관리', desc: '이름 바꾸기 · 복사 · 처음으로 · 지우기' },
     ],
