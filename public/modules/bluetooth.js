@@ -182,14 +182,14 @@ const RUNTIME = String.raw`(() => {
   };
   // 연습 장치가 보내는 값의 종류. t = 연결한 뒤 흐른 시간(초). 실험에 맞는 값을 보내야 계산·그래프를 미리 시험할 수 있다
   const rnd = (a) => (Math.random() - 0.5) * 2 * a;
-  const LEDS = [[630, 1.8], [590, 2.0], [525, 2.4], [470, 2.65]]; // 빛깔(nm)과 켜지기 시작하는 전압(V)
+  const LEDS = [[630, 1.72], [590, 1.85], [525, 2.11], [470, 2.39]]; // 빛깔(nm)과 켜지기 시작하는 전압(V). 전압–진동수 직선의 기울기로 h 가 6.6×10⁻³⁴ 쯤 나오는 값
   const FAKE_KINDS = {
     // 방 온도·밝기가 천천히 오르내림 (처음부터 있던 것)
     basic: (t, r) => 'temp:' + (r.fk.base + Math.sin(t * 2 / 6) * 2 + rnd(0.15)).toFixed(1) + ',light:' + Math.round(r.fk.lux + 150 * Math.sin(t * 2 / 11) + rnd(8)),
     // 뜨거운 물이 식는 곡선: 방 온도로 다가감 (3분쯤에 반)
     cooling: (t, r) => 'temp:' + (r.fk.base + (80 - r.fk.base) * Math.exp(-t / 260) + rnd(0.1)).toFixed(1),
-    // 빗면 수레: 6초마다 10cm 에서 출발해 일정하게 빨라지며 멀어짐 (가속도 0.5 m/s²쯤), 끝에서 1초 멈춤
-    distance: (t) => { const u = t % 6; const d = u < 4.6 ? 10 + 0.5 * 50 * u * u / 10 : 10 + 0.5 * 50 * 4.6 * 4.6 / 10; return 'dist:' + (d + rnd(0.3)).toFixed(1); },
+    // 빗면 수레: 6초마다 10cm 에서 출발해 일정하게 빨라지며 멀어짐 (가속도 10 cm/s², 거리 = 10 + 5·t²), 4.2초에 끝에 닿아 멈춤
+    distance: (t) => { const u = Math.min(t % 6, 4.2); const d = 10 + 0.5 * 10 * u * u; return 'dist:' + (d + rnd(0.3)).toFixed(1); },
     // LED 문턱 전압: 12초마다 0→3.3V 로 올리며 전류를 잼. 색(빛깔 nm)이 차례로 바뀜
     voltage: (t) => { const [nm, v0] = LEDS[Math.floor(t / 12) % LEDS.length]; const v = Math.min(3.3, (t % 12) * 0.33); return 'v:' + (v + rnd(0.005)).toFixed(2) + ',i:' + Math.max(0, (v - v0) * 22 + rnd(0.03)).toFixed(2) + ',nm:' + nm; },
     // 광원에서 멀어질수록 어두워짐: 20초 동안 10→60cm (거리 제곱에 반비례)

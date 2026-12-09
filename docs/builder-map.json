@@ -1024,6 +1024,31 @@
       ]
     },
     {
+      "id": "teacher-mode",
+      "group": "layout",
+      "icon": "🧑‍🏫",
+      "title": "선생님 모드",
+      "what": "화면마다 선생님 화면 표시(layout.screens[].audience = teacher). 만든 앱에서 선생님 화면과 그 화면으로 가는 탭은 학생에게 숨기고, 선생님은 🧑‍🏫 단추 → 숫자 4개(그 기기에 소금 친 해시로만 저장)로 연다. data-teacher-only·data-student-only, app.isTeacher()·app.teacher.open()/lock()·role:changed. 미리보기·자동 점검은 선생님으로 시작. 화면 크기 점검은 선생님 화면을 노트북·전자칠판 크기로만. 교실용 편의 잠금(진짜 보안 아님).",
+      "ui": [
+        "화면 목록의 🧑‍🏫 단추 (선생님 화면 ↔ 학생 화면)",
+        "만든 앱 왼쪽 아래 🧑‍🏫 단추 → 아래에서 올라오는 숫자 시트"
+      ],
+      "client": [
+        "public/teacher-ui.js",
+        "public/teacher.css"
+      ],
+      "routes": [],
+      "lib": [
+        "lib/teacher-runtime.js"
+      ],
+      "ai": [],
+      "data": [
+        "layout.json 의 screens[].audience"
+      ],
+      "next": [],
+      "uses": []
+    },
+    {
       "id": "training",
       "group": "ai",
       "icon": "🎓",
@@ -1088,6 +1113,38 @@
       ],
       "next": [],
       "uses": []
+    },
+    {
+      "id": "class-relay",
+      "group": "ai",
+      "icon": "🧑‍🏫",
+      "title": "교실 모드 (학생 AI 는 선생님 컴퓨터가 대신)",
+      "what": "학생 기기의 💬 AI 는 AI 를 직접 부르지 않고 질문만 선생님 컴퓨터로 보낸다. 선생님이 켰을 때만 교실 Wi-Fi 쪽으로 열리는 작은 서버(47816)가 수업 코드를 확인하고 ⚙ AI 연결 설정으로 대신 물어 답만 돌려준다. 3시간 뒤 저절로 꺼진다.",
+      "ui": [
+        "🧩 스킬 → AI 채팅 카드 → 🧑‍🏫 교실 모드",
+        "만든 앱 ⚙ AI 연결 → 🧑‍🏫 선생님 컴퓨터 (수업 코드)"
+      ],
+      "client": [
+        "public/class-relay-ui.js",
+        "public/skills-panel.js",
+        "public/modules/ai-chat.js"
+      ],
+      "routes": [
+        "GET /api/class-relay",
+        "POST /api/class-relay"
+      ],
+      "lib": [
+        "lib/class-relay.js",
+        "lib/ai-bridge.js"
+      ],
+      "ai": [
+        "class-relay"
+      ],
+      "data": [],
+      "next": [],
+      "uses": [
+        "ai-bridge"
+      ]
     },
     {
       "id": "core",

@@ -22,6 +22,8 @@ const RUNTIME = String.raw`(() => {
   const writeJson = (k, v) => { try { ls && ls.setItem(k, JSON.stringify(v)); } catch {} };
 
   const PROVIDERS = {
+    // 🧑‍🏫 선생님 컴퓨터: 학생 기기는 AI 를 직접 부르지 않는다. 질문만 선생님 컴퓨터(교실 모드)로 보내고 답을 받는다. 키 대신 수업 코드.
+    teacher: { label: '🧑‍🏫 선생님 컴퓨터', model: '', needsKey: true, keyHint: '선생님 화면에 보이는 수업 코드 (예: ABCD-EFGH-JKMNP)' },
     gemini: { label: 'Google Gemini', model: 'gemini-flash-latest', needsKey: true, keyHint: 'aistudio.google.com 에서 받은 API 키' },
     claude: { label: 'Anthropic Claude', model: 'claude-opus-5-5', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], needsKey: true, keyHint: 'platform.claude.com 에서 받은 API 키 (sk-ant-…)' },
     openai: { label: 'OpenAI 호환 · 로컬 LLM', model: '', needsKey: false, keyHint: '로컬 LLM 은 비워 두세요', url: 'http://localhost:1234/v1' },
@@ -35,13 +37,35 @@ const RUNTIME = String.raw`(() => {
   };
   const conf = () => {
     const c = readJson(CFG_KEY, {}) || {};
-    const p = PROVIDERS[c.provider] ? c.provider : 'gemini';
+    const p = PROVIDERS[c.provider] ? c.provider : 'teacher';
     return { provider: p, cli: CLI_KINDS[c.cli] ? c.cli : 'gemini', key: String(c.key || ''), model: String(c.model || PROVIDERS[p].model || ''), url: String(c.url || PROVIDERS[p].url || ''), dailyLimit: Math.max(0, Number(c.dailyLimit ?? 200) || 0) };
   };
-  const isConfigured = () => { const c = conf(); return c.provider === 'cli' ? !!(c.key && c.url) : !!(c.model && (c.provider === 'openai' ? c.url : c.key)); };
+  const isConfigured = () => { const c = conf(); return c.provider === 'teacher' ? !!classIp(c.key) : c.provider === 'cli' ? !!(c.key && c.url) : !!(c.model && (c.provider === 'openai' ? c.url : c.key)); };
   const localUrl = (u) => /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(u);
   const okUrl = (u) => /^https:\/\//i.test(u) || localUrl(u);
-  const who = (c) => c.provider === 'cli' ? CLI_KINDS[c.cli].label + ' (내 컴퓨터)' : PROVIDERS[c.provider].label;
+  // 수업 코드 → 선생님 컴퓨터 주소 (lib/class-relay.js makeCode 와 같은 계산). 틀린 코드면 ''
+  const CLASS_ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const CLASS_PORT = 47816;
+  const classCode = (k) => String(k || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const classIp = (k) => {
+    const code = classCode(k);
+    if (code.length !== 13 || typeof BigInt !== 'function') return '';
+    let n = BigInt(0);
+    for (const ch of code) { const i = CLASS_ALPHA.indexOf(ch); if (i < 0) return ''; n = n * BigInt(31) + BigInt(i); }
+    if (n >> BigInt(64)) return '';
+    const ip = n >> BigInt(32);
+    return [24, 16, 8, 0].map((sft) => Number((ip >> BigInt(sft)) & BigInt(255))).join('.');
+  };
+  // 주소는 코드에서 나온다 (시험용으로 이 컴퓨터 주소를 따로 적어 둔 경우만 그 주소)
+  const classUrl = (c) => (c.url && localUrl(c.url) ? c.url.replace(/\/+$/, '') : 'http://' + classIp(c.key) + ':' + CLASS_PORT);
+  const deviceId = () => {
+    let v = '';
+    try { v = (ls && ls.getItem('__ideAiDevice')) || ''; } catch {}
+    if (!/^[a-z0-9]{8,20}$/.test(v)) { v = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4); try { ls && ls.setItem('__ideAiDevice', v); } catch {} }
+    return v;
+  };
+  const CLASS_HTTPS = '이 앱을 https 주소로 열면 선생님 컴퓨터에 연결할 수 없습니다. 앱 파일을 이 기기에 받아서 열어 주세요.';
+  const who = (c) => c.provider === 'teacher' ? '선생님 컴퓨터 AI' : c.provider === 'cli' ? CLI_KINDS[c.cli].label + ' (내 컴퓨터)' : PROVIDERS[c.provider].label;
 
   // ── 하네스: 보내는 쪽 ──
   const SECRET = [/sk-ant-[A-Za-z0-9_-]{10,}/g, /sk-[A-Za-z0-9]{20,}/g, /AIza[0-9A-Za-z_-]{30,}/g, /gh[pousr]_[A-Za-z0-9]{30,}/g];
@@ -127,6 +151,27 @@ const RUNTIME = String.raw`(() => {
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw httpError(res.status, d.error && d.error.message);
       return { text: (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join(''), refused: d.stop_reason === 'refusal' };
+    }
+    if (c.provider === 'teacher') {
+      let res;
+      try {
+        res = await fetch(classUrl(c) + '/class/ask', {
+          method: 'POST', signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: classCode(c.key), device: deviceId(), who: String(o.who || '').slice(0, 24), system, messages }),
+        });
+      } catch (e) {
+        if (e.name === 'AbortError') throw e;
+        throw Object.assign(new Error(location.protocol === 'https:' ? CLASS_HTTPS : '🧑‍🏫 선생님 컴퓨터에 닿지 않습니다. 선생님이 교실 모드를 켰는지, 이 기기가 교실 Wi-Fi 에 연결되어 있는지 확인해 주세요.'), { retry: false, bridgeDown: true });
+      }
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const e = new Error(String(d.error || '선생님 컴퓨터가 답하지 못했습니다 (' + res.status + ')'));
+        e.status = res.status;
+        e.retry = false;
+        throw e;
+      }
+      return { text: String(d.text || ''), refused: false };
     }
     if (c.provider === 'cli') {
       let res;
@@ -231,7 +276,7 @@ const RUNTIME = String.raw`(() => {
     const bannedQ = (o.banned || []).filter((w) => w && q.includes(w));
     if (bannedQ.length) { mark('banned-q', '금지어', 'warn', '질문에 금지어가 있어 보내지 않음'); return finish({ text: o.blockedText || '그 내용은 이 도우미에게 물어볼 수 없어요. 다른 말로 물어봐 주세요.', blocked: true, attempts: 0 }); }
     const c = conf();
-    if (!isConfigured()) { mark('connect', 'AI 연결', 'fail', '연결 정보 없음'); return finish({ text: 'AI 가 아직 연결되지 않았습니다. ⚙ 연결에서 AI 를 고르고 키를 넣어 주세요.', blocked: true, needsSetup: true, attempts: 0 }); }
+    if (!isConfigured()) { mark('connect', 'AI 연결', 'fail', '연결 정보 없음'); return finish({ text: 'AI 가 아직 연결되지 않았습니다. ⚙ 연결에서 선생님 화면의 수업 코드를 넣어 주세요 (선생님은 AI 를 고르고 키를 넣어도 됩니다).', blocked: true, needsSetup: true, attempts: 0 }); }
     const lim = limitHit(o, c);
     if (lim) { mark('limit', '사용 한도', 'warn', lim); return finish({ text: lim, blocked: true, attempts: 0 }); }
 
@@ -260,7 +305,7 @@ const RUNTIME = String.raw`(() => {
       for (let net = 0; net < 2; net++) {
         const ac = new AbortController();
         // 로컬 LLM(주소 직접 넣기)은 느린 노트북에서 1분을 넘기기 쉬워 3분까지 기다린다
-        const timer = setTimeout(() => ac.abort(), c.provider === 'cli' ? Math.max(o.timeoutMs, 190000) : c.provider === 'openai' ? Math.max(o.timeoutMs, 180000) : o.timeoutMs);
+        const timer = setTimeout(() => ac.abort(), c.provider === 'cli' || c.provider === 'teacher' ? Math.max(o.timeoutMs, 200000) : c.provider === 'openai' ? Math.max(o.timeoutMs, 180000) : o.timeoutMs);
         try {
           attempts++;
           countUse();
@@ -282,7 +327,7 @@ const RUNTIME = String.raw`(() => {
         messages = [...messages, { role: 'assistant', content: text || '(빈 답)' }, { role: 'user', content: '앞 답에 문제가 있었습니다: ' + last.problems.join(' / ') + '. 같은 질문에 규칙을 지켜 다시 답하세요.' }];
       }
     }
-    mark('connect', 'AI 연결', 'ok', c.provider === 'cli' ? 'cli:' + c.cli + ' · ' + (c.model || '기본 모델') : c.provider + ' · ' + c.model);
+    mark('connect', 'AI 연결', 'ok', c.provider === 'teacher' ? '선생님 컴퓨터' : c.provider === 'cli' ? 'cli:' + c.cli + ' · ' + (c.model || '기본 모델') : c.provider + ' · ' + c.model);
     if (attempts > 1) mark('repair', '다시 묻기', last && last.problems.length ? 'fail' : 'fixed', (attempts - 1) + '번 다시 물음');
     if (refused) { mark('refusal', 'AI 거절', 'warn', '안전 규칙으로 답하지 않음'); return finish({ text: '이 질문에는 답할 수 없다고 합니다. 질문을 바꿔 보세요.', attempts, blocked: true }); }
     if (!text) { mark('empty', '빈 답', 'fail'); return finish({ text: '답을 받지 못했습니다. 다시 물어보세요.', attempts }); }
@@ -467,6 +512,10 @@ const RUNTIME = String.raw`(() => {
       return l;
     };
     let provider = c.provider;
+    let showAll = provider !== 'teacher';
+    const moreBtn = el('button', 'ide-ai-chip ide-ai-more', '선생님용: 다른 방법으로 연결');
+    moreBtn.type = 'button';
+    moreBtn.onclick = () => { showAll = true; paint(); };
     let cliKind = c.cli;
     let found = null; // 연결 확인으로 알게 된 CLI 설치 상태
     const urls = { openai: (c.provider === 'openai' && c.url) || PROVIDERS.openai.url, cli: (c.provider === 'cli' && c.url) || PROVIDERS.cli.url };
@@ -484,7 +533,12 @@ const RUNTIME = String.raw`(() => {
     }
     const paint = () => {
       const isCli = provider === 'cli';
+      const isClass = provider === 'teacher';
       seg.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b.dataset.p === provider); b.setAttribute('aria-checked', String(b.dataset.p === provider)); });
+      // 학생 기기에서는 수업 코드 칸만 보이게: 다른 방법(키·내 컴퓨터 AI)은 [선생님용] 을 눌러야 나온다
+      if (!isClass) showAll = true;
+      seg.style.display = showAll ? '' : 'none';
+      moreBtn.style.display = showAll ? 'none' : '';
       cliSeg.querySelectorAll('button').forEach((b) => {
         const st = found && found.find((x) => x.id === b.dataset.cli);
         b.classList.toggle('on', b.dataset.cli === cliKind);
@@ -503,14 +557,18 @@ const RUNTIME = String.raw`(() => {
         fields.url.i.value = urls[provider];
         urlFor = provider;
       }
-      fields.key.t.textContent = isCli ? '연결 코드' : 'API 키';
-      fields.key.i.type = isCli ? 'text' : 'password';
+      fields.key.t.textContent = isClass ? '수업 코드' : isCli ? '연결 코드' : 'API 키';
+      fields.key.i.type = isCli || isClass ? 'text' : 'password';
+      fields.model.l.style.display = isClass ? 'none' : '';
+      if (isClass) fields.model.i.value = '';
       fields.key.i.placeholder = P.keyHint;
       fields.model.t.textContent = isCli ? '모델 (비워 두면 그 CLI 의 기본 모델)' : '모델';
       fields.model.i.placeholder = isCli ? '예: ' + (CLI_KINDS[cliKind].models.join(', ') || '비워 두기') : P.model || '모델 이름 (예: 로컬 LLM 에 받은 모델)';
-      if (!isCli && (!fields.model.i.value || Object.values(PROVIDERS).some((x) => x.model === fields.model.i.value) || Object.values(CLI_KINDS).some((k) => k.models.includes(fields.model.i.value)))) fields.model.i.value = provider === c.provider ? c.model : P.model;
-      loadBtn.textContent = isCli ? '🔍 연결 확인' : '모델 목록 불러오기';
-      note.textContent = isCli
+      if (!isCli && !isClass && (!fields.model.i.value || Object.values(PROVIDERS).some((x) => x.model === fields.model.i.value) || Object.values(CLI_KINDS).some((k) => k.models.includes(fields.model.i.value)))) fields.model.i.value = provider === c.provider ? c.model : P.model;
+      loadBtn.textContent = isCli || isClass ? '🔍 연결 확인' : '모델 목록 불러오기';
+      note.textContent = isClass
+        ? '이 기기는 AI 를 직접 부르지 않습니다. 질문만 선생님 컴퓨터로 보내고, 선생님 컴퓨터가 AI 에게 물어 답을 돌려줍니다. 선생님 화면에 보이는 수업 코드만 넣으면 됩니다. 같은 교실 Wi-Fi 에 연결되어 있어야 하고, 이름·전화번호는 보내기 전에 가립니다.'
+        : isCli
         ? '선생님 컴퓨터에서 켠 AI 연결 다리가 이미 로그인된 CLI 로 답합니다 (API 키 필요 없음). 그 컴퓨터에서 연 앱에서만 됩니다. AI 는 대화만 하고 파일·명령·웹은 쓰지 않으며, 학생 이름·전화번호는 보내기 전에 가립니다.'
         : '키는 이 브라우저에만 저장되고 앱 파일에는 들어가지 않습니다. 사람 이름·전화번호는 AI 에게 보내기 전에 가립니다. 여러 사람이 함께 쓰는 기기라면 허락받은 AI 와 키만 쓰세요.';
       dl.innerHTML = '';
@@ -530,10 +588,21 @@ const RUNTIME = String.raw`(() => {
     msg.setAttribute('aria-live', 'polite');
     const note = el('p', 'ide-ai-note', '');
     loadBtn.onclick = async () => {
-      msg.textContent = provider === 'cli' ? '연결 다리를 찾는 중…' : '불러오는 중…';
+      msg.textContent = provider === 'teacher' ? '선생님 컴퓨터를 찾는 중…' : provider === 'cli' ? '연결 다리를 찾는 중…' : '불러오는 중…';
       try {
         const key = fields.key.i.value.trim();
         let names = [];
+        if (provider === 'teacher') {
+          if (!classIp(key)) throw new Error('수업 코드가 올바르지 않습니다. 선생님 화면의 코드 13글자를 그대로 넣어 주세요.');
+          if (location.protocol === 'https:') throw new Error(CLASS_HTTPS);
+          let r;
+          try { r = await fetch(classUrl({ key, url: c.provider === 'teacher' ? c.url : '' }) + '/class/hello?code=' + encodeURIComponent(classCode(key))); }
+          catch { throw new Error('선생님 컴퓨터에 닿지 않습니다. 선생님이 교실 모드를 켰는지, 이 기기가 교실 Wi-Fi 에 연결되어 있는지 확인해 주세요.'); }
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || '연결하지 못했습니다 (' + r.status + ')');
+          msg.textContent = '연결됨 ✓ 이제 [저장] 을 누르면 AI 에게 물어볼 수 있어요.';
+          return;
+        }
         if (provider === 'cli') {
           const u = fields.url.i.value.trim().replace(/\/+$/, '');
           if (!localUrl(u)) throw new Error('연결 다리 주소는 이 컴퓨터(http://127.0.0.1:…)여야 합니다');
@@ -579,9 +648,9 @@ const RUNTIME = String.raw`(() => {
         const cur = fields.model.i.value.trim();
         if (provider !== 'cli' && names.length && (!cur || !names.includes(cur))) fields.model.i.value = names[0];
         msg.textContent = names.length === 1 ? '모델 ' + names[0] + ' 을(를) 골랐습니다.' : names.length + '개 모델을 찾았습니다.' + (names.length ? ' ' + fields.model.i.value + ' 을(를) 골라 두었어요. 바꾸려면 모델 칸을 누르세요.' : '');
-      } catch (e) { msg.textContent = (provider === 'cli' ? '' : '불러오지 못했습니다: ') + (e.message || e); }
+      } catch (e) { msg.textContent = (provider === 'cli' || provider === 'teacher' ? '' : '불러오지 못했습니다: ') + (e.message || e); }
     };
-    f.append(loadBtn, msg, note);
+    f.append(loadBtn, msg, note, moreBtn);
     const menu = el('menu');
     const cancel = el('button', '', '취소'); cancel.value = 'cancel';
     const clear = el('button', '', '연결 지우기'); clear.value = 'clear';
@@ -595,8 +664,8 @@ const RUNTIME = String.raw`(() => {
       if (d.returnValue === 'ok') {
         const url = fields.url.i.value.trim();
         writeJson(CFG_KEY, {
-          provider, key: fields.key.i.value.trim(), model: fields.model.i.value.trim(),
-          url: provider === 'openai' && okUrl(url) ? url : provider === 'cli' && localUrl(url) ? url : '',
+          provider, key: provider === 'teacher' ? classCode(fields.key.i.value) : fields.key.i.value.trim(), model: fields.model.i.value.trim(),
+          url: provider === 'openai' && okUrl(url) ? url : provider === 'cli' && localUrl(url) ? url : provider === 'teacher' && c.provider === 'teacher' ? c.url : '',
           ...(provider === 'cli' ? { cli: cliKind } : {}),
           dailyLimit: Math.max(0, Number(fields.dailyLimit.i.value) || 0),
         });
@@ -684,14 +753,14 @@ export default {
   id: 'aiChat',
   icon: '💬',
   title: 'AI 채팅',
-  desc: '앱 화면에 AI 채팅 창을 넣습니다. 보내기 전에 사람 이름(학생·회원·손님)·전화번호를 가리고, 앱에서 정한 역할·규칙·금지어를 지키게 하며, 받은 답을 검사(형식·금지어·비밀값·길이)해 틀리면 다시 묻습니다. Gemini·Claude·로컬 LLM 을 고를 수 있고 키는 앱 화면에서 넣어 그 기기에만 저장됩니다. 💻 내 컴퓨터 AI 를 고르면 API 키 없이 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex(GPT) 로 답합니다(AI 연결 다리 필요).',
+  desc: '앱 화면에 AI 채팅 창을 넣습니다. 보내기 전에 사람 이름(학생·회원·손님)·전화번호를 가리고, 앱에서 정한 역할·규칙·금지어를 지키게 하며, 받은 답을 검사(형식·금지어·비밀값·길이)해 틀리면 다시 묻습니다. 학생 기기는 AI 를 직접 부르지 않고 🧑‍🏫 선생님 컴퓨터(교실 모드)에 질문만 보내 답을 받습니다(수업 코드만 넣음, 키는 선생님 컴퓨터에만). 선생님 혼자 쓰는 앱은 Gemini·Claude·로컬 LLM 을 고를 수 있고 키는 앱 화면에서 넣어 그 기기에만 저장됩니다. 💻 내 컴퓨터 AI 를 고르면 API 키 없이 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex(GPT) 로 답합니다(AI 연결 다리 필요).',
   keywords: ['ai 채팅', 'ai채팅', '챗봇', '채팅봇', 'ai 도우미', 'ai도우미', '인공지능', 'gpt', 'gemini', '제미나이', '클로드', 'claude', 'llm', '질문 도우미', '물어보', 'ai cli', '코덱스', 'codex', '챗지피티', 'chatgpt', '지피티'],
   default: false,
   needsFiles: false,
   runtime: RUNTIME,
   css: CSS,
   provides: { events: ['ai:ask', 'ai:answer', 'ai:blocked', 'ai:error'], states: [] },
-  guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 도우미', role: 'AI 의 역할 한두 문장', rules: ['짧게 답하기', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 관리하는 사람용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 연결 창에는 '💻 내 컴퓨터 AI (CLI)' 도 있어 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 키 없이 답할 수 있습니다(따로 코드 쓸 것 없음, 답이 10~60초 걸릴 수 있으니 기다리는 표시를 두세요). 사람 이름은 👥 명단 모듈과 공유 상태 roster·members·customers·students 목록에서 자동으로 가려집니다. 앱이 다른 곳에 사람 목록(회원·손님·직원 등)을 두면 mount·ask 에 names: () => 목록.map((x) => x.name) 을 꼭 넘기세요. 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 'ai:answer'·'ai:ask' 이벤트로 받습니다.
+  guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 도우미', role: 'AI 의 역할 한두 문장', rules: ['짧게 답하기', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 관리하는 사람용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 연결 창의 첫 보기는 '🧑‍🏫 선생님 컴퓨터'(학생 기기는 수업 코드만 넣고, 질문은 선생님 컴퓨터가 대신 AI 에게 물어 답을 돌려줌 — 학생용 화면에 'API 키'라는 말을 쓰지 말고 '수업 코드'라고 안내, 모둠·번호를 알면 ask·mount 에 who: '3모둠' 을 넘기면 선생님 쪽 기록에 보임)이고, '💻 내 컴퓨터 AI (CLI)' 도 있어 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 키 없이 답할 수 있습니다(따로 코드 쓸 것 없음, 답이 10~60초 걸릴 수 있으니 기다리는 표시를 두세요). 사람 이름은 👥 명단 모듈과 공유 상태 roster·members·customers·students 목록에서 자동으로 가려집니다. 앱이 다른 곳에 사람 목록(회원·손님·직원 등)을 두면 mount·ask 에 names: () => 목록.map((x) => x.name) 을 꼭 넘기세요. 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 'ai:answer'·'ai:ask' 이벤트로 받습니다.
 - 💬 학생이 보고서를 쓰며 AI 에게 묻게 할 때(보고서 도우미): ① rules 에 '결론·문장을 대신 써 주지 말고 쓰는 순서와 힌트만 주기'를 넣으세요. ② 질문(프롬프트) 평가는 질문마다 AI 를 한 번 더 부르지 말고, 보고서를 낼 때 지금까지 한 질문(app.ai.log() 의 q — 답을 받은 것만, blocked·오류는 빼고)을 모아 app.ai.ask 한 번(json: { score: 'number', comment: 'string', better: 'string' })으로 평가하세요. 평가 의견과 '더 좋은 질문'은 접지 말고 바로 보이게. ③ 붙여넣기 감점: 글 칸의 paste 이벤트에서 붙여넣은 글을 기억해 두고, **지금 칸에 남아 있는** 붙여넣은 글자만 세어 감점하세요(지우고 직접 다시 쓰면 감점이 줄어야 함 — 한 번 붙였다고 끝까지 깎거나 직접 쓴 글자 수에서 또 빼지 않기). 어느 칸에 몇 글자였는지 선생님이 보도록 점수표·인쇄 보고서에 적으세요. ④ 결론 지키기(디펜스) 평가: 좁은 칸이 아니라 화면을 넓게 쓰는 <dialog> 시트에서 질문 → 답 → 평가를 차례로 하고, 끝난 뒤에도 질문·내 답·평가가 보이게 남기세요. 디펜스 중에는 도우미 채팅을 잠그고 답 칸에도 붙여넣기 감지를 거세요. ⑤ AI 가 느릴 수 있으니(60초 넘게) 기다리는 표시를 두고, 같은 질문을 저절로 다시 보내지 마세요.`,
   options: () => ({}),
 };

@@ -23,6 +23,7 @@ import { initDesignUi } from './design-ui.js';
 import { initShare, openShare } from './share-ui.js';
 import { initAgent } from './agent-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
+import { screenIcon, audienceButtonHtml, toggleAudience } from './teacher-ui.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 
@@ -858,10 +859,11 @@ function renderScreenBar() {
       const scBusy = flatten(sc).some((e) => state.busy.has(e.region.id));
       return `
       <div class="screen-tab ${sc.id === curId ? 'on' : ''} ${depth > 0 ? 'is-child' : ''} ${scBusy ? 'is-busy' : ''}" data-screen-id="${esc(sc.id)}" draggable="true" title="드래그해서 다른 페이지 위에 놓으면 합치기/하위 연결, 위아래 경계에 놓으면 순서를 바꿉니다">
-        <span>${depth > 0 ? '↳' : '📄'}</span>
+        <span>${screenIcon(sc, depth)}</span>
         <span class="sc-name" title="${esc(sc.title || sc.id)}">${esc(sc.title || sc.id)}</span>
         ${scBusy ? '<span class="busy-pill">⚡ 작업 중</span>' : idx === 0 && screens.length > 1 ? '<span class="sc-main-badge">메인</span>' : ''}
         <span class="muted" style="font-size:10px">${(sc.regions || []).length}</span>
+        ${screens.length > 1 ? audienceButtonHtml(sc) : ''}
         ${depth > 0 ? `<button type="button" class="sc-del" data-detach-screen="${esc(sc.id)}" title="하위 연결 해제 (독립 페이지로)">↗</button>` : ''}
         ${screens.length > 1 ? `<button type="button" class="sc-del" data-del-screen="${esc(sc.id)}" title="이 화면 삭제">✕</button>` : ''}
         ${skelView() === 'skel' && screens.length <= 12 ? screenShotHtml(sc, sc.grid || state.layout.grid) : ''}
@@ -872,7 +874,7 @@ function renderScreenBar() {
     pBar.hidden = screens.length <= 1;
     pBar.innerHTML = screens.length > 1
       ? `<span class="muted small-note" style="flex:none">화면:</span>` +
-        ordered.map(({ sc, depth }) => `<button type="button" class="ps-btn ${sc.id === curId ? 'on' : ''}" data-preview-screen="${esc(sc.id)}">${depth > 0 ? '↳ ' : '📄 '}${esc(sc.title || sc.id)}</button>`).join('')
+        ordered.map(({ sc, depth }) => `<button type="button" class="ps-btn ${sc.id === curId ? 'on' : ''}" data-preview-screen="${esc(sc.id)}">${screenIcon(sc, depth)} ${esc(sc.title || sc.id)}</button>`).join('')
       : '';
   }
   renderCompanionPane();
@@ -939,6 +941,14 @@ $('#screenBar')?.addEventListener('click', async (ev) => {
       renderAll();
       toast(`"${sc.title || id}" 페이지를 독립 페이지로 분리했습니다`);
     }
+    return;
+  }
+  const aud = ev.target.closest('[data-audience-screen]');
+  if (aud) {
+    const msg = toggleAudience(ensureScreensArray(), aud.dataset.audienceScreen);
+    saveLayout(true);
+    renderScreenBar();
+    if (msg) toast(msg);
     return;
   }
   const del = ev.target.closest('[data-del-screen]');
@@ -1595,7 +1605,7 @@ function layoutPreview(lp, newRegions = []) {
 // 계획의 화면 재구성 항목 (새 영역 · 기능 옮기기 · 빈 영역 지우기)
 function reorgItems(plan) {
   return [
-    ...(plan.newRegions || []).map((n, i) => ({ key: `new:${i}`, on: n.enabled, valid: true, html: `✚ 새 영역 <b>${esc(n.title)}</b> <span class="mono muted">#${esc(n.id)}</span>${n.newScreen ? ` <span class="tag">새 화면 "${esc(n.screenTitle || n.screen)}"</span>` : n.screen ? ` <span class="tag">화면 ${esc(n.screen)}</span>` : ''}${n.purpose ? ` — <span class="muted">${esc(n.purpose)}</span>` : ''}` })),
+    ...(plan.newRegions || []).map((n, i) => ({ key: `new:${i}`, on: n.enabled, valid: true, html: `✚ 새 영역 <b>${esc(n.title)}</b> <span class="mono muted">#${esc(n.id)}</span>${n.newScreen ? ` <span class="tag">${n.screenAudience === 'teacher' ? '🧑‍🏫 선생님 ' : ''}새 화면 "${esc(n.screenTitle || n.screen)}"</span>` : n.screen ? ` <span class="tag">화면 ${esc(n.screen)}</span>` : ''}${n.purpose ? ` — <span class="muted">${esc(n.purpose)}</span>` : ''}` })),
     ...(plan.featureMoves || []).map((m, i) => ({
       key: `move:${i}`, on: m.enabled && m.valid, valid: m.valid, warn: m.warn,
       html: `↗ 기능 <b>${esc(m.name)}</b>: ${esc(region(m.from)?.title || m.from || '?')} → ${esc(region(m.to)?.title || plan.newRegions?.find((n) => n.id === m.to)?.title || m.to)}`,

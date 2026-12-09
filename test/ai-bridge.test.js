@@ -207,6 +207,7 @@ test('앱 화면: 연결 창에서 💻 내 컴퓨터 AI 를 골라 코드 넣�
         await page.goto(appUrl);
         await page.evaluate(() => app.set('roster', [{ name: '김민준' }]));
         await page.click('.ide-ai-chip:has-text("AI 연결하기")');
+        await page.click('.ide-ai-more'); // 처음에는 수업 코드 칸만 보임 → 선생님용 다른 방법 펼치기
         await page.click('.ide-ai-seg button[data-p="cli"]');
         assert.ok(await page.isVisible('.ide-ai-cli'));
         await page.click('.ide-ai-cli button[data-cli="claude"]');

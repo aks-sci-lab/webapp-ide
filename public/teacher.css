@@ -1,0 +1,4 @@
+/* 🧑‍🏫 선생님 모드: 화면 목록의 선생님 화면 표시 단추 */
+.screen-tab .sc-aud { border: 0; background: transparent; cursor: pointer; font-size: 11px; padding: 0 3px; border-radius: 8px; opacity: .35; filter: grayscale(1); }
+.screen-tab .sc-aud:hover { opacity: .9; filter: none; }
+.screen-tab .sc-aud.on { opacity: 1; filter: none; background: var(--accent-soft); color: var(--accent); font-weight: 700; padding: 1px 6px; }
