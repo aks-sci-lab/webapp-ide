@@ -1876,11 +1876,22 @@ app.post('/api/project/reorganize', wrap(async (req, res) => {
     }
     const color = REGION_COLORS[flatten(layout).length % REGION_COLORS.length];
     // 화면이 여러 개인 앱: 그 화면(없으면 첫 화면) 맨 아래에 한 줄로 더한다 (layout.regions 만 고치면 화면 앱에서는 사라짐)
-    const scr = layout.screens?.length ? (layout.screens.find((sc) => sc.id === String(n.screen || '')) || layout.screens[0]) : null;
+    const wantScreen = String(n.screen || '');
+    // 없는 화면 ID 를 주면 새 화면을 만든다 (선생님 칠판 화면처럼 탭 하나를 통째로 쓰는 것). 화면이 하나뿐인 앱은 화면 목록부터 만든다
+    if (wantScreen && ID_RE.test(wantScreen) && !(layout.screens || []).some((sc) => sc.id === wantScreen) && (n.newScreen || n.screenTitle)) {
+      if (!layout.screens?.length) {
+        layout.screens = [{ id: 'main', title: '메인 화면', grid: { ...(layout.grid || { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }) }, regions: layout.regions || [] }];
+        layout.activeScreen = 'main';
+      }
+      layout.screens.push({ id: wantScreen, title: String(n.screenTitle || n.title || wantScreen).slice(0, 30), grid: { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }, regions: [] });
+      log.push({ ok: true, text: `새 화면 "${String(n.screenTitle || n.title || wantScreen).slice(0, 30)}" 만듦` });
+    }
+    const scr = layout.screens?.length ? (layout.screens.find((sc) => sc.id === wantScreen) || layout.screens[0]) : null;
     if (scr) {
       const g = scr.grid || layout.grid;
       const bottom = Math.max(0, ...(scr.regions || []).map((r) => r.y + r.h));
-      const h = Math.max(1, Math.min(4, Math.round(Number(n.h) || 2)));
+      // 빈 새 화면의 첫 칸은 화면 가득, 그 뒤로는 아래에 쌓는다
+      const h = !(scr.regions || []).length ? (g.rows || 12) : Math.max(1, Math.min(6, Math.round(Number(n.h) || 2)));
       scr.regions = [...(scr.regions || []), { id, title: String(n.title || id).slice(0, 40), x: 0, y: bottom, w: g.cols, h, color }];
       if (scr.grid) scr.grid = { ...scr.grid, rows: Math.min(Math.max(scr.grid.rows, bottom + h), 48) };
       if (scr === layout.screens[0]) layout.regions = scr.regions;

@@ -231,6 +231,17 @@ test('planner: layoutFromRows, parsePlan, addsLayoutCss, fitLayoutTo', () => {
   assert.equal(parsed.steps[1].enabled, false); // CSS layout guard
   assert.equal(parsed.layout.valid, true);
 
+  // 새 화면에 넣는 새 영역: 지금 화면 배치(layout)에는 안 넣어도 되고, 화면 정보가 남는다
+  const scr = parsePlan(JSON.stringify({
+    summary: '칠판 화면 따로',
+    newRegions: [{ id: 'board-main', title: '수업 안내', purpose: '큰 글씨 안내', screen: 'Board', screenTitle: '수업 화면(칠판)' }],
+    steps: [{ target: 'board-main', prompt: '큰 글씨로' }, { target: 'header', prompt: "app.navigate('board') 버튼" }],
+    layout: { fill: true, rows: [{ height: 2, cells: [{ id: 'header', width: 12 }] }, { height: 10, cells: [{ id: 'main', width: 12 }] }] },
+  }), new Set(['shared:css', 'header', 'main']), { layout });
+  assert.deepEqual([scr.newRegions[0].screen, scr.newRegions[0].screenTitle, scr.newRegions[0].newScreen], ['board', '수업 화면(칠판)', true]);
+  assert.equal(scr.steps[0].enabled, true);
+  assert.equal(scr.layout.valid, true, scr.layout.error);
+
   assert.equal(addsLayoutCss('body { color: #111; }', 'body { color: #111; display: grid; }'), true);
   assert.equal(addsLayoutCss('body { display: grid; }', 'body { display: grid; color: #222; }'), false);
 

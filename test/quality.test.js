@@ -176,6 +176,15 @@ test('서버: 설계서를 요청서에 붙이고, 검토는 하네스로 다시
     const tips = sum.regions.find((r) => r.id === 'tips');
     assert.deepEqual([tips?.y, tips?.w], [6, 12], JSON.stringify(sum));
     assert.ok(!re2.layout.screens[0].regions.some((r) => r.id === 'tips'));
+    // 없는 화면 ID + 이름 → 새 화면을 만들고 그 칸을 화면 가득 (대화로 "선생님 칠판 화면 따로")
+    const re3 = await srv.api('POST', '/api/project/reorganize', { newRegions: [
+      { id: 'board-main', title: '수업 안내', screen: 'board', screenTitle: '수업 화면(칠판)', newScreen: true },
+      { id: 'board-timer', title: '타이머', screen: 'board', screenTitle: '수업 화면(칠판)', newScreen: true },
+    ], featureMoves: [], removeRegions: [], deleteRegions: [] });
+    const board = re3.layout.screens.find((x) => x.id === 'board');
+    assert.equal(board.title, '수업 화면(칠판)');
+    assert.deepEqual(board.regions.map((r) => [r.id, r.y, r.h, r.w]), [['board-main', 0, 12, 12], ['board-timer', 12, 2, 12]]);
+    assert.equal(re3.layout.screens.length, 3);
     const reviewPrompt = ai.prompts.filter((p) => p.kind === 'quality-review').at(-1).user;
     assert.match(reviewPrompt, /\[m2\] 운동 뒤 0~5분 회복 곡선/, '검토자는 설계서를 봄');
     assert.match(reviewPrompt, /칸 measure "측정"/, '앱 전체 코드를 봄');

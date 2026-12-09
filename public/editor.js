@@ -1576,7 +1576,7 @@ function layoutPreview(lp, newRegions = []) {
 // 계획의 화면 재구성 항목 (새 영역 · 기능 옮기기 · 빈 영역 지우기)
 function reorgItems(plan) {
   return [
-    ...(plan.newRegions || []).map((n, i) => ({ key: `new:${i}`, on: n.enabled, valid: true, html: `✚ 새 영역 <b>${esc(n.title)}</b> <span class="mono muted">#${esc(n.id)}</span>${n.purpose ? ` — <span class="muted">${esc(n.purpose)}</span>` : ''}` })),
+    ...(plan.newRegions || []).map((n, i) => ({ key: `new:${i}`, on: n.enabled, valid: true, html: `✚ 새 영역 <b>${esc(n.title)}</b> <span class="mono muted">#${esc(n.id)}</span>${n.newScreen ? ` <span class="tag">새 화면 "${esc(n.screenTitle || n.screen)}"</span>` : n.screen ? ` <span class="tag">화면 ${esc(n.screen)}</span>` : ''}${n.purpose ? ` — <span class="muted">${esc(n.purpose)}</span>` : ''}` })),
     ...(plan.featureMoves || []).map((m, i) => ({
       key: `move:${i}`, on: m.enabled && m.valid, valid: m.valid, warn: m.warn,
       html: `↗ 기능 <b>${esc(m.name)}</b>: ${esc(region(m.from)?.title || m.from || '?')} → ${esc(region(m.to)?.title || plan.newRegions?.find((n) => n.id === m.to)?.title || m.to)}`,
@@ -1748,7 +1748,7 @@ function renderProjectPanel(box) {
         ${lp ? `<div class="step layout-step ${proj.status.layout || ''}${lp.valid ? '' : ' invalid'}">
             <label class="step-head"><input type="checkbox" data-layout-on ${lp.enabled && lp.valid ? 'checked' : ''} ${lp.valid && !proj.running ? '' : 'disabled'}>
               <b>📐 레이아웃 재배치</b> <span class="mono muted">${lp.cols}×${lp.rows}${lp.fill ? ' · 화면 채우기' : ''}</span><span class="spacer"></span>${icon[proj.status.layout] || ''}</label>
-            ${lp.valid ? layoutPreview(lp, plan.newRegions?.filter((n) => n.enabled) || []) : `<span class="err small-note">AI 가 준 배치를 쓸 수 없습니다: ${esc(lp.error)}</span>`}
+            ${lp.valid ? layoutPreview(lp, plan.newRegions?.filter((n) => n.enabled && !n.screen) || []) : `<span class="err small-note">AI 가 준 배치를 쓸 수 없습니다: ${esc(lp.error)}</span>`}
             ${lp.autoAdded?.length ? `<span class="small-note">⚠ AI 가 빠뜨린 영역을 맨 아래에 붙였습니다: ${lp.autoAdded.map((id) => esc(region(id)?.title || id)).join(', ')} — 적용 후 캔버스에서 옮기세요</span>` : ''}
             <span class="muted small-note">영역 코드는 그대로 두고 IDE 레이아웃(영역 위치·크기)만 바꿉니다. 캔버스에도 바로 반영되고, 아래 "레이아웃 되돌리기"로 되돌릴 수 있습니다.</span>
           </div>` : ''}
