@@ -17,7 +17,7 @@ import { initSkillsPanel } from './skills-panel.js';
 import { SKILLS } from './skills.js';
 import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
-import { initGuide, openGuide, refineVagueRequest, updateStartCard } from './guide-ui.js';
+import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat } from './guide-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
@@ -5639,6 +5639,11 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   let text = (overrideText || inp?.value || '').trim();
   if (!text) return toast('질문하거나 수정할 내용을 아래 입력창에 적어 주세요', true);
   const forceMode = overrideMode || previewPromptMode;
+  // 🧪 빈 앱에 실험 앱을 한 줄로 적으면 실험 수업 길잡이로 (질문 모드는 그대로 대화)
+  if (!overrideText && forceMode !== 'question' && await guideFromChat(text)) {
+    if (inp) inp.value = '';
+    return;
+  }
   // 🧭 "예쁘게", "안 돼" 같은 막연한 요청은 보내기 전에 눌러서 고르게 한다 (선택지·질문 모드·요소 찍기는 그대로)
   if (!overrideText && forceMode !== 'question' && !state.inspected) {
     const refined = await refineVagueRequest(text);

@@ -521,7 +521,11 @@ async function onClick(ev) {
   const a = b.dataset.gd;
   if (a === 'close') return G.building ? null : closeSheet();
   if (a === 'back') return back();
-  if (a === 'toQuestions') return loadQuestions();
+  if (a === 'toQuestions') {
+    // 🧪 실험 수업 카드를 바로 누르고 "심장박동"·"센서" 같은 말을 덧붙였을 때도 알맞은 측정 방법을 미리 골라 둔다
+    if (G.kind === 'lab') G.answers = { ...labAnswersFor(G.oneLiner), ...G.answers };
+    return loadQuestions();
+  }
   if (a === 'toLab') { G.kind = 'lab'; G.answers = { ...labAnswersFor(G.oneLiner), ...G.answers }; return render(); }
   if (a === 'next') return nextQuestion();
   if (a === 'toDesign') { G.step = 'design'; return render(); }
@@ -804,6 +808,17 @@ export async function openGuide(opts = {}) {
   openSheet();
   if (opts.kind && opts.kind !== 'custom') loadQuestions();
   else if (opts.kind === 'custom') setTimeout(() => sheet.querySelector('[data-gd-in="oneLiner"]')?.focus(), 60);
+}
+
+// 아직 빈 앱인데 아래 대화창에 "카메라로 심장박동 재는 실험 앱" 처럼 실험 앱을 한 줄로 적으면
+// 일반 대화(시작 카드에 가려 답이 안 보임)로 보내지 않고 🧪 실험 수업 길잡이를 그 말로 바로 시작한다 → true 면 처리함
+export async function guideFromChat(text) {
+  const t = String(text || '').trim();
+  if (!t || hooks.hasRegions?.() || G.building || !detectLab(t)) return false;
+  G.answers = labAnswersFor(t);
+  await openGuide({ kind: 'lab', oneLiner: t });
+  toast('🧪 실험 수업 앱으로 알아들었어요. 몇 가지만 눌러서 골라 주세요');
+  return true;
 }
 
 // 대화창에 막연한 요청을 쓰면 보내기 전에 눌러서 고르게 한다.

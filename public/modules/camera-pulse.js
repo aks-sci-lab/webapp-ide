@@ -323,6 +323,7 @@ const RUNTIME = String.raw`(() => {
     const root = typeof sel === 'string' ? document.querySelector(sel) : sel;
     if (!root) return null;
     root.classList.add('ide-pulse');
+    root.setAttribute('data-ide-live', 'pulse'); // 제작기 자동 점검: 카메라 상태 글은 저장 자료가 아님
     root.innerHTML = '<div class="ide-pulse-top"><div class="ide-pulse-cam" aria-hidden="true"></div><div class="ide-pulse-num"><b>--</b><small>회/분</small></div><div class="ide-pulse-heart" aria-hidden="true">❤</div></div>' +
       '<canvas class="ide-pulse-wave" aria-label="맥박 그림"></canvas><p class="ide-pulse-msg" role="status"></p>';
     const cam = root.querySelector('.ide-pulse-cam'), num = root.querySelector('.ide-pulse-num b'), heart = root.querySelector('.ide-pulse-heart');

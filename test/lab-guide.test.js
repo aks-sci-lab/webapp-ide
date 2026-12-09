@@ -170,3 +170,19 @@ test('서버: 실험 수업 요청서를 적용하면 결정 메모에 [실험 �
     child.kill();
   }
 });
+
+test('lab guide: AI question prompt lists the questions already asked so the AI does not ask them again', async () => {
+  const { buildGuideQuestionPrompt } = await import('../public/guide.js');
+  const p = buildGuideQuestionPrompt({ oneLiner: '카메라로 심장박동 재는 실험 앱', kind: 'lab' });
+  assert.match(p, /# 이미 묻는 질문/);
+  assert.match(p, /여러 번 재서 평균/);
+  assert.match(p, /휴대폰 카메라로 맥박/);
+  // 직접 적기는 질문 모음이 없으므로 이 덩어리가 없다
+  assert.doesNotMatch(buildGuideQuestionPrompt({ oneLiner: '가계부', kind: 'custom' }), /이미 묻는 질문/);
+});
+
+test('lab guide: safety check example is not only goggles and gloves (heart-rate and exercise labs too)', async () => {
+  const { questionsFor } = await import('../public/guide.js');
+  const safety = questionsFor('lab').flatMap((q) => q.options).find((o) => o.id === 'safety');
+  assert.match(safety.feature, /운동/);
+});

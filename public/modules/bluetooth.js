@@ -456,6 +456,7 @@ const RUNTIME = String.raw`(() => {
     if (!el) return null;
     const title = mo.title || '연결된 장치';
     const allowFake = mo.fake !== false;
+    el.setAttribute('data-ide-live', 'ble'); // 제작기 자동 점검: 연결 상태 글은 저장 자료가 아님
     el.innerHTML = '<div class="ide-ble">' +
       '<div class="ide-ble-head"><b class="ide-ble-title"></b><span class="ide-ble-count"></span>' +
       '<button type="button" class="ide-ble-again" data-ble="again" hidden></button>' +

@@ -237,7 +237,7 @@ export const KIND_QUESTIONS = {
       { id: 'live', label: '실시간 그래프', icon: '📉', desc: '센서 값이 바로 그려짐', feature: '측정하는 동안 값이 들어오는 대로 그래프가 그려지기', screen: 'analysis', skills: ['labGraph'] },
     ], ['fit', 'compare']),
     Q('flow', '수업 진행도 도와줄까요?', 'many', [
-      { id: 'safety', label: '안전 점검', icon: '🦺', feature: '실험 전 안전 수칙 체크(보안경·장갑·불 끄기 등, 실험마다 고치기)', screen: 'prep' },
+      { id: 'safety', label: '안전 점검', icon: '🦺', feature: '실험 전 안전 수칙 체크(그 실험에 맞는 항목으로: 불·약품은 보안경·장갑, 운동·몸 재기는 몸 상태·넓은 자리 등, 실험마다 고치기)', screen: 'prep' },
       { id: 'steps', label: '단계 안내', icon: '🪜', feature: '실험 순서를 한 단계씩 크게 보여 주기(지금 단계 표시)', screen: 'prep' },
       { id: 'groups', label: '모둠 나누기', icon: '🎲', feature: '명단으로 실험 모둠 편성(역할: 측정·기록·발표)', screen: 'prep', skills: ['groups', 'roster'] },
       { id: 'board', label: '모둠 진행판', icon: '📺', feature: '모둠마다 지금 몇 단계인지 교사 화면에 한눈에', screen: 'report', design: 'big' },
@@ -670,11 +670,18 @@ export const GUIDE_QUESTION_SYSTEM = `당신은 코딩을 모르는 사람(교�
 - feature 는 그 보기를 고르면 앱에 들어갈 기능을 한 문장으로.
 반드시 JSON 만 출력하세요.`;
 
+// 정해 둔 종류는 질문 모음을 먼저 묻는다 → AI 가 같은 것(예: 몇 번 재나요 ↔ 여러 번 재서 평균)을 또 물으면 요청서에 서로 다른 답이 함께 들어간다
+function askedBlock(kind) {
+  const qs = questionsFor(kind).filter((q) => !COMMON_QUESTIONS.some((c) => c.id === q.id));
+  if (!qs.length) return '';
+  return `\n# 이미 묻는 질문 (이것과 같은 것·겹치는 것은 다시 묻지 말 것)\n${qs.map((q) => `- ${q.q}: ${q.options.map((o) => o.label).join(' / ')}`).join('\n')}\n누가 쓰는지·기기·저장도 따로 묻습니다. 위에 없는, 이 앱에만 필요한 것(예: 무엇과 무엇을 비교하나)만 1~2개 물으세요.\n`;
+}
+
 export function buildGuideQuestionPrompt({ oneLiner, kind }) {
   const k = APP_KINDS.find((x) => x.id === kind);
   return `# 사용자가 적은 말
 ${String(oneLiner || '').trim().slice(0, 600)}
-${k && k.id !== 'custom' ? `\n# 고른 앱 종류\n${k.title} (${k.purpose})\n` : ''}
+${k && k.id !== 'custom' ? `\n# 고른 앱 종류\n${k.title} (${k.purpose})\n` : ''}${k && k.id !== 'custom' ? askedBlock(k.id) : ''}
 # 출력 형식 (JSON 하나만)
 {
   "title": "앱 이름 제안 (12자 이내)",
