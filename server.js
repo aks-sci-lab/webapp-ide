@@ -44,6 +44,7 @@ import { QuotaGuard, DEFAULT_FREE_MODE, normalizeFreeMode, isRateOrOverloadError
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { apiRequestAllowed } from './lib/access.js';
+import { createTraining } from './lib/training.js'; // [연수 모드] 연수 뒤 지울 줄
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
 import { buildFeatureMap, relatedRegions, regionLinksText, mapText } from './lib/feature-map.js';
@@ -106,6 +107,7 @@ function guardHost(req, res, next) {
   }
   // --host 모드: 이 컴퓨터에서 localhost 로 연 것만 코드 없이 통과 (리바인딩은 Host 가 달라 여기 안 걸린다)
   if (isLoopback(req) && LOCAL_HOSTS.includes(host)) return next();
+  if (req.method === 'POST' && /^\/api\/training\/relay(\/status)?$/.test(req.path)) return next(); // [연수 모드] 연수 코드로 따로 검사
   if (ACCESS_CODE && sameSecret(readCookie(req, 'ide_access'), ACCESS_CODE)) return next();
   if (ACCESS_CODE && typeof req.query?.access === 'string' && sameSecret(req.query.access, ACCESS_CODE)) {
     res.setHeader('Set-Cookie', `ide_access=${encodeURIComponent(ACCESS_CODE)}; Path=/; HttpOnly; SameSite=Strict`);
@@ -204,6 +206,11 @@ async function getSettings() {
 async function saveSettings(s) {
   await fs.writeFile(SETTINGS_PATH, JSON.stringify(s, null, 2), 'utf8');
 }
+
+// [연수 모드] 기간 한정: 연수 정보는 settings.json 이 아닌 training.json 하나에만. 끝날이 지나면 통째로 지운다
+const training = createTraining({ file: path.resolve(process.env.TRAINING_PATH || path.join(path.dirname(SETTINGS_PATH), 'training.json')), port: PORT, hostMode: allowAnyHost, generate });
+await training.load();
+training.startTimer();
 
 // ── 프로젝트 (projects/<이름>/ 하나가 앱 하나) ──
 let project;
@@ -480,16 +487,31 @@ async function todayUsageSummary() {
   return { day: today, calls, tokens, byProvider };
 }
 
-function aiConnectionStatus(s) {
+function aiConnectionStatus(s0) {
+  const s = training.applySettings(s0); // [연수 모드]
   const ready = Boolean(PROVIDER_READY[s.provider]?.(s));
   const labelMap = {
     cli: `로컬 CLI (${s.cliPreset || 'codex'})`,
     gemini: `Gemini (${s.geminiModel || '미선택'})`,
     claude: `Claude (${s.model || '미선택'})`,
     local: `OpenAI/로컬 (${s.localModel || '미선택'})`,
+    training: `🎓 연수 (${s.model})`, // [연수 모드]
   };
   return { ready, provider: s.provider, label: labelMap[s.provider] || s.provider };
 }
+
+// ── [연수 모드] 기간 한정 연수 (lib/training.js). 연수가 끝나면 이 묶음째 지워도 됨 ──
+const trainingSend = (fn) => async (req, res) => {
+  try { res.json(await fn(req)); } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
+};
+app.get('/api/training', trainingSend(async () => { await training.expireIfEnded(); return training.view(); }));
+app.put('/api/training', trainingSend((req) => training.setup(req.body || {})));
+app.post('/api/training/refresh', trainingSend(() => training.refresh()));
+app.post('/api/training/reset-fixes', trainingSend((req) => training.resetFixes(String(req.body?.name || ''))));
+app.delete('/api/training', trainingSend(async () => { await training.wipe(); logger.event('training-wiped', {}); return training.view(); }));
+app.post('/api/training/relay/status', trainingSend((req) => training.relayStatus(req.body || {})));
+app.post('/api/training/relay', (req, res) => training.handleRelay(req, res));
+// ── [연수 모드] 끝 ──
 
 app.get('/api/quota', wrap(async (req, res) => {
   const s = await getSettings();
@@ -1608,6 +1630,7 @@ const PROVIDER_READY = {
   local: (s) => Boolean(s.localModel && s.localUrl),
   cli: (s) => Boolean(s.cliCommand || cli.CLI_PRESETS[s.cliPreset]?.bin),
   claude: (s) => Boolean(claudeKey(s) && s.model),
+  training: (s) => Boolean(s.training), // [연수 모드]
 };
 
 // JS .slice() 가 이모지(UTF-16 서로게이트 쌍) 중간을 잘라 생긴 깨진 문자를 제거해 API 400 오류를 원천 차단
@@ -1620,13 +1643,14 @@ async function* callSingleProvider(settings, ctx, meta) {
     ...(ctx.system !== undefined ? { system: stripLoneSurrogates(ctx.system) } : {}),
     ...(ctx.stable ? { stable: stripLoneSurrogates(ctx.stable) } : {}),
   };
-  const model = { gemini: settings.geminiModel, local: settings.localModel, claude: settings.model, cli: `${settings.cliPreset || 'cli'}${settings.cliModel ? `:${settings.cliModel}` : ''}` }[settings.provider];
+  const model = { gemini: settings.geminiModel, local: settings.localModel, claude: settings.model, training: settings.model, cli: `${settings.cliPreset || 'cli'}${settings.cliModel ? `:${settings.cliModel}` : ''}` }[settings.provider];
   const rec = logger.startAi({ ...meta, purpose: meta.purpose || 'ai', provider: settings.provider, tier: settings.tier, model, system: safeCtx.system || SYSTEM, prompt: safeCtx.images?.length ? `${safeCtx.prompt}\n\n[첨부 그림 ${safeCtx.images.length}장: ${safeCtx.images.map((im) => `${im.width}×${im.height}px ${Math.round(im.bytes / 1024)}KB ≈ ${imageTokens(im)} 토큰`).join(', ')}]` : safeCtx.prompt });
   const inner = {
     gemini: () => gemini.generate({ ...safeCtx, apiKey: geminiKey(settings), model: settings.geminiModel }),
     local: () => local.generate({ ...safeCtx, baseUrl: settings.localUrl, apiKey: localKey(settings), model: settings.localModel }),
     cli: () => cli.generate({ ...safeCtx, preset: settings.cliPreset, command: settings.cliCommand, args: settings.cliArgs, model: settings.cliModel, effort: AI_EFFORT, cwd: project?.root || here }),
     claude: () => generate({ ...safeCtx, apiKey: settings.apiKey, model: settings.model }),
+    training: () => training.relay({ ...safeCtx, purpose: meta.purpose, region: meta.region, project: project ? path.basename(project.root) : '' }), // [연수 모드]
   }[settings.provider]();
   let finished = false;
   try {
@@ -1647,8 +1671,9 @@ async function* callSingleProvider(settings, ctx, meta) {
   }
 }
 
-async function* runProvider(settings0, ctx, meta = {}) {
-  const settings = routeSettings(settings0, meta.purpose);
+async function* runProvider(settings00, ctx, meta = {}) {
+  const settings0 = training.applySettings(settings00, meta.purpose); // [연수 모드] 연수 중이면 모델·노력·길 고정
+  const settings = settings0.training ? { ...settings0, tier: 'main' } : routeSettings(settings0, meta.purpose);
   const fm = normalizeFreeMode(settings0.freeMode);
   if (fm.enabled && fm.dailyLimit > 0) {
     const today = await todayUsageSummary();
@@ -2452,7 +2477,7 @@ const readGuide = async () => {
 
 app.get('/api/guide', wrap(async (req, res) => {
   const s = await getSettings();
-  res.json({ ...(await readGuide()), aiReady: Boolean(PROVIDER_READY[s.provider]?.(s)) });
+  res.json({ ...(await readGuide()), aiReady: Boolean(PROVIDER_READY[training.applySettings(s).provider]?.(training.applySettings(s))) }); // [연수 모드] applySettings
 }));
 
 // 질문 만들기: 정해 둔 종류는 질문 모음을 쓰고, 직접 적은 말이 있으면 AI 에게 그 앱에 맞는 질문을 더 받는다.
@@ -2464,7 +2489,7 @@ app.post('/api/guide/questions', wrap(async (req, res) => {
   if (kind === 'lab') return res.json({ source: 'bank', questions: labQuestions(String(req.body?.template || '')), checks: [] });
   const bank = questionsFor(kind);
   const settings = await getSettings();
-  const ready = Boolean(PROVIDER_READY[settings.provider]?.(settings));
+  const ready = Boolean(PROVIDER_READY[training.applySettings(settings).provider]?.(training.applySettings(settings))); // [연수 모드] applySettings
   if (!oneLiner || !ready) {
     return res.json({ source: 'bank', questions: bank, checks: [], note: !oneLiner ? '' : 'AI 가 연결되지 않아 기본 질문으로 물어요' });
   }
