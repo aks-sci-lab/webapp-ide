@@ -679,7 +679,7 @@ const CSS = `.ide-ai { display: flex; flex-direction: column; height: 100%; min-
 export default {
   id: 'aiChat',
   icon: '💬',
-  title: 'AI 채팅 (하네스)',
+  title: 'AI 채팅',
   desc: '앱 화면에 AI 채팅 창을 넣습니다. 보내기 전에 사람 이름(학생·회원·손님)·전화번호를 가리고, 앱에서 정한 역할·규칙·금지어를 지키게 하며, 받은 답을 검사(형식·금지어·비밀값·길이)해 틀리면 다시 묻습니다. Gemini·Claude·로컬 LLM 을 고를 수 있고 키는 앱 화면에서 넣어 그 기기에만 저장됩니다. 💻 내 컴퓨터 AI 를 고르면 API 키 없이 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex(GPT) 로 답합니다(AI 연결 다리 필요).',
   keywords: ['ai 채팅', 'ai채팅', '챗봇', '채팅봇', 'ai 도우미', 'ai도우미', '인공지능', 'gpt', 'gemini', '제미나이', '클로드', 'claude', 'llm', '질문 도우미', '물어보', 'ai cli', '코덱스', 'codex', '챗지피티', 'chatgpt', '지피티'],
   default: false,

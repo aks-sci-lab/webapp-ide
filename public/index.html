@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/vendor/codemirror/addon/dialog/dialog.css">
 <link rel="stylesheet" href="/vendor/codemirror/theme/material-darker.css">
 <link rel="stylesheet" href="editor.css">
+<link rel="stylesheet" href="simple-bar.css">
 <script src="/vendor/codemirror/lib/codemirror.js"></script>
 <script src="/vendor/codemirror/mode/xml/xml.js"></script>
 <script src="/vendor/codemirror/mode/javascript/javascript.js"></script>
@@ -34,7 +35,7 @@
 <header class="topbar">
   <button id="btnProjectHub" class="btn ghost small" title="모든 웹앱 프로젝트 한눈에 보기 · 선택 · 미리보기">🗂 프로젝트</button>
   <select id="projectSel" class="project-sel" title="프로젝트 빠른 전환"></select>
-  <button id="btnNewProject" class="btn ghost small" title="새 프로젝트 만들기">＋</button>
+  <button id="btnNewProject" class="btn ghost small" title="새 앱 만들기">＋ 새 앱</button>
   <button id="btnManageProject" class="btn ghost small" title="현재 프로젝트 저장 · 초기화 · 이름 변경 · 복제 · 삭제">⋮</button>
   <input id="appName" class="app-name" title="앱 이름" spellcheck="false">
   <span id="flowBadge" class="flow-badge" hidden title="가져온 앱은 원래 문서 순서대로 영역을 이어 붙입니다">가져온 앱</span>
@@ -45,11 +46,11 @@
   <span class="spacer"></span>
   <button id="btnFeatureMap" class="btn small guide-btn" title="기능이 어느 화면에 있고 무엇과 이어지는지 그림으로 보고, 눌러서 고치기">🗺 기능 지도</button>
   <button id="btnGuide" class="btn small guide-btn" title="코딩을 몰라도 눌러서 고르면 원하는 앱을 만들어 주는 길잡이 (만든 뒤에는 원하는 대로 됐는지 확인·고치기)">🧭 길잡이</button>
-  <button id="btnAiQaBot" class="btn primary small" title="내장 AI 검증 봇 실행 (가상 시나리오 2회 자동 검증 + 에이전트용 수정 리포트 복사)">🤖 AI 검증 봇</button>
+  <button id="btnAiQaBot" class="btn primary small" title="AI 가 만든 앱을 직접 눌러 써 보고 문제를 찾아 고칩니다">✅ 점검</button>
   <button id="btnQuickUndo" class="btn ghost small" title="가장 최근 백업 상태로 한 번에 되돌립니다">↩ 되돌리기</button>
   <button id="btnSkills" class="btn ghost small" title="앱에 끼워 넣는 기능 묶음: 명단 업로드 · 양식 분석 · 인쇄 스타일 · 데이터 저장/백업">🧩 스킬</button>
   <button id="btnFieldErrors" class="btn ghost small" title="내보낸 앱을 실제로 쓰다가 난 오류 기록을 가져와 자동 수정합니다">🐞 오류</button>
-  <button id="btnExport" class="btn ghost small" title="단일 HTML 저장 · 웹 배포 안내">📦 내보내기</button>
+  <button id="btnExport" class="btn ghost small" title="만든 앱을 파일로 저장하거나 컴퓨터 프로그램으로 만듭니다">💾 저장·내보내기</button>
   <button id="btnProMode" class="btn ghost small" title="전문가 모드 켜기/끄기 (내장 AI 프롬프트 · 코드 편집 · 고급 도구)">🧪 전문가</button>
   <details class="tools-menu pro-only" id="toolsMenu">
     <summary class="btn ghost small" title="고급 개발·분석 도구">🛠 도구 ▾</summary>
@@ -70,6 +71,7 @@
   <input type="file" id="importFile" accept=".html,.htm" hidden>
   <button id="quotaBadge" class="btn ghost small quota-pill" title="현재 연결된 AI 상태 · 클릭해서 AI 설정 열기">🤖 AI 확인 중…</button>
   <button id="btnSettings" class="btn ghost small" title="AI 연결 · 모델 · 무료 한도 설정">⚙️ 설정</button>
+  <button id="btnMore" class="btn ghost small more-btn" type="button" title="다른 기능 모두 보기">⋯ 더 보기</button>
 </header>
 
 <main class="workspace" id="workspace" data-mode="preview">
@@ -126,7 +128,7 @@
         </div>
         <aside class="preview-live-panel" id="previewLivePanel">
           <div class="pl-head">
-            <b>📡 수정 · AI 대화 현황</b>
+            <b>💬 AI 와 대화</b>
             <span class="spacer"></span>
             <button type="button" class="btn tiny ghost" id="btnCompactPr" title="지금까지의 대화와 세션 기록을 PR 요약으로 압축하고 원본은 로그에 보관합니다">📦 PR 요약</button>
             <span id="plStateBadge" class="badge-soft">대기 중</span>
@@ -165,5 +167,6 @@
 <div id="toast" class="toast"></div>
 
 <script src="editor.js" type="module"></script>
+<script src="simple-bar.js" type="module"></script>
 </body>
 </html>

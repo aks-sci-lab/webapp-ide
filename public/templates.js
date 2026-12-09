@@ -171,8 +171,8 @@ body {
 export const APP_TEMPLATES = [
   {
     id: 'blank',
-    name: '빈 캔버스',
-    desc: '아무 영역도 없는 빈 12×12 그리드로 시작합니다.',
+    name: '빈 화면 (추천)',
+    desc: '아무것도 없이 시작해요. 다음 화면에서 어떤 앱인지 눌러서 고르면 AI 가 화면을 짜 줘요.',
     layout: {
       mode: 'grid',
       appPrompt: '',
@@ -183,8 +183,8 @@ export const APP_TEMPLATES = [
   },
   {
     id: 'dashboard',
-    name: '📊 대시보드 앱',
-    desc: '상단 헤더 + 좌측 메뉴 + 상단 요약 지표 + 메인 콘텐츠 + 우측 알림 패널',
+    name: '📊 한눈에 보는 판',
+    desc: '위에 제목, 왼쪽 메뉴, 가운데 내용, 오른쪽 알림이 있는 모양',
     layout: {
       mode: 'grid',
       appPrompt: '깔끔한 현대적 대시보드 웹앱. 공통 디자인 토큰(--bg, --surface, --primary, --border, --radius)을 사용해 일관된 카드형 UI로 구성합니다.',
@@ -207,8 +207,8 @@ export const APP_TEMPLATES = [
   },
   {
     id: 'workspace',
-    name: '📝 2단 워크스페이스',
-    desc: '상단 툴바 + 좌측 항목 목록 + 메인 편집/상세 작업공간',
+    name: '📝 목록 + 자세히',
+    desc: '왼쪽에 목록, 가운데에 고른 항목을 자세히 보고 고치는 모양',
     layout: {
       mode: 'grid',
       appPrompt: '생산성 중심 2단 워크스페이스 웹앱. 공통 CSS 변수(--bg, --surface, --primary, --border)를 활용합니다.',
@@ -227,8 +227,8 @@ export const APP_TEMPLATES = [
   },
   {
     id: 'form-tool',
-    name: '⚡ 입력 · 결과 도구',
-    desc: '상단 헤더 + 좌측 조건/입력 폼 + 우측 실시간 결과 미리보기',
+    name: '⚡ 넣으면 바로 결과',
+    desc: '왼쪽에 넣는 칸, 오른쪽에 바로 바뀌는 결과가 있는 모양',
     layout: {
       mode: 'grid',
       appPrompt: '입력 조건을 바꾸면 우측에 결과가 즉시 반영되는 인터랙티브 웹 도구. 공통 토큰 변수를 사용합니다.',
@@ -247,8 +247,8 @@ export const APP_TEMPLATES = [
   },
   {
     id: 'landing',
-    name: '🚀 랜딩 페이지',
-    desc: '스크롤형 페이지(화면 채우기 끔): 네비게이션 + 히어로 + 기능 소개 + 문의/CTA',
+    name: '🚀 소개 페이지',
+    desc: '아래로 내려 읽는 한 장짜리 소개 (메뉴 · 큰 제목 · 기능 소개 · 문의)',
     layout: {
       mode: 'grid',
       appPrompt: '세련된 제품 소개 랜딩 페이지. 여백과 타이포그래피 계층을 강조하고 공통 CSS 변수를 사용합니다.',
