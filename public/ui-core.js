@@ -74,7 +74,9 @@ export function dialog(title, html, okLabel = '저장') {
       resolve(value === 'ok' ? dlg : null);
     };
     dlg.querySelector('form').addEventListener('submit', (ev) => finish(ev.submitter?.value), { once: true, signal: ac.signal });
-    dlg.addEventListener('close', () => finish(dlg.returnValue), { once: true, signal: ac.signal });
+    // 앞 대화상자를 닫은 'close' 이벤트가 늦게 와서 새 대화상자를 바로 취소하지 않게: 아직 열려 있으면 무시
+    const onClose = () => { if (dlg.open) return; dlg.removeEventListener('close', onClose); finish(dlg.returnValue); };
+    dlg.addEventListener('close', onClose, { signal: ac.signal });
   });
 }
 

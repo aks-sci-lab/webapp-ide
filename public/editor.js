@@ -1,5 +1,5 @@
 // 웹앱 IDE 편집기: 레이아웃 캔버스 + 영역 인스펙터 + 바이브 코딩
-import { flatten, find, ancestors, containerAt, isContainer, fits, unionRect, sorted, DEFAULT_INNER_GRID, getScreens, activeScreenOf } from './tree.js';
+import { flatten, find, ancestors, containerAt, isContainer, fits, unionRect, sorted, DEFAULT_INNER_GRID, getScreens, activeScreenOf, stackBreakpoint } from './tree.js';
 import { readTokens, setToken, addDarkFromLight, isColor, toHex6 } from './tokens.js';
 import { pickGeminiModel, pickOpenAiModel } from './model-picker.js';
 import { APP_TEMPLATES, THEME_PRESETS, FREE_STYLE_KITS, upsertStyleKitHead, detectStyleKit, applyThemeTokens, buildThemeBaseCss } from './templates.js';
@@ -17,7 +17,7 @@ import { initSkillsPanel } from './skills-panel.js';
 import { SKILLS } from './skills.js';
 import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
-import { initGuide, openGuide, refineVagueRequest, updateStartCard } from './guide-ui.js';
+import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat } from './guide-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
@@ -161,42 +161,48 @@ const DEVICES = {
 };
 
 // 화면 크기별 배치는 최상위 영역의 좌표만 따로 가진다. 편집은 복사본(가상 컨테이너)에서 하고 저장할 때 되쓴다
+// 크기별 배치를 가진 곳: 여러 화면 앱은 지금 화면, 한 화면 앱은 앱 자신
+const bpHost = () => currentScreen();
+
 function bpContainer() {
+  const host = bpHost();
   const v = state.bpView;
-  if (v && v.device === state.device && v.layout === state.layout && v.count === state.layout.regions.length) return v;
-  const saved = state.layout.breakpoints?.[state.device];
+  if (v && v.device === state.device && v.layout === state.layout && v.host === host && v.count === host.regions.length) return v;
+  const saved = host.breakpoints?.[state.device];
   const base = saved?.regions ? null : defaultBreakpoint(state.device);
   const grid = { ...(saved?.grid || base.grid) };
-  const regions = state.layout.regions.map((r) => {
-    const p = saved?.regions?.[r.id] || base?.regions[r.id] || { x: 0, y: 0, w: grid.cols, h: 1 };
+  // 저장된 배치 뒤에 새로 생긴 영역은 맨 아래 한 줄로 (겹치지 않게)
+  let bottom = Math.max(0, ...Object.values(saved?.regions || {}).map((p) => p.y + p.h));
+  const regions = sorted(host.regions).map((r) => {
+    let p = saved?.regions?.[r.id] || base?.regions[r.id];
+    if (!p) {
+      p = { x: 0, y: bottom, w: grid.cols, h: Math.max(2, Math.min(r.h, 6)) };
+      bottom += p.h;
+      grid.rows = Math.max(grid.rows, bottom);
+    }
     return { ...r, x: p.x, y: p.y, w: p.w, h: p.h };
   });
-  state.bpView = { device: state.device, layout: state.layout, count: regions.length, grid, regions, saved: Boolean(saved) };
+  state.bpView = { device: state.device, layout: state.layout, host, count: regions.length, grid, regions, saved: Boolean(saved) };
   return state.bpView;
 }
 
 // 처음 열 때의 기본값: 태블릿은 데스크톱 그대로, 모바일은 위에서부터 한 줄씩 세로로 쌓기
 function defaultBreakpoint(device) {
-  const g = state.layout.grid;
+  const host = bpHost();
+  const g = host.grid || state.layout.grid;
   if (device === 'tablet') {
-    return { grid: { cols: g.cols, rows: g.rows, gap: g.gap, fill: g.fill }, regions: Object.fromEntries(state.layout.regions.map((r) => [r.id, { x: r.x, y: r.y, w: r.w, h: r.h }])) };
+    return { grid: { cols: g.cols, rows: g.rows, gap: g.gap, fill: g.fill }, regions: Object.fromEntries(host.regions.map((r) => [r.id, { x: r.x, y: r.y, w: r.w, h: r.h }])) };
   }
-  let y = 0;
-  const regions = {};
-  for (const r of sorted(state.layout.regions)) {
-    const h = Math.max(2, Math.min(r.h, 6));
-    regions[r.id] = { x: 0, y, w: 12, h };
-    y += h;
-  }
-  return { grid: { cols: 12, rows: Math.max(y, 1), gap: g.gap, fill: false, rowHeight: 48 }, regions };
+  return stackBreakpoint(host.regions, { gap: g.gap });
 }
 
-// 가상 컨테이너의 좌표를 layout.breakpoints 에 되쓴다 (저장 직전)
+// 가상 컨테이너의 좌표를 그 화면의 breakpoints 에 되쓴다 (저장 직전)
 function syncBreakpoint() {
   if (!bpActive() || !state.bpView) return;
   const v = state.bpView;
-  state.layout.breakpoints ||= {};
-  state.layout.breakpoints[state.device] = { grid: { ...v.grid }, regions: Object.fromEntries(v.regions.map((c) => [c.id, { x: c.x, y: c.y, w: c.w, h: c.h }])) };
+  const host = v.host || bpHost();
+  host.breakpoints ||= {};
+  host.breakpoints[state.device] = { grid: { ...v.grid }, regions: Object.fromEntries(v.regions.map((c) => [c.id, { x: c.x, y: c.y, w: c.w, h: c.h }])) };
   v.saved = true;
 }
 
@@ -613,7 +619,7 @@ function renderDeviceSeg() {
   seg.hidden = state.layout.mode === 'flow';
   seg.innerHTML = Object.entries(DEVICES)
     .map(([k, d]) => {
-      const has = k !== 'desktop' && state.layout.breakpoints?.[k];
+      const has = k !== 'desktop' && bpHost().breakpoints?.[k];
       return `<button data-device="${k}" class="${state.device === k ? 'on' : ''}" title="${d.title}${k === 'desktop' ? '' : has ? ' — 따로 정한 배치 있음' : ' — 아직 따로 정하지 않음'}">${d.label}${has ? ' •' : ''}</button>`;
     })
     .join('');
@@ -630,17 +636,16 @@ $('#deviceSeg').addEventListener('click', (ev) => {
   state.bpView = null;
   state.path = [];
   state.multi.clear();
-  if (state.device !== 'desktop' && $('#stage').dataset.view === 'design') setView('split');
   renderAll();
   fitCanvas();
-  if (state.device !== 'desktop' && !state.layout.breakpoints?.[state.device]) {
+  if (state.device !== 'desktop' && !bpHost().breakpoints?.[state.device]) {
     toast(`${DEVICES[state.device].title} 배치를 처음 엽니다. 영역을 옮기면 이 화면용으로 저장됩니다`);
   }
 });
 
 // 이 화면 크기의 배치를 지우고 기본값(태블릿=데스크톱 그대로, 모바일=세로로 쌓기)으로
 function resetBreakpoint() {
-  if (state.layout.breakpoints) delete state.layout.breakpoints[state.device];
+  if (bpHost().breakpoints) delete bpHost().breakpoints[state.device];
   state.bpView = null;
   api('PUT', '/api/layout', state.layout).then(() => reloadPreview());
   renderAll();
@@ -1573,6 +1578,7 @@ function reorgItems(plan) {
       html: `↗ 기능 <b>${esc(m.name)}</b>: ${esc(region(m.from)?.title || m.from || '?')} → ${esc(region(m.to)?.title || plan.newRegions?.find((n) => n.id === m.to)?.title || m.to)}`,
     })),
     ...(plan.removeRegions || []).map((r, i) => ({ key: `remove:${i}`, on: r.enabled && r.valid, valid: r.valid, warn: r.warn, html: `🗑 빈 영역 지우기 <b>${esc(region(r.id)?.title || r.id)}</b>` })),
+    ...(plan.deleteRegions || []).map((r, i) => ({ key: `delete:${i}`, on: r.enabled && r.valid, valid: r.valid, warn: r.warn, html: `🗑 칸 통째로 지우기 <b>${esc(region(r.id)?.title || r.title || r.id)}</b> <span class="muted">(안의 기능도 함께 · 스냅샷으로 되돌리기)</span>` })),
   ];
 }
 
@@ -1830,9 +1836,10 @@ async function runPlan() {
     newRegions: (plan.newRegions || []).filter((n) => n.enabled),
     featureMoves: (plan.featureMoves || []).filter((m) => m.enabled && m.valid),
     removeRegions: (plan.removeRegions || []).filter((r) => r.enabled && r.valid).map((r) => r.id),
+    deleteRegions: (plan.deleteRegions || []).filter((r) => r.enabled && r.valid).map((r) => r.id),
     layout: plan.layout?.enabled && plan.layout.valid ? plan.layout : null,
   };
-  if (reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.layout) {
+  if (reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.deleteRegions.length || reorg.layout) {
     proj.status.layout = 'running';
     projLog('⏳ 🧩 화면 재구성 (AI 없이 코드 이동) …\n');
     try {
@@ -1888,11 +1895,17 @@ async function runPlan() {
   }
 
   // 2) 영역별 세션 실행 (병렬 실행 모드면 모든 독립 영역 세션을 동시에 실행!)
+  // 대화창에서 승인한 사람이 지금 몇 번째를 고치는지 알 수 있게 단계마다 현황에 한 줄씩 남긴다
+  let stepNo = 0;
   const runOneRegionStep = async ({ s, i }) => {
     if (!region(s.target)) {
       projLog(`<span class="err">✗ ${esc(stepTarget(s))}: 영역이 없어 건너뜀</span>\n`);
       return;
     }
+    stepNo++;
+    const where = region(s.target)?.title || s.target;
+    setLiveState(`고치는 중 ${stepNo}/${regionSteps.length}`, true);
+    pushLiveActivity('run', `🔧 ${stepNo}/${regionSteps.length} "${where}" 고치는 중… (한 곳에 1~3분쯤 걸려요)`, { session: 'integrated' });
     proj.status[i] = 'running';
     projLog(`⏳ [영역 세션] ${esc(stepTarget(s))} …\n`);
     const res = await generateRegion(s.target, s.prompt, projectRequest);
@@ -1916,12 +1929,14 @@ async function runPlan() {
     steps: plan.steps.map((s, i) => ({ target: s.target, result: proj.status[i] || 'skipped' })),
   });
   // 🗺 화면 구조가 그대로면 고친 곳과 이어진 곳만 다시 점검한다 (기능 지도)
-  const reorganized = Boolean(reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.layout);
+  const reorganized = Boolean(reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.deleteRegions.length || reorg.layout);
   const changed = { regions: [...new Set(regionSteps.map(({ s }) => s.target))], modules: moduleSteps.map(({ s }) => s.target.slice(7)) };
   const focus = !reorganized && !cssSteps.length && (changed.regions.length || changed.modules.length) ? changed : null;
   projLog(focus
     ? `\n${ok}단계 완료. 🗺 기능 지도로 고친 곳과 이어진 곳만 다시 점검합니다…\n`
     : `\n${ok}단계 완료. 🧪 검증 세션으로 바통을 넘겨 통합 검증을 실행합니다…\n`);
+  setLiveState('고친 것 확인 중…', true);
+  pushLiveActivity('run', `🔎 ${ok}곳 고쳤어요. 고친 것이 잘 되는지 직접 눌러 보며 확인하는 중… (1~3분)`, { session: 'integrated' });
   try {
     const vr = await runVerifySession({ focus });
     if (vr?.focus) projLog(`🗺 점검한 곳 ${vr.focus.regions.length}/${vr.focus.total}개: ${vr.focus.regions.map((id) => esc(region(id)?.title || id)).join(', ')}\n`);
@@ -1965,10 +1980,16 @@ function stopWfProgress() {
 async function quickUndoLatest() {
   try {
     const { list } = await api('GET', '/api/snapshots');
-    if (!list?.length) return toast('되돌릴 백업 기록이 아직 없습니다', true);
-    const latest = list[0];
+    // 되돌릴 때마다 '되돌리기 전 자동 저장'이 새로 생긴다 → 그것과 이미 되돌린 백업은 건너뛰어야
+    // 여러 번 누를 때 두 상태를 오가지 않고 점점 더 앞으로 간다
+    const usedKey = `ide-undo-used:${$('#projectSel')?.value || 'my-app'}`;
+    const used = new Set(JSON.parse(localStorage.getItem(usedKey) || '[]'));
+    const latest = (list || []).find((x) => !used.has(x.id) && !/^되돌리기 전 자동 저장/.test(x.label || ''));
+    if (!latest) return toast('더 되돌릴 백업 기록이 없습니다', true);
     if (!(await confirmBox(`가장 최근 백업으로 되돌릴까요?\n\n• ${latest.label || latest.id}\n• 시각: ${new Date(latest.createdAt).toLocaleString('ko-KR')}`, '되돌리기'))) return;
     await api('POST', `/api/snapshots/${encodeURIComponent(latest.id)}/restore`);
+    used.add(latest.id);
+    localStorage.setItem(usedKey, JSON.stringify([...used].slice(-200)));
     toast('이전 백업 상태로 되돌렸습니다');
     setTimeout(() => location.reload(), 400);
   } catch (e) {
@@ -1996,7 +2017,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
 
   // 1단계: 빠른 검증 (기본 스모크 + 문법·연결·로컬 호환성)
   if (!forceRegenTests) {
-    startWfProgress('⚡ [1단계/2] 빠른 검증 (문법 · 연결 · 로컬호환 · 기본 스모크)…');
+    startWfProgress('⚡ [1단계/2] 앱이 열리고 버튼이 이어지는지 빠르게 보는 중…');
     onLog('⚡ [1단계: 빠른 검증] 문법·연결·로컬 호환성·기본 렌더링 스모크를 점검합니다…\n');
     renderInspector();
     await api('POST', '/api/tests/auto', { append: false }).catch(() => {});
@@ -2018,7 +2039,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
   }
 
   // 2단계: 심층 시나리오 검증 (요구사항 기반 AI 시나리오 6~10개 + 최대 5회 자동 수정)
-  startWfProgress('🔬 [2단계/2] 심층 사용자 시나리오 생성 중…');
+  startWfProgress('🔬 [2단계/2] 실제로 써 보는 순서를 만들어 하나씩 눌러 보는 중…');
   onLog('🔬 [2단계: 심층 시나리오 검증] 요구사항과 전체 화면 코드를 분석해 심층 시나리오를 생성합니다…\n');
   renderInspector();
   try {
@@ -2040,7 +2061,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
 
     const failing = extractFailingRegions(vr.report, leafIds, state.files);
     if (!failing.size) break;
-    startWfProgress(`🩺 [2단계] ${round}차 미통과 → ${failing.size}개 영역 자동 수정 중…`);
+    startWfProgress(`🩺 [2단계] ${round}번째 써 보기(최대 ${VERIFY_MAX_ROUNDS}번)에서 안 되는 곳 ${failing.size}군데를 고치는 중…`);
     onLog(`🩺 [2단계 ${round}차] ${failing.size}개 영역 문제 발견 → 자동 수정 후 ${round + 1}차 검증을 실행합니다…\n`);
     renderInspector();
     for (const [rid, issues] of failing.entries()) {
@@ -2083,7 +2104,7 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
 
     if ((!skipDistribute && !resumeOnly) || !(proj.wf.distributed || []).length) {
       if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
-      tickWfProgress(0, '2/4 영역별 구현 지시 자동 분배 중…');
+      tickWfProgress(0, '2/4 화면 칸마다 할 일을 나누는 중…');
       proj.wfBuildLog += '🧭 각 영역에 구현 지시를 자동 분배하는 중…\n';
       renderInspector();
       const dr = await api('POST', '/api/workflow/distribute', { workload: proj.wf.workload }, proj.wfAbortCtrl?.signal);
@@ -2092,6 +2113,15 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
       proj.wf.step = 5;
       await Promise.all(allRegions().map((x) => loadRegion(x.id, true)));
       proj.wfBuildLog += `<span class="ok">✓ ${(proj.wf.distributed || []).length}개 영역 지시 분배 완료</span>\n`;
+      // 🔎 계획 점검: 빠진 자료 입력·짝 안 맞는 이벤트를 주 모델이 찾아 칸 지시에 덧붙인 결과
+      const pc = dr.planCheck;
+      if (pc?.review?.fixes?.length) {
+        const msg = `🔎 계획 점검: 빠진 것 ${pc.review.fixes.length}곳을 칸 지시에 덧붙였어요${pc.review.problems?.length ? ` — ${pc.review.problems.slice(0, 3).join(' / ')}` : ''}`;
+        proj.wfBuildLog += `<span class="ok">${esc(msg)}</span>\n`;
+        pushLiveActivity('ok', msg, { session: 'integrated' });
+      }
+      if (pc?.modulesTurnedOn?.length) proj.wfBuildLog += `<span class="ok">🧩 칸 지시가 쓰는 기능을 켰습니다: ${esc(pc.modulesTurnedOn.join(', '))}</span>\n`;
+      for (const i of (pc?.remaining || []).filter((x) => x.level === 'error')) proj.wfBuildLog += `<span class="err">⚠ 계획에 남은 점: ${esc(i.text)}</span>\n`;
     }
 
     const fullList = proj.wf.distributed || [];
@@ -2663,7 +2693,7 @@ inspector.addEventListener('input', (ev) => {
     renderInspector();
   } else if (t.dataset.reorg) {
     const [kind, i] = t.dataset.reorg.split(':');
-    const list = { new: proj.plan.newRegions, move: proj.plan.featureMoves, remove: proj.plan.removeRegions }[kind];
+    const list = { new: proj.plan.newRegions, move: proj.plan.featureMoves, remove: proj.plan.removeRegions, delete: proj.plan.deleteRegions }[kind];
     list[Number(i)].enabled = t.checked;
     saveProjectDraft();
     renderInspector();
@@ -3661,8 +3691,47 @@ function setView(view) {
   if (ws) ws.dataset.mode = v;
   document.querySelectorAll('#viewSeg button').forEach((x) => x.classList.toggle('on', x.dataset.view === v));
   try { localStorage.setItem('ide-view', v); } catch {}
+  placeChat(v);
   reloadPreview();
   if (v === 'design') fitCanvas();
+}
+
+// AI 대화창은 하나: 📐 레이아웃에서는 캔버스 오른쪽으로, 👁 미리보기에서는 원래 자리로 옮긴다 (기록·입력이 그대로 이어짐)
+function placeChat(view) {
+  const panel = $('#previewLivePanel');
+  const bar = $('#previewPromptBar');
+  const dock = $('#designChat');
+  if (!panel || !bar || !dock) return;
+  const inp = $('#previewPromptInput');
+  if (view === 'design') {
+    if (panel.parentElement !== dock) {
+      dock.replaceChildren();
+      const hint = document.createElement('p');
+      hint.className = 'pl-hint';
+      hint.textContent = '💬 만들 앱을 한 줄로 적으면 AI 가 화면·칸 배치(컴퓨터·태블릿·휴대폰)를 잡아 줍니다. 배치를 말로 고쳐도 됩니다.';
+      dock.append(hint, panel, bar);
+    }
+    if (inp) inp.placeholder = !needsAutoLayout()
+      ? '💬 배치를 말로 고치기 (예: 기록 칸을 오른쪽으로, 휴대폰에서 연결 버튼을 맨 위로)'
+      : '💬 만들 앱을 적어 주세요 (예: 블루투스로 온도 센서를 읽는 실험 앱)';
+  } else if (panel.parentElement === dock) {
+    $('.preview-main')?.append(panel);
+    $('#previewWrap')?.append(bar);
+    dock.replaceChildren();
+    if (inp) inp.placeholder = '💬 질문하거나 수정할 내용을 적고 Enter (예: 이 화면은 어떻게 동작해? / 버튼 파란색으로 바꿔줘)';
+  }
+}
+
+// 아직 AI 가 배치를 잡은 적 없는 빈 프로젝트인지: 코드가 없고, 칸이 없거나 AI 배치(③)를 아직 안 했을 때.
+// 배치를 잡은 뒤의 말("연결 칸을 위로")은 새 앱이 아니라 그 배치를 고치는 말로 대화에 보낸다
+function needsAutoLayout() {
+  if (hasAnyCode()) return false;
+  return !allRegions().some((r) => !isContainer(r)) || (proj.wf?.step || 1) < 3;
+}
+
+// 영역 코드가 하나라도 있는지 (없으면 아직 앱을 안 만든 빈 프로젝트)
+function hasAnyCode() {
+  return allRegions().some((r) => !isContainer(r) && hasCode(r.id));
 }
 $('#btnCollapseLayout')?.addEventListener('click', () => setView('prompt'));
 $('#toolsMenu')?.addEventListener('click', (ev) => {
@@ -4559,15 +4628,15 @@ $('#btnNewProject').addEventListener('click', async () => {
   let pickedTpl = APP_TEMPLATES[0].id;
   let pickedTheme = THEME_PRESETS[0].id;
   const pending = dialog('새 프로젝트 만들기', `
-    <label>프로젝트 이름
-      <input type="text" id="newProjName" placeholder="예: my-dashboard" autocomplete="off">
+    <label>앱 이름
+      <input type="text" id="newProjName" placeholder="예: 우리반 퀴즈" autocomplete="off">
     </label>
     <div>
-      <div class="muted small-note" style="margin-bottom:6px">시작 레이아웃 템플릿</div>
+      <div class="muted small-note" style="margin-bottom:6px">처음 화면 모양 <span class="muted">(잘 모르면 그대로 두세요)</span></div>
       <div class="tpl-grid" id="tplGrid">${APP_TEMPLATES.map((t) => `<button type="button" class="tpl-card ${t.id === pickedTpl ? 'on' : ''}" data-tpl="${esc(t.id)}"><b>${esc(t.name)}</b><span>${esc(t.desc)}</span></button>`).join('')}</div>
     </div>
     <div>
-      <div class="muted small-note" style="margin-bottom:6px">기본 디자인 토큰 테마</div>
+      <div class="muted small-note" style="margin-bottom:6px">기본 색 <span class="muted">(나중에 🎨 디자인에서 바꿀 수 있어요)</span></div>
       <div class="theme-row" id="newProjThemes">${THEME_PRESETS.map((th) => `<button type="button" class="theme-pill ${th.id === pickedTheme ? 'on' : ''}" data-theme="${esc(th.id)}"><span class="swatches">${th.swatches.map((c) => `<i style="background:${c}"></i>`).join('')}</span>${esc(th.name)}</button>`).join('')}</div>
     </div>`, '만들기');
   $('#dlg').classList.add('wide');
@@ -4588,7 +4657,7 @@ $('#btnNewProject').addEventListener('click', async () => {
   $('#dlg').classList.remove('wide');
   if (!ok) return;
   const name = ($('#newProjName')?.value || '').trim();
-  if (!name) return toast('프로젝트 이름을 입력하세요', true);
+  if (!name) return toast('앱 이름을 적어 주세요', true);
   const tpl = APP_TEMPLATES.find((t) => t.id === pickedTpl);
   const theme = THEME_PRESETS.find((th) => th.id === pickedTheme);
   const payload = tpl && tpl.id !== 'blank'
@@ -4596,6 +4665,9 @@ $('#btnNewProject').addEventListener('click', async () => {
     : { name, template: { layout: APP_TEMPLATES[0].layout, files: {}, sharedCss: buildThemeBaseCss(theme) } };
   try {
     await api('POST', '/api/projects', payload);
+    // 새 앱은 늘 미리보기(🧭 "어떤 앱을 만들까요?" 시작 카드)에서 연다.
+    // 지난번에 📐 레이아웃을 보고 있었으면 빈 격자만 보여 처음 쓰는 사람이 길을 잃는다.
+    try { localStorage.setItem('ide-view', 'preview'); } catch {}
     location.reload();
   } catch (e) {
     toast(e.message, true);
@@ -4646,36 +4718,35 @@ $('#btnExport').addEventListener('click', async () => {
     savedName = localStorage.getItem('ide-export-filename') || '';
   } catch {}
   const defaultName = savedName || state.layout?.name || $('#projectSel')?.value || 'webapp';
-  const pending = dialog('📦 내보내기 · 로컬 실행 호환성 점검', `
+  const pending = dialog('📦 앱을 파일로 저장하기', `
     <div id="expLocalBox" class="wf-fold" style="margin-bottom:8px">
-      <span class="muted small-note">🔍 로컬 단독 실행(HTML 1개) 호환성을 분석하는 중…</span>
+      <span class="muted small-note">🔍 이 앱을 파일 하나로 열 수 있는지 살펴보는 중…</span>
     </div>
     <div style="display:grid;gap:8px;margin-bottom:10px">
       <label style="display:grid;gap:4px">
-        <span><b>📂 저장 폴더</b> <span class="muted small-note">(비우면 프로젝트 기본 dist 폴더에 저장)</span></span>
+        <span><b>📂 저장 폴더</b> <span class="muted small-note">(비워 두면 이 앱의 기본 폴더에 저장돼요)</span></span>
         <span style="display:flex;gap:6px">
-          <input type="text" id="expOutputDir" class="mono" style="flex:1" value="${esc(savedDir)}" placeholder="예: C:\\Users\\user\\Desktop\\my-webapp (비우면 기본 dist)">
+          <input type="text" id="expOutputDir" class="mono" style="flex:1" value="${esc(savedDir)}" placeholder="예: C:\\Users\\user\\Desktop\\my-webapp (비워 두면 기본 폴더)">
           <button type="button" class="btn small" id="btnExpPickDir">📁 폴더 찾아보기</button>
-          <button type="button" class="btn small ghost" id="btnExpResetDir" title="기본 dist 폴더로 되돌리기">기본값</button>
+          <button type="button" class="btn small ghost" id="btnExpResetDir" title="기본 폴더로 되돌리기">기본값</button>
         </span>
       </label>
       <label style="display:grid;gap:4px">
-        <span><b>📄 파일 이름</b> <span class="muted small-note">(확장자 제외 — HTML은 <code>이름.html</code>, Electron 빌드는 <code>이름.exe</code>로 저장)</span></span>
+        <span><b>📄 파일 이름</b> <span class="muted small-note">(끝의 .html · .exe 는 저절로 붙어요)</span></span>
         <input type="text" id="expFileName" value="${esc(defaultName)}" placeholder="예: 수행평가-관리프로그램">
       </label>
     </div>
     <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="electron" checked>
-      <span><b>🖥️ 일렉트론 데스크톱 앱 (Electron · Windows .exe 지원)</b><br><span class="muted small-note">dist/electron/ — 내장 로컬 서버로 감싼 독립 데스크톱 앱을 만듭니다. <code>file://</code> 제약 없이 localStorage·IndexedDB가 안정적으로 동작하며, 바로 Windows <code>.exe</code>로 빌드할 수 있습니다.</span>
-        <label style="display:flex;gap:6px;align-items:center;margin-top:4px;font-size:12px"><input type="checkbox" id="expElectronOffline" checked> CDN·폰트도 함께 내장 (인터넷 없는 교실 PC용)</label>
+      <span><b>🖥️ 컴퓨터 프로그램으로</b> <span class="muted small-note">(윈도우에서 두 번 눌러 여는 앱 · .exe)</span><br><span class="muted small-note">인터넷 없이도 열리고 적은 내용이 잘 남아요. 파일이 큰 편이에요.</span>
+        <label style="display:flex;gap:6px;align-items:center;margin-top:4px;font-size:12px"><input type="checkbox" id="expElectronOffline" checked> 글꼴 등도 함께 넣기 (인터넷 없는 교실 PC용)</label>
       </span></label>
     <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="online">
-      <span><b>기본 (HTML 1개)</b><br><span class="muted small-note">dist/index.html — 라이브러리는 인터넷(CDN)에서 불러옵니다. 파일이 작습니다.</span></span></label>
+      <span><b>🌐 웹 파일 1개 (가볍게)</b> <span class="muted small-note">(.html)</span><br><span class="muted small-note">파일이 작아 메일·메신저로 보내기 좋아요. 휴대폰·컴퓨터 브라우저에서 열리고, 열 때 인터넷이 있어야 해요.</span></span></label>
     <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="offline">
-      <span><b>오프라인 (HTML 1개, 모든 것 포함)</b><br><span class="muted small-note">dist/index-offline.html — pdf.js·xlsx·KaTeX·폰트까지 내려받아 파일 하나에 넣습니다.
-        인터넷 없는 교실 PC 에서도 열립니다. 만들 때만 인터넷이 필요하고, 파일이 수 MB 로 커집니다.</span></span></label>
+      <span><b>💼 웹 파일 1개 (인터넷 없이도)</b> <span class="muted small-note">(.html)</span><br><span class="muted small-note">필요한 것을 모두 파일 하나에 넣어요. 인터넷 없는 교실 PC 에서도 열려요. 파일이 몇 MB 로 커져요.</span></span></label>
     <div class="actions" style="margin-top:8px;flex-wrap:wrap">
-      <button type="button" class="btn primary" id="btnExportNow">📦 지금 내보내기 생성</button>
-      <button type="button" class="btn small" id="btnExportVerify">✅ 내보내기 전 앱 검증 실행</button>
+      <button type="button" class="btn primary" id="btnExportNow">📦 지금 파일 만들기</button>
+      <button type="button" class="btn small" id="btnExportVerify">✅ 만들기 전에 앱 점검하기</button>
       <span id="expResult" class="small-note"></span>
     </div>
     <div id="expDoneBox" style="margin-top:8px"></div>`, '닫기');
@@ -4837,7 +4908,7 @@ $('#btnExport').addEventListener('click', async () => {
       toast(e.message, true);
     }
     b.disabled = false;
-    b.textContent = '📦 지금 내보내기 생성';
+    b.textContent = '📦 지금 파일 만들기';
   });
 
   await pending;
@@ -4869,12 +4940,13 @@ $('#btnSettings').addEventListener('click', async () => {
         ]).map((p) => `<option value="${esc(p.id)}" ${p.id === (s.cliPreset || 'codex') ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>
       </label>
       <label>모델 이름 <span class="muted">(선택 — 비우면 해당 CLI 기본 구독 모델 사용)</span>
-        <input type="text" id="setCliModel" class="mono" value="${esc(s.cliModel || '')}" placeholder="예: gpt-5-codex, claude-sonnet-4-5">
+        <input type="text" id="setCliModel" class="mono" value="${esc(s.cliModel || '')}" placeholder="비워 두면 됩니다 (예: sonnet, gemini-2.5-pro)" autocomplete="off" spellcheck="false">
+        <span id="cliModelWarn" class="err small-note" hidden>⚠ 여기는 모델 이름 칸이에요. 주소(http://…)는 넣지 않아요. 비워 두면 그 CLI 의 기본 모델을 씁니다.</span>
       </label>
       <details><summary class="muted small-note" style="cursor:pointer">고급: 실행 명령 · 인자 직접 지정</summary>
         <div style="display:grid;gap:6px;margin-top:6px">
-          <label>명령어 <input type="text" id="setCliCommand" class="mono" value="${esc(s.cliCommand || '')}" placeholder="비우면 프리셋 기본 명령 사용"></label>
-          <label>인자 <input type="text" id="setCliArgs" class="mono" value="${esc(s.cliArgs || '')}" placeholder="비우면 프리셋 기본 인자 사용 (stdin 파이프)"></label>
+          <label>명령어 <input type="text" id="setCliCommand" class="mono" autocomplete="off" value="${esc(s.cliCommand || '')}" placeholder="비우면 프리셋 기본 명령 사용"></label>
+          <label>인자 <input type="text" id="setCliArgs" class="mono" autocomplete="off" value="${esc(s.cliArgs || '')}" placeholder="비우면 프리셋 기본 인자 사용 (stdin 파이프)"></label>
         </div>
       </details>
       <p class="muted small-note" style="margin:0">이미 구독 중인 CLI 계정을 사용해 별도 API 비용 없이 로컬에서 바이브 코딩합니다. (병렬 실행은 자동으로 순차 모드로 제한됩니다)</p>
@@ -4995,8 +5067,8 @@ $('#btnSettings').addEventListener('click', async () => {
           : `<button type="button" class="btn small" data-cli-do="test" data-cli="${c.id}" ${cliBusy ? 'disabled' : ''}>${cliBusy === 'test:' + c.id ? '시험 중…' : '시험'}</button>`;
         const m = cliMsg[c.id] || (job ? { t: `인터넷에서 내려받는 중입니다 (${c.size}, 1~5분).` } : c.job && c.job.state === 'error' ? { t: c.job.error, err: true }
           : cliWait[c.id] ? { t: '검은 창과 브라우저가 열려요. 브라우저에서 계정으로 로그인하고 [허용] 을 누르세요 (Gemini 는 창에 [Y/n] 이 나오면 Enter). 다 되면 여기가 저절로 바뀝니다.' } : null);
-        return `<div class="cli-ready${pick === c.id ? ' picked' : ''}${step === 3 ? ' ok' : ''}" data-cli-pick="${c.id}">
-          <span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}${pick === c.id ? ' · 사용 중' : ''}</span></span>${btn}
+        return `<div class="cli-ready${pick === c.id ? ' picked' : ''}${step === 3 ? ' ok' : ''}" data-cli-pick="${c.id}" role="radio" aria-checked="${pick === c.id}" title="${pick === c.id ? '지금 이 AI 로 바이브 코딩합니다' : '눌러서 이 AI 로 바꾸기'}">
+          <span class="cli-pick-dot" aria-hidden="true"></span><span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}</span>${pick === c.id ? ' <span class="cli-pick-badge">✓ 사용 중</span>' : ' <span class="cli-pick-hint">눌러서 쓰기</span>'}</span>${btn}
           <span class="bridge-steps"><span class="${step > 1 ? 'done' : 'now'}">① 설치${step > 1 ? ' ✓' : ''}</span><span class="${step > 2 ? 'done' : step === 2 ? 'now' : ''}">② 로그인${step > 2 ? ' ✓' : ''}</span><span class="${step === 3 ? 'now' : ''}">③ 시험${cliMsg[c.id]?.ok ? ' ✓' : ''}</span></span>
           ${m ? `<span class="cli-ready-msg ${m.err ? 'err' : m.ok ? 'ok' : ''}">${esc(m.t)}</span>` : ''}</div>`;
       }).join('') + `<div class="cli-ready-more">${cliOthers.filter((c) => !READY_IDS.includes(c.id) && c.id !== 'custom').map((c) =>
@@ -5055,6 +5127,11 @@ $('#btnSettings').addEventListener('click', async () => {
       if (b && $('#setCliPreset')) { $('#setCliPreset').value = b.dataset.cliPick; drawCli(); }
     });
     $('#setCliPreset')?.addEventListener('change', drawCli);
+    // 모델 이름 칸에 주소가 들어가면(다른 칸 값이 잘못 들어온 경우 등) 바로 알려 주고, 저장할 때 비움
+    const cm = $('#setCliModel');
+    const checkCliModel = () => { if (cm) $('#cliModelWarn').hidden = !/:\/\/|\s/.test(cm.value.trim()); };
+    cm?.addEventListener('input', checkCliModel);
+    checkCliModel();
     loadCliDetect(false);
   }
 
@@ -5093,7 +5170,7 @@ $('#btnSettings').addEventListener('click', async () => {
     cliPreset: $('#setCliPreset')?.value || 'codex',
     cliCommand: $('#setCliCommand')?.value || '',
     cliArgs: $('#setCliArgs')?.value || '',
-    cliModel: $('#setCliModel')?.value || '',
+    cliModel: /:\/\/|\s/.test($('#setCliModel')?.value.trim() || '') ? '' : $('#setCliModel')?.value || '',
     logging: $('#setLogging').checked,
     visualMode: $('#setVisual').value,
     historyCount: Number($('#setHistory').value),
@@ -5246,7 +5323,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     try {
       // ── 1단계: 빠른 검증 (문법 · 중복 ID · 영역 연결 · 로컬 호환성 · 기본 스모크) ──
       if (!forceRegen) {
-        startQaTimer('1단계/2 ⚡ 빠른 검증 (문법 · 연결 · 로컬호환 · 기본 스모크) 중…');
+        startQaTimer('1단계/2 ⚡ 앱이 열리고 버튼이 이어지는지 빠르게 보는 중…');
         renderBot();
         pushLog('⚡ [1단계: 빠른 검증] 기본 스모크 테스트 준비 및 정적·로컬 호환성 점검 시작…');
         await api('POST', '/api/tests/auto', { append: false }).catch(() => {});
@@ -5409,6 +5486,14 @@ function setLiveState(text, active = false) {
   b.style.background = active ? 'var(--accent)' : '';
   b.style.color = active ? '#fff' : '';
 }
+// 펼쳐 둔 작업 기록 묶음 (다시 그려도 펼친 채로)
+const openWorklogs = new Set();
+document.addEventListener('toggle', (ev) => {
+  const d = ev.target;
+  if (!d?.matches?.('.pl-worklog')) return;
+  if (d.open) openWorklogs.add(d.dataset.wl);
+  else openWorklogs.delete(d.dataset.wl);
+}, true);
 function renderLivePanel() {
   const box = $('#plLiveLog');
   if (!box) return;
@@ -5423,7 +5508,11 @@ function renderLivePanel() {
         <button type="button" class="btn tiny ghost" data-pr-archive="${esc(pr.id)}">📜 원본 로그 보기</button>
       </div>
     </details>`).join('');
-  const itemsHtml = liveActivities.map((a, idx) => {
+  const pro = document.body.classList.contains('pro-mode');
+  const parts = liveActivities.map((a, idx) => {
+    if (!pro && /^↻ 파일 변경 감지/.test(String(a.text || ''))) return null;
+    const work = !['user', 'ai', 'err'].includes(a.kind);
+    const html = (() => {
     if (a.kind === 'ai') {
       const opts = (a.options || []).map((o, oi) => `
         <button type="button" class="pl-opt-btn" data-pl-opt="${idx}:${oi}">
@@ -5437,12 +5526,38 @@ function renderLivePanel() {
         ${opts ? `<div class="pl-opts"><span class="muted" style="font-size:11px">${a.replyType === 'plan' ? '이 방향으로 진행할까요?' : a.replyType === 'clarify' ? '원하는 방향을 고르거나 아래에 직접 답하세요:' : '진행방향을 선택하세요:'}</span>${opts}</div>` : ''}
       </div>`;
     }
+    // 쉬운 모드: "[세션 전달 완료 · rec-table] view.html: <div id=…>" 같은 코드 말 대신 어느 칸을 고쳤는지만
+    const hand = !document.body.classList.contains('pro-mode') && /^\[세션 전달 완료 · ([a-z][a-z0-9-]*)\]/.exec(String(a.text || ''));
+    if (hand) return `<div class="pl-item ok"><time>${esc(fmtTime(a.ts))}</time>✓ "${esc(region(hand[1])?.title || hand[1])}" 칸을 고쳤어요</div>`;
     return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)}</div>`;
-  }).join('');
+    })();
+    return { idx, work, html };
+  }).filter(Boolean);
+  // 작업 기록(진행·파일 변경·세션 전달) 줄이 이어지면 한 줄로 접는다: 마지막 줄만 보이고 눌러서 펼침 (대화가 묻히지 않게)
+  let itemsHtml = '';
+  for (let i = 0; i < parts.length; ) {
+    if (!parts[i].work) { itemsHtml += parts[i].html; i++; continue; }
+    let j = i;
+    while (j < parts.length && parts[j].work) j++;
+    const run = parts.slice(i, j);
+    if (run.length < 2) itemsHtml += run[0].html;
+    else {
+      const key = String(run[0].idx) + ':' + (liveActivities[run[0].idx]?.ts || '');
+      const lastText = run.at(-1).html.replace(/<time>.*?<\/time>/, '').replace(/<[^>]+>/g, '').trim(); // 이미 esc 된 글
+      itemsHtml += `<details class="pl-worklog" data-wl="${esc(key)}"${openWorklogs.has(key) ? ' open' : ''}><summary><span>🔧 작업 기록 ${run.length}줄</span><span class="pl-wl-last">${lastText}</span></summary>${run.map((x) => x.html).join('')}</details>`;
+    }
+    i = j;
+  }
   box.innerHTML = (prHtml + itemsHtml) || '<span class="muted">아래 입력창에 <b>수정 요청</b>이나 <b>질문</b>을 적으면 변경 진행 상황과 AI 답변·진행방향 선택지가 여기에 표시됩니다.</span>';
   box.scrollTop = box.scrollHeight;
 }
+// 휴대폰 너비에서 대화 현황 칸은 머리를 눌러 접고 펼친다 (AI 답이 오면 저절로 펼침)
+$('#previewLivePanel .pl-head')?.addEventListener('click', (ev) => {
+  if (ev.target.closest('button')) return;
+  $('#previewLivePanel').classList.toggle('folded');
+});
 function pushLiveActivity(kind, text, extra = {}) {
+  if (kind === 'ai' || kind === 'err') $('#previewLivePanel')?.classList.remove('folded');
   const now = new Date();
   const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
   liveActivities.push({ kind, ts, text, ...extra });
@@ -5501,19 +5616,40 @@ document.addEventListener('click', (ev) => {
     const [aiIdx, optIdx] = optBtn.dataset.plOpt.split(':').map(Number);
     const opt = liveActivities[aiIdx]?.options?.[optIdx];
     if (!opt) return;
-    if (opt.action === 'module' && opt.module) return applyModuleChanges([opt.module]);
+    if (opt.action === 'module' && opt.module) {
+      // 기능을 빼면서 그 기능을 쓰던 칸도 함께 정리 (끄기만 하면 칸에 버튼·호출이 남는다)
+      const tg = (opt.targets || []).filter((id) => region(id));
+      if (opt.module.on || !opt.prompt || !tg.length) return applyModuleChanges([opt.module]);
+      return moduleOffWithCleanup(opt.module.id, opt.prompt, tg);
+    }
     if (opt.action === 'module-reset' && opt.moduleId) {
       return api('DELETE', `/api/modules/${encodeURIComponent(opt.moduleId)}/override`).then(() => {
         pushLiveActivity('ok', `↩ ${opt.moduleId} 모듈을 원래대로 되돌렸습니다`);
         reloadPreview();
       }).catch((e) => toast(e.message, true));
     }
+    if (opt.action === 'build-app') return buildFromLayout();
+    if (opt.action === 'relayout') return autoLayoutFromRequest(proj.wf?.workload || opt.prompt, { feedback: '지난 배치와 다르게, 더 단순하고 쪼개지지 않게 다시 잡아 주세요.' });
+    if (opt.action === 'show-phone') {
+      setView('design');
+      state.device = 'mobile';
+      state.bpView = null;
+      state.path = [];
+      renderAll();
+      return fitCanvas();
+    }
     if (opt.action === 'verify') return $('#btnAiQaBot')?.click();
     if (opt.action === 'export') return $('#btnExport')?.click();
     if (opt.action === 'run-plan') {
-      if (!proj.plan?.steps?.length) return toast('실행할 대기 중인 계획이 없습니다', true);
+      const pl = proj.plan;
+      const nStruct = pl ? [...(pl.newRegions || []), ...(pl.deleteRegions || []), ...(pl.removeRegions || []), ...(pl.featureMoves || [])].filter((x) => x.enabled && x.valid !== false).length + (pl.layout?.enabled && pl.layout.valid ? 1 : 0) : 0;
+      if (!pl || !(pl.steps?.length || nStruct)) return toast('실행할 대기 중인 계획이 없습니다', true);
+      // 예전 답에 남은 "이 계획대로 실행"을 다시 누르면 지난 계획이 한 번 더 돌던 것을 막는다
+      if (opt.planUid && opt.planUid !== pl.uid) return toast('지난 계획이에요. 가장 아래의 새 계획에서 골라 주세요', true);
+      if (pl.ran) return toast('이 계획은 이미 실행했어요. 다시 하려면 요청을 새로 보내 주세요', true);
+      pl.ran = true;
       setLiveState('계획 실행 중…', true);
-      pushLiveActivity('run', `⚡ 승인됨 — ${proj.plan.steps.length}개 단계 수정 실행 중…`, { session: 'integrated' });
+      pushLiveActivity('run', `⚡ 승인됨 — ${pl.steps.length + nStruct}개 단계 수정 실행 중…`, { session: 'integrated' });
       runPlan().then(() => {
         pushLiveActivity('ok', '✓ 승인된 수정 계획 실행 완료 — 미리보기를 갱신했습니다', { session: 'integrated' });
         reloadPreview();
@@ -5534,7 +5670,11 @@ document.addEventListener('click', (ev) => {
       if (inp) { inp.value = ''; inp.focus(); inp.placeholder = '💬 수정 계획의 방향을 어떻게 바꿀지 적어 주세요…'; }
       return;
     }
-    runPreviewPrompt({ overrideText: opt.prompt || opt.title, overrideMode: opt.action === 'ask' ? 'question' : 'edit' });
+    // 되묻는 답에서 미뤄 둔 기능 켜기는 이 선택지를 고를 때 함께 한다
+    (async () => {
+      if (opt.modules?.length) await applyModuleChanges(opt.modules);
+      runPreviewPrompt({ overrideText: opt.prompt || opt.title, overrideMode: opt.action === 'ask' ? 'question' : 'edit' });
+    })();
   }
   const prArcBtn = ev.target.closest?.('[data-pr-archive]');
   if (prArcBtn) {
@@ -5633,12 +5773,158 @@ async function applyModuleChanges(changes = []) {
   }
 }
 
+// 넣은 기능(모듈)을 빼면서 그 기능을 쓰던 칸의 코드·버튼도 함께 정리한다
+// (끄기만 하면 칸에 app.ble.mount 같은 호출이 남아 "Cannot read properties of undefined" 오류 글이 앱에 보인다)
+const MODULE_API = { bluetooth: 'ble', aiChat: 'ai' };
+async function moduleOffWithCleanup(moduleId, prompt, targets) {
+  const tg = targets.filter((id) => region(id));
+  const req = prompt || `넣은 기능 "${moduleId}" 를 앱에서 뺐습니다. 이 영역에서 그 기능을 부르는 코드(app.${MODULE_API[moduleId] || moduleId}.… 호출)와 그 기능을 보여 주던 칸·버튼·안내 글을 지우고, 나머지 기능·자료 처리는 그대로 두세요.`;
+  setLiveState('기능 빼는 중…', true);
+  try {
+    await api('POST', '/api/snapshots', { label: `기능 빼기 전: ${moduleId}`, auto: true }).catch(() => {});
+    await applyModuleChanges([{ id: moduleId, on: false }]);
+    for (const rid of tg) {
+      const res = await generateRegion(rid, req, '', { review: false });
+      pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ ${region(rid)?.title || rid} 칸에서도 지웠어요` : `✗ ${region(rid)?.title || rid} 칸 정리 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
+    }
+    if (tg.length) await recheckConnected({ regions: tg }).catch(() => {});
+    reloadPreview();
+    renderAll();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    setLiveState('대기 중', false);
+  }
+}
+// 🧩 스킬 창에서 쓰는 칸이 있는 기능을 끌 때
+async function offerModuleOff(moduleId, title, used) {
+  const names = used.map((id) => `"${region(id)?.title || id}"`).join(', ');
+  const ok = await confirmBox(`${title} 기능을 쓰는 칸이 ${used.length}곳 있어요: ${names}\n\n끄기만 하면 그 칸에 오류 글이 보일 수 있어요. 기능을 끄면서 그 칸에서도 함께 지울까요? (AI 가 칸마다 고쳐요. ↩ 되돌리기로 돌아올 수 있어요)`, '함께 지우고 끄기');
+  if (ok) await moduleOffWithCleanup(moduleId, '', used);
+}
+
+// 🧩 스킬 창에서 화면에 보이는 기능을 켰을 때: 켜기만 하면 앱에 아무것도 안 생기므로 어느 칸에 넣을지 바로 묻는다
+const MODULE_NO_PLACE = new Set(['print', 'backup']); // 화면 칸이 필요 없는 기능
+async function offerModuleOn(moduleId, title) {
+  if (MODULE_NO_PLACE.has(moduleId)) return;
+  const screens = getScreens(state.layout);
+  const screenTitle = (sid) => screens.find((sc) => sc.id === sid)?.title || '';
+  const leaves = flatten(state.layout).filter((e) => !isContainer(e.region));
+  if (!leaves.length) return;
+  const cur = activeScreenOf(state.layout, state.activeScreenId)?.id;
+  // 처음 고른 칸: 지금 화면에서 가장 넓은 칸 (머리글·탭 막대처럼 좁은 칸은 피함)
+  const here = leaves.filter((e) => e.screen === cur || !e.screen);
+  const pick = (here.length ? here : leaves).reduce((a, e) => ((e.region.w || 1) * (e.region.h || 1) > (a.region.w || 1) * (a.region.h || 1) ? e : a)).region.id;
+  const opts = leaves.map((e) => {
+    const where = screens.length > 1 && screenTitle(e.screen) ? `${screenTitle(e.screen)} · ` : '';
+    return `<label class="module-place-opt"><input type="radio" name="modPlace" value="${esc(e.region.id)}"${e.region.id === pick ? ' checked' : ''}> ${esc(where + (e.region.title || e.region.id))}</label>`;
+  }).join('');
+  const pending = dialog(`${title} 넣을 곳 고르기`, `<p class="confirm-msg">기능을 켰어요. 앱 화면에 보이려면 칸에 넣어야 해요. 어느 칸에 넣을까요?</p><div class="module-place-list">${opts}</div><p class="muted">지금 넣지 않으려면 취소를 누르세요. 나중에 아래 입력창에 "○○ 칸에 ${esc(title)} 넣어 줘"라고 적어도 돼요.</p>`, '이 칸에 넣기');
+  const rid = await pending ? $('#dlgContent input[name=modPlace]:checked')?.value : null;
+  if (!rid || !region(rid)) { pushLiveActivity('info', `🧩 ${title} 기능을 켰어요. 아직 어느 칸에도 넣지 않았어요.`); return; }
+  setLiveState(`${title} 넣는 중…`, true);
+  try {
+    await api('POST', '/api/snapshots', { label: `기능 넣기 전: ${moduleId}`, auto: true }).catch(() => {});
+    const req = `방금 켠 기능 "${title}"(app.${MODULE_API[moduleId] || moduleId})을 이 칸에 넣어 앱 화면에 보이게 해 주세요. 기능 사용법을 따르고, 이 칸에 있던 기능·자료 처리는 그대로 두세요.`;
+    const res = await generateRegion(rid, req, '', { review: false });
+    pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ ${region(rid)?.title || rid} 칸에 ${title} 넣었어요 (↩ 되돌리기로 돌아올 수 있어요)` : `✗ ${title} 넣기 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
+    reloadPreview();
+    renderAll();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    setLiveState('대기 중', false);
+  }
+}
+
+// ── 🤖 AI 가 알아서 레이아웃 잡기: 아직 앱이 없는 프로젝트에 "만들어 줘" 한 줄 → 화면·칸 배치(컴퓨터·휴대폰)를 AI 가 정해 캔버스에 놓는다 ──
+// 질문처럼 보이는 글(물음표·"어떻게")은 대화로 보낸다
+const looksLikeQuestion = (t) => /[?？]\s*$|^(어떻게|왜|뭐|무엇|무슨|언제|어디|누가)|(뭐야|뭔가요|인가요|할까요|나요|까요)\s*$/.test(String(t).trim());
+
+async function autoLayoutFromRequest(text, { feedback = '' } = {}) {
+  if (!proj.loaded) await loadProject();
+  if (proj.wfBusy) return toast('지금 다른 제작 작업이 진행 중입니다', true);
+  setLiveState('배치 설계 중…', true);
+  if (!feedback) pushLiveActivity('user', `💬 ${text}`, { skipPersist: true });
+  pushLiveActivity('run', feedback ? '🔄 배치를 다시 잡는 중…' : '🧭 요청을 보고 화면과 칸 배치를 AI 가 정하는 중… (컴퓨터·태블릿·휴대폰)', { session: 'integrated' });
+  proj.wfBusy = true;
+  startWfProgress('AI 가 화면과 칸 배치를 정하는 중…');
+  try {
+    proj.wf = await api('POST', '/api/workflow/propose-layout', {
+      workload: text,
+      autoSkills: true,
+      ...(feedback ? { feedback, currentProposed: proj.wf?.proposed } : {}),
+    }, proj.wfAbortCtrl?.signal);
+    const turnedOn = proj.wf.skillsAdded || [];
+    proj.wfProgress.label = '캔버스에 놓는 중…';
+    const r = await api('POST', '/api/workflow/apply-layout', { proposed: proj.wf.proposed, keepSkills: true }, proj.wfAbortCtrl?.signal);
+    state.layout = r.layout;
+    state.activeScreenId = activeScreenOf(state.layout).id;
+    proj.wf = r.workflow;
+    state.path = [];
+    state.device = 'desktop';
+    state.bpView = null;
+    state.files = {};
+    await Promise.all([...allRegions().map((x) => loadRegion(x.id, true)), refreshSessions()]);
+    const screens = getScreens(state.layout);
+    const lines = [
+      `📐 ${proj.wf.proposed?.summary || '화면과 칸 배치를 잡았습니다.'}`,
+      ...screens.map((sc) => `• ${sc.title || sc.id}: ${sorted(sc.regions || []).map((x) => x.title || x.id).join(' · ')}`),
+      '📱 휴대폰에서는 칸이 위→아래 한 줄로 쌓입니다 (위 🖥/태블릿/모바일 단추로 확인·끌어서 바꾸기).',
+      turnedOn.length ? `🧩 요청에 맞는 기능을 켰습니다: ${turnedOn.join(', ')} (🧩 스킬에서 끌 수 있어요)` : '',
+      '칸은 끌어서 옮기고, 가장자리를 끌어 크기를 바꾸고, 눌러서 이름·내용을 고칠 수 있어요.',
+    ].filter(Boolean);
+    pushLiveActivity('ai', lines.join('\n'), {
+      session: 'integrated',
+      replyType: 'plan',
+      options: [
+        { title: '✨ 이 배치로 앱 만들기', desc: '칸마다 화면과 기능을 만들고, 스스로 점검·고치기까지 합니다.', action: 'build-app', prompt: '' },
+        { title: '🔄 배치 다시 잡기', desc: '같은 요청으로 다른 배치를 받아 봅니다.', action: 'relayout', prompt: text },
+        { title: '📱 휴대폰 배치 보기', desc: '휴대폰에서 칸이 쌓이는 순서를 보고 끌어서 바꿉니다.', action: 'show-phone', prompt: '' },
+      ],
+    });
+    setView('design');
+    renderAll();
+    fitCanvas();
+  } catch (e) {
+    if (e.name !== 'AbortError') {
+      pushLiveActivity('err', `✗ 배치를 잡지 못했습니다: ${e.message}`);
+      toast(e.message, true);
+    }
+  } finally {
+    stopWfProgress();
+    proj.wfBusy = false;
+    setLiveState('대기 중', false);
+  }
+}
+
+async function buildFromLayout() {
+  setLiveState('앱 만드는 중…', true);
+  pushLiveActivity('run', '🚀 이 배치로 앱을 만드는 중… (칸마다 만들기 → 점검 → 고치기)', { session: 'integrated' });
+  try {
+    await runWfAutopilot({ skipDistribute: false });
+    if (!proj.wfAborted) {
+      pushLiveActivity('ok', '✓ 앱을 만들었습니다. 미리보기에서 눌러 보세요.', { session: 'integrated' });
+      setView('preview');
+      reloadPreview();
+    }
+  } catch (e) {
+    pushLiveActivity('err', `✗ 만들기 오류: ${e.message}`);
+  }
+  setLiveState('대기 중', false);
+}
+
 async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const inp = $('#previewPromptInput');
   const btn = $('#btnPreviewPromptRun');
   let text = (overrideText || inp?.value || '').trim();
   if (!text) return toast('질문하거나 수정할 내용을 아래 입력창에 적어 주세요', true);
   const forceMode = overrideMode || previewPromptMode;
+  // 🧪 빈 앱에 실험 앱을 한 줄로 적으면 실험 수업 길잡이로 (질문 모드는 그대로 대화)
+  if (!overrideText && forceMode !== 'question' && await guideFromChat(text)) {
+    if (inp) inp.value = '';
+    return;
+  }
   // 🧭 "예쁘게", "안 돼" 같은 막연한 요청은 보내기 전에 눌러서 고르게 한다 (선택지·질문 모드·요소 찍기는 그대로)
   if (!overrideText && forceMode !== 'question' && !state.inspected) {
     const refined = await refineVagueRequest(text);
@@ -5647,6 +5933,12 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       text = refined;
       if (inp) inp.value = '';
     }
+  }
+  // 아직 만든 앱이 없으면 "만들어 줘" 한 줄로 AI 가 화면·칸 배치부터 잡는다 (질문은 그대로 대화)
+  if (!proj.loaded) await loadProject().catch(() => {});
+  if (forceMode !== 'question' && !state.inspected && needsAutoLayout() && !(forceMode === 'auto' && looksLikeQuestion(text))) {
+    if (inp && !overrideText) inp.value = '';
+    return autoLayoutFromRequest(text);
   }
   const route = classifySmartRequest(text, { hasInspected: Boolean(state.inspected), forceMode });
   const screenId = activeScreenOf(state.layout, state.activeScreenId).id;
@@ -5668,16 +5960,42 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       state.inspected = null;
       renderPreviewTarget();
     } else if (execKind === 'layout') {
-      const r = await api('POST', '/api/layout/ai-adjust', { instruction: execText, screenId });
+      const inDesign = $('#stage').dataset.view === 'design';
+      const device = inDesign && state.device !== 'desktop' ? state.device : '';
+      const r = await api('POST', '/api/layout/ai-adjust', { instruction: execText, screenId, device });
       state.layout = r.layout;
-      pushLiveActivity('ok', `✓ 배치 조정 완료: ${r.summary}`, { session: 'layout' });
+      state.bpView = null;
+      const moved = r.screenId && r.screenId !== screenId;
+      if (moved) state.activeScreenId = r.screenId;
+      renderAll();
+      if (inDesign) fitCanvas();
+      pushLiveActivity('ok', `✓ 배치 조정 완료${moved ? ` (말한 칸이 있는 '${getScreens(state.layout).find((x) => x.id === r.screenId)?.title || r.screenId}' 화면을 고쳤어요)` : ''}: ${r.summary}`, { session: 'layout' });
+    } else if (targets.length === 1 && region(targets[0]) && !isContainer(region(targets[0])) && !/지워|지우|삭제|없애|빼\s*(?:줘|주세요)|필요\s*없/.test(execText)) {
+      // (칸을 지우라는 말은 계획으로 보내 칸 통째로 지우기가 되게 한다)
+      // 고칠 곳이 영역 하나로 정해졌으면 계획(AI 한 번 더 + 확인 클릭)을 건너뛰고 그 영역을 바로 고친다
+      const rid = targets[0];
+      pushLiveActivity('run', `✨ ${region(rid)?.title || rid} 고치는 중…`, { session: `region:${rid}`, region: rid });
+      const res = await generateRegion(rid, execText, '', { review: false });
+      pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ ${region(rid)?.title || rid} 수정 완료` : `✗ 수정 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
     } else {
       proj.request = execText;
       pushLiveActivity('run', '🧭 통합 세션에서 수정 계획 방향성을 정리하는 중…', { session: 'integrated' });
       const focus = { regions: targets.filter((t) => region(t)), modules: [] };
       if (focus.regions.length) pushLiveActivity('run', `🗺 기능 지도: ${focus.regions.map((t) => region(t)?.title || t).join(', ')} 와(과) 이어진 곳만 보고 계획합니다`, { session: 'integrated' });
       proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}) });
+      if (proj.plan) proj.plan.uid = `p${Date.now().toString(36)}`;
       const steps = proj.plan?.steps || [];
+      const pl = proj.plan || {};
+      // 칸 만들기·지우기·옮기기·배치만 있는 계획도 실행할 수 있어야 한다 (예: "이 칸 지워줘" → steps 는 비고 칸 지우기만)
+      const structural = [
+        ...(pl.newRegions || []).filter((n) => n.enabled).map((n) => `✚ 새 칸: ${n.title || n.id}`),
+        ...(pl.deleteRegions || []).filter((r) => r.enabled && r.valid).map((r) => `🗑 칸 지우기: ${region(r.id)?.title || r.title || r.id}`),
+        ...(pl.removeRegions || []).filter((r) => r.enabled && r.valid).map((r) => `🗑 빈 칸 지우기: ${region(r.id)?.title || r.id}`),
+        ...(pl.featureMoves || []).filter((m) => m.enabled && m.valid).map((m) => `↗ 기능 옮기기: ${m.name || m.feature}`),
+        ...(pl.layout?.enabled && pl.layout.valid ? ['📐 배치 바꾸기'] : []),
+      ];
+      const blocked = [...(pl.deleteRegions || []), ...(pl.removeRegions || [])].filter((r) => !r.valid && r.warn).map((r) => `⚠ ${region(r.id)?.title || r.id}: ${r.warn}`);
+      const nWork = steps.length + structural.length;
       const cleanDesc = (st) => {
         const raw = String(st.why || st.summary || st.prompt || '').split('\n')[0].trim();
         return raw.replace(/^(?:script\.js|style\.css|view\.html)(?:와|과|\s|,|만|\s*수정하세요\.?)+/i, '').trim().slice(0, 80) || '화면 동작·스타일 보완';
@@ -5690,12 +6008,14 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
           return `${i + 1}. [${label}] ${cleanDesc(st)}`;
         }),
       ];
-      if (!steps.length) lines.push('(변경할 세부 단계가 비어 있습니다. 요청을 조금 더 구체적으로 적어 주세요.)');
+      if (pl.modulesTurnedOn?.length) lines.push(`🧩 계획이 쓰는 기능을 켰습니다: ${pl.modulesTurnedOn.join(', ')}`);
+      lines.push(...structural, ...blocked);
+      if (!nWork) lines.push('(변경할 세부 단계가 비어 있습니다. 요청을 조금 더 구체적으로 적어 주세요.)');
       pushLiveActivity('ai', lines.join('\n'), {
         session: 'integrated',
         replyType: 'plan',
-        options: steps.length ? [
-          { title: `이 계획대로 실행 (${steps.length}개 단계)`, desc: '안내된 영역들을 순서대로 수정하고 미리보기에 반영합니다.', action: 'run-plan', prompt: '' },
+        options: nWork ? [
+          { title: `이 계획대로 실행 (${nWork}개 단계)`, desc: '안내된 영역들을 순서대로 수정하고 미리보기에 반영합니다.', action: 'run-plan', prompt: '', planUid: proj.plan?.uid },
           { title: '방향 수정 의견 보내기', desc: '계획을 실행하지 않고 아래 입력창에 원하는 방향을 추가로 알려줍니다.', action: 'focus-input', prompt: '' },
           { title: '계획 취소', desc: '이번 수정 계획을 취소합니다.', action: 'cancel-plan', prompt: '' },
         ] : [],
@@ -5720,6 +6040,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         inspected: state.inspected,
         focus: state.mapFocus || undefined,
         allowExecute: forceMode === 'auto',
+        ...($('#stage').dataset.view === 'design' ? { view: 'layout', device: state.device } : {}),
         history: chatHistory.slice(-8),
       });
       chatHistory.push({ role: 'assistant', text: r.answer });
@@ -5787,7 +6108,8 @@ function startLiveWatch() {
       badge.classList.add('pulse');
       setTimeout(() => { badge.textContent = '● 자동 갱신'; badge.classList.remove('pulse'); }, 1800);
     }
-    pushLiveActivity('ok', `↻ 파일 변경 감지: ${msg.file}`);
+    // 파일 이름은 코딩을 모르는 사용자에게 뜻이 없다 → 전문가 모드에서만 남긴다
+    if (document.body.classList.contains('pro-mode')) pushLiveActivity('ok', `↻ 파일 변경 감지: ${msg.file}`);
     if (msg.file === 'layout.json') {
       state.layout = await api('GET', '/api/layout').catch(() => state.layout);
       renderAll();
@@ -5883,6 +6205,9 @@ async function boot() {
   });
   initSkillsPanel({
     reloadPreview: () => reloadPreview(),
+    moduleUsedIn: async (id) => ((await api('GET', '/api/modules')).modules.find((m) => m.id === id)?.usedIn || []).filter((rid) => region(rid)),
+    offerModuleOff: (id, title, used) => offerModuleOff(id, title, used),
+    offerModuleOn: (id, title) => offerModuleOn(id, title),
     appendAppPrompt: (text) => {
       // 같은 양식을 다시 넣으면 앞에 넣은 것을 새 분석으로 바꾼다 (설명에 같은 표가 여러 번 쌓이지 않게)
       const head = text.split('\n')[0];

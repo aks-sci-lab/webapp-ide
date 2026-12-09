@@ -178,3 +178,8 @@ body.sk-dragging, body.sk-dragging * { cursor: grabbing !important; }
 .sk-sheet [data-skc="add"] { margin-bottom: 12px; }
 .sk-comp-uses { margin-bottom: 10px; }
 .sk-comp-uses .sk-pill { border: 1px solid var(--line); cursor: pointer; height: 28px; font-size: 12px; }
+/* 낮은 영역(1줄 머리글 등): 부품을 옆으로 늘어놓아 눌리지 않고 누를 수 있게 */
+.sk-parts.row { flex-direction: row; align-items: center; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.sk-parts.row > .sk-part { flex: 0 0 auto; max-width: 60%; min-width: 56px; max-height: 100%; overflow: hidden; }
+.sk-parts.row > .sk-part.grow { flex: 0 1 auto; min-height: 0; }
+.sk-parts.row > .sk-drop-line { width: 3px; height: auto; align-self: stretch; margin: 0 -2px; }

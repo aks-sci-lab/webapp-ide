@@ -1,0 +1,1360 @@
+{
+  "about": "웹앱제작기 자체의 기능 지도. 기능마다 화면 입구·브라우저 파일·서버 주소·서버 파일·AI 호출 목적·저장 파일·이어진 기능을 적는다. scripts/builder-map.js 가 코드에서 사실(주소·파일·AI 목적)을 다시 읽어 이 지도와 맞는지 검사한다 (test/builder-map.test.js). 새 기능을 넣으면 여기에도 한 줄 넣을 것.",
+  "groups": [
+    {
+      "id": "start",
+      "icon": "🚀",
+      "title": "시작·만들기"
+    },
+    {
+      "id": "layout",
+      "icon": "📐",
+      "title": "배치·뼈대"
+    },
+    {
+      "id": "edit",
+      "icon": "💬",
+      "title": "고치기(대화)"
+    },
+    {
+      "id": "design",
+      "icon": "🎨",
+      "title": "디자인"
+    },
+    {
+      "id": "parts",
+      "icon": "🧩",
+      "title": "넣는 기능"
+    },
+    {
+      "id": "check",
+      "icon": "✅",
+      "title": "점검"
+    },
+    {
+      "id": "ship",
+      "icon": "📦",
+      "title": "저장·내보내기"
+    },
+    {
+      "id": "project",
+      "icon": "🗂",
+      "title": "프로젝트·기록"
+    },
+    {
+      "id": "ai",
+      "icon": "🤖",
+      "title": "AI 연결"
+    },
+    {
+      "id": "core",
+      "icon": "⚙",
+      "title": "바탕(공용)"
+    }
+  ],
+  "features": [
+    {
+      "id": "guide",
+      "group": "start",
+      "icon": "🧭",
+      "title": "길잡이",
+      "what": "앱 종류 카드 → 눌러서 답하는 질문 → 보고 고르는 디자인 → 요청서(끌어 옮기기) → 만들기 → 원하는 대로 됐나요?",
+      "ui": [
+        "상단 🧭 길잡이",
+        "새 프로젝트 첫 화면 시작 카드"
+      ],
+      "client": [
+        "public/guide-ui.js",
+        "public/guide.js",
+        "public/guide.css"
+      ],
+      "routes": [
+        "GET /api/guide",
+        "POST /api/guide/questions",
+        "PUT /api/guide",
+        "POST /api/guide/apply"
+      ],
+      "lib": [],
+      "ai": [
+        "guide-questions",
+        "guide-repair"
+      ],
+      "data": [
+        ".sessions/guide.json",
+        "shared/global.css (@guide-design)",
+        "decisions.md",
+        "workflow.json",
+        "skills.json"
+      ],
+      "next": [
+        "workflow"
+      ],
+      "uses": [
+        "skills",
+        "design",
+        "chat"
+      ]
+    },
+    {
+      "id": "workflow",
+      "group": "start",
+      "icon": "🚀",
+      "title": "7단계 제작(자동 제작)",
+      "what": "① 앱 설명 → ② AI 배치 추천 → ③ 배치 → ④ 영역별 지시 분배 → ⑤ 제작 → ⑥ 점검 → ⑦ 저장. 길잡이도 ②부터 이걸 탄다(guideBuild → runWfAutopilot).",
+      "ui": [
+        "오른쪽 칸 🧭 통합 개발 세션 → 🚀 7단계 제작 탭"
+      ],
+      "client": [
+        "public/workflow-panel.js",
+        "public/editor.js#runWfAutopilot",
+        "public/editor.js#guideBuild",
+        "public/templates.js"
+      ],
+      "routes": [
+        "GET /api/workflow",
+        "PUT /api/workflow",
+        "POST /api/workflow/refine-workload",
+        "POST /api/workflow/propose-layout",
+        "POST /api/workflow/apply-layout",
+        "POST /api/workflow/distribute",
+        "POST /api/workflow/verify-features"
+      ],
+      "lib": [
+        "lib/workflow.js",
+        "lib/planner.js"
+      ],
+      "ai": [
+        "describe-workload(앱 설명 구체화)",
+        "plan(배치 추천)",
+        "plan(지시 분배)"
+      ],
+      "data": [
+        "workflow.json",
+        "layout.json",
+        "regions/*/prompt.md"
+      ],
+      "next": [
+        "region-build",
+        "verify"
+      ],
+      "uses": [
+        "skeleton"
+      ]
+    },
+    {
+      "id": "project-plan",
+      "group": "edit",
+      "icon": "🧭",
+      "title": "자유 요청 → 계획 → 실행",
+      "what": "앱 전체 요청 한 줄 → AI 가 영역별 단계·배치 바꾸기·기능 옮기기 계획 → 골라서 실행.",
+      "ui": [
+        "🧭 통합 개발 세션 → 자유 요청 탭",
+        "대화창이 '실행'으로 답할 때 자동",
+        "오른쪽 칸 한 줄 수정(smartEditInput)"
+      ],
+      "client": [
+        "public/editor.js#makePlan",
+        "public/editor.js#runPlan",
+        "public/editor.js#runSmartEdit"
+      ],
+      "routes": [
+        "POST /api/project/plan",
+        "GET /api/project",
+        "PUT /api/project",
+        "POST /api/project/decisions/add",
+        "POST /api/project/reorganize",
+        "POST /api/layout/restructure",
+        "GET /api/layout/backups",
+        "POST /api/layout/undo"
+      ],
+      "lib": [
+        "lib/planner.js"
+      ],
+      "ai": [
+        "plan",
+        "plan-layout-fix"
+      ],
+      "data": [
+        "project-prompt.md",
+        "project-plan.json",
+        "project-prompt-log.md",
+        "decisions.md",
+        "meta.json"
+      ],
+      "next": [
+        "region-build",
+        "verify"
+      ],
+      "uses": [
+        "app-map"
+      ]
+    },
+    {
+      "id": "chat",
+      "group": "edit",
+      "icon": "💬",
+      "title": "대화창(질문·고치기)",
+      "what": "미리보기 아래 입력창. AI 가 답하거나, 되묻거나(선택지), 실행(고치기·배치·모듈)한다. 막연한 말은 먼저 고르기 팝업. 하네스가 응답을 검사·교정.",
+      "ui": [
+        "미리보기 아래 입력창 + 오른쪽 📡 대화 현황",
+        "🎯 요소 찍어 수정"
+      ],
+      "client": [
+        "public/editor.js#runPreviewPrompt",
+        "public/smart-router.js",
+        "public/inspect-edit.js",
+        "public/image-attach.js"
+      ],
+      "routes": [
+        "POST /api/chat/ask",
+        "POST /api/chat/send",
+        "GET /api/chat/trace/:id",
+        "GET /api/chat/harness",
+        "PUT /api/chat/harness",
+        "POST /api/chat/harness/test",
+        "GET /api/chat/memory",
+        "POST /api/chat/memory",
+        "POST /api/chat/memory/compact",
+        "GET /api/chat/memory/archive"
+      ],
+      "lib": [
+        "lib/chat-harness.js",
+        "lib/chat-memory.js"
+      ],
+      "ai": [
+        "chat-ask",
+        "chat-repair",
+        "chat-summary(PR 요약)"
+      ],
+      "data": [
+        ".chat-memory.json",
+        "logs/chat-archive.jsonl",
+        ".sessions/chat-harness.json",
+        ".sessions/chat-traces.json",
+        ".sessions/chat-harness-tests.json"
+      ],
+      "next": [
+        "project-plan",
+        "layout-ai",
+        "module-edit",
+        "region-build"
+      ],
+      "uses": [
+        "app-map"
+      ]
+    },
+    {
+      "id": "region-build",
+      "group": "edit",
+      "icon": "✨",
+      "title": "영역 하나 만들기·고치기",
+      "what": "영역(칸) 하나의 view.html/style.css/script.js 를 AI 로 만든다. 검사(validate) 실패·실행 오류면 다시 고침. 변경 검토(pending) 후 적용.",
+      "ui": [
+        "영역 누르기 → 오른쪽 칸 프롬프트·코드 탭",
+        "계획 실행·자동 제작이 부름"
+      ],
+      "client": [
+        "public/editor.js#generateRegion",
+        "public/editor.js#renderInspector"
+      ],
+      "routes": [
+        "GET /api/regions/:id",
+        "PUT /api/regions/:id",
+        "POST /api/regions/:id/rename",
+        "POST /api/regions/:id/prompt",
+        "POST /api/regions/:id/generate",
+        "GET /api/regions/:id/pending",
+        "POST /api/regions/:id/pending/apply",
+        "POST /api/regions/:id/pending/discard",
+        "GET /api/regions/:id/features",
+        "POST /api/regions/:id/describe",
+        "GET /api/regions/:id/features/:fid/deps",
+        "POST /api/features/move",
+        "GET /api/sessions",
+        "POST /api/sessions/region",
+        "GET /api/sessions/:key",
+        "POST /api/sessions/:key/clear",
+        "DELETE /api/sessions/:key"
+      ],
+      "lib": [
+        "lib/ai.js",
+        "lib/validate.js",
+        "lib/features.js",
+        "lib/feature-deps.js",
+        "lib/component-ref.js",
+        "lib/sessions.js",
+        "lib/shot.js"
+      ],
+      "ai": [
+        "region",
+        "region-fix",
+        "feature-names(기능 이름 붙이기)"
+      ],
+      "data": [
+        "regions/<id>/view.html|style.css|script.js|prompt.md|prompt-log.md|features.json",
+        ".sessions/"
+      ],
+      "next": [
+        "verify"
+      ],
+      "uses": [
+        "design",
+        "skills",
+        "components"
+      ]
+    },
+    {
+      "id": "layout-canvas",
+      "group": "layout",
+      "icon": "📐",
+      "title": "레이아웃 캔버스",
+      "what": "12/24열 격자에 영역 놓기·끌기·자리 바꾸기·나누기·합치기, 프리셋, 화면(페이지) 추가, 크기별 배치.",
+      "ui": [
+        "상단 📐 레이아웃",
+        "왼쪽 화면·영역 목록"
+      ],
+      "client": [
+        "public/editor.js#renderCanvas",
+        "public/layout-magic.js",
+        "public/tree.js"
+      ],
+      "routes": [
+        "GET /api/layout",
+        "PUT /api/layout",
+        "POST /api/regions/merge",
+        "POST /api/regions/:id/split",
+        "POST /api/regions/:id/unwrap",
+        "POST /api/regions/:id/restore"
+      ],
+      "lib": [
+        "lib/layout-ops.js",
+        "lib/project.js",
+        "lib/agents-md.js"
+      ],
+      "ai": [],
+      "data": [
+        "layout.json"
+      ],
+      "next": [
+        "skeleton",
+        "region-build"
+      ],
+      "uses": []
+    },
+    {
+      "id": "layout-ai",
+      "group": "layout",
+      "icon": "✨",
+      "title": "말로 배치 고치기",
+      "what": "'사이드바 좁게' 같은 말로 배치를 바꾼다. (PR #19 는 한 줄 요청으로 처음 배치까지 잡음)",
+      "ui": [
+        "📐 캔버스 아래 💬 말로 배치 고치기",
+        "대화창(배치로 판단될 때)"
+      ],
+      "client": [
+        "public/editor.js#runCanvasAiAdjust"
+      ],
+      "routes": [
+        "POST /api/layout/ai-adjust"
+      ],
+      "lib": [],
+      "ai": [
+        "plan-layout-fix"
+      ],
+      "data": [
+        "layout.json"
+      ],
+      "next": [
+        "layout-canvas"
+      ],
+      "uses": []
+    },
+    {
+      "id": "skeleton",
+      "group": "layout",
+      "icon": "🦴",
+      "title": "화면 뼈대(부품 끌어 넣기)",
+      "what": "영역 안에 보일 모양을 부품(제목·버튼·표…)으로 끌어 넣고 팝업으로 고친다. 코드에서 뼈대 읽기는 AI.",
+      "ui": [
+        "📐 레이아웃 → 부품 서랍 · 부품 팝업"
+      ],
+      "client": [
+        "public/skeleton-ui.js",
+        "public/skeleton.js",
+        "public/skeleton.css"
+      ],
+      "routes": [
+        "POST /api/regions/:id/skeleton"
+      ],
+      "lib": [],
+      "ai": [
+        "skeleton-read(코드→뼈대)"
+      ],
+      "data": [
+        "layout.json (region.parts)"
+      ],
+      "next": [
+        "region-build"
+      ],
+      "uses": [
+        "components"
+      ]
+    },
+    {
+      "id": "components",
+      "group": "design",
+      "icon": "⭐",
+      "title": "공통 부품",
+      "what": "피그마식 원본 부품. 고치면 쓰는 모든 화면에 반영(코드에 반영 = 영역 다시 만들기).",
+      "ui": [
+        "부품 서랍 맨 위 ⭐"
+      ],
+      "client": [
+        "public/skeleton.js",
+        "public/skeleton-ui.js"
+      ],
+      "routes": [],
+      "lib": [
+        "lib/component-ref.js"
+      ],
+      "ai": [
+        "region(코드에 반영)"
+      ],
+      "data": [
+        "layout.json (components, cmpBuilt)"
+      ],
+      "next": [
+        "region-build"
+      ],
+      "uses": [
+        "design"
+      ]
+    },
+    {
+      "id": "design",
+      "group": "design",
+      "icon": "🎨",
+      "title": "디자인 토큰·공통 스타일",
+      "what": "색·글씨·모서리·간격·그림자를 한곳(global.css :root)에서. 공통 CSS AI 생성, global.css/app.js/head.html 직접 편집, 무료 스타일 킷.",
+      "ui": [
+        "상단 🎨 디자인(JS 가 끼움)",
+        "🛠 도구 → 🎨 공통 스타일·디자인 토큰",
+        "길잡이 디자인 고르기",
+        "7단계 ① 무료 스타일"
+      ],
+      "client": [
+        "public/design-ui.js",
+        "public/design-tokens.js",
+        "public/tokens.js",
+        "public/design.css",
+        "public/templates.js",
+        "public/editor.js#btnShared"
+      ],
+      "routes": [
+        "GET /api/shared/:key",
+        "PUT /api/shared/:key",
+        "POST /api/shared/css/generate"
+      ],
+      "lib": [],
+      "ai": [
+        "shared-css"
+      ],
+      "data": [
+        "shared/global.css",
+        "shared/app.js",
+        "shared/head.html"
+      ],
+      "next": [],
+      "uses": []
+    },
+    {
+      "id": "skills",
+      "group": "parts",
+      "icon": "🧩",
+      "title": "스킬·모듈(넣는 기능)",
+      "what": "인쇄·백업·명단·양식 분석·성적·모둠·타이머·구글 시트·QR + 모듈(블루투스, AI 채팅, 📈 실험 그래프, ❤ 카메라 맥박). 켜면 앱에 런타임이 들어감.",
+      "ui": [
+        "상단 🧩 스킬",
+        "길잡이 넣을 기능 고르기"
+      ],
+      "client": [
+        "public/skills-panel.js",
+        "public/skills.js",
+        "public/skills-more.js",
+        "public/modules/index.js",
+        "public/modules/bluetooth.js",
+        "public/modules/ai-chat.js",
+        "public/modules/lab-graph.js",
+        "public/modules/camera-pulse.js"
+      ],
+      "routes": [
+        "GET /api/skills",
+        "PUT /api/skills",
+        "GET /api/skills/runtime.js",
+        "GET /api/modules"
+      ],
+      "lib": [],
+      "ai": [],
+      "data": [
+        "skills.json"
+      ],
+      "next": [
+        "module-edit"
+      ],
+      "uses": [
+        "ai-bridge"
+      ]
+    },
+    {
+      "id": "module-edit",
+      "group": "parts",
+      "icon": "🔧",
+      "title": "모듈 고치기",
+      "what": "켜 둔 모듈 자체를 이 프로젝트에 맞게 AI 가 고친다(module-overrides/).",
+      "ui": [
+        "대화창(모듈로 판단될 때)",
+        "🗺 기능 지도 → 모듈 고치기"
+      ],
+      "client": [
+        "public/editor.js#editModule"
+      ],
+      "routes": [
+        "POST /api/modules/:id/edit",
+        "DELETE /api/modules/:id/override"
+      ],
+      "lib": [
+        "lib/module-edit.js"
+      ],
+      "ai": [
+        "module-edit",
+        "module-edit-repair"
+      ],
+      "data": [
+        "module-overrides/"
+      ],
+      "next": [],
+      "uses": []
+    },
+    {
+      "id": "app-map",
+      "group": "edit",
+      "icon": "🗺",
+      "title": "기능 지도(만든 앱의)",
+      "what": "만든 앱의 기능이 어느 화면·영역·모듈에 있고 무엇과 이어지는지 그림. 눌러서 '이거 고쳐줘', 끌어서 옮기기. AI 계획·대화에 지도 글이 들어감.",
+      "ui": [
+        "상단 🗺 기능 지도"
+      ],
+      "client": [
+        "public/feature-map-ui.js",
+        "public/feature-map.css"
+      ],
+      "routes": [
+        "GET /api/feature-map",
+        "POST /api/feature-map/related",
+        "GET /api/analysis/connections",
+        "GET /api/analysis/appjs",
+        "POST /api/analysis/appjs/move"
+      ],
+      "lib": [
+        "lib/feature-map.js",
+        "lib/analysis.js"
+      ],
+      "ai": [],
+      "data": [],
+      "next": [
+        "chat",
+        "project-plan"
+      ],
+      "uses": []
+    },
+    {
+      "id": "verify",
+      "group": "check",
+      "icon": "✅",
+      "title": "전체 자동 점검",
+      "what": "정적 검사 + 연결 지도 + 헤드리스 브라우저 시나리오 테스트 + 직접 눌러보기(explorer) + 크기별 화면 + 보안. 결과를 영역별 고치기로 넘김(Auto-Heal).",
+      "ui": [
+        "상단 ✅ 점검",
+        "🛠 도구 → ✅ 전체 자동 점검(전문가)",
+        "오른쪽 칸 검증 세션(전문가)",
+        "7단계 ⑥(전문가)"
+      ],
+      "client": [
+        "public/editor.js#runVerifySession",
+        "public/editor.js#runTwoRoundVerify",
+        "public/editor.js#btnAiQaBot",
+        "public/app-verifier.js",
+        "public/session-panel.js"
+      ],
+      "routes": [
+        "POST /api/verify",
+        "GET /api/verify-shot",
+        "GET /api/tests",
+        "PUT /api/tests",
+        "POST /api/tests/auto",
+        "POST /api/tests/generate"
+      ],
+      "lib": [
+        "lib/app-verify.js",
+        "lib/explore.js",
+        "lib/explore-logic.js",
+        "lib/app-screens.js",
+        "lib/viewport-check.js",
+        "lib/stale-tests.js"
+      ],
+      "ai": [
+        "tests-gen"
+      ],
+      "data": [
+        "tests.json",
+        ".sessions/verify"
+      ],
+      "next": [
+        "region-build"
+      ],
+      "uses": [
+        "seed",
+        "security"
+      ]
+    },
+    {
+      "id": "quality",
+      "group": "check",
+      "icon": "♿",
+      "title": "접근성·성능 점검",
+      "what": "미리보기 안에서 대비·크기·글씨 등을 잰다(AI 없음).",
+      "ui": [
+        "🛠 도구 → ♿ 접근성·성능 점검",
+        "검증 세션 버튼"
+      ],
+      "client": [
+        "public/editor.js#qualityCheck"
+      ],
+      "routes": [],
+      "lib": [],
+      "ai": [],
+      "data": [],
+      "next": [
+        "region-build"
+      ],
+      "uses": []
+    },
+    {
+      "id": "security",
+      "group": "check",
+      "icon": "🛡",
+      "title": "보안 점검",
+      "what": "코드만 읽어 위험한 곳(innerHTML, 바깥 연결, 비밀값, 학생 정보 저장)을 쉬운 말로.",
+      "ui": [
+        "🛠 도구 → 🛡 보안 점검"
+      ],
+      "client": [
+        "public/security-panel.js",
+        "public/security-check.js"
+      ],
+      "routes": [
+        "GET /api/security-check",
+        "POST /api/security-check/html"
+      ],
+      "lib": [
+        "lib/security.js"
+      ],
+      "ai": [],
+      "data": [],
+      "next": [
+        "region-build"
+      ],
+      "uses": []
+    },
+    {
+      "id": "seed",
+      "group": "check",
+      "icon": "🧪",
+      "title": "점검용 예시 자료",
+      "what": "빈 앱 대신 예시 자료를 넣고 점검하게 한다.",
+      "ui": [
+        "🛠 도구 → 🧪 점검용 예시 자료"
+      ],
+      "client": [
+        "public/seed-panel.js"
+      ],
+      "routes": [
+        "GET /api/seed",
+        "PUT /api/seed",
+        "DELETE /api/seed"
+      ],
+      "lib": [],
+      "ai": [],
+      "data": [
+        "seed.json"
+      ],
+      "next": [
+        "verify"
+      ],
+      "uses": []
+    },
+    {
+      "id": "field-errors",
+      "group": "check",
+      "icon": "🐞",
+      "title": "실사용 오류",
+      "what": "내보낸 앱을 쓰다 난 오류 기록을 가져와 해당 영역을 고친다.",
+      "ui": [
+        "상단 🐞 오류"
+      ],
+      "client": [
+        "public/field-errors-panel.js"
+      ],
+      "routes": [
+        "GET /api/field-errors",
+        "POST /api/field-errors/import",
+        "POST /api/field-errors/clear"
+      ],
+      "lib": [],
+      "ai": [],
+      "data": [
+        "field-errors.json"
+      ],
+      "next": [
+        "region-build"
+      ],
+      "uses": []
+    },
+    {
+      "id": "export",
+      "group": "ship",
+      "icon": "📦",
+      "title": "내보내기",
+      "what": "단일 HTML · 오프라인(CDN 내장) · Electron 데스크톱(.exe) · 웹 배포 안내.",
+      "ui": [
+        "상단 📦 내보내기",
+        "7단계 ⑦"
+      ],
+      "client": [
+        "public/editor.js#btnExport"
+      ],
+      "routes": [
+        "POST /api/export",
+        "GET /api/export/check",
+        "GET /api/export/download",
+        "POST /api/export/pick-folder",
+        "POST /api/export/electron/build-exe",
+        "GET /api/export/electron/download-exe",
+        "POST /api/open-folder",
+        "GET /preview"
+      ],
+      "lib": [
+        "lib/build.js",
+        "lib/offline.js",
+        "lib/electron-export.js"
+      ],
+      "ai": [],
+      "data": [
+        "dist/"
+      ],
+      "next": [],
+      "uses": []
+    },
+    {
+      "id": "import",
+      "group": "start",
+      "icon": "📥",
+      "title": "기존 HTML 가져오기",
+      "what": "한 파일 HTML 앱을 AI 없이 영역으로 나눠 프로젝트로.",
+      "ui": [
+        "🛠 도구 → 📥 기존 HTML 가져오기",
+        "프로젝트 만들기 창"
+      ],
+      "client": [
+        "public/editor.js#btnImport"
+      ],
+      "routes": [
+        "POST /api/import"
+      ],
+      "lib": [
+        "lib/importer.js"
+      ],
+      "ai": [],
+      "data": [
+        "regions/",
+        "shared/app.js"
+      ],
+      "next": [
+        "verify",
+        "app-map"
+      ],
+      "uses": []
+    },
+    {
+      "id": "projects",
+      "group": "project",
+      "icon": "🗂",
+      "title": "프로젝트 관리",
+      "what": "프로젝트 고르기·새로·이름·복제·초기화·삭제, 한눈에 보기.",
+      "ui": [
+        "상단 🗂 프로젝트 · 고르기 · ＋ · ⋮"
+      ],
+      "client": [
+        "public/project-hub.js",
+        "public/editor.js#renderProjects"
+      ],
+      "routes": [
+        "GET /api/projects",
+        "POST /api/projects",
+        "POST /api/projects/open",
+        "POST /api/projects/rename",
+        "POST /api/projects/clone",
+        "POST /api/projects/reset",
+        "DELETE /api/projects/:name"
+      ],
+      "lib": [
+        "lib/project.js"
+      ],
+      "ai": [],
+      "data": [
+        "projects/<이름>/"
+      ],
+      "next": [
+        "guide"
+      ],
+      "uses": []
+    },
+    {
+      "id": "history",
+      "group": "project",
+      "icon": "🕘",
+      "title": "백업·되돌리기·기록",
+      "what": "자동/수동 스냅샷, ↩ 되돌리기, 작업·AI 기록과 사용량.",
+      "ui": [
+        "상단 ↩ 되돌리기",
+        "🛠 도구 → 🕘 백업 · 📜 기록",
+        "🤖 AI 상태 배지"
+      ],
+      "client": [
+        "public/history-panels.js",
+        "public/editor.js#quickUndoLatest"
+      ],
+      "routes": [
+        "GET /api/snapshots",
+        "POST /api/snapshots",
+        "POST /api/snapshots/:id/restore",
+        "DELETE /api/snapshots/:id",
+        "GET /api/logs",
+        "GET /api/logs/day/:day",
+        "GET /api/logs/ai",
+        "GET /api/logs/summary/:day",
+        "GET /api/logs/export/:day",
+        "GET /api/usage",
+        "GET /api/quota",
+        "POST /api/log"
+      ],
+      "lib": [
+        "lib/snapshots.js",
+        "lib/logger.js"
+      ],
+      "ai": [],
+      "data": [
+        ".snapshots/",
+        "logs/<날짜>/events.jsonl",
+        "logs/<날짜>/ai/"
+      ],
+      "next": [],
+      "uses": []
+    },
+    {
+      "id": "settings",
+      "group": "ai",
+      "icon": "⚙",
+      "title": "AI 설정",
+      "what": "제공자(Claude·Gemini·OpenAI 호환·구독 CLI), 모델, 가벼운 모델 길, 세션별 모델, 무료 한도, 그림 보내기.",
+      "ui": [
+        "상단 ⚙ 설정",
+        "🤖 AI 상태 배지"
+      ],
+      "client": [
+        "public/editor.js#btnSettings",
+        "public/model-picker.js"
+      ],
+      "routes": [
+        "GET /api/settings",
+        "PUT /api/settings",
+        "POST /api/gemini/models",
+        "POST /api/local/models",
+        "GET /api/cli/detect"
+      ],
+      "lib": [
+        "lib/ai.js",
+        "lib/gemini.js",
+        "lib/local.js",
+        "lib/cli.js",
+        "lib/quota-guard.js"
+      ],
+      "ai": [],
+      "data": [
+        "~/.webapp-ide/settings.json (설치판) 또는 settings.json"
+      ],
+      "next": [],
+      "uses": [
+        "ai-bridge"
+      ]
+    },
+    {
+      "id": "ai-bridge",
+      "group": "ai",
+      "icon": "💻",
+      "title": "AI 연결 다리·구독 CLI 준비",
+      "what": "127.0.0.1:47815 로컬 다리로 만든 앱이 내 컴퓨터 CLI(Claude·Codex·Gemini)를 쓴다. ① 설치 ② 로그인 ③ 시험.",
+      "ui": [
+        "🧩 스킬 → AI 채팅 카드",
+        "⚙ 설정 → 💻 로컬 구독 CLI",
+        "AI 연결 다리 실행.bat"
+      ],
+      "client": [
+        "public/skills-panel.js",
+        "public/editor.js#btnSettings"
+      ],
+      "routes": [
+        "GET /api/ai-bridge",
+        "POST /api/ai-bridge"
+      ],
+      "lib": [
+        "lib/ai-bridge.js",
+        "lib/cli-setup.js"
+      ],
+      "ai": [],
+      "data": [
+        "~/.webapp-ide/ai-bridge.json",
+        "~/.webapp-ide/cli-tools/"
+      ],
+      "next": [],
+      "uses": []
+    },
+    {
+      "id": "core",
+      "group": "core",
+      "icon": "⚙",
+      "title": "바탕: 서버·저장소·미리보기·빌드",
+      "what": "Express 서버, 접근 검사, 프로젝트 저장소, 단일 HTML 빌드, 미리보기(다른 출처), 파일 감시, 브라우저 단독판(Firebase).",
+      "ui": [
+        "위쪽 막대(쉬운 모드: 앱 고르기·＋ 새 앱·📐/👁·🎨·✅·💾·⋯ 더 보기)",
+        "미리보기 iframe",
+        "💬 AI 와 대화(작업 기록은 접힘)"
+      ],
+      "client": [
+        "public/editor.js",
+        "public/ui-core.js",
+        "public/tree.js",
+        "public/browser-backend.js",
+        "public/index.html",
+        "public/editor.css",
+        "public/simple-bar.js",
+        "public/simple-bar.css"
+      ],
+      "routes": [
+        "GET /api/watch"
+      ],
+      "lib": [
+        "lib/access.js",
+        "lib/project.js",
+        "lib/build.js",
+        "lib/logger.js",
+        "lib/loose-json.js"
+      ],
+      "ai": [],
+      "data": [
+        "layout.json",
+        "regions/",
+        "shared/"
+      ],
+      "next": [],
+      "uses": []
+    }
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "kind": "fragment",
+      "title": "고치기 입구가 5곳",
+      "features": [
+        "chat",
+        "project-plan",
+        "layout-ai",
+        "workflow"
+      ],
+      "evidence": "대화창(runPreviewPrompt) · 오른쪽 칸 한 줄 수정(runSmartEdit) · 자유 요청 탭(makePlan) · 캔버스 '말로 배치 고치기' · 7단계 패널. runSmartEdit 와 runPreviewPrompt 는 같은 분류기(smart-router)를 쓰지만 하나는 확인 없이 바로 실행+점검, 하나는 계획을 보여 주고 묻는다.",
+      "fix": "대화창 하나로 모으고 나머지는 대화창으로 보내기(같은 동작).",
+      "source": "code",
+      "status": "open"
+    },
+    {
+      "id": "F2",
+      "kind": "cost",
+      "title": "한 줄 고치기에 AI 를 두 번 계획시킴",
+      "features": [
+        "chat",
+        "project-plan"
+      ],
+      "evidence": "대화창 '자동': chat-ask 가 실행할지·어디를 고칠지(targets) 정함 → 이어서 /api/project/plan 이 같은 기능 지도·메모를 다시 보내 계획 → 사람이 '이 계획대로 실행' 클릭 → 영역마다 region 호출.",
+      "fix": "chat-ask 가 영역 하나만 고르면 계획을 건너뛰고 그 영역을 바로 고친다.",
+      "source": "code",
+      "status": "pr"
+    },
+    {
+      "id": "F3",
+      "kind": "fragment",
+      "title": "점검 입구 4곳, 결과 화면 3가지",
+      "features": [
+        "verify"
+      ],
+      "evidence": "상단 🤖 AI 검증 봇(대화상자) · 🛠 ✅ 전체 자동 점검(오른쪽 칸 검증 세션) · 7단계 ⑥ · 검증 세션 버튼. ♿·🛡·🧪 예시 자료·🧪 테스트 편집도 각각 따로 창.",
+      "fix": "'점검' 버튼 하나 → 한 결과 화면(문제 카드 → 눌러서 고치기).",
+      "source": "code",
+      "status": "open"
+    },
+    {
+      "id": "F4",
+      "kind": "dup",
+      "title": "디자인을 고치는 화면이 둘",
+      "features": [
+        "design"
+      ],
+      "evidence": "상단 🎨 디자인 창(design-ui.js)과 🛠 도구 → 🎨 공통 스타일·디자인 토큰 창(editor.js btnShared, 토큰 탭 포함)이 같은 :root 토큰을 고친다. 길잡이·7단계 ①의 무료 스타일 킷도 따로.",
+      "fix": "토큰은 🎨 디자인 창 하나, 🛠 쪽은 코드(global.css/app.js/head.html) 직접 편집만.",
+      "source": "code",
+      "status": "open"
+    },
+    {
+      "id": "F5",
+      "kind": "dup",
+      "title": "'앱 설명'이 4곳에 따로 저장",
+      "features": [
+        "guide",
+        "workflow",
+        "project-plan",
+        "chat"
+      ],
+      "evidence": "workflow.json workload · layout.appPrompt('앱 설명' 탭) · .sessions/guide.json spec · decisions.md. 대화는 workload+appPrompt 를 합쳐 보내고, 계획(plan)은 appPrompt 를 안 본다.",
+      "fix": "앱 설명 하나(appPrompt)로 읽게 하고 나머지는 거기서 만들기.",
+      "source": "code",
+      "status": "open"
+    },
+    {
+      "id": "F6",
+      "kind": "fragment",
+      "title": "상단 막대 버튼 12개 + 도구 11개",
+      "features": [
+        "core"
+      ],
+      "evidence": "🗺 🧭 🎨 🤖 ↩ 🧩 🐞 📦 🧪 🛠▾ 🤖배지 ⚙. 휴대폰에서는 캔버스를 가림(PR #19 남은 문제).",
+      "fix": "자주 쓰는 3~4개만 남기고 나머지는 '더 보기' 시트로.",
+      "source": "code",
+      "status": "pr"
+    },
+    {
+      "id": "F7",
+      "kind": "cost",
+      "title": "자주 부르는 AI 가 가벼운 모델 설정을 무시",
+      "features": [
+        "chat",
+        "guide",
+        "module-edit",
+        "settings"
+      ],
+      "evidence": "chat-ask·chat-repair·guide-questions·guide-repair·module-edit·module-edit-repair 는 PURPOSE_ROUTE/PURPOSE_SESSION 에 없어 늘 주 모델. '세션별 모델'을 정해도 대화·길잡이엔 안 먹음.",
+      "fix": "guide-questions/repair → 가벼운 모델 길(describe), chat-repair → 가벼운 길, module-edit → 영역 세션.",
+      "source": "code",
+      "status": "pr"
+    },
+    {
+      "id": "F8",
+      "kind": "dead",
+      "title": "화면이 안 부르는 서버 주소 9개",
+      "features": [
+        "chat",
+        "export",
+        "skills",
+        "app-map",
+        "region-build"
+      ],
+      "evidence": "chat/send · chat/trace · chat/harness(GET/PUT/test) — 하네스 설정 화면 없음 · feature-map/related · modules · sessions/:key/clear · export/electron/download-exe. (시험·스크립트는 일부 씀)",
+      "fix": "download-exe 는 지우고, 하네스 설정은 ⚙ 설정에 '대화 말투' 정도만.",
+      "source": "code",
+      "status": "open"
+    },
+    {
+      "id": "F9",
+      "kind": "weak",
+      "title": "'describe' 목적이 네 가지 다른 일",
+      "features": [
+        "workflow",
+        "skeleton",
+        "region-build",
+        "chat"
+      ],
+      "evidence": "앱 설명 구체화 · 코드→뼈대 · 기능 이름 붙이기 · PR 요약이 모두 purpose 'describe' → 검증 세션 모델. 기록·사용량에서 구분 안 됨.",
+      "fix": "목적 이름을 나눔(describe-workload, skeleton-read, feature-names, chat-summary) — 길은 그대로.",
+      "source": "code",
+      "status": "pr"
+    },
+    {
+      "id": "S1",
+      "kind": "fragment",
+      "title": "빈 제작기 입력창의 AI 답이 시작 카드에 가려 안 보임",
+      "features": [
+        "chat",
+        "guide"
+      ],
+      "evidence": "한 줄 요청 → AI 가 선택지로 답했지만 시작 카드 뒤에 숨음.",
+      "fix": "만든 화면이 없으면 그 한 줄을 길잡이 질문으로 넘김.",
+      "source": "sim-no-plan",
+      "status": "pr22"
+    },
+    {
+      "id": "S2",
+      "kind": "weak",
+      "title": "쓰던 모듈을 끄면 앱에 'reading mount' 오류",
+      "features": [
+        "skills",
+        "chat"
+      ],
+      "evidence": "🧩 스킬 창·대화에서 블루투스·타이머를 끄면 기능만 꺼지고 칸에 코드가 남음. 경고 두 번.",
+      "fix": "끄기 + 쓰던 칸 정리를 한 번에, 경고 한 번.",
+      "source": "sim-no-plan",
+      "status": "pr22"
+    },
+    {
+      "id": "S3",
+      "kind": "weak",
+      "title": "↩ 되돌리기가 두 상태를 왔다 갔다",
+      "features": [
+        "history"
+      ],
+      "evidence": "되돌릴 때 생긴 자동 백업을 다음 되돌리기가 다시 고름.",
+      "fix": "누를수록 더 앞으로.",
+      "source": "sim-no-plan",
+      "status": "pr22"
+    },
+    {
+      "id": "S4",
+      "kind": "fragment",
+      "title": "휴대폰 너비 제작기가 비좁음",
+      "features": [
+        "core"
+      ],
+      "evidence": "도구줄·대화 현황이 미리보기를 가림.",
+      "fix": "도구줄 가로 밀기, 대화 현황 접기.",
+      "source": "sim-no-plan",
+      "status": "pr22"
+    },
+    {
+      "id": "S5",
+      "kind": "weak",
+      "title": "고친 칸의 옛 테스트가 지운 버튼을 계속 찾아 '문제 1건'",
+      "features": [
+        "verify",
+        "region-build"
+      ],
+      "evidence": "사용자가 지워 달라 한 버튼을 옛 자동 시험이 계속 찾음.",
+      "fix": "영역을 저장할 때 그 영역에서 사라진 #id 를 찾는 테스트를 뺀다 (lib/stale-tests.js).",
+      "source": "sim-no-plan",
+      "status": "pr"
+    },
+    {
+      "id": "S6",
+      "kind": "dup",
+      "title": "머리글·아래 탭이 화면마다 따로 칸 (같은 것 3번 고침)",
+      "features": [
+        "layout-canvas",
+        "components"
+      ],
+      "evidence": "3화면 앱에서 머리글·탭 막대가 화면마다 다른 영역.",
+      "fix": "같은 부품이 여러 화면에 생기면 ⭐ 공통 부품으로 묶자고 제안 (레이아웃 스레드와 함께).",
+      "source": "sim-no-plan",
+      "status": "open"
+    },
+    {
+      "id": "S7",
+      "kind": "fragment",
+      "title": "화면 이동 수단이 둘 (미리보기 위 화면 버튼 + 앱 아래 탭)",
+      "features": [
+        "core",
+        "layout-canvas"
+      ],
+      "evidence": "연결·실시간·기록 버튼이 미리보기 위에도, 앱 안 탭에도.",
+      "fix": "앱이 자기 탭을 가지면 미리보기 위 화면 버튼 숨기기.",
+      "source": "sim-no-plan",
+      "status": "open"
+    },
+    {
+      "id": "S8",
+      "kind": "weak",
+      "title": "막연한 '안 돼' 고르기가 지금 보던 화면만 점검",
+      "features": [
+        "chat",
+        "verify"
+      ],
+      "evidence": "'그래프가 안 나와' → 연결 화면만 봄 (그래프는 실시간 화면).",
+      "fix": "요청 글의 낱말로 기능 지도에서 화면을 찾아 그 화면 점검.",
+      "source": "sim-no-plan",
+      "status": "open"
+    },
+    {
+      "id": "W1",
+      "kind": "weak",
+      "title": "빈 코드 블록이 다음 블록을 삼킴 → 앱에 ``` 찍힘",
+      "features": [
+        "region-build"
+      ],
+      "evidence": "AI 가 ```html 다음 바로 ``` 를 줌.",
+      "fix": "파서 고침.",
+      "source": "sim-weak-ai",
+      "status": "pr21"
+    },
+    {
+      "id": "W2",
+      "kind": "weak",
+      "title": "되묻는 중인데 기능은 이미 켜짐",
+      "features": [
+        "chat",
+        "skills"
+      ],
+      "evidence": "AI 채팅·인쇄를 확인 묻는 동안 이미 켬.",
+      "fix": "고른 선택지와 함께 켬.",
+      "source": "sim-weak-ai",
+      "status": "pr21"
+    },
+    {
+      "id": "W3",
+      "kind": "weak",
+      "title": "예전 답의 '이 계획대로 실행'이 지난 계획을 다시 실행",
+      "features": [
+        "chat",
+        "project-plan"
+      ],
+      "evidence": "",
+      "fix": "지난 계획이라고 알림.",
+      "source": "sim-weak-ai",
+      "status": "pr21"
+    },
+    {
+      "id": "W4",
+      "kind": "weak",
+      "title": "핵심 부품을 빼 입력 불가인데 점검 통과",
+      "features": [
+        "verify"
+      ],
+      "evidence": "테스트 10개 중 9개가 '테스트 문제'로 빠져 통과.",
+      "fix": "절반 넘게 이런 상태면 통과로 안 봄.",
+      "source": "sim-weak-ai",
+      "status": "pr21"
+    },
+    {
+      "id": "W5",
+      "kind": "weak",
+      "title": "AI JSON 읽기가 약함 (설명·끝 쉼표·잘린 답)",
+      "features": [
+        "project-plan",
+        "workflow",
+        "layout-ai",
+        "verify",
+        "chat"
+      ],
+      "evidence": "배치 고치기에서 SyntaxError 가 그대로.",
+      "fix": "lib/loose-json.js 하나로 너그럽게.",
+      "source": "sim-weak-ai",
+      "status": "pr21"
+    },
+    {
+      "id": "W6",
+      "kind": "weak",
+      "title": "하나뿐인 탭 막대·표·버튼 부품을 빼도 경고 없음",
+      "features": [
+        "skeleton"
+      ],
+      "evidence": "탭 막대를 빼니 화면 이동 불가, 표를 빼니 핵심 기능 사라짐.",
+      "fix": "하나뿐인 길·입력·버튼·자료 부품을 빼면 '이걸 빼면 ○○이 안 돼요' 확인.",
+      "source": "sim-weak-ai",
+      "status": "pr"
+    },
+    {
+      "id": "W7",
+      "kind": "weak",
+      "title": "꺼 둔 QR·타이머를 코드가 씀 → 앱 멈춤",
+      "features": [
+        "region-build",
+        "skills"
+      ],
+      "evidence": "app.qr / app.timer 를 켜지 않은 채 사용.",
+      "fix": "코드가 쓰는 기능은 AI 를 다시 부르지 않고 자동으로 켬.",
+      "source": "sim-weak-ai",
+      "status": "pr"
+    },
+    {
+      "id": "W8",
+      "kind": "cost",
+      "title": "약한 AI 는 되묻기가 많음 (34번 중 19번)",
+      "features": [
+        "chat"
+      ],
+      "evidence": "막히진 않지만 클릭이 늘어남.",
+      "fix": "가장 그럴듯한 선택지를 먼저 실행하고 '다르면 말해 주세요' (하네스).",
+      "source": "sim-weak-ai",
+      "status": "open"
+    },
+    {
+      "id": "W9",
+      "kind": "weak",
+      "title": "배치 고치기는 지금 화면만 봄",
+      "features": [
+        "layout-ai"
+      ],
+      "evidence": "'검색창을 맨 위로' — 다른 화면에 있으면 그대로 둠.",
+      "fix": "그 영역이 있는 화면으로 바꿔 고치기 (PR #19 이후).",
+      "source": "sim-weak-ai",
+      "status": "open"
+    },
+    {
+      "id": "W10",
+      "kind": "weak",
+      "title": "한 줄 머리글 칸에 부품을 더하면 잘림",
+      "features": [
+        "skeleton",
+        "layout-canvas"
+      ],
+      "evidence": "퀴즈 머리글 난이도 버튼, 식물 머리글 사진.",
+      "fix": "부품이 칸을 넘치면 칸 높이 늘리기 제안 (PR #19 자동 배치와 함께).",
+      "source": "sim-weak-ai",
+      "status": "open"
+    },
+    {
+      "id": "U1",
+      "kind": "fragment",
+      "title": "대화 현황이 작업 로그로 가득",
+      "features": [
+        "chat"
+      ],
+      "evidence": "'파일 변경 감지', '[세션 전달 완료 …]' 줄이 내 말과 AI 답 사이에 끼어 대화를 찾기 어려움 (처음 쓰는 사람 시뮬레이션 4번).",
+      "fix": "이어지는 작업 줄은 '🔧 작업 기록 N줄 · 마지막 줄' 한 줄로 접고 눌러서 펼침.",
+      "source": "sim-first-use",
+      "status": "pr"
+    },
+    {
+      "id": "U2",
+      "kind": "fragment",
+      "title": "쉬운 모드 위쪽 버튼 17개",
+      "features": [
+        "core"
+      ],
+      "evidence": "처음 쓰는 사람이 어디서 시작할지 모름 (sim-first-use 2번).",
+      "fix": "위쪽은 앱 고르기·＋ 새 앱·📐/👁·🎨 디자인·✅ 점검·💾 저장·내보내기·⋯ 더 보기만, 나머지는 더 보기 시트 그림 카드로.",
+      "source": "sim-first-use",
+      "status": "pr"
+    }
+  ],
+  "incoming": {
+    "why": "다른 열린 PR 이 더하는 파일. 합쳐지기 전엔 없어도 되고, 합쳐진 뒤엔 지도에 이미 있다.",
+    "files": [
+      "lib/loose-json.js"
+    ]
+  }
+}

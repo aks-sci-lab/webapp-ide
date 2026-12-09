@@ -1,6 +1,7 @@
+import { looseJson } from './lib/loose-json.js';
 import express from 'express';
 import fs from 'node:fs/promises';
-import { watch as fsWatch } from 'node:fs';
+import { watch as fsWatch, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Project, FILES, PROJECT_RE, ID_RE } from './lib/project.js';
@@ -8,7 +9,7 @@ import { buildApp, testRunnerScript } from './lib/build.js';
 import { importHtml } from './lib/importer.js';
 import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
-import { find, flatten, ancestors, isContainer, getScreens } from './public/tree.js';
+import { find, flatten, ancestors, isContainer, getScreens, stackBreakpoint } from './public/tree.js';
 import { generate, parseFiles, parseMemo, normalizeFiles, buildPrompt, relatedCode, errorMessage, MODELS, SYSTEM } from './lib/ai.js';
 import { analyze, isOverlayHtml, lostIds, withFeatureIds, featureIdsIn } from './lib/features.js';
 import { featureDeps, planMove } from './lib/feature-deps.js';
@@ -23,12 +24,12 @@ import * as aiBridge from './lib/ai-bridge.js';
 import * as cliSetup from './lib/cli-setup.js';
 import { Logger, requestContext, redact } from './lib/logger.js';
 import { Snapshots } from './lib/snapshots.js';
-import { checkRegionOutput, jsSyntaxError } from './lib/validate.js';
+import { checkRegionOutput, jsSyntaxError, offSkillsUsed } from './lib/validate.js';
 import { scanConnections, analyzeAppJs, extractFunction } from './lib/analysis.js';
 import vm from 'node:vm';
 import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS, extractJson } from './lib/chat-harness.js';
 import {
-  APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions,
+  APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions, upsertLabDecisions, isLabSpec,
   GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API,
 } from './public/guide.js';
 import { makeOffline } from './lib/offline.js';
@@ -44,14 +45,17 @@ import { apiRequestAllowed } from './lib/access.js';
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
 import { buildFeatureMap, relatedRegions, regionLinksText, mapText } from './lib/feature-map.js';
+import { buildProjectAgentsMd, writeAgentFiles } from './lib/agents-md.js';
 import { SKELETON_SYSTEM, parsePartsResponse, guessPartsFromText, normalizeParts } from './public/skeleton.js';
 import { designPromptSection } from './public/design-tokens.js';
 import { componentRefSection } from './lib/component-ref.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
   DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist,
+  checkDistributePlan, PLAN_REVIEW_SYSTEM, buildPlanReviewPrompt, parsePlanReview, applyPlanReview,
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt,
 } from './lib/workflow.js';
+import { pruneStaleTests } from './lib/stale-tests.js';
 
 const GENERATE_ATTEMPTS = 3;
 const pick = (f) => ({ html: f.html, css: f.css, js: f.js });
@@ -212,11 +216,69 @@ function projectPath(name) {
   return path.join(PROJECTS_DIR, name);
 }
 
+// ── 프로젝트 폴더의 AGENTS.md (+ CLAUDE.md · GEMINI.md 안내): CLI 에이전트가 이 앱의 규칙을 읽게 ──
+// 레이아웃·스킬·모듈·결정 메모·영역 코드·하네스 설정이 바뀌면 잠시 모았다가 다시 쓴다 (같으면 쓰지 않음)
+const AGENTS_SYNC_KINDS = new Set(['layout', 'skills', 'module-override', 'module-override-cleared', 'decisions', 'region-file']);
+const agentsSyncTimers = new Map();
+function scheduleAgentsSync(p, delay = 1500) {
+  if (!p?.root) return;
+  clearTimeout(agentsSyncTimers.get(p.root));
+  agentsSyncTimers.set(p.root, setTimeout(() => {
+    agentsSyncTimers.delete(p.root);
+    syncAgentsMd(p).catch((e) => logger.event('agents-md-error', { error: String(e?.message || e).slice(0, 200) }));
+  }, delay));
+}
+async function syncAgentsMd(p) {
+  const layout = await p.getLayout();
+  const leafIds = flatten(layout).filter((e) => !isContainer(e.region)).map((e) => e.region.id);
+  const files = {};
+  const notes = {};
+  // 지도용으로 읽기만 한다 (featureMap() 은 기능 ID 를 코드에 붙여 쓰므로 여기서는 쓰지 않음)
+  for (const id of leafIds) {
+    files[id] = await p.readRegion(id).catch(() => ({ html: '', css: '', js: '', prompt: '' }));
+    notes[id] = await p.readFeatureNotes(id).catch(() => ({}));
+  }
+  const skills = await p.readSkills().catch(() => null);
+  const overrides = await p.readModuleOverrides().catch(() => ({}));
+  const modules = SKILLS.map((k) => {
+    const on = Boolean(skills?.enabled?.includes(k.id));
+    const re = SKILL_API[k.id];
+    return {
+      id: k.id, icon: k.icon, title: k.title, on,
+      usedIn: re ? leafIds.filter((id) => re.test(`${files[id].html}\n${files[id].js}`)) : [],
+      guide: on ? skillGuide(k.id) : '',
+      customized: Boolean(overrides[k.id]),
+    };
+  });
+  let spec = null;
+  try { spec = JSON.parse(await fs.readFile(path.join(p.root, '.sessions', 'guide.json'), 'utf8'))?.spec || null; } catch {}
+  let map = null;
+  try { map = buildFeatureMap({ layout, files, notes, noteOf: (saved, b) => (b.fid && saved[b.fid]) || saved[b.hash] || null, modules, provided: skillsProvides(skills), spec }); } catch {}
+  let harness = normalizeHarness({});
+  try { harness = normalizeHarness(JSON.parse(await fs.readFile(path.join(p.root, '.sessions', 'chat-harness.json'), 'utf8'))); } catch {}
+  const md = buildProjectAgentsMd({
+    layout, modules, harness,
+    mapText: map ? mapText(map, { max: 4000 }) : '',
+    decisions: await p.readDecisions().catch(() => ''),
+    toneText: TONES[harness.tone] || '',
+    projectName: path.basename(p.root),
+    // lib/app-verify.js 는 제작기 폴더의 projects/ 만 찾으므로 그곳에 있을 때만 알려 준다
+    verifyCommand: path.dirname(p.root) === path.join(here, 'projects') ? `node "${path.join(here, 'lib', 'app-verify.js')}" "${path.basename(p.root)}"` : '',
+  });
+  const changed = await writeAgentFiles(p.root, md);
+  if (changed.length) logger.event('agents-md', { project: path.basename(p.root), files: changed });
+  return changed;
+}
+
 async function openProject(name, layout) {
   const p = new Project(projectPath(name));
   await p.init(layout);
-  p.onChange = (e) => logger.event('change', { project: name, ...e });
+  p.onChange = (e) => {
+    logger.event('change', { project: name, ...e });
+    if (AGENTS_SYNC_KINDS.has(e.kind)) scheduleAgentsSync(p);
+  };
   project = p;
+  scheduleAgentsSync(p, 0);
   logger.event('project-open', { project: name });
   const s = await getSettings();
   s.currentProject = name;
@@ -263,7 +325,7 @@ app.get('/api/settings', wrap(async (req, res) => {
     cliPreset: s.cliPreset || 'codex',
     cliCommand: s.cliCommand || '',
     cliArgs: s.cliArgs || '',
-    cliModel: s.cliModel || '',
+    cliModel: cli.cleanCliModel(s.cliModel),
     cliPresets: cli.CLI_PRESETS,
     hasKey,
     keySource: keySource(s.apiKey, 'ANTHROPIC_API_KEY'),
@@ -292,6 +354,8 @@ app.put('/api/settings', wrap(async (req, res) => {
   for (const k of ['geminiModel', 'localUrl', 'localModel', 'cliPreset', 'cliCommand', 'cliArgs', 'cliModel']) {
     if (typeof b[k] === 'string') s[k] = b[k].trim();
   }
+  // CLI 모델 칸에 주소(예: LM Studio http://localhost:1234/v1)가 잘못 들어오면 버림 → CLI 기본 모델
+  s.cliModel = cli.cleanCliModel(s.cliModel);
   if (typeof b.apiKey === 'string') s.apiKey = b.apiKey.trim();
   if (typeof b.geminiKey === 'string') s.geminiKey = b.geminiKey.trim();
   if (typeof b.localKey === 'string') s.localKey = b.localKey.trim();
@@ -624,7 +688,7 @@ app.post('/api/workflow/refine-workload', wrap(async (req, res) => {
   const rough = String(req.body.workload || '').trim();
   if (!rough) throw new Error('먼저 만들고 싶은 앱을 한두 줄이라도 적어 주세요');
   let text = '';
-  for await (const ev of runProvider(await getSettings(), { prompt: buildRefineWorkloadPrompt(rough), system: REFINE_WORKLOAD_SYSTEM }, { purpose: 'describe' })) {
+  for await (const ev of runProvider(await getSettings(), { prompt: buildRefineWorkloadPrompt(rough), system: REFINE_WORKLOAD_SYSTEM }, { purpose: 'describe-workload' })) {
     if (ev.type === 'final') text = ev.text;
   }
   const refined = text.trim();
@@ -732,6 +796,13 @@ app.post('/api/workflow/propose-layout', wrap(async (req, res) => {
   const feedback = String(req.body.feedback || '').trim();
   if (!workload) throw new Error('먼저 만들 웹앱의 워크로드(요구사항)를 입력하세요');
   const layout = await project.getLayout();
+  // 대화창 한 줄 요청(autoSkills): 요청 글에 맞는 기능(블루투스·AI 채팅·명단 등)을 먼저 켜서, 배치 AI 가 그 기능을 보여 줄 칸을 잡게 한다
+  let skillsAdded = [];
+  if (req.body.autoSkills) {
+    const now = await project.readSkills();
+    skillsAdded = recommendSkills(workload).filter((id) => !now.enabled.includes(id));
+    if (skillsAdded.length) await project.writeSkills({ ...now, enabled: [...now.enabled, ...skillsAdded] });
+  }
   const prompt = buildProposeLayoutPrompt({
     workload,
     appName: layout.name,
@@ -753,7 +824,7 @@ app.post('/api/workflow/propose-layout', wrap(async (req, res) => {
     deployReady: false,
   });
   await sessionStore().append('integrated', { role: 'assistant', status: 'ok', summary: `② 레이아웃 ${feedback ? '수정 ' : ''}추천 완료 (${proposed.regions.length}개 영역, 기능 ${proposed.features.length}개)` }).catch(() => {});
-  res.json(wf);
+  res.json(skillsAdded.length ? { ...wf, skillsAdded: skillsAdded.map((id) => SKILLS.find((k) => k.id === id)?.title || id) } : wf);
 }));
 
 // Step 2 → 3: 추천된(또는 사용자가 수정한) 멀티 화면 레이아웃을 실제 캔버스(layout.json)에 반영
@@ -788,11 +859,14 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
       return placed;
     });
     const rows = Math.max(sc.layout?.rows || 12, maxBottom);
+    // 📱 휴대폰 배치도 AI 가 정한 순서로 처음부터 만들어 둔다 (레이아웃 → 📱 에서 끌어서 바꿀 수 있음)
+    const mobile = stackBreakpoint(placedRegs, { order: Array.isArray(sc.phone) ? sc.phone : [], gap: cur.grid.gap ?? 8 });
     return {
       id: sc.id,
       title: sc.title || sc.id,
       grid: { ...cur.grid, cols, rows, fill: sc.layout?.fill !== false, gap: cur.grid.gap ?? 8 },
       regions: placedRegs,
+      breakpoints: { mobile },
     };
   };
 
@@ -811,7 +885,10 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
     activeScreen: builtScreens[0].id,
     ...(builtScreens.length > 1 ? { screens: builtScreens } : { screens: undefined }),
   };
-  if (builtScreens.length <= 1) delete nextLayout.screens;
+  if (builtScreens.length <= 1) {
+    delete nextLayout.screens;
+    nextLayout.breakpoints = builtScreens[0].breakpoints;
+  } else delete nextLayout.breakpoints;
 
   await project.saveLayout(nextLayout);
   for (const r of activeRegions) {
@@ -832,6 +909,17 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
   res.json({ layout: nextLayout, workflow: updated, skillsAdded: addSkills });
 }));
 
+// 계획(지시 분배·수정 계획)이 꺼진 모듈의 app.* 를 쓰라고 하면 그 모듈을 켠다.
+// (예: 지시에 app.store 가 있는데 💾 저장 모듈이 꺼져 있으면 앱에서 app.store 가 없어 저장이 안 되고 고치기만 반복됨)
+async function enableModulesUsedBy(texts) {
+  const cur = await project.readSkills().catch(() => null);
+  if (!cur) return [];
+  const on = new Set(cur.enabled || []);
+  const add = Object.entries(SKILL_API).filter(([id, re]) => !on.has(id) && texts.some((t) => re.test(String(t || '')))).map(([id]) => id);
+  if (add.length) await project.writeSkills({ ...cur, enabled: [...on, ...add] });
+  return add;
+}
+
 // Step 3 → 4: 사용자가 시각적으로 최종 편집한 layout.json 을 읽어 각 영역별 프롬프트 + 최종 기능 목록 분배
 app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const wf = await workflowStore().read();
@@ -846,6 +934,28 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
     if (ev.type === 'final') text = ev.text;
   }
   const dist = parseDistributeResponse(text, leaves.map((r) => r.id));
+  // 계획 점검: 지시 글만 보고 짝 안 맞는 이벤트·빠진 칸을 찾고, 계획을 쓴 모델과 따로 '주 모델'이 한 번 검토해 덧붙인다
+  // (설정에서 계획을 가벼운 모델로 보내도 검토는 주 모델이 한다. settings.planReview === false 면 건너뜀)
+  const skillsNow = await project.readSkills().catch(() => null);
+  const planIssues = checkDistributePlan({ prompts: dist.prompts, leaves: leaves.map((r) => r.id), provides: skillsProvides(skillsNow) });
+  let review = null;
+  if ((await getSettings()).planReview !== false) {
+    try {
+      let rt = '';
+      const rp = buildPlanReviewPrompt({ workload, layout, prompts: dist.prompts, issues: planIssues, skillsSection: skillsPromptSection(skillsNow) });
+      for await (const ev of runProvider(await getSettings(), { prompt: rp, system: PLAN_REVIEW_SYSTEM }, { purpose: 'plan-review' })) {
+        if (ev.type === 'final') rt = ev.text;
+      }
+      review = parsePlanReview(rt, leaves.map((r) => r.id));
+      if (review.fixes.length) dist.prompts = applyPlanReview(dist.prompts, review.fixes);
+    } catch (e) {
+      review = { ok: true, problems: [], fixes: [], error: e.message };
+    }
+  }
+  const remaining = checkDistributePlan({ prompts: dist.prompts, leaves: leaves.map((r) => r.id), provides: skillsProvides(skillsNow) });
+  const modulesTurnedOn = await enableModulesUsedBy(dist.prompts.map((p) => p.prompt));
+  if (modulesTurnedOn.length) await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `🧩 칸 지시가 쓰는 기능을 켰습니다: ${modulesTurnedOn.join(', ')}` }).catch(() => {});
+  logger.event('plan-review', { modulesTurnedOn, issues: planIssues.map((i) => i.text), problems: review?.problems || [], fixes: review?.fixes || [], remaining: remaining.map((i) => i.text) });
   for (const item of dist.prompts) {
     await project.writeRegion(item.region, { prompt: item.prompt }, { backup: false });
     const target = find(layout, item.region)?.region;
@@ -860,7 +970,8 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
     deployReady: false,
   });
   await sessionStore().append('integrated', { role: 'assistant', status: 'ok', summary: `④ 편집된 레이아웃 기준 ${dist.prompts.length}개 영역에 프롬프트 분배 완료 (기능 ${updated.checklist.length}개)` }).catch(() => {});
-  res.json({ workflow: updated, layout, summary: dist.summary });
+  if (review?.fixes?.length || remaining.length) await sessionStore().append('integrated', { role: 'assistant', status: remaining.some((i) => i.level === 'error') ? 'warn' : 'ok', summary: `🔎 계획 점검: ${review?.fixes?.length ? `빠진 것 ${review.fixes.length}곳 덧붙임 (${(review.problems || []).slice(0, 3).join(' / ')})` : '덧붙인 것 없음'}${remaining.length ? ` · 남은 점 ${remaining.length}개` : ''}` }).catch(() => {});
+  res.json({ workflow: updated, layout, summary: dist.summary, planCheck: { issues: planIssues, review, remaining, modulesTurnedOn } });
 }));
 
 // Step 5 → 6: 기능 목록 전수 점검 + 실제 브라우저 통합 검증
@@ -1006,29 +1117,72 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   const instruction = String(req.body?.instruction || '').trim();
   if (!instruction) throw new Error('어떻게 배치를 바꿀지 한 줄로 적어 주세요');
   const screenId = String(req.body?.screenId || '').trim();
+  const device = ['tablet', 'mobile'].includes(req.body?.device) ? req.body.device : '';
   const layout = await project.getLayout();
   const isMulti = Array.isArray(layout.screens) && layout.screens.length > 0;
-  const targetScreen = isMulti ? (layout.screens.find((s) => s.id === screenId) || layout.screens[0]) : layout;
-  const regs = targetScreen.regions || [];
-  if (!regs.length) throw new Error('현재 화면에 배치할 영역이 없습니다');
+  let targetScreen = isMulti ? (layout.screens.find((s) => s.id === screenId) || layout.screens[0]) : layout;
+  // 말에 든 칸 이름이 지금 화면에 없고 다른 화면에만 있으면 그 화면을 고친다 ("회원 목록을 맨 위로" 를 회비 현황 화면에서 말한 경우)
+  if (isMulti) {
+    const mentions = (sc) => (sc.regions || []).filter((r) => (r.title && instruction.includes(r.title)) || instruction.includes(r.id)).length;
+    if (!mentions(targetScreen)) {
+      const other = layout.screens.find((sc) => sc !== targetScreen && mentions(sc));
+      if (other) targetScreen = other;
+    }
+  }
+  const deskRegs = targetScreen.regions || [];
+  if (!deskRegs.length) throw new Error('현재 화면에 배치할 영역이 없습니다');
+  // 태블릿·휴대폰 배치를 보고 있으면 그 크기의 배치만 고친다 (컴퓨터 배치는 그대로)
+  const bpSaved = device ? targetScreen.breakpoints?.[device] : null;
+  const bpBase = device ? (bpSaved?.regions ? bpSaved : device === 'mobile' ? stackBreakpoint(deskRegs, { gap: targetScreen.grid?.gap ?? 8 }) : { grid: targetScreen.grid || layout.grid, regions: Object.fromEntries(deskRegs.map((r) => [r.id, r])) }) : null;
+  const regs = device ? deskRegs.map((r) => ({ ...r, ...(bpBase.regions[r.id] || {}) })) : deskRegs;
 
-  const g = targetScreen.grid || layout.grid || { cols: 12, rows: 12, fill: true, gap: 8 };
-  const prompt = `# 현재 화면의 영역 목록 (${g.cols}열 × ${g.rows}행, ${g.fill ? '화면 채우기' : '스크롤'})\n` +
+  const g = (device ? bpBase.grid : targetScreen.grid) || layout.grid || { cols: 12, rows: 12, fill: true, gap: 8 };
+  const deviceNote = device === 'mobile' ? '\n(지금 고치는 것은 📱 휴대폰 세로 화면(폭 약 390px) 배치입니다. 한 행에 칸을 2개 넘게 나란히 두지 말고, 보통은 한 줄(width 12)로 쌓으세요.)\n' : device === 'tablet' ? '\n(지금 고치는 것은 태블릿 화면 배치입니다.)\n' : '';
+  const prompt = `# 현재 화면의 영역 목록 (${g.cols}열 × ${g.rows}행, ${g.fill ? '화면 채우기' : '스크롤'})${deviceNote}\n` +
     regs.map((r) => `- ${r.id} ("${r.title || r.id}", 현재 x=${r.x}, y=${r.y}, w=${r.w}, h=${r.h})`).join('\n') +
     `\n\n# 사용자 배치 수정 요청\n${instruction}\n\n# 출력 형식 (다른 설명 없이 JSON 만, 모든 기존 영역 ID 를 정확히 한 번씩 포함)\n` +
     `{"summary":"바뀐 배치 한 줄 설명","layout":{"fill":${Boolean(g.fill)},"rows":[{"height":1,"cells":[{"id":"${regs[0].id}","width":12}]}]}}`;
 
-  let text = '';
-  for await (const ev of runProvider(await getSettings(), { prompt, system: '당신은 UI 레이아웃 디자이너입니다. 사용자의 배치 수정 요청에 맞게 기존 영역 ID 들을 12열 그리드 rows JSON 으로 재배치합니다. JSON 만 출력하세요.' }, { purpose: 'plan-layout-fix' })) {
-    if (ev.type === 'final') text = ev.text;
+  const system = '당신은 UI 레이아웃 디자이너입니다. 사용자의 배치 수정 요청에 맞게 기존 영역 ID 들을 12열 그리드 rows JSON 으로 재배치합니다. JSON 만 출력하세요.';
+  const ask = async (p) => {
+    let t = '';
+    for await (const ev of runProvider(await getSettings(), { prompt: p, system }, { purpose: 'plan-layout-fix' })) {
+      if (ev.type === 'final') t = ev.text;
+    }
+    return t;
+  };
+  // 약한 AI 는 JSON 을 깨뜨리거나(설명·끝 쉼표·잘림) 영역을 빠뜨린다 → 너그럽게 읽고, 그래도 안 되면 이유를 알려 한 번 더 묻는다
+  const tryRead = (t) => {
+    const parsed = looseJson(t, 'object');
+    if (!parsed) return { error: 'JSON 을 읽을 수 없었습니다' };
+    const rows = (parsed.layout || parsed).rows;
+    if (!Array.isArray(rows) || !rows.length) return { error: 'rows 배열이 없습니다' };
+    const seen = JSON.stringify(rows);
+    const missing = regs.map((r) => r.id).filter((id) => !seen.includes(`"${id}"`));
+    if (missing.length) return { error: `빠진 영역: ${missing.join(', ')}` };
+    return { parsed };
+  };
+  let text = await ask(prompt);
+  let got = tryRead(text);
+  if (got.error) {
+    text = await ask(`${prompt}\n\n# 앞 응답의 문제\n${got.error}. 모든 영역 ID 를 정확히 한 번씩 넣은 JSON 하나만 다시 출력하세요.`);
+    got = tryRead(text);
   }
-  const i = text.indexOf('{');
-  const j = text.lastIndexOf('}');
-  if (i < 0 || j <= i) throw new Error('AI 응답에서 레이아웃 JSON 을 찾지 못했습니다');
-  const parsed = JSON.parse(text.slice(i, j + 1));
+  if (got.error) throw new Error(`AI 가 배치를 알맞게 주지 못해 그대로 두었습니다 (${got.error}). 요청을 조금 더 짧게 적어 다시 해 보세요`);
+  const parsed = got.parsed;
   const nextGrid = layoutFromRows(parsed.layout || parsed, regs.map((r) => r.id));
 
   await project.backupLayout();
+  if (device) {
+    targetScreen.breakpoints = { ...(targetScreen.breakpoints || {}) };
+    targetScreen.breakpoints[device] = {
+      grid: { ...g, cols: nextGrid.cols || 12, rows: nextGrid.rows || 12, fill: device === 'mobile' ? false : nextGrid.fill !== false, rowHeight: g.rowHeight || 48 },
+      regions: Object.fromEntries(regs.map((r) => { const p = nextGrid.regions.find((x) => x.id === r.id) || r; return [r.id, { x: p.x, y: p.y, w: p.w, h: p.h }]; })),
+    };
+    await project.saveLayout(layout);
+    logger.event('layout-ai-adjust', { screen: screenId || 'main', device, instruction });
+    return res.json({ layout, screenId: targetScreen.id || '', summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
+  }
   targetScreen.grid = { ...g, cols: nextGrid.cols || 12, rows: nextGrid.rows || 12, fill: nextGrid.fill !== false };
   targetScreen.regions = regs.map((r) => {
     const p = nextGrid.regions.find((x) => x.id === r.id);
@@ -1040,7 +1194,7 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   }
   await project.saveLayout(layout);
   logger.event('layout-ai-adjust', { screen: screenId || 'main', instruction });
-  res.json({ layout, summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
+  res.json({ layout, screenId: targetScreen.id || '', summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
 }));
 
 // ── 화면 뼈대: 요구사항을 보고 영역에 들어갈 부품을 제안 (AI 가 없거나 실패하면 글에서 짐작) ──
@@ -1060,7 +1214,7 @@ app.post('/api/regions/:id/skeleton', wrap(async (req, res) => {
   const prompt = `# 앱\n${layout.name || ''}${layout.appPrompt ? `\n${String(layout.appPrompt).slice(0, 800)}` : ''}\n\n# 영역\n이름: ${r.title || r.id}\n크기: ${g.cols}열 중 ${r.w}칸 너비, ${g.rows}행 중 ${r.h}칸 높이 (${r.h <= 1 ? '한 줄짜리 띠' : r.w <= g.cols / 3 ? '좁은 세로 칸' : '넓은 칸'})\n\n${text ? `# 요구사항\n${text.slice(0, 1500)}` : `# 이 영역의 지금 코드 (이 코드가 화면에 그리는 모양을 부품으로 옮기세요)\n${code}`}\n\n이 영역에 들어갈 부품을 JSON 배열로만 답하세요.`;
   try {
     let out = '';
-    for await (const ev of runProvider(await getSettings(), { prompt, system: SKELETON_SYSTEM }, { purpose: 'describe' })) {
+    for await (const ev of runProvider(await getSettings(), { prompt, system: SKELETON_SYSTEM }, { purpose: 'skeleton-read' })) {
       if (ev.type === 'final') out = ev.text;
     }
     const parts = parsePartsResponse(out);
@@ -1184,6 +1338,14 @@ app.get('/api/skills/runtime.js', (req, res) => {
 app.put('/api/skills', wrap(async (req, res) => {
   const cur = await project.readSkills();
   const b = req.body || {};
+  // 기능을 켜고 끄는 것도 ↩ 되돌리기로 돌아올 수 있게 (없으면 되돌리기가 그 앞의 다른 고치기를 되돌렸다)
+  if (Array.isArray(b.enabled)) {
+    const was = new Set(cur.enabled || []);
+    const now = new Set(b.enabled);
+    const name = (id) => { const k = SKILLS.find((x) => x.id === id); return k ? `${k.icon} ${k.title}` : id; };
+    const diff = [...[...now].filter((id) => !was.has(id)).map((id) => `${name(id)} 켜기`), ...[...was].filter((id) => !now.has(id)).map((id) => `${name(id)} 끄기`)];
+    if (diff.length) await autoSnapshot(`${diff.join(', ')} 전`);
+  }
   await project.writeSkills({ enabled: Array.isArray(b.enabled) ? b.enabled : cur.enabled, options: { ...cur.options, ...(b.options || {}) } });
   res.json(await skillsState());
 }));
@@ -1282,11 +1444,13 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     throw new Error(errorMessage(err));
   }
   const valid = new Set(['shared:css', ...Object.keys(regions), ...planModules.map((m) => `module:${m.id}`)]);
-  const { rawLayout, ...parsed } = parsePlan(text, valid, { layout, overlays, features });
+  const topRegions = new Map();
+  for (const sc of (layout.screens?.length ? layout.screens : [{ id: '', regions: layout.regions }])) for (const r of sc.regions || []) topRegions.set(r.id, { title: r.title || r.id, screen: sc.id || '' });
+  const { rawLayout, ...parsed } = parsePlan(text, valid, { layout, overlays, features, topRegions, request });
   const plan = { request, createdAt: new Date().toISOString(), ...parsed };
   // 배치가 잘못됐으면(영역 빠짐·겹침 등) 오류를 알려 주고 한 번 더 고치게 한다
   // 새 영역·지울 영역을 반영한 최상위 영역으로 배치를 검사한다
-  const base = plannedLayout(layout, { newRegions: plan.newRegions, removeRegions: plan.removeRegions.filter((r) => r.valid).map((r) => r.id) });
+  const base = plannedLayout(layout, { newRegions: plan.newRegions, removeRegions: plan.removeRegions.filter((r) => r.valid).map((r) => r.id), deleteRegions: plan.deleteRegions.filter((r) => r.valid).map((r) => r.id) });
   if (plan.layout && !plan.layout.valid) {
     let fixed = '';
     try {
@@ -1299,6 +1463,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     if (retry?.valid) plan.layout = { ...retry, retried: true };
   }
   if (plan.layout) plan.layout.enabled = plan.layout.valid;
+  plan.modulesTurnedOn = await enableModulesUsedBy(plan.steps.filter((s) => s.enabled).map((s) => s.prompt));
   logger.event('plan', {
     request,
     summary: plan.summary,
@@ -1307,6 +1472,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     newRegions: plan.newRegions,
     featureMoves: plan.featureMoves,
     removeRegions: plan.removeRegions,
+    deleteRegions: plan.deleteRegions,
   });
   await project.writeProjectPrompt({ request, plan });
   await project.appendProjectLog(`${request}\n\n**계획**: ${plan.summary}\n${plan.steps.map((s) => `- ${s.target}: ${s.prompt}`).join('\n')}`);
@@ -1370,10 +1536,22 @@ app.post('/api/shared/css/generate', wrap(async (req, res) => {
 }));
 
 // AI 호출. 보낸 system/prompt 와 받은 응답 원문을 logs/<날짜>/ai/ 에 남긴다
-// meta: { purpose: 'region' | 'plan' | 'plan-layout-fix' | 'shared-css' | 'describe', region }
+// meta: { purpose, region } — purpose 는 아래 두 표에 꼭 넣는다 (test/builder-map.test.js 가 검사).
+// PURPOSE_ROUTE: ⚙ 설정의 '가벼운 모델로 보낼 일' 칸 (describe=기능 설명, fix=자동 고치기, css, region, plan)
+// PURPOSE_SESSION: '3대 세션별 전용 모델' (integrated 통합 · region 영역 · verify 검증)
 // 작업 종류별로 '세션 전용 모델' 또는 '가벼운 모델'로 보낼 수 있다. 키·주소는 주 설정의 것을 쓴다
-const PURPOSE_ROUTE = { region: 'region', 'region-fix': 'fix', plan: 'plan', 'plan-layout-fix': 'plan', 'shared-css': 'css', describe: 'describe', 'tests-gen': 'describe' };
-const PURPOSE_SESSION = { plan: 'integrated', 'plan-layout-fix': 'integrated', 'shared-css': 'integrated', region: 'region', 'region-fix': 'region', describe: 'verify', 'tests-gen': 'verify' };
+const PURPOSE_ROUTE = {
+  region: 'region', 'region-fix': 'fix', plan: 'plan', 'plan-layout-fix': 'plan', 'shared-css': 'css', 'tests-gen': 'describe',
+  'describe-workload': 'describe', 'skeleton-read': 'describe', 'feature-names': 'describe', 'chat-summary': 'describe',
+  'chat-repair': 'fix', 'guide-questions': 'describe', 'guide-repair': 'fix', 'module-edit': 'region', 'module-edit-repair': 'fix',
+};
+const PURPOSE_SESSION = {
+  plan: 'integrated', 'plan-layout-fix': 'integrated', 'shared-css': 'integrated', region: 'region', 'region-fix': 'region', 'tests-gen': 'verify',
+  'describe-workload': 'integrated', 'skeleton-read': 'region', 'feature-names': 'verify', 'chat-summary': 'integrated',
+  'chat-ask': 'integrated', 'chat-repair': 'integrated', 'guide-questions': 'integrated', 'guide-repair': 'integrated', 'module-edit': 'region', 'module-edit-repair': 'region',
+  // 계획 검토는 계획을 쓴 모델과 따로: 가벼운 모델 칸(PURPOSE_ROUTE)에는 넣지 않고, 검증 세션 전용 모델이 있으면 그 모델이 본다
+  'plan-review': 'verify',
+};
 function applyModelOverride(settings, override, tier) {
   const s = { ...settings, provider: override.provider, tier };
   if (override.provider === 'gemini') s.geminiModel = override.model;
@@ -1617,9 +1795,38 @@ app.post('/api/project/reorganize', wrap(async (req, res) => {
   const newRegions = Array.isArray(req.body.newRegions) ? req.body.newRegions : [];
   const featureMoves = Array.isArray(req.body.featureMoves) ? req.body.featureMoves : [];
   const removeRegions = Array.isArray(req.body.removeRegions) ? req.body.removeRegions.map(String) : [];
+  const deleteRegions = Array.isArray(req.body.deleteRegions) ? req.body.deleteRegions.map(String) : [];
   const log = [];
   const snap = await autoSnapshot('화면 재구성 전');
   await project.backupLayout();
+
+  // 0. 사용자가 지우라고 한 칸: 기능이 남아 있어도 통째로 지운다 (폴더는 .trash, 실행 전 스냅샷으로 되돌리기). 어느 화면에 있든 된다
+  if (deleteRegions.length) {
+    const lay = await project.getLayout();
+    const screens = lay.screens?.length ? lay.screens : null;
+    for (const id of deleteRegions) {
+      const host = (screens || [lay]).find((sc) => (sc.regions || []).some((r) => r.id === id));
+      if (!host) { log.push({ ok: false, text: `칸 ${id}: 최상위 칸이 아니라 지우지 않음` }); continue; }
+      const gone = host.regions.find((r) => r.id === id);
+      host.regions = host.regions.filter((r) => r.id !== id);
+      if (!host.regions.length) { host.regions = [gone]; log.push({ ok: false, text: `칸 ${gone.title || id}: 화면의 마지막 칸이라 지우지 않음` }); continue; }
+      // 남은 칸이 빈자리를 채우게: 위→아래 줄을 그대로 두고 줄마다 폭을 다시 나눈다
+      const grid = host.grid || lay.grid;
+      const rows = [];
+      for (const r of [...host.regions].sort((a, b) => a.y - b.y || a.x - b.x)) {
+        const row = rows.find((x) => x.y === r.y);
+        if (row) row.cells.push({ id: r.id, width: r.w }); else rows.push({ y: r.y, height: r.h, cells: [{ id: r.id, width: r.w }] });
+      }
+      const next = layoutFromRows({ fill: grid?.fill !== false, rows }, host.regions.map((r) => r.id));
+      for (const p of next.regions) Object.assign(host.regions.find((r) => r.id === p.id) || {}, { x: p.x, y: p.y, w: p.w, h: p.h });
+      if (host.grid) host.grid = { ...host.grid, cols: next.cols || host.grid.cols, rows: next.rows || host.grid.rows };
+      if (host.breakpoints) for (const bp of Object.values(host.breakpoints)) if (bp?.regions) delete bp.regions[id];
+      for (const r of host.regions) if (r.jsRoots) { r.jsRoots = r.jsRoots.filter((x) => x !== id); if (r.jsRoots.length < 2) delete r.jsRoots; }
+      log.push({ ok: true, text: `칸 ${gone.title || id} 지움 (기능 포함, .trash 로 이동 · 스냅샷으로 되돌리기)` });
+    }
+    if (screens) lay.regions = screens[0].regions;
+    await project.saveLayout(lay);
+  }
 
   // 1. 새 영역 (최상위, 일단 맨 아래에 두고 4 단계에서 배치)
   let layout = await project.getLayout();
@@ -1754,16 +1961,11 @@ ${relatedCode(b.html, appJs, 2500) || '(없음)'}
 
 출력: 다른 말 없이 JSON 배열만. 형식: [{"index": 0, "name": "짧은 기능 이름(15자 이내)", "desc": "무엇을 하는지 한 문장"}]`;
   let text = '';
-  for await (const ev of runProvider(await getSettings(), { prompt, system: '당신은 웹앱 UI 를 분석해 기능을 한국어로 간결하게 설명하는 도우미입니다. JSON 만 출력합니다.' }, { purpose: 'describe', region: id })) {
+  for await (const ev of runProvider(await getSettings(), { prompt, system: '당신은 웹앱 UI 를 분석해 기능을 한국어로 간결하게 설명하는 도우미입니다. JSON 만 출력합니다.' }, { purpose: 'feature-names', region: id })) {
     if (ev.type === 'final') text = ev.text;
   }
-  const json = text.slice(text.indexOf('['), text.lastIndexOf(']') + 1);
-  let list;
-  try {
-    list = JSON.parse(json);
-  } catch {
-    throw new Error('AI 응답을 해석하지 못했습니다. 다시 시도하세요');
-  }
+  const list = looseJson(text, 'array');
+  if (!list) throw new Error('AI 응답을 해석하지 못했습니다. 다시 시도하세요');
   const notes = await project.readFeatureNotes(id);
   for (const item of list) {
     const b = a.blocks[Number(item.index)];
@@ -1777,7 +1979,7 @@ ${relatedCode(b.html, appJs, 2500) || '(없음)'}
 app.post('/api/regions/:id/prompt', wrap(async (req, res) => {
   const { region, prompt } = await regionPrompt(req.params.id, req.body.request);
   const dir = path.relative(here, project.regionDir(region.id)).replaceAll('\\', '/');
-  res.json({ text: `${prompt}\n\n(파일 위치: ${dir}/view.html, style.css, script.js — 규칙은 프로젝트 폴더의 CLAUDE.md 참고)` });
+  res.json({ text: `${prompt}\n\n(파일 위치: ${dir}/view.html, style.css, script.js — 규칙은 프로젝트 폴더의 AGENTS.md 참고)` });
 }));
 
 // 바이브 코딩: 응답을 NDJSON 으로 스트리밍하고, 끝나면 파일에 저장
@@ -1851,6 +2053,15 @@ app.post('/api/regions/:id/generate', async (req, res) => {
       throw new Error(`자동 검사를 ${GENERATE_ATTEMPTS}번 통과하지 못해 저장하지 않았습니다: ${feedback.join(' / ')}`);
     }
 
+    // 코드가 꺼 둔 스킬·모듈(app.timer 등)을 쓰면 AI 를 다시 부르지 않고 그 기능을 켠다 (안 켜면 앱이 멈춤)
+    const skNow = await project.readSkills();
+    const needSkills = offSkillsUsed(`${result.candidate.js}\n${result.candidate.html}`, skNow.enabled);
+    if (needSkills.length) {
+      await project.writeSkills({ ...skNow, enabled: [...skNow.enabled, ...needSkills] });
+      logger.event('skills-auto-on', { region: id, skills: needSkills });
+      const names = needSkills.map((sid) => { const k = SKILLS.find((x) => x.id === sid); return k ? `${k.icon} ${k.title}` : sid; });
+      send({ type: 'delta', text: `\n🧩 이 칸이 쓰는 기능을 켰어요: ${names.join(', ')}\n` });
+    }
     const changed = ['html', 'css', 'js'].filter((k) => result.candidate[k] !== saved[k]);
     const memoHave = await project.readDecisions();
     const memo = result.memo.filter((l) => !memoHave.includes(l));
@@ -1864,6 +2075,7 @@ app.post('/api/regions/:id/generate', async (req, res) => {
       await project.writeRegion(id, Object.fromEntries(changed.map((k) => [k, result.candidate[k]])));
       await project.clearPending(id);
       logger.event('ai-saved', { region: id, files: changed, attempt: result.attempt, fromPlan: Boolean(projectRequest) });
+      await dropStaleTests(id, saved);
       await project.markFieldErrorsFixed(id).catch(() => {});
       await sessionStore().append(sessionKey, { role: 'assistant', status: 'ok', summary: `저장 완료 (${changed.join(', ') || '변경 없음'}): ${request.slice(0, 100)}` }).catch(() => {});
       await new ChatMemoryStore(project).append({
@@ -1953,13 +2165,10 @@ ${transcript}`;
   for await (const ev of runProvider(await getSettings(), {
     prompt,
     system: '당신은 개발 기록을 간결한 PR 요약(JSON)으로 압축하는 시니어 엔지니어입니다.',
-  }, { purpose: 'describe' })) {
+  }, { purpose: 'chat-summary' })) {
     if (ev.type === 'final') text = ev.text;
   }
-  const s = text.indexOf('{');
-  const e = text.lastIndexOf('}');
-  if (s >= 0 && e > s) return JSON.parse(text.slice(s, e + 1));
-  return null;
+  return looseJson(text, 'object');
 }
 
 app.get('/api/chat/memory', wrap(async (req, res) => {
@@ -2046,7 +2255,7 @@ async function chatContext(screenId, inspected, focus = null) {
       screenId: screenId || screens[0]?.id || 'main',
       screens,
       inspected: inspected?.region ? { region: String(inspected.region), selector: String(inspected.selector || '').slice(0, 200), tag: String(inspected.tag || '').slice(0, 20) } : null,
-      workload: [wf?.workload || '', layout.appPrompt || ''].filter((s) => s.trim()).join('\n\n'),
+      workload: [...new Set([wf?.workload || '', layout.appPrompt || ''].map((s) => s.trim()).filter(Boolean))].join('\n\n'),
       decisions: await project.readDecisions(),
       skills: skillNames,
       modules,
@@ -2058,9 +2267,10 @@ async function chatContext(screenId, inspected, focus = null) {
 }
 
 // 질문 하나를 하네스로 돌린다. save=false 면 대화 기록에 남기지 않는다 (하네스 시험용)
-async function runChat({ question, screenId = '', inspected = null, focus = null, allowExecute = true, history = [], save = true, onStage = () => {} }) {
+async function runChat({ question, screenId = '', inspected = null, focus = null, allowExecute = true, history = [], save = true, view = '', device = '', onStage = () => {} }) {
   const harness = await readHarness();
   const { ctx, regionIds } = await chatContext(screenId, inspected, focus);
+  if (view === 'layout') ctx.view = { name: 'layout', device: ['tablet', 'mobile'].includes(device) ? device : 'desktop' };
   const settings = await getSettings();
   const out = await runChatHarness({
     question,
@@ -2112,6 +2322,8 @@ const chatBody = (b = {}) => {
     inspected: b.inspected && typeof b.inspected === 'object' ? b.inspected : null,
     focus: focusBody(b.focus),
     allowExecute: Boolean(b.allowExecute),
+    view: b.view === 'layout' ? 'layout' : '',
+    device: ['tablet', 'mobile'].includes(b.device) ? b.device : '',
     history: Array.isArray(b.history) ? b.history.slice(-20).map((h) => ({ role: h?.role === 'user' ? 'user' : 'assistant', text: String(h?.text || '').slice(0, 1000) })) : [],
   };
 };
@@ -2299,7 +2511,8 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
   const designOnly = Boolean(req.body?.designOnly);
   const cur = await readGuide();
   await project.writeShared('css', upsertDesignCss(await project.readShared('css'), spec.design));
-  const decisions = upsertDesignDecisions(await project.readDecisions(), spec.design);
+  // 🧪 실험 수업 앱이면 실험 수업 가이드라인 줄도 (아니게 바뀌면 뺀다)
+  const decisions = upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec));
   await project.writeDecisions(decisions);
   let workload = '';
   let skills = null;
@@ -2366,6 +2579,7 @@ app.put('/api/chat/harness', wrap(async (req, res) => {
     await writeProjectJson(HARNESS_TESTS_FILE, out.tests);
   }
   logger.event('chat-harness-saved', { harness: Boolean(out.harness), tests: out.tests?.length });
+  if (out.harness) scheduleAgentsSync(project);
   res.json({ harness: await readHarness(), tests: await readHarnessTests() });
 }));
 
@@ -2487,10 +2701,9 @@ ${regions.join('\n\n')}
   for await (const ev of runProvider(await getSettings(), { prompt, system: '당신은 웹앱 QA 엔지니어입니다. 실제 DOM 선택자만 사용해 정확한 JSON 배열만 출력합니다.' }, { purpose: 'tests-gen' })) {
     if (ev.type === 'final') text = ev.text;
   }
-  const start = text.indexOf('[');
-  const end = text.lastIndexOf(']');
-  if (start < 0 || end <= start) throw new Error('AI 응답에서 테스트 JSON 배열을 찾지 못했습니다');
-  const generated = sanitizeTests(JSON.parse(text.slice(start, end + 1)));
+  const arr = looseJson(text, 'array');
+  if (!arr) throw new Error('AI 응답에서 테스트 JSON 배열을 찾지 못했습니다');
+  const generated = sanitizeTests(arr);
   if (!generated.length) throw new Error('유효한 테스트 단계가 생성되지 않았습니다');
   await project.writeTests(generated);
   logger.event('tests-ai-generated', { depth, count: generated.length });
@@ -2516,8 +2729,8 @@ app.post('/api/verify', wrap(async (req, res) => {
     role: 'verify',
     status: report.ok ? 'ok' : 'error',
     summary: report.ok
-      ? `${focus ? `🗺 이어진 곳만(${focus.regions.length}/${focus.total}) ` : ''}통합 검증 통과 (테스트 ${passed}/${tests.length}, 오류 0건)`
-      : `검증 문제 발견 (문법 ${report.syntaxErrors.length}, 연결 ${report.connectionIssues.length}, 런타임 ${report.browser?.runtimeErrors?.length || 0}, 테스트 ${passed}/${tests.length})`,
+      ? `${focus ? `🗺 이어진 곳만(${focus.regions.length}/${focus.total}) ` : ''}통합 검증 통과 (테스트 ${report.testsUnchecked ? `${report.testsUnchecked}개 못 돌림 ⚠` : `${passed}/${tests.length}`}, 오류 0건)`
+      : `검증 문제 발견 (문법 ${report.syntaxErrors.length}, 연결 ${report.connectionIssues.length}, 런타임 ${report.browser?.runtimeErrors?.length || 0}, 테스트 ${passed}/${tests.length})${report.staleTests ? ' · 테스트 대부분이 사라진 요소를 찾음' : ''}`,
   }).catch(() => {});
   res.json(report);
 }));
@@ -2528,6 +2741,30 @@ app.get('/api/verify-shot', wrap(async (req, res) => {
   if (!/^[a-z0-9-]+(?:_[a-z0-9-]+)?\.png$/.test(file)) return res.status(400).end();
   res.sendFile(path.join(project.root, 'verify-shots', file), (err) => { if (err && !res.headersSent) res.status(404).end(); });
 }));
+
+// 영역을 고쳐 저장한 뒤: 그 영역에서 사라진 요소(#id)를 찾는 옛 동작 테스트를 뺀다 (점검에 남는 가짜 문제 막기)
+async function dropStaleTests(id, before) {
+  try {
+    const after = await project.readRegion(id);
+    if (after.html === before.html && after.js === before.js) return [];
+    const others = [];
+    for (const { region } of flatten(await project.getLayout())) {
+      if (region.id === id || region.regions?.length) continue;
+      const f = await project.readRegion(region.id).catch(() => null);
+      if (f) others.push(f.html, f.js);
+    }
+    others.push(await project.readShared('js').catch(() => ''));
+    const tests = await project.readTests();
+    const { keep, removed } = pruneStaleTests(tests, { oldHtml: `${before.html}\n${before.js}`, newHtml: `${after.html}\n${after.js}`, otherHtml: others.join('\n') });
+    if (removed.length) {
+      await project.writeTests(keep);
+      logger.event('tests-pruned', { region: id, removed });
+    }
+    return removed;
+  } catch {
+    return [];
+  }
+}
 
 // ── 검토 대기 중인 AI 결과: 보기 / 적용 / 버리기 ──
 app.get('/api/regions/:id/pending', wrap(async (req, res) => res.json({ pending: await project.readPending(req.params.id) })));
@@ -2541,6 +2778,7 @@ app.post('/api/regions/:id/pending/apply', wrap(async (req, res) => {
   await project.writeRegion(id, Object.fromEntries(changed.map((k) => [k, p.files[k]])));
   await project.clearPending(id);
   logger.event('ai-saved', { region: id, files: changed, reviewed: true });
+  await dropStaleTests(id, saved);
   await project.markFieldErrorsFixed(id).catch(() => {});
   res.json({ files: await project.readRegion(id) });
 }));
@@ -2569,11 +2807,15 @@ app.get('/api/watch', (req, res) => {
   let lastFile = '';
   let watcher = null;
   // seed.json(점검용 예시 자료)·verify-shots(점검 화면 그림)는 앱 코드가 아니라 미리보기를 새로 그릴 필요가 없다
-  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs|seed\.json|verify-shots)|\.tmp$/i.test(f);
+  // Windows 탐색기·macOS 가 저절로 만드는 파일(desktop.ini, Thumbs.db, .DS_Store …)은 앱 코드가 아니다
+  // Windows 는 폴더 안 파일이 바뀌면 그 폴더 이름(regions, shared …)으로도 알려 준다. 파일 쪽 알림이 따로 오므로 폴더의 'change' 알림은 건너뜀 (폴더 이름 바꾸기 'rename' 은 그대로)
+  const isDirEvent = (root, f) => { try { return statSync(path.join(root, f)).isDirectory(); } catch { return false; } };
+  const osJunk = (f) => /(^|\/)(desktop\.ini|thumbs\.db|ehthumbs\.db|\.ds_store|\._[^/]*|~\$[^/]*)$/i.test(f);
+  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs|seed\.json|verify-shots|AGENTS\.md|CLAUDE\.md|GEMINI\.md)|\.tmp$/i.test(f);
   try {
     watcher = fsWatch(rootDir, { recursive: true }, (_ev, filename) => {
       const f = String(filename || '').replace(/\\/g, '/');
-      if (ignore(f)) return;
+      if (ignore(f) || osJunk(f) || (_ev === 'change' && isDirEvent(rootDir, f))) return;
       lastFile = f;
       clearTimeout(timer);
       timer = setTimeout(() => {

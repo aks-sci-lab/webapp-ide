@@ -16,7 +16,8 @@ import { Project } from '../lib/project.js';
 import { redact, lineDelta } from '../lib/logger.js';
 import { PRESETS, buildHeaders, filterModels } from '../lib/local.js';
 import { QuotaGuard, normalizeFreeMode, isRateOrOverloadError, buildFallbackOrder } from '../lib/quota-guard.js';
-import { buildCliInvocation, stripAnsi, splitArgs, generate as cliGenerate } from '../lib/cli.js';
+import { buildCliInvocation, stripAnsi, splitArgs, cleanCliModel, generate as cliGenerate } from '../lib/cli.js';
+import { winQuote } from '../lib/cli-setup.js';
 import { pickGeminiModel, pickOpenAiModel } from '../public/model-picker.js';
 import { APP_TEMPLATES, THEME_PRESETS, applyThemeTokens, buildThemeBaseCss } from '../public/templates.js';
 import { rgbToHex, pxNumber, buildElementPrompt, upsertElementStyleRule } from '../public/inspect-edit.js';
@@ -323,6 +324,21 @@ test('cli provider: invocation builder, ANSI stripping, and live stdin→stdout 
   const claudeInv = buildCliInvocation({ preset: 'claude', model: 'claude-sonnet-4-5' });
   assert.equal(claudeInv.command, 'claude');
   assert.deepEqual(claudeInv.args, ['-p', '--output-format', 'text', '--model', 'claude-sonnet-4-5']);
+
+  // Gemini: -p 뒤에 빈 값이 꼭 있어야 하고(없으면 'Not enough arguments following: p'), 프로젝트 폴더를 믿게 하는 환경 변수
+  const gemInv = buildCliInvocation({ preset: 'gemini' });
+  assert.deepEqual(gemInv.args, ['-p', '']);
+  assert.equal(gemInv.env.GEMINI_CLI_TRUST_WORKSPACE, 'true');
+  // Windows cmd.exe 로 넘길 때 빈 값이 사라지지 않게 "" 로 감쌈
+  assert.deepEqual(gemInv.args.map(winQuote), ['-p', '""']);
+  assert.equal(winQuote('C:\\Users\\Kim Lee\\npm\\gemini.cmd'), '"C:\\Users\\Kim Lee\\npm\\gemini.cmd"');
+  // 모델 칸에 주소(LM Studio 등)가 잘못 들어가면 무시하고 기본 모델
+  assert.equal(cleanCliModel('http://localhost:1234/v1'), '');
+  assert.equal(cleanCliModel('gemini 2.5'), '');
+  assert.equal(cleanCliModel(' sonnet '), 'sonnet');
+  assert.equal(cleanCliModel('gemini-2.5-pro'), 'gemini-2.5-pro');
+  assert.deepEqual(buildCliInvocation({ preset: 'claude', model: 'http://localhost:1234/v1' }).args, ['-p', '--output-format', 'text']);
+  assert.deepEqual(buildCliInvocation({ preset: 'gemini', model: 'flash' }).args, ['-p', '', '-m', 'flash']);
 
   // 실제 node 프로세스를 커스텀 CLI 로 실행해 stdin → stdout 스트리밍 검증
   const chunks = [];

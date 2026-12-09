@@ -54,29 +54,49 @@ const verifyCount = async () => (await api('GET', '/api/sessions/verify').catch(
 const prefer = (cfg.prefer || []).map((s) => new RegExp(s));
 const flat = (layout) => (layout.screens || [{ id: 'main', regions: layout.regions || [] }]).flatMap((sc) => (sc.regions || []).map((r) => ({ screen: sc, region: r })));
 
-// 대화창에 보내고, 계획이 나오면 실행해서 점검까지 기다린다
-async function chatAndRun(text, label) {
+// 대화창에 보내고, 계획이 나오면 실행해서 점검까지 기다린다.
+// 이번 답에 새로 나온 버튼만 본다 (예전 답의 "이 계획대로 실행"을 다시 누르지 않게). AI 가 되물으면 첫 보기를 골라 한 번 더 간다.
+async function chatAndRun(text, label, depth = 0) {
   const before = await verifyCount();
-  await p.fill('#previewPromptInput', text);
-  await p.press('#previewPromptInput', 'Enter');
-  await p.waitForTimeout(800);
-  // 막연한 요청 팝업이 뜨면 첫 보기를 고른다
-  if (await p.$('.gd-pop-card')) { report.steps.push({ name: `${label}: 막연한 요청 팝업`, text: await p.locator('.gd-pop-card').innerText() }); await p.locator('.gd-pop-opt').first().click(); }
+  const optsBefore = await p.locator('[data-pl-opt]').count();
+  if (text) {
+    await p.fill('#previewPromptInput', text);
+    await p.press('#previewPromptInput', 'Enter');
+    await p.waitForTimeout(800);
+    // 막연한 요청 팝업이 뜨면 첫 보기를 고른다
+    if (await p.$('.gd-pop-card')) { report.steps.push({ name: `${label}: 막연한 요청 팝업`, text: await p.locator('.gd-pop-card').innerText() }); await p.locator('.gd-pop-opt').first().click(); }
+  }
   await p.waitForFunction(() => !document.querySelector('#btnPreviewPromptRun')?.disabled, null, { timeout: LONG });
   await p.waitForTimeout(1500);
   const live = (await liveText()).slice(-1500);
-  const runBtn = p.getByText(/이 계획대로 실행/).last();
+  const fresh = p.locator('[data-pl-opt]');
+  const n = await fresh.count();
+  const newOpts = [];
+  for (let i = optsBefore; i < n; i++) newOpts.push({ i, text: (await fresh.nth(i).innerText()).replace(/\s+/g, ' ').trim() });
+  const run = newOpts.find((o) => /이 계획대로 실행|네, 그대로 실행/.test(o.text));
   let ran = false;
-  if (await runBtn.count()) {
-    await runBtn.click();
+  let picked = '';
+  if (run) {
+    await fresh.nth(run.i).click();
     ran = true;
+    picked = run.text;
+  } else if (newOpts.length && depth < 1) {
+    const first = newOpts.find((o) => !/하지 않기|취소/.test(o.text)) || newOpts[0];
+    step(`${label} (되물음 → "${first.text.slice(0, 40)}" 고름)`, { request: text, options: newOpts.map((o) => o.text.slice(0, 80)), live: live.slice(-500) });
+    await fresh.nth(first.i).click();
+    await p.waitForTimeout(800);
+    return chatAndRun('', `${label} ↳`, depth + 1);
+  }
+  if (ran) {
+    await p.waitForTimeout(1500);
     for (let t = 0; t < 360; t++) {
       if ((await verifyCount()) > before) break;
+      if (!(await p.locator('#btnPreviewPromptRun[disabled]').count()) && t > 3 && !/실행 중|수정 실행/.test((await liveText()).slice(-200))) { if ((await verifyCount()) > before) break; }
       await p.waitForTimeout(10000);
     }
   }
   const v = (await api('GET', '/api/sessions/verify').catch(() => ({ entries: [] }))).entries || [];
-  step(label, { request: text, plan: ran, live: live.slice(-700), verify: v.length > before ? v.at(-1)?.summary : '(점검 없음)' });
+  step(label, { request: text, plan: ran, picked: picked.slice(0, 60), newOptions: newOpts.map((o) => o.text.slice(0, 60)), live: live.slice(-700), verify: v.length > before ? v.at(-1)?.summary : '(점검 없음)' });
 }
 
 try {
@@ -210,7 +230,7 @@ try {
 
   // ── 8) 🗺 기능 지도에서 고치기 ──
   try {
-    await p.click('#btnFeatureMap');
+    await p.$eval('#btnFeatureMap', (b) => b.click()) /* 쉬운 모드에선 ⋯ 더 보기 안에 숨은 버튼 */;
     await p.waitForSelector('.fm-card', { timeout: 60000 });
     const map = await api('GET', '/api/feature-map');
     step('기능 지도', { regions: Object.keys(map.regions).length, edges: map.edges.map((e) => `${e.from}→${e.to} ${e.kind}:${e.name}`).slice(0, 40), unmatched: (map.unmatched || []).map((u) => u.text) });
@@ -222,7 +242,7 @@ try {
     await p.click('[data-fm="fix"]');
     await p.waitForSelector('.gd-pop-card');
     await p.fill('.gd-pop-input', cfg.mapFix || '버튼을 더 크게');
-    await p.locator('.gd-pop-opt', { hasText: cfg.mapReason || '쓰기 어려워요' }).click();
+    await p.locator('.gd-pop-opt', { hasText: cfg.mapReason || '쓰기 어려워요' }).first().click({ timeout: 5000 }).catch(() => p.locator('.gd-pop-opt').first().click());
     await p.waitForFunction(() => !document.querySelector('#btnPreviewPromptRun')?.disabled, null, { timeout: LONG });
     await p.waitForTimeout(1500);
     const runBtn = p.getByText(/이 계획대로 실행/).last();
@@ -235,6 +255,57 @@ try {
     await shot('11-after-map');
     await p.keyboard.press('Escape').catch(() => {});
   } catch (e) { report.errors.push(`map: ${e.message}`); }
+
+  // ── 8.5) 넣고 빼기 반복 (config.churn): 대화·모듈 고치기·AI 배치·뼈대 부품 넣기/빼기 ──
+  //   { chat: "말" } | { moduleEdit: "id", request: "말" } | { aiLayout: "말" } | { skeleton: true } | { partAdd: {t:..}, region?: "id" } | { partRemove: true, region?: "id" }
+  for (const [i, c] of (cfg.churn || []).entries()) {
+    const label = `🔁 ${i + 1}`;
+    try {
+      if (c.chat) { await chatAndRun(c.chat, `${label} 대화: ${c.chat}`); await shot(`13-churn-${i + 1}`); continue; }
+      if (c.moduleEdit) {
+        const r = await api('POST', `/api/modules/${encodeURIComponent(c.moduleEdit)}/edit`, { request: c.request }).catch((e) => ({ error: e.message }));
+        step(`${label} 모듈 고치기 ${c.moduleEdit}`, { request: c.request, result: JSON.stringify(r).slice(0, 600) });
+        continue;
+      }
+      layout = await api('GET', '/api/layout');
+      const leaves = flat(layout);
+      if (c.aiLayout) {
+        const sc = (layout.screens || [])[c.screen || 0];
+        const r = await api('POST', '/api/layout/ai-adjust', { instruction: c.aiLayout, screenId: sc?.id || '' }).catch((e) => ({ error: e.message }));
+        const after = await api('GET', '/api/layout');
+        const regs = flat(after).filter((x) => !sc || x.screen.id === sc.id).map(({ region: g }) => `${g.id}@${g.x},${g.y},${g.w}x${g.h}`);
+        // 겹침·밖으로 나감 검사
+        const boxes = flat(after).filter((x) => !sc || x.screen.id === sc.id).map(({ region: g, screen }) => ({ ...g, cols: screen.grid?.cols || after.grid?.cols || 12 }));
+        const overlap = [];
+        for (const a of boxes) for (const bb of boxes) if (a.id < bb.id && a.x < bb.x + bb.w && bb.x < a.x + a.w && a.y < bb.y + bb.h && bb.y < a.y + a.h) overlap.push(`${a.id}×${bb.id}`);
+        const outside = boxes.filter((g) => g.x + g.w > g.cols || g.x < 0 || g.w < 1 || g.h < 1).map((g) => g.id);
+        step(`${label} AI 배치: ${c.aiLayout}`, { error: r.error, summary: r.summary, regions: regs, overlap, outside });
+        await p.reload({ waitUntil: 'networkidle' });
+        await shot(`13-churn-${i + 1}`);
+        continue;
+      }
+      const target = (c.region && leaves.find((x) => x.region.id === c.region)) || leaves[(i * 3) % leaves.length];
+      const r = target.region;
+      if (c.skeleton) {
+        const res = await api('POST', `/api/regions/${encodeURIComponent(r.id)}/skeleton`, {}).catch((e) => ({ error: e.message }));
+        step(`${label} 뼈대 제안 ${r.id}`, { source: res.source, warn: res.warn, error: res.error, parts: JSON.stringify(res.parts || []).slice(0, 400) });
+        continue;
+      }
+      const before = JSON.stringify(r.parts || []);
+      if (c.partAdd) r.parts = [...(r.parts || []), { ...c.partAdd, k: Math.random().toString(36).slice(2, 9), src: 'me' }];
+      if (c.partRemove) r.parts = (r.parts || []).slice(0, -1);
+      await api('PUT', '/api/layout', layout);
+      const req = c.partAdd
+        ? `화면 뼈대에 부품을 더했습니다: ${JSON.stringify(c.partAdd)}. 뼈대대로 이 부품을 영역에 넣고, 다른 기능·자료 처리는 그대로 두세요.`
+        : `화면 뼈대에서 마지막 부품(${JSON.stringify((JSON.parse(before).at(-1)) || {})})을 뺐습니다. 그 부품을 영역에서 없애고, 다른 기능·자료 처리는 그대로 두세요.`;
+      const res = await fetch(`${base}/api/regions/${encodeURIComponent(r.id)}/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request: req, review: false }) });
+      const lines = (await res.text()).trim().split('\n').map((l) => { try { return JSON.parse(l); } catch { return {}; } });
+      const done = lines.find((l) => l.type === 'done');
+      step(`${label} 부품 ${c.partAdd ? '넣기' : '빼기'} ${r.id}`, { request: req, ok: Boolean(done), error: lines.find((l) => l.type === 'error')?.message, warn: lines.filter((l) => /warn|retry|heal/.test(l.type || '')).map((l) => l.message || l.text).slice(0, 5), htmlLen: String(done?.files?.html || '').length });
+      await p.reload({ waitUntil: 'networkidle' });
+      await shot(`13-churn-${i + 1}`);
+    } catch (e) { report.errors.push(`churn ${i + 1}: ${e.message}`); }
+  }
 
   // ── 9) ✅ 전체 점검 (AI 테스트 + 직접 조작 + 화면 크기) ──
   try {
@@ -275,6 +346,14 @@ try {
   try {
     await p.goto(`${base}/preview`, { waitUntil: 'networkidle' });
     await shot('12-preview');
+    // 휴대폰 너비에서도 한 장씩 (화면 크기 점검에 휴대폰이 없어서 눈으로 본다)
+    await p.setViewportSize({ width: 390, height: 844 });
+    await p.goto(`${base}/preview`, { waitUntil: 'networkidle' });
+    const scr = ((await api('GET', '/api/layout')).screens || []).map((x) => x.id);
+    for (const [i, id] of (scr.length ? scr : ['']).entries()) {
+      if (id) await p.evaluate((sid) => window.app?.navigate?.(sid), id).catch(() => {});
+      await shot(`14-phone-${i + 1}`);
+    }
   } catch {}
 } catch (e) {
   report.errors.push(`script: ${e.message}`);
