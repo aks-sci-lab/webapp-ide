@@ -730,6 +730,11 @@ test('multi-screen layouts: flatten across screens and buildApp emits ide-screen
     assert.ok(html.includes('section[data-region] [hidden] { display: none !important; }'));
     assert.match(html, /navigate\(screenId/);
     assert.match(html, /switch-screen/);
+    // 내보낸 앱은 제작기에서 마지막에 보던 화면이 아니라 늘 첫 화면에서 연다
+    await project.saveLayout({ ...multiLayout, activeScreen: 'teacher' });
+    assert.match(await buildApp(project, { preview: true }), /navigate\(q \|\| "teacher"/);
+    assert.match(await buildApp(project), /navigate\(q \|\| "student"/);
+    await project.saveLayout(multiLayout);
 
     const multiProp = parseProposeResponse(JSON.stringify({
       summary: '학생/교사 2화면 구성',
@@ -792,4 +797,9 @@ test('layout-magic: presets, swap, and adjacent splitter drag', () => {
   assert.equal(classifySmartRequest('이 화면은 어떻게 동작해?').kind, 'question');
   assert.equal(classifySmartRequest('어떤 기능을 먼저 넣는 게 좋을까').kind, 'question');
   assert.equal(classifySmartRequest('버튼 색 바꿔줘', { forceMode: 'question' }).kind, 'question');
+  // 칸을 말해도 무엇을 만드는 요청은 기능 수정 (AI 보기의 긴 지시가 배치 조정으로 새던 일)
+  assert.equal(classifySmartRequest("report-compare 칸에 '📥 모둠 점수 모으기'를 만들어 주세요", { forceMode: 'edit' }).kind, 'feature');
+  assert.equal(classifySmartRequest('결과 칸에 총점 표를 보여 줘').kind, 'feature');
+  assert.equal(classifySmartRequest('그래프 칸을 오른쪽으로 옮겨 줘').kind, 'layout');
+  assert.equal(classifySmartRequest('위쪽 칸을 좀 더 넓게').kind, 'layout');
 });

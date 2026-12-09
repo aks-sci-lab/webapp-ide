@@ -299,7 +299,7 @@ export const LAB_USE = Q('use', '누가 어디서 쓰나요? (여러 개 골라�
   { id: 'groupPhone', label: '모둠이 휴대폰으로', icon: '📱', desc: '학생이 직접 재고 적어요', text: '모둠 학생이 휴대폰 세로 화면에서 직접 측정·기록(버튼 크게, 한 손으로, 옆으로 밀리는 화면 없이)', design: 'phone' },
   { id: 'tablet', label: '모둠마다 태블릿·노트북', icon: '💻', desc: '넓은 화면에서 표와 그래프를 함께', text: '모둠마다 태블릿·노트북 한 대로, 가로 화면에서 표와 그래프를 나란히' },
   // 예전에는 '모둠 휴대폰 + 선생님 큰 화면' 한 칸이라 태블릿과 칠판을 함께 고를 수 없었다 (LED 실험 시뮬, 2026-12-09) → 여러 개 고르기로
-  { id: 'board', label: '선생님 큰 화면(전자칠판)도', icon: '📺', desc: '칠판에 식·단계·모둠 결과', text: '선생님은 전자칠판·TV 에 실험 식과 단계, 모둠 결과를 크게 모아 보여 주기(멀리서 보이는 글씨, 모둠 값은 결과 파일·QR 로 모으기). 학생 화면과 같은 앱이면 선생님 화면에는 모둠 고르기·입력 칸을 숨기기' },
+  { id: 'board', label: '선생님 큰 화면(전자칠판)도', icon: '📺', desc: '칠판에 식·단계·모둠 결과', text: '선생님은 전자칠판·TV 에 실험 식과 단계, 모둠 결과를 크게 모아 보여 주기(멀리서 보이는 글씨, 모둠 값은 결과 파일·QR 로 모으기). 학생 화면과 같은 앱이면 선생님 화면에는 모둠 고르기·입력 칸을 숨기기', screenAdd: 'board', skills: ['timer'] },
   { id: 'teacher', label: '선생님 혼자', icon: '🧑‍🏫', desc: '시연·모둠 값 받아 적기', text: '선생님이 컴퓨터에서 모둠 값을 받아 적고 칠판에 크게 띄우기(글씨 크게)', design: 'big' },
 ], ['groupPhone']);
 const LAB_SAVE = Q('save', '적은 자료는 어떻게 남길까요?', 'one', [
@@ -474,16 +474,25 @@ export function labAnswersFor(text) {
   const out = {};
   // 휴대폰 안에 있는 센서로 되는 실험 → 그 모듈 (여러 개면 함께). 바깥 장치 말이 없으면 '센서' 낱말만으로 블루투스를 고르지 않는다
   const phone = [];
+  // 초음파 거리 센서·블루투스 장치처럼 바깥 장치로 재는 실험이면, '가속도'·'음파' 같은 낱말로 휴대폰 센서를 함께 고르지 않는다 (휴대폰을 직접 말했을 때만)
+  const outside = /블루투스|bluetooth|마이크로비트|micro:?bit|아두이노|arduino|esp32|초음파|거리\s*센서/i.test(t);
+  const phoneSaid = /휴대폰|스마트폰|핸드폰|(^|\s)폰|마이크/.test(t);
   if (/심박|심장\s*박동|맥박/.test(t)) phone.push('camera');
   if (/진자|낙하|가속도|자이로|수평계|나침반|방위|경사각|빗면|흔들림|기울기\s*센서|(휴대폰|폰|스마트폰)\S*\s*기울/.test(t)) phone.push('motion');
-  if (/소리|소음|데시벨|진동수|음높이|소리굽쇠|공명|음파|음속|마이크/.test(t)) phone.push('sound');
+  if (/소리|소음|데시벨|진동수|음높이|소리굽쇠|공명|(?<!초)음파|음속|마이크/.test(t)) phone.push('sound');
+  if (outside && !phoneSaid) for (const x of ['motion', 'sound', 'light']) { const i = phone.indexOf(x); if (i >= 0) phone.splice(i, 1); }
   if (/빛의?\s*(세기|밝기)|조도|밝기\s*(측정|재|센서)|광합성|역제곱|럭스|lux/i.test(t)) phone.push('light');
-  const device = /블루투스|bluetooth|마이크로비트|micro:?bit|아두이노|arduino|esp32/i.test(t) || (/센서/.test(t) && !phone.length);
+  const device = outside || (/센서/.test(t) && !phone.length);
   if (device || phone.length) {
     out.measure = [...(device ? ['sensor'] : []), ...phone, 'repeat'];
     out.graph = ['fit', 'compare', 'live'];
   }
   if (/보고서/.test(t)) out.result = ['report', 'csv'];
+  // 누가 어디서: 적어 준 말에 기기·큰 화면이 있으면 그 보기를 미리 고른다
+  const big = /전자\s*칠판|칠판|큰\s*화면|tv|티비|프로젝터|빔/i.test(t);
+  const wide = /노트북|태블릿|크롬북|패드/.test(t);
+  if (wide) out.use = big ? ['tablet', 'board'] : ['tablet'];
+  else if (big) out.use = /휴대폰|폰/.test(t) ? ['groupPhone', 'board'] : ['teacher'];
   return out;
 }
 
@@ -492,6 +501,16 @@ export const isLabSpec = (spec) => Boolean(spec) && (spec.kind === 'lab' || dete
 // ───────────── 요청서 ─────────────
 let seq = 0;
 const fid = () => `f${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+// 보기를 고르면 따로 생기는 화면 (예: 전자칠판에 띄울 선생님 수업 화면). 학생 화면과 섞지 않고 화면 하나로 둔다
+export const EXTRA_SCREENS = {
+  board: {
+    id: 'board', title: '수업 화면(칠판)', items: [
+      '전자칠판에 띄울 선생님 화면: 오늘 실험 목표·실험 순서(지금 단계 강조)·남은 시간 타이머를 멀리서도 보이게 아주 큰 글씨로 (⛶ 전체 화면 버튼)',
+      '모둠별 진행(측정 완료·보고서 제출)을 선생님이 눌러 표시하기 — 다른 기기 값은 저절로 오지 않으니, 모둠 백업 파일을 불러오면 함께 채우기',
+    ],
+  },
+};
 
 // 실험 틀이 그 실험에 맞는 줄로 바꿔 넣는 것: 질문 보기(안전 점검·단계 안내·추세선)와 종류의 기본 줄
 const TPL_COVERS = new Set(['flow:safety', 'flow:steps', 'graph:fit']);
@@ -528,6 +547,8 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
     }
     for (const o of opts) {
       for (const s of o.skills || []) skills.add(s);
+      const extra = EXTRA_SCREENS[o.screenAdd];
+      if (extra && !screens.some((x) => x.id === extra.id)) screens.unshift({ id: extra.id, title: extra.title, items: extra.items.map((text) => ({ id: fid(), text })) });
       if (o.text) notes.push(o.text);
       if (o.feature && !q.merge && !(tpl && TPL_COVERS.has(`${q.id}:${o.id}`))) {
         const sc = screens.find((x) => x.id === o.screen) || screens[0];
@@ -881,6 +902,8 @@ export const MODULE_FEATURES = {
   lightMeter: '💡 빛 세기 재기',
 };
 
+const SENSOR_MODULES = new Set(['bluetooth', 'cameraPulse', 'phoneMotion', 'micSound', 'lightMeter']);
+
 // kind·답·한 줄 설명(키워드 추천 결과 kw)으로 추천할 것 → id 목록 (known 에 있는 것만)
 export function recommendModules({ kind = 'custom', answers = {}, questions = null, kw = [], known = null } = {}) {
   const out = new Set(KIND_MODULES[kind] || KIND_MODULES.custom);
@@ -889,9 +912,18 @@ export function recommendModules({ kind = 'custom', answers = {}, questions = nu
     const ids = answers[q.id]?.length ? answers[q.id] : q.default || [];
     for (const id of ids) for (const s of q.options.find((o) => o.id === id)?.skills || []) out.add(s);
   }
-  for (const s of kw) out.add(s);
+  // 실험 수업에서 '측정값은 어떻게 얻나요?'에 답했으면 그 답이 센서 모듈을 정한다 (한 줄 설명의 '가속도' 같은 낱말로 끈 센서가 다시 켜지지 않게)
+  const measured = kind === 'lab' && Array.isArray(answers.measure);
+  for (const s of kw) if (!(measured && SENSOR_MODULES.has(s))) out.add(s);
   const list = [...out];
   return known ? list.filter((id) => known.includes(id)) : list;
+}
+
+// 모듈 기능 줄이 들어갈 화면: 💬 AI 채팅은 보고서·결과 화면, 센서는 측정 화면, 없으면 칠판 수업 화면이 아닌 첫 화면
+const MODULE_HOME = { aiChat: ['report'], timer: ['board'], bluetooth: ['measure'], cameraPulse: ['measure'], phoneMotion: ['measure'], micSound: ['measure'], lightMeter: ['measure'] };
+function moduleHome(spec, id) {
+  for (const sid of MODULE_HOME[id] || []) { const sc = spec.screens.find((x) => x.id === sid); if (sc) return sc; }
+  return spec.screens.find((x) => !EXTRA_SCREENS[x.id]) || spec.screens[0];
 }
 
 // 고른 모듈을 요청서에 반영: skills 를 바꾸고, 화면에 보이는 모듈은 기능 줄이 없으면 첫 화면에 더한다
@@ -901,7 +933,7 @@ export function applyModulesToSpec(spec, modules = []) {
   const all = () => s.screens.flatMap((sc) => sc.items);
   for (const [id, text] of Object.entries(MODULE_FEATURES)) {
     const has = all().find((it) => it.module === id);
-    if (s.skills.includes(id) && !has) s.screens[0].items.push({ id: fid(), text, module: id });
+    if (s.skills.includes(id) && !has) moduleHome(s, id).items.push({ id: fid(), text, module: id });
     if (!s.skills.includes(id) && has) for (const sc of s.screens) sc.items = sc.items.filter((it) => it.module !== id);
   }
   return s;
