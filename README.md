@@ -18,6 +18,17 @@ npm run verify-app # 만든 웹앱을 헤드리스 브라우저로 통합 검증
 `installer/build.sh` 가 리눅스에서 `웹앱제작기-설치-<버전>-<날짜>.exe` 를 만듭니다 (makensis · python3+Pillow · iconv 필요).
 설치 파일에는 윈도우용 Node(공식 zip, SHA256 확인)와 node_modules 가 들어 있고, 관리자 권한 없이 `%LOCALAPPDATA%\Programs\WebappIDE` 에 깔립니다.
 바탕화면·시작 메뉴 바로가기(열기 · 끄기 · 내가 만든 앱 폴더 · 지우기)를 만들고, 프로젝트·설정·기록은 `문서\웹앱제작기` 에 둬서 다시 깔거나 지워도 남습니다.
+
+### 설치 파일 나눠 주기 (연수용 · 배포용)
+
+GitHub **Actions → 설치 파일 릴리스 → Run workflow** 를 누르면 두 판을 만들어 올립니다 (`.github/workflows/release.yml`).
+
+- 🎓 **연수용** (`training_ref` 브랜치로 만듦): GitHub 릴리스에 그대로 올라가 누구나 받습니다.
+- 📦 **배포용** (`dist_ref` 브랜치로 만듦, 연수 모드가 빠진 판이어야 함): 저장소 비밀값 `DIST_PASSWORD` 로 잠가(AES-256-GCM, PBKDF2 60만 번) **내려받기 페이지**(`https://aks-sci-lab.github.io/webapp-ide/`)에만 올립니다. 페이지에서 암호를 넣으면 브라우저 안에서 풀려 내려받아집니다. 잠그기 전 파일은 어디에도 올라가지 않고, 암호는 기록에 나오지 않습니다.
+- 처음 한 번 준비: Settings → Pages → Source 를 **GitHub Actions** 로, Settings → Secrets and variables → Actions 에 `DIST_PASSWORD`(12글자 이상).
+- 저장소가 공개라 소스는 누구나 볼 수 있습니다. 암호는 "바로 깔리는 설치 파일"만 막습니다.
+- 받는 분께 보낼 설치 안내: [`docs/설치안내.md`](docs/설치안내.md) (릴리스 설명과 페이지의 "설치하는 방법"에도 들어 있음).
+- 페이지·잠그기 코드: `installer/page/`(index.html · unlock.js), `installer/make-page.mjs`, 시험 `test/release-page.test.js`.
 브라우저에서 http://localhost:5180 접속 → ⚙️ 설정에서 AI 제공자와 **세션별 전용 모델**을 고릅니다.
 
 | 제공자 | 준비물 |
