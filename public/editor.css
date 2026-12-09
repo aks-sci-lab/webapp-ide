@@ -1102,3 +1102,7 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 .dlg-body .module-place-opt input { width: auto; margin: 0; padding: 0; flex: none; }
 .dlg-body .module-place-opt { display: flex; flex-direction: row; font-weight: normal; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line, #dde); border-radius: 8px; cursor: pointer; }
 .dlg-body .module-place-opt:has(input:checked) { border-color: var(--accent, #4f46e5); background: color-mix(in srgb, var(--accent, #4f46e5) 8%, transparent); }
+/* 긴 창(설정 등)에서도 취소·저장 버튼이 늘 보이게: 창 높이를 화면 안으로 묶고 내용만 굴린다 */
+dialog#dlg { max-height: calc(100vh - 24px); overflow: hidden; }
+dialog#dlg > .dlg-body { max-height: calc(100vh - 24px); grid-template-rows: auto minmax(0, 1fr) auto; box-sizing: border-box; }
+dialog#dlg #dlgContent { overflow: auto; min-height: 0; overscroll-behavior: contain; }
