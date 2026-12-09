@@ -124,3 +124,41 @@ export const toHex6 = (v) => {
   const s = String(v).trim();
   return s.length === 4 ? `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}` : s;
 };
+
+// ── 상태 색·계열 색 (앱마다 늘 있어야 하는 토큰) ──
+// "색은 직접 쓰지 말 것" 규칙과 "모둠마다 다른 색"·"튀는 값은 경고색" 이 부딪치지 않게, 그런 색도 토큰으로 둔다.
+// 계열 색 --c1~--c6 은 📈 app.lab 그래프·📶 app.ble 가 모둠 순서대로 쓰는 색과 같다 (칩·표의 모둠 색과 그래프 색이 맞게)
+export const SERIES_COLORS = ['#e8590c', '#1c7ed6', '#2f9e44', '#ae3ec9', '#f08c00', '#0ca678'];
+export const SEMANTIC_NAMES = ['--ok', '--warn', '--danger', '--c1', '--c2', '--c3', '--c4', '--c5', '--c6'];
+
+// dark: 바탕이 어두운 분위기(어두운 화면)면 상태 색을 밝게
+export function semanticTokens({ dark = false } = {}) {
+  return {
+    '--ok': dark ? '#51cf66' : '#2f9e44',
+    '--warn': dark ? '#fcc419' : '#e67700',
+    '--danger': dark ? '#ff6b6b' : '#e03131',
+    ...Object.fromEntries(SERIES_COLORS.map((c, i) => [`--c${i + 1}`, c])),
+  };
+}
+
+// 바탕 색이 어두운지 (#rgb / #rrggbb 만, 모르면 false)
+export function isDarkColor(v) {
+  if (!isColor(v)) return false;
+  const h = toHex6(v).slice(1);
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.35;
+}
+
+// 없는 상태 색·계열 색만 채운다 (사람이 정한 값은 그대로). 다크 블록이 있으면 거기도 어두운 바탕용 값으로
+export function ensureSemanticTokens(css) {
+  let s = String(css || '');
+  const { tokens, hasDark } = readTokens(s);
+  const by = new Map(tokens.map((t) => [t.name, t]));
+  const light = semanticTokens({ dark: isDarkColor(by.get('--bg')?.light) });
+  for (const [name, v] of Object.entries(light)) if (!by.get(name)?.light) s = setToken(s, 'light', name, v);
+  if (hasDark) {
+    const dark = semanticTokens({ dark: true });
+    for (const [name, v] of Object.entries(dark)) if (!by.get(name)?.dark) s = setToken(s, 'dark', name, v);
+  }
+  return s;
+}

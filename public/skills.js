@@ -59,7 +59,7 @@ export const SKILLS = [
     id: 'timer',
     icon: '⏱',
     title: '타이머·카운트다운',
-    desc: '수업·발표·시험용 카운트다운과 초시계입니다. 큰 숫자 화면, 시작·멈춤·처음으로, 1·3·5·10분 버튼, 끝날 때 소리·깜빡임이 들어 있습니다. 탭을 오래 비워도 시간이 밀리지 않습니다.',
+    desc: '수업·발표·시험용 카운트다운과 초시계입니다. 큰 숫자 화면, 시작·멈춤·처음으로, 1·3·5·10분 버튼, 끝날 때 소리·깜빡임, 실험용 0.01초 초시계와 횟수 세기(진자 10번 왕복 등)가 들어 있습니다. 탭을 오래 비워도 시간이 밀리지 않습니다.',
     keywords: ['타이머', '카운트다운', '초시계', '스톱워치', '제한 시간', '제한시간', '남은 시간', '발표 시간', '시간 재'],
     default: false,
   },
@@ -579,7 +579,7 @@ export function skillsProvides(skills) {
   if (on.has('backup')) events.push('store:saved', 'store:error', 'backup:saved', 'backup:restored');
   if (on.has('grades')) { events.push('grades:computed'); states.push('grades'); }
   if (on.has('groups')) { events.push('groups:made', 'seats:made'); states.push('groups', 'seats'); }
-  if (on.has('timer')) events.push('timer:start', 'timer:pause', 'timer:tick', 'timer:end', 'timer:reset');
+  if (on.has('timer')) events.push('timer:start', 'timer:pause', 'timer:stop', 'timer:lap', 'timer:tick', 'timer:end', 'timer:reset');
   if (on.has('sheets')) { events.push('sheets:loaded', 'sheets:saved', 'sheets:error', 'sheets:queued'); states.push('sheet'); }
   for (const m of MODULES) if (on.has(m.id) && m.provides) { events.push(...(m.provides.events || [])); states.push(...(m.provides.states || [])); }
   if (on.has('print')) events.push('print:start');
@@ -610,7 +610,8 @@ const GUIDE = {
   formScan: `- 📋 양식 분석: 사용자가 올린 학교 양식 파일을 const a = await app.form.upload() 로 분석하세요. a.sheets[0] = { title, headerRow, columns: [{ letter, name, type('number'|'date'|'name'|'text'|'empty'), samples }], dataRows, emptyRows }, a.summary = 한 줄 요약. 결과는 app.set('form', a) + app.emit('form:analyzed', a). 앱 데이터를 양식 열 순서대로 내보낼 때는 app.form.download(a, [{ 열이름: 값, ... }], '파일이름.csv'). 표 파일 읽기만 필요하면 await app.files.readTable(file) → { sheets: [{ name, rows: [[...]] }] }.`,
   grades: `- 📊 성적 합계·순위: 계산을 직접 짜지 말고 const r = app.grades.compute(행들, { items: ['국어','수학'] 또는 [{ key: '중간', weight: 30, max: 100 }, ...], grade: 'nine'(9등급) | 'five'(A~E) | [{ grade: 'A', min: 90 }, ...], by: 'total'|'average'|'weighted', blank: 'skip'|'zero' }) 를 쓰세요. 행들은 [{ name, 국어: 90, ... }] 또는 첫 줄이 머리글인 [[...]] (명단·표 파일에서 읽은 그대로). items 를 빼면 숫자 열을 스스로 찾습니다. r.rows 의 각 줄에 total, average, weighted(반영비율 환산), rank(동점 같은 등수), percentile, grade 가 붙고 석차순으로 정렬됩니다. r.summary[과목] = { count, mean, median, min, max, sd }. 결과는 app.set('grades', r) + app.emit('grades:computed', r) 가 자동. 파일에서 바로: await app.grades.upload(옵션). 내보내기용 표: app.grades.toCsv(r) → app.files.download('성적.csv', app.files.toCsv(표)).`,
   groups: `- 🎲 모둠·자리 배치: 섞기를 직접 짜지 말고 app.groups.make(명단, { count: 모둠수 } 또는 { size: 모둠당인원 }, + 선택 balance: 'gender', together: [['가','나']], apart: [['가','다']], seed) 를 쓰세요. 명단을 빼면 app.roster 명단을 씁니다(absent: true 인 학생 제외). 결과 { groups: [[학생...]], names: [['이름'...]], conflicts } 는 app.set('groups') + app.emit('groups:made') 가 자동. 자리표: const s = app.groups.seats(명단, { rows, cols, front: ['앞자리 이름'], fixed: { 이름: [행, 열] }, empty: [[행, 열]] }) → s.names (2차원, 빈 칸 null), app.groups.renderSeats('#자리표', s) 로 교탁이 있는 표를 그립니다. 한 명 뽑기: app.groups.pick(명단, 1).`,
-  timer: `- ⏱ 타이머: setInterval 로 직접 세지 말고 app.timer.mount('#칸', { seconds: 300 }) 한 줄이면 큰 숫자·시작/멈춤·처음으로·1/3/5/10분 버튼·끝 소리가 다 그려집니다(초시계는 { mode: 'stopwatch' }). 직접 그릴 때는 const t = app.timer.create({ seconds: 60, id: '발표' }); t.start(), t.pause(), t.reset(초), t.add(초), t.text() → '04:59', t.on((종류, 정보) => …). 다른 영역은 app.on('timer:end', i => …) / 'timer:tick' / 'timer:start' 로 받습니다(i.id, i.remaining, i.text). 시간 글자만: app.timer.format(초).`,
+  timer: `- ⏱ 타이머: setInterval·requestAnimationFrame·performance.now() 로 직접 세지 말고 app.timer 를 쓰세요. app.timer.mount('#칸', { seconds: 300 }) 한 줄이면 큰 숫자·시작/멈춤·처음으로·1/3/5/10분 버튼·끝 소리가 다 그려집니다. 초시계는 { mode: 'stopwatch' }, 0.01초까지는 { mode: 'stopwatch', precision: 2 } → '00:01.23'(1 이면 0.1초). 횟수 세기(진자 10번 왕복 등)는 { mode: 'stopwatch', precision: 2, laps: 10 } → '한 번 세기' 버튼과 '3 / 10번'이 생기고 10번째에 저절로 멈춥니다. mount·create 는 둘 다 시계 t 를 돌려주고, 부를 때마다 따로 도는 새 시계입니다(비커마다 하나씩 id 를 달리). 직접 그릴 때는 const t = app.timer.create({ seconds: 60, id: '발표' }); t.start(), t.pause()(= t.stop()), t.reset(초), t.add(초), t.lap() → { n, ms, split, seconds, text }, t.laps, t.count, t.text() → '04:59'. 잰 값: t.ms() → 밀리초, t.elapsed → 초(괄호 없이). 알림: t.on('stop', i => …) 처럼 종류 하나만, 또는 t.on((종류, i) => …). 종류는 start·pause·stop(멈춤 누름, pause 바로 뒤)·lap(i.lap)·tick·end·reset. i 는 { id, mode, running, ms, seconds(소수 2자리 초), elapsed(초), remaining, text, count, laps }. 다른 영역은 app.on('timer:stop', i => …) 처럼 받고 i.id 로 어느 시계인지 가립니다. 잰 값을 표에 넣을 때는 첫 번째 빈 칸에 넣고, 이미 값이 있는 칸은 "바꿀까요?"로 물은 뒤에만 덮어쓰며, 멈춤을 누르지 않았거나 0초인 값은 넣지 마세요. 시간 글자만: app.timer.format(초) → '01:05', app.timer.format(초, 2) → '01:05.00'.`,
+
   sheets: `- 🟩 구글 시트: 시트 주소를 코드에 적지 말고 app.sheets 를 쓰세요. 불러오기: const d = await app.sheets.read() → { rows: [[...]], objects: [{열: 값}] } (app.set('sheet', d) + 'sheets:loaded' 자동). 저장: await app.sheets.append([{ 이름, 점수 }, ...]) (실패하면 오류를 던지고 자동으로 모아 두었다가 다시 보냄, app.sheets.pending() 건수). 시트 주소가 아직 없으면(app.sheets.configured.read/.write 가 false) 교사용 '⚙ 시트 연결' 버튼을 두고 app.sheets.setup() 을 부르세요(주소 입력·Apps Script 코드 복사 창). 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음).`,
   qr: `- 🔳 QR 코드: 외부 QR 라이브러리·API 를 쓰지 말고 app.qr.render('#칸', 주소, { size: 200, caption: true }) 로 그리세요. SVG 글자: app.qr.svg(글, { size }), 캔버스: app.qr.canvas(글, { size }), PNG 저장 버튼: app.qr.download(글, '파일이름.png'). 오류 정정 { ecc: 'L'|'M'|'Q'|'H' } (기본 M). 인터넷 없이 됩니다.`,
 };

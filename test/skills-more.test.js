@@ -139,6 +139,68 @@ test('timer: countdown ends once, pause keeps time, events reach other regions',
   assert.equal(app.timer.format(3725), '1:02:05');
 });
 
+test('timer: stopwatch precision, ms/seconds, stop·lap events, lap target, independent instances', () => {
+  let now = 5_000;
+  const queue = [];
+  const performance = { now: () => now };
+  const { app } = sandbox(['timer'], { performance, setTimeout: (fn, ms) => { queue.push({ fn, at: now + ms }); return queue.length; }, clearTimeout: () => {} });
+  const run = (ms) => {
+    const end = now + ms;
+    for (;;) {
+      queue.sort((a, b) => a.at - b.at);
+      if (!queue.length || queue[0].at > end) break;
+      const job = queue.shift();
+      now = job.at;
+      job.fn();
+    }
+    now = end;
+  };
+  assert.equal(app.timer.format(1.234, 2), '00:01.23');
+  assert.equal(app.timer.format(59.999, 2), '01:00.00', '반올림해도 60초가 되지 않음');
+  assert.equal(app.timer.format(0.4), '00:01', '자리 없이 부르면 예전처럼 올림');
+  // 자유 낙하 ~0.45초
+  const stops = [], app_stops = [], types = [];
+  const sw = app.timer.create({ mode: 'stopwatch', precision: 2, id: '낙하' });
+  sw.on('stop', (i) => stops.push(i.seconds));
+  sw.on((type) => types.push(type));
+  app.on('timer:stop', (i) => app_stops.push([i.id, i.ms]));
+  sw.start();
+  run(453);
+  assert.equal(sw.text(), '00:00.45');
+  assert.equal(sw.ms(), 453);
+  assert.ok(Math.abs(sw.elapsed - 0.453) < 1e-9, 't.elapsed 는 예전처럼 초');
+  sw.stop();
+  assert.deepEqual(stops, [0.45]);
+  assert.deepEqual(plain(app_stops), [['낙하', 453]]);
+  assert.ok(types.includes('pause') && types.indexOf('pause') < types.indexOf('stop'), 'pause 다음 stop');
+  assert.ok(types.filter((x) => x === 'tick').length > 5, '0.01초 표시는 자주 그림');
+  // 진자 10번 왕복: 10번째에 저절로 멈춤
+  const pend = app.timer.create({ mode: 'stopwatch', precision: 2, laps: 10 });
+  const lapEvents = [];
+  app.on('timer:lap', (i) => lapEvents.push(i.lap.n));
+  assert.equal(pend.lap(), null, '멈춘 채로는 세지 않음');
+  pend.start();
+  let last;
+  for (let k = 0; k < 10; k++) { run(1420); last = pend.lap(); }
+  assert.equal(pend.count, 10);
+  assert.equal(pend.running, false, '10번째에 멈춤');
+  assert.equal(last.ms, 14200);
+  assert.equal(last.split, 1420);
+  assert.equal(last.text, '00:14.20');
+  assert.equal(pend.laps.length, 10);
+  assert.deepEqual(lapEvents, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  pend.reset();
+  assert.equal(pend.count, 0);
+  // 비커마다 따로
+  const a = app.timer.create({ mode: 'stopwatch', id: '비커1' }), b = app.timer.create({ mode: 'stopwatch', id: '비커2' });
+  a.start(); run(2000); b.start(); run(3000); a.pause();
+  assert.equal(a.ms(), 5000);
+  assert.equal(b.ms(), 3000);
+  assert.equal(b.running, true);
+  assert.equal(app.timer.get('비커1'), a);
+  assert.notEqual(a, b);
+});
+
 test('sheets: share links become CSV links, reads parse, writes queue offline and flush later', async () => {
   const calls = [];
   let online = true;
