@@ -1115,6 +1115,38 @@
       "uses": []
     },
     {
+      "id": "class-relay",
+      "group": "ai",
+      "icon": "🧑‍🏫",
+      "title": "교실 모드 (학생 AI 는 선생님 컴퓨터가 대신)",
+      "what": "학생 기기의 💬 AI 는 AI 를 직접 부르지 않고 질문만 선생님 컴퓨터로 보낸다. 선생님이 켰을 때만 교실 Wi-Fi 쪽으로 열리는 작은 서버(47816)가 수업 코드를 확인하고 ⚙ AI 연결 설정으로 대신 물어 답만 돌려준다. 3시간 뒤 저절로 꺼진다.",
+      "ui": [
+        "🧩 스킬 → AI 채팅 카드 → 🧑‍🏫 교실 모드",
+        "만든 앱 ⚙ AI 연결 → 🧑‍🏫 선생님 컴퓨터 (수업 코드)"
+      ],
+      "client": [
+        "public/class-relay-ui.js",
+        "public/skills-panel.js",
+        "public/modules/ai-chat.js"
+      ],
+      "routes": [
+        "GET /api/class-relay",
+        "POST /api/class-relay"
+      ],
+      "lib": [
+        "lib/class-relay.js",
+        "lib/ai-bridge.js"
+      ],
+      "ai": [
+        "class-relay"
+      ],
+      "data": [],
+      "next": [],
+      "uses": [
+        "ai-bridge"
+      ]
+    },
+    {
       "id": "core",
       "group": "core",
       "icon": "⚙",

@@ -30,6 +30,7 @@
 | `lib/app-verify.js` `explore*.js` `app-screens.js` `viewport-check.js` | ✅ 전체 자동 점검: 정적 검사·실제 브라우저로 누르기·계산 점검·화면 크기별 점검 |
 | `lib/security.js` + `public/security-check.js` | 🛡 보안 점검 (innerHTML·백업 불러오기·바깥 전송·비밀값) |
 | `lib/ai-bridge.js` `cli-setup.js` | 💻 만든 앱이 쓰는 로컬 AI 연결 다리(127.0.0.1:47815) · CLI 설치/로그인 |
+| `lib/class-relay.js` + `public/class-relay-ui.js` | 🧑‍🏫 교실 모드: 학생 기기의 AI 질문을 선생님 컴퓨터가 대신 물어 줌 (선생님이 켰을 때만 교실 Wi-Fi 쪽 47816, 수업 코드) |
 | `public/editor.js` | 편집기 화면 본체 (큼). 패널은 `ui-core.js` `history-panels.js` `skills-panel.js` `guide-ui.js` `feature-map-ui.js` `skeleton-ui.js` `design-ui.js` … 로 나눠 둠 |
 | `public/skills.js` `skills-more.js` | 스킬(인쇄·백업·명단·양식·성적·모둠·타이머·시트·QR) 런타임·사용법(`GUIDE`) |
 | `public/modules/` | 모듈(📶 블루투스, 💬 AI 채팅). 모양은 `index.js` 머리 주석. 새 모듈 = 파일 하나 + `MODULES` 에 한 줄 |
@@ -61,6 +62,7 @@
 ## 4. 보안 규칙 (깨면 안 됨)
 
 - 서버는 **127.0.0.1/::1 에서만** 엽니다. `/api` 는 같은 출처만 (`lib/access.js`). 미리보기는 다른 포트에서만 — 미리보기 속 앱 코드가 IDE API 를 부르지 못해야 합니다.
+- **하나뿐인 예외 — 🧑‍🏫 교실 모드**(`lib/class-relay.js`, 주인 결정 2026-12-10 "학생용 AI 는 직접 AI 를 호출하지 않고 교사에게 프롬프트만 전달하고 답변을 교사로부터 전송받음"): 선생님이 켰을 때만, 본 서버와 **따로 떨어진** 작은 서버가 교실 Wi-Fi 쪽(포트 47816)으로 열립니다. 받는 주소는 `/class/hello`·`/class/ask` 둘뿐이고 수업 코드(켤 때마다 새로)·틀린 코드 잠금·횟수 한도·3시간 뒤 저절로 꺼짐을 지킵니다. 여기에 `/api`·프로젝트 파일·설정을 읽는 길을 더하지 마세요. 구독 CLI 로 답할 때는 아래 "앱 대화용" 규칙(도구 끔·빈 임시 폴더)을 그대로 씁니다. 학생에게 돌려주는 오류에는 이 컴퓨터 사정(키·한도·경로)을 넣지 않습니다.
 - API 키는 `settings.json`·환경 변수에만, 화면·로그·내보낸 HTML 에 넣지 않습니다. 만든 앱의 AI 키는 그 기기 localStorage 에만.
 - CLI 를 **앱 대화용**으로 부를 때(`lib/ai-bridge.js`)는 도구를 모두 끄고 빈 임시 폴더에서, 사용자 글은 명령 인자가 아니라 표준입력·임시 파일로.
 - 윈도우에서 `.cmd` 를 셸로 부를 때는 모든 인자를 `cli-setup.js` 의 `winQuote` 로 감쌉니다.
