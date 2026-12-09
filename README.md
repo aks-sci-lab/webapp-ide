@@ -261,7 +261,18 @@ projects/<이름>/
 ```
 
 영역끼리는 `app.emit('영역ID:동작', data)` / `app.on(...)`, 공유 상태는 `app.set/get` 으로 통신합니다.
-`projects/<이름>/` 폴더는 Claude Code 로 직접 고쳐도 됩니다 (각 프로젝트의 `CLAUDE.md` 참고). 📋 프롬프트 복사 버튼으로 영역 컨텍스트 전체를 복사할 수 있습니다.
+`projects/<이름>/` 폴더는 Claude Code · Codex · Gemini CLI 로 직접 고쳐도 됩니다. 📋 프롬프트 복사 버튼으로 영역 컨텍스트 전체를 복사할 수 있습니다.
+
+### 🤖 프로젝트마다 AGENTS.md (CLI 에이전트가 이 앱의 규칙을 읽게)
+
+제작기는 프로젝트 폴더에 `AGENTS.md` 를 쓰고 `CLAUDE.md`(`@AGENTS.md`) · `GEMINI.md`(`@./AGENTS.md`) 가 그것을 가져오게 합니다. 그래서 제작기가 구독 CLI 로 바이브 코딩할 때도, 사람이 그 폴더를 CLI 로 직접 열 때도 같은 규칙을 읽습니다 (Codex 는 AGENTS.md 를 바로, Claude Code 는 CLAUDE.md 를, Gemini CLI 는 GEMINI.md 를 읽음).
+
+- 들어가는 것: 누가 불렀는지에 따른 행동(제작기가 부르면 지침의 출력 형식으로만 답하고 파일을 고치지 않기), 앱 설명, 🗺 기능 지도(화면·영역·이어짐), 고쳐도 되는 파일 표(⛔ `layout.json`·`skills.json`·`module-overrides/`…), 영역 코드 규칙, 켜 둔·꺼 둔 스킬과 모듈 사용법, 결정 메모, 💬 대화 하네스 규칙, 하지 말 것, 고친 뒤 확인.
+- 프로젝트를 열 때와 레이아웃·스킬·모듈 고침·결정 메모·영역 코드·하네스 설정이 바뀔 때 다시 씁니다(`lib/agents-md.js`). 내용이 같으면 쓰지 않고, 미리보기도 다시 그리지 않습니다.
+- 내 규칙은 AGENTS.md 맨 아래 **"직접 적는 곳"** 줄 아래에 적으면 다시 써도 남습니다. 이미 사람이 쓴 `CLAUDE.md`·`GEMINI.md` 는 지우지 않고 맨 위에 가져오기 줄만 더합니다. 예전 제작기가 쓴 `CLAUDE.md`(프로젝트 구조 안내)는 가져오기 안내로 바뀝니다.
+- 확인한 것: Codex 0.175 `codex debug prompt-input` 과 Gemini CLI 0.73 `--debug` 에서 이 내용이 실제로 들어감. Gemini 는 믿는 폴더에서만 읽으므로 제작기가 부를 때 `GEMINI_CLI_TRUST_WORKSPACE=true` 가 필요합니다.
+
+제작기 자체를 고치는 에이전트용 규칙은 저장소 맨 위 `AGENTS.md` 에 있습니다.
 
 ## 코드 구조
 

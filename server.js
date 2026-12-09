@@ -45,6 +45,7 @@ import { apiRequestAllowed } from './lib/access.js';
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
 import { buildFeatureMap, relatedRegions, regionLinksText, mapText } from './lib/feature-map.js';
+import { buildProjectAgentsMd, writeAgentFiles } from './lib/agents-md.js';
 import { SKELETON_SYSTEM, parsePartsResponse, guessPartsFromText, normalizeParts } from './public/skeleton.js';
 import { designPromptSection } from './public/design-tokens.js';
 import { componentRefSection } from './lib/component-ref.js';
@@ -215,11 +216,69 @@ function projectPath(name) {
   return path.join(PROJECTS_DIR, name);
 }
 
+// ── 프로젝트 폴더의 AGENTS.md (+ CLAUDE.md · GEMINI.md 안내): CLI 에이전트가 이 앱의 규칙을 읽게 ──
+// 레이아웃·스킬·모듈·결정 메모·영역 코드·하네스 설정이 바뀌면 잠시 모았다가 다시 쓴다 (같으면 쓰지 않음)
+const AGENTS_SYNC_KINDS = new Set(['layout', 'skills', 'module-override', 'module-override-cleared', 'decisions', 'region-file']);
+const agentsSyncTimers = new Map();
+function scheduleAgentsSync(p, delay = 1500) {
+  if (!p?.root) return;
+  clearTimeout(agentsSyncTimers.get(p.root));
+  agentsSyncTimers.set(p.root, setTimeout(() => {
+    agentsSyncTimers.delete(p.root);
+    syncAgentsMd(p).catch((e) => logger.event('agents-md-error', { error: String(e?.message || e).slice(0, 200) }));
+  }, delay));
+}
+async function syncAgentsMd(p) {
+  const layout = await p.getLayout();
+  const leafIds = flatten(layout).filter((e) => !isContainer(e.region)).map((e) => e.region.id);
+  const files = {};
+  const notes = {};
+  // 지도용으로 읽기만 한다 (featureMap() 은 기능 ID 를 코드에 붙여 쓰므로 여기서는 쓰지 않음)
+  for (const id of leafIds) {
+    files[id] = await p.readRegion(id).catch(() => ({ html: '', css: '', js: '', prompt: '' }));
+    notes[id] = await p.readFeatureNotes(id).catch(() => ({}));
+  }
+  const skills = await p.readSkills().catch(() => null);
+  const overrides = await p.readModuleOverrides().catch(() => ({}));
+  const modules = SKILLS.map((k) => {
+    const on = Boolean(skills?.enabled?.includes(k.id));
+    const re = SKILL_API[k.id];
+    return {
+      id: k.id, icon: k.icon, title: k.title, on,
+      usedIn: re ? leafIds.filter((id) => re.test(`${files[id].html}\n${files[id].js}`)) : [],
+      guide: on ? skillGuide(k.id) : '',
+      customized: Boolean(overrides[k.id]),
+    };
+  });
+  let spec = null;
+  try { spec = JSON.parse(await fs.readFile(path.join(p.root, '.sessions', 'guide.json'), 'utf8'))?.spec || null; } catch {}
+  let map = null;
+  try { map = buildFeatureMap({ layout, files, notes, noteOf: (saved, b) => (b.fid && saved[b.fid]) || saved[b.hash] || null, modules, provided: skillsProvides(skills), spec }); } catch {}
+  let harness = normalizeHarness({});
+  try { harness = normalizeHarness(JSON.parse(await fs.readFile(path.join(p.root, '.sessions', 'chat-harness.json'), 'utf8'))); } catch {}
+  const md = buildProjectAgentsMd({
+    layout, modules, harness,
+    mapText: map ? mapText(map, { max: 4000 }) : '',
+    decisions: await p.readDecisions().catch(() => ''),
+    toneText: TONES[harness.tone] || '',
+    projectName: path.basename(p.root),
+    // lib/app-verify.js 는 제작기 폴더의 projects/ 만 찾으므로 그곳에 있을 때만 알려 준다
+    verifyCommand: path.dirname(p.root) === path.join(here, 'projects') ? `node "${path.join(here, 'lib', 'app-verify.js')}" "${path.basename(p.root)}"` : '',
+  });
+  const changed = await writeAgentFiles(p.root, md);
+  if (changed.length) logger.event('agents-md', { project: path.basename(p.root), files: changed });
+  return changed;
+}
+
 async function openProject(name, layout) {
   const p = new Project(projectPath(name));
   await p.init(layout);
-  p.onChange = (e) => logger.event('change', { project: name, ...e });
+  p.onChange = (e) => {
+    logger.event('change', { project: name, ...e });
+    if (AGENTS_SYNC_KINDS.has(e.kind)) scheduleAgentsSync(p);
+  };
   project = p;
+  scheduleAgentsSync(p, 0);
   logger.event('project-open', { project: name });
   const s = await getSettings();
   s.currentProject = name;
@@ -1920,7 +1979,7 @@ ${relatedCode(b.html, appJs, 2500) || '(없음)'}
 app.post('/api/regions/:id/prompt', wrap(async (req, res) => {
   const { region, prompt } = await regionPrompt(req.params.id, req.body.request);
   const dir = path.relative(here, project.regionDir(region.id)).replaceAll('\\', '/');
-  res.json({ text: `${prompt}\n\n(파일 위치: ${dir}/view.html, style.css, script.js — 규칙은 프로젝트 폴더의 CLAUDE.md 참고)` });
+  res.json({ text: `${prompt}\n\n(파일 위치: ${dir}/view.html, style.css, script.js — 규칙은 프로젝트 폴더의 AGENTS.md 참고)` });
 }));
 
 // 바이브 코딩: 응답을 NDJSON 으로 스트리밍하고, 끝나면 파일에 저장
@@ -2519,6 +2578,7 @@ app.put('/api/chat/harness', wrap(async (req, res) => {
     await writeProjectJson(HARNESS_TESTS_FILE, out.tests);
   }
   logger.event('chat-harness-saved', { harness: Boolean(out.harness), tests: out.tests?.length });
+  if (out.harness) scheduleAgentsSync(project);
   res.json({ harness: await readHarness(), tests: await readHarnessTests() });
 }));
 
@@ -2750,7 +2810,7 @@ app.get('/api/watch', (req, res) => {
   // Windows 는 폴더 안 파일이 바뀌면 그 폴더 이름(regions, shared …)으로도 알려 준다. 파일 쪽 알림이 따로 오므로 폴더의 'change' 알림은 건너뜀 (폴더 이름 바꾸기 'rename' 은 그대로)
   const isDirEvent = (root, f) => { try { return statSync(path.join(root, f)).isDirectory(); } catch { return false; } };
   const osJunk = (f) => /(^|\/)(desktop\.ini|thumbs\.db|ehthumbs\.db|\.ds_store|\._[^/]*|~\$[^/]*)$/i.test(f);
-  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs|seed\.json|verify-shots)|\.tmp$/i.test(f);
+  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs|seed\.json|verify-shots|AGENTS\.md|CLAUDE\.md|GEMINI\.md)|\.tmp$/i.test(f);
   try {
     watcher = fsWatch(rootDir, { recursive: true }, (_ev, filename) => {
       const f = String(filename || '').replace(/\\/g, '/');
