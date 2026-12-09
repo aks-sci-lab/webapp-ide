@@ -92,6 +92,39 @@ export function extractFailingRegions(report, knownRegionIds = [], regionFiles =
   return byRegion;
 }
 
+// 자동 수정 루프에서 같은 점검 결과를 같은 영역에 되풀이해 보내지 않게 한다.
+// (2026-12-09 실험 길잡이: AI 가 고친 뒤에도 점검이 같은 말을 해서 한 영역이 같은 요청을 3~5번 받음 — 점검이 틀렸을 수도 있다)
+// 처음: 그대로 · 두 번째(그 사이 코드가 바뀜): "점검이 틀렸을 수도 있다" 는 부드러운 메모로 · 세 번째부터: 보내지 않음(dropped)
+// seen: 한 번의 점검·수정 동안 들고 다니는 Map · sigOf(rid): 그 영역 코드의 지문(바뀌었는지 보려고)
+export function codeSig(files) {
+  const t = `${files?.html || ''}\u0000${files?.css || ''}\u0000${files?.js || ''}`;
+  let h = 7;
+  for (let i = 0; i < t.length; i++) h = (Math.imul(h, 31) + t.charCodeAt(i)) | 0;
+  return `${t.length}:${h}`;
+}
+export function softenRepeatedFindings(failing, seen, sigOf = () => '') {
+  const out = new Map();
+  const dropped = [];
+  for (const [rid, issues] of failing) {
+    const sig = sigOf(rid);
+    const keep = [];
+    for (const msg of issues) {
+      const key = `${rid}\u0000${String(msg).replace(/\s+/g, ' ').trim()}`;
+      const rec = seen.get(key);
+      if (!rec) { seen.set(key, { count: 1, sig }); keep.push(msg); continue; }
+      const changedCode = rec.sig !== sig;
+      rec.count++;
+      rec.sig = sig;
+      if (rec.count >= 3) { dropped.push({ region: rid, message: msg }); continue; }
+      keep.push(changedCode
+        ? `(참고 — 같은 자동 점검 결과가 고친 뒤에도 다시 나왔습니다. 점검이 틀렸을 수도 있으니 코드에서 정말 그런지 확인될 때만 고치고, 이미 맞게 되어 있으면 코드는 그대로 두고 설명에 이유를 한 줄로 적으세요) ${msg}`
+        : msg);
+    }
+    if (keep.length) out.set(rid, keep);
+  }
+  return { failing: out, dropped };
+}
+
 // 인스펙터 최상단 3대 세션 스위처 바 (다중 영역 세션 지원)
 export function renderSessionBar({ mode, selectedRegion, activeSessionKey = '', regionSessions = [], regions = [], busySet = new Set(), verifyRunning = false, verifyReport = null, esc }) {
   const busyCount = busySet.size;

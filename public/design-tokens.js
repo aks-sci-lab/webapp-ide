@@ -4,7 +4,7 @@
 // - 영역 CSS 에 박힌 색을 토큰(var(--…))으로 바꿔 "한 번 바꾸면 앱 전체가 바뀌게" 한다
 // - 영역을 만드는 AI 에게 토큰 목록과 규칙을 알려 준다
 // 서버(Node)와 브라우저가 함께 쓰는 순수 모듈이라 DOM 을 쓰지 않는다.
-import { readTokens, setToken, isColor, toHex6, DESIGN_START, DESIGN_END } from './tokens.js';
+import { readTokens, setToken, isColor, toHex6, DESIGN_START, DESIGN_END, semanticTokens, isDarkColor, SERIES_COLORS } from './tokens.js';
 
 export const TOKEN_GROUPS = [
   { id: 'color', label: '색' },
@@ -20,6 +20,8 @@ export const TOKEN_DEFS = [
   { name: '--muted', label: '흐린 글자 색', help: '설명 · 날짜 같은 작은 글', group: 'color', type: 'color', def: '#64748b' },
   { name: '--border', label: '테두리 색', help: '칸 · 카드 테두리, 나눔 선', group: 'color', type: 'color', def: '#dfe4ee' },
   { name: '--danger', label: '경고 색', help: '삭제 · 결석 · 오류', group: 'color', type: 'color', def: '#e03131' },
+  { name: '--ok', label: '좋음 색', help: '맞음 · 저장됨 · 출석', group: 'color', type: 'color', def: '#2f9e44' },
+  { name: '--warn', label: '주의 색', help: '튀는 값 · 빈칸 · 확인 필요', group: 'color', type: 'color', def: '#e67700' },
   { name: '--font-size', label: '글씨 크기', help: '본문 글씨 (제목은 이것에 맞춰 커짐)', group: 'shape', type: 'px', min: 12, max: 26, def: 15 },
   { name: '--radius', label: '모서리 둥글기', help: '버튼 · 카드 · 입력칸 모서리', group: 'shape', type: 'px', min: 0, max: 28, def: 10 },
   { name: '--space', label: '간격', help: '칸 사이 · 카드 안쪽 여백', group: 'shape', type: 'px', min: 4, max: 28, def: 12 },
@@ -31,6 +33,13 @@ export const TOKEN_DEFS = [
       { id: 'lift', label: '뚜렷하게', v: '0 6px 18px rgba(0, 0, 0, .14)' },
     ],
   },
+  // 계열 색: 🎨 창에는 따로 보이지 않고 기본값으로 채워 둔다 (📈 app.lab 그래프의 모둠 순서 색과 같음)
+  { name: '--c1', label: '1번째 계열 색', help: '모둠 · 그래프 계열 1', group: 'series', type: 'color', def: SERIES_COLORS[0] },
+  { name: '--c2', label: '2번째 계열 색', help: '모둠 · 그래프 계열 2', group: 'series', type: 'color', def: SERIES_COLORS[1] },
+  { name: '--c3', label: '3번째 계열 색', help: '모둠 · 그래프 계열 3', group: 'series', type: 'color', def: SERIES_COLORS[2] },
+  { name: '--c4', label: '4번째 계열 색', help: '모둠 · 그래프 계열 4', group: 'series', type: 'color', def: SERIES_COLORS[3] },
+  { name: '--c5', label: '5번째 계열 색', help: '모둠 · 그래프 계열 5', group: 'series', type: 'color', def: SERIES_COLORS[4] },
+  { name: '--c6', label: '6번째 계열 색', help: '모둠 · 그래프 계열 6', group: 'series', type: 'color', def: SERIES_COLORS[5] },
 ];
 const DEF = new Map(TOKEN_DEFS.map((d) => [d.name, d]));
 // 사람이 고르지 않고 자동으로 맞추는 토큰 (강조 색 위 글자: 밝기를 보고 흰색/검은색)
@@ -147,10 +156,13 @@ export function ensureDesignBlock(css, opts = {}) {
 export function writeDesign(css, patch = {}, { kind = 'light', flow = false } = {}) {
   let s = ensureDesignBlock(css, { flow });
   const cur = readDesign(s, kind);
+  // 상태 색 기본값은 바탕 밝기에 맞춘다 (어두운 바탕이면 밝은 초록·노랑·빨강)
+  const sem = semanticTokens({ dark: isDarkColor(cleanValue('--bg', patch['--bg']) || cur.values['--bg']) });
+  const semDefault = (name) => sem[name] || '';
   for (const d of TOKEN_DEFS) {
     const want = d.name in patch ? cleanValue(d.name, patch[d.name]) : null;
     if (want) s = setToken(s, kind, d.name, want);
-    else if (!cur.set[d.name] && kind === 'light') s = setToken(s, kind, d.name, defaultValue(d));
+    else if (!cur.set[d.name] && kind === 'light') s = setToken(s, kind, d.name, semDefault(d.name) || defaultValue(d));
   }
   for (const [name, v] of Object.entries(patch)) {
     if (DEF.has(name) || !/^--[\w-]{1,40}$/.test(name)) continue;
@@ -244,15 +256,27 @@ export function countLooseColors(css) {
 export function designPromptSection(css) {
   const { values, set, extra } = readDesign(css);
   if (!Object.values(set).some(Boolean)) return '';
-  const lines = TOKEN_DEFS.filter((d) => set[d.name]).map((d) => `- var(${d.name}) ${d.label} = ${values[d.name]}${d.help ? ` (${d.help})` : ''}`);
+  const SEM = ['--ok', '--warn', '--danger'];
+  const isSeries = (d) => d.group === 'series';
+  const lines = TOKEN_DEFS.filter((d) => set[d.name] && !isSeries(d) && !SEM.includes(d.name)).map((d) => `- var(${d.name}) ${d.label} = ${values[d.name]}${d.help ? ` (${d.help})` : ''}`);
   if (/--on-primary/.test(css)) lines.push('- var(--on-primary) 강조 색 위에 놓는 글자 색 (자동)');
-  for (const e of extra.slice(0, 8)) lines.push(`- var(${e.name}) = ${e.value} (이 앱의 추가 색)`);
+  // 상태 색·계열 색: 아직 CSS 에 없으면 기본값을 함께 쓰는 꼴(var(--ok, #2f9e44))로 알려 준다 (없는 변수는 색이 사라지므로)
+  const dark = isDarkColor(values['--bg']);
+  const sem = semanticTokens({ dark });
+  const ref = (name) => (set[name] ? `var(${name})` : `var(${name}, ${sem[name]})`);
+  lines.push(`- 상태 색: ${SEM.map((n) => `${ref(n)} ${DEF.get(n).label}(${DEF.get(n).help})`).join(' · ')}`);
+  const series = TOKEN_DEFS.filter(isSeries).map((d) => ref(d.name));
+  lines.push(`- 계열 색 (모둠·조건마다 다른 색, 1모둠 = 첫째 …): ${series.join(' · ')}`);
+  const known = new Set([...TOKEN_DEFS.map((d) => d.name)]);
+  for (const e of extra.filter((x) => !known.has(x.name)).slice(0, 8)) lines.push(`- var(${e.name}) = ${e.value} (이 앱의 추가 색)`);
   const ui = hasDesignBlock(css)
     ? '\n공통 모양 클래스 (global.css 에 있음 — 새로 만들지 말고 그대로 쓰세요): .ui-card(카드) · .ui-btn / .ui-btn.primary / .ui-btn.danger(버튼) · .ui-input(입력칸) · .ui-chip(꼬리표) · .ui-muted(흐린 글) · .ui-title(제목). 영역에 맞게 크기·배치만 더하세요.'
     : '';
+  const shape = ['--space', '--shadow'].filter((n) => set[n]).map((n) => DEF.get(n).label);
   return `\n# 디자인 토큰 (사용자가 🎨 디자인에서 앱 전체에 정한 값 — 반드시 지킬 것)
 ${lines.join('\n')}
-규칙: 색·글씨 크기·모서리·간격·그림자는 값을 직접 쓰지 말고 반드시 위 var(--이름) 을 쓰세요 (사용자가 한곳에서 바꾸면 앱 전체가 함께 바뀝니다).
+규칙: 색·글씨 크기·모서리${shape.length ? `·${shape.join('·')}` : ''} 값을 직접 쓰지 말고 반드시 위 var(--이름) 을 쓰세요 (사용자가 한곳에서 바꾸면 앱 전체가 함께 바뀝니다). 상태 색·계열 색도 토큰이므로 "모둠마다 다른 색", "튀는 값은 주의 색" 같은 요구는 이것으로 맞춥니다.
+📈 app.lab 그래프를 쓰면: series 에 color 를 주지 않으면 계열 색과 같은 순서의 색을 자동으로 쓰므로, 그래프에는 색을 넘기지 말고 칩·표의 모둠 색만 계열 색으로 칠하세요 (그래야 그래프와 색이 맞습니다).
 연한 색이 필요하면 color-mix(in srgb, var(--primary) 15%, var(--surface)) 처럼 토큰에서 만들고, 글씨 크기는 var(--font-size) 기준 em 으로 쓰세요.${ui}
 `;
 }

@@ -27,7 +27,8 @@ export const PART_KINDS = {
   image: { name: '그림', fields: ['text'], d: () => ({ text: '그림' }) },
   banner: { name: '알림 띠', fields: ['text', 'btn'], d: () => ({ text: '알림 문구', btn: '확인' }) },
   hero: { name: '강조 카드', fields: ['text', 'sub', 'items'], d: () => ({ text: '큰 글씨', sub: '작은 설명', items: ['바로가기'] }) },
-  appbar: { name: '상단 바', fields: ['text', 'items'], d: () => ({ text: '앱 이름', items: ['메뉴'] }) },
+  // 오른쪽 버튼은 할 일이 정해진 것만 (자리표시 "메뉴" 버튼은 눌러도 할 일이 없어 점검에서 걸림)
+  appbar: { name: '상단 바', fields: ['text', 'items'], d: () => ({ text: '앱 이름' }) },
   tabbar: { name: '아래 탭 바', fields: ['items'], d: () => ({ items: ['홈', '목록', '설정'] }) },
 };
 export const DRAWER_KINDS = ['title', 'sec', 'text', 'buttons', 'input', 'chips', 'seg', 'stats', 'list', 'table', 'cards', 'grid', 'kanban', 'form', 'toggles', 'chart', 'image', 'banner', 'hero', 'appbar', 'tabbar'];
@@ -88,6 +89,18 @@ export function normalizeParts(list, src = 'me', { noUse = false } = {}) {
   return out;
 }
 
+// 목록 줄 앞 글자: lead 가 이미 번호·기호를 품고 있으면 번호를 또 붙이지 않는다
+// ("1)" → 1) 2) 3), "①" → ① ② ③, ")" → 1) 2), "❓"·"🎒"·"문제" → 그대로)
+const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
+export function listLead(lead, i = 0) {
+  const s = String(lead ?? '').trim();
+  if (!s) return '';
+  if (/^\d+/.test(s)) return s.replace(/^\d+/, String(i + 1));
+  if (CIRCLED.includes([...s][0])) return (CIRCLED[i] || `${i + 1}.`) + [...s].slice(1).join('');
+  if (/^[.)\]:·-]+$/.test(s)) return `${i + 1}${s}`;
+  return s;
+}
+
 // ── 그리기 ──
 const skl = (w, h = 7) => `<i class="skl" style="width:${w}%;height:${h}px"></i>`;
 const lines = (n, ws = [92, 74, 84, 58]) => Array.from({ length: n }, (_, i) => skl(ws[i % ws.length])).join('');
@@ -108,7 +121,7 @@ export function partHtml(p) {
     case 'chips': return `<div class="sk-row wrap">${it.map(pill).join('')}</div>`;
     case 'seg': return `<div><span class="sk-seg">${it.map((x, i) => `<span class="${i ? '' : 'on'}">${esc(x)}</span>`).join('')}</span></div>`;
     case 'stats': return `<div class="sk-stats" style="grid-template-columns:repeat(${Math.max(1, it.length)},1fr)">${it.map((x, i) => `<div><b>${[24, 3, 1, 0, 12, 7][i % 6]}</b><small>${esc(x)}</small></div>`).join('')}</div>`;
-    case 'list': return `<div class="sk-list">${Array.from({ length: p.rows || 3 }, (_, i) => `<div class="sk-li">${p.lead ? `<span class="sk-lead">${i + 1}${esc(p.lead)}</span>` : '<i class="sk-dot"></i>'}<div class="sk-col">${skl(62)}${skl(38, 5)}</div></div>`).join('')}</div>`;
+    case 'list': return `<div class="sk-list">${Array.from({ length: p.rows || 3 }, (_, i) => `<div class="sk-li">${p.lead ? `<span class="sk-lead">${esc(listLead(p.lead, i))}</span>` : '<i class="sk-dot"></i>'}<div class="sk-col">${skl(62)}${skl(38, 5)}</div></div>`).join('')}</div>`;
     case 'table': {
       const cols = p.cols?.length ? p.cols : ['열1', '열2'];
       const tpl = `grid-template-columns:1.5fr repeat(${Math.max(1, cols.length - 1)},1fr)`;
@@ -163,7 +176,11 @@ function describe(p) {
     case 'chips': return `칩(작은 둥근 꼬리표) [${it}]`;
     case 'seg': return `하나만 고르는 토글 탭 [${it}]`;
     case 'stats': return `큰 숫자 요약 [${it}]`;
-    case 'list': return `목록 ${p.rows || 3}줄${p.lead ? ` (줄 앞에 "1${p.lead}" 처럼 번호)` : ''}`;
+    case 'list': {
+      const a = listLead(p.lead, 0);
+      const b = listLead(p.lead, 1);
+      return `목록 ${p.rows || 3}줄${p.lead ? (a === b ? ` (줄 앞에 "${a}")` : ` (줄 앞에 "${a}", "${b}" 처럼 차례로)`) : ''}`;
+    }
     case 'table': return `표: 열 [${(p.cols || []).join(', ')}], 약 ${p.rows || 3}줄`;
     case 'cards': return `카드 격자: 카드 ${p.n || 4}개, 한 줄에 ${p.per || 4}개`;
     case 'grid': return `칸 표(시간표처럼): 열 [${(p.cols || []).join(', ')}] × ${p.rows || 4}줄`;
@@ -175,7 +192,7 @@ function describe(p) {
     case 'banner': return `알림 띠 ${q(p.text)}${p.btn ? ` + 버튼 ${q(p.btn)}` : ''}`;
     case 'hero': return `강조 카드: 큰 글씨 ${q(p.text)}, 작은 글씨 ${q(p.sub || '')}${it ? `, 버튼 [${it}]` : ''}`;
     case 'appbar': return `상단 바: 앱 이름 ${q(p.text)}${it ? ` + 오른쪽 [${it}]` : ''}`;
-    case 'tabbar': return `아래 탭 바 [${it}]`;
+    case 'tabbar': return `아래 탭 바 [${it}] — <nav> 안에 버튼으로 (화면이 여러 개면 누르면 app.navigate('화면ID'), 지금 화면 표시는 app.getScreen()·app.on('screen:change')). position:fixed 는 쓰지 마세요 (휴대폰에서는 제작기가 화면 아래에 붙여 줍니다)`;
     default: return partName(p);
   }
 }
@@ -298,7 +315,7 @@ export function guessPartsFromText(text = '', title = '') {
   const parts = [];
   if (/헤더|상단|머리/.test(title) && !/탭/.test(s)) {
     const btns = [...s.matchAll(/([가-힣A-Za-z0-9]{1,8})\s*버튼/g)].map((m) => m[1]).slice(0, 3);
-    return normalizeParts([{ t: 'appbar', text: title.replace(/헤더|상단|바/g, '').trim() || '앱 이름', items: btns.length ? btns : ['메뉴'] }], 'ai');
+    return normalizeParts([{ t: 'appbar', text: title.replace(/헤더|상단|바/g, '').trim() || '앱 이름', ...(btns.length ? { items: btns } : {}) }], 'ai');
   }
   if (/탭 ?바|하단 ?메뉴|내비/.test(s)) return normalizeParts([{ t: 'tabbar', items: ['홈', '목록', '설정'] }], 'ai');
   // 영역 이름표가 이미 보이므로 제목은 넣지 않고, 글에 나온 말로 부품을 고른다 (최대 2개 + 버튼)

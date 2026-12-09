@@ -242,14 +242,27 @@ export const GROUPS_CSS = `.ide-seats { border-collapse: separate; border-spacin
 .ide-seats td.ide-seat-desk { background: #eef1f6; font-weight: 400; color: #555; border-style: solid; }`;
 
 // ── ⏱ 타이머·카운트다운: app.timer ──
+// 이전 앱 호환: t.elapsed(괄호 없음, 초)·정보의 elapsed(초)·format(초) 는 그대로 둡니다.
+// 더한 것(2026-12): precision(0.1·0.01초 표시), t.ms()·정보의 ms/seconds, lap()·laps, 'stop'·'lap' 알림, t.on('stop', fn)
 export const TIMER_RUNTIME = String.raw`(() => {
   const A = window.__ideApp;
   const pad = (n) => String(n).padStart(2, '0');
-  const format = (sec) => {
-    sec = Math.max(0, Math.ceil(sec));
-    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-    return h ? h + ':' + pad(m) + ':' + pad(s) : pad(m) + ':' + pad(s);
+  // format(초) → '04:59' (예전과 같이 올림). format(초, 2) → '00:01.23' (소수 자리만큼 반올림)
+  const format = (sec, digits) => {
+    const d = Math.min(3, Math.max(0, Math.floor(Number(digits) || 0)));
+    sec = Math.max(0, Number(sec) || 0);
+    let whole, frac = '';
+    if (!d) whole = Math.ceil(sec);
+    else {
+      const k = 10 ** d, units = Math.round(sec * k);
+      whole = Math.floor(units / k);
+      frac = '.' + String(units % k).padStart(d, '0');
+    }
+    const h = Math.floor(whole / 3600), m = Math.floor((whole % 3600) / 60), s = whole % 60;
+    return (h ? h + ':' + pad(m) + ':' + pad(s) : pad(m) + ':' + pad(s)) + frac;
   };
+  // 시계: 있으면 performance.now()(더 정밀), 없으면 Date.now()
+  const clock = () => { const p = window.performance; return p && typeof p.now === 'function' ? p.now() : Date.now(); };
   let audio = null;
   const beep = (times = 3) => {
     try {
@@ -266,62 +279,97 @@ export const TIMER_RUNTIME = String.raw`(() => {
   };
   const timers = {};
   let seq = 0;
-  // create({ seconds: 300 }) 카운트다운, create({ mode: 'stopwatch' }) 초시계
+  // create({ seconds: 300 }) 카운트다운, create({ mode: 'stopwatch' }) 초시계. 부를 때마다 따로 도는 새 시계
   const create = (opts = {}) => {
     if (typeof opts === 'number') opts = { seconds: opts };
     const id = opts.id || 'timer' + (++seq);
     const mode = opts.mode === 'stopwatch' ? 'stopwatch' : 'countdown';
+    const prec = Math.min(3, Math.max(0, Math.floor(Number(opts.precision) || 0)));
+    const target = Math.max(0, Math.floor(Number(opts.laps) || 0)); // { laps: 10 } → 10번 세면 저절로 멈춤
     let total = Math.max(0, Number(opts.seconds) || 0);
-    let acc = 0, startedAt = 0, running = false, handle = null, ended = false;
+    let accMs = 0, startedAt = 0, running = false, handle = null, ended = false;
+    let laps = [];
     const listeners = [];
-    const elapsed = () => acc + (running ? (Date.now() - startedAt) / 1000 : 0);
+    const ms = () => accMs + (running ? clock() - startedAt : 0);
+    const elapsed = () => ms() / 1000;
     const remaining = () => Math.max(0, total - elapsed());
-    const info = () => ({ id, mode, running, elapsed: elapsed(), remaining: mode === 'countdown' ? remaining() : null, total, text: t.text() });
-    const fire = (type) => { const i = info(); listeners.forEach((fn) => { try { fn(type, i); } catch (e) { console.error(e); } }); A.emit('timer:' + type, i); };
+    const round = (v, d) => { const k = 10 ** d; return Math.round(v * k) / k; };
+    const info = () => {
+      const m = ms();
+      return { id, mode, running, elapsed: m / 1000, ms: Math.round(m), seconds: round(m / 1000, Math.max(2, prec)),
+        remaining: mode === 'countdown' ? remaining() : null, total, text: t.text(), count: laps.length, laps: laps.slice() };
+    };
+    const fire = (type, extra) => {
+      const i = Object.assign(info(), extra || {});
+      listeners.forEach((l) => { if (l.type && l.type !== type) return; try { l.type ? l.fn(i) : l.fn(type, i); } catch (e) { console.error(e); } });
+      A.emit('timer:' + type, i);
+    };
     const loop = () => {
       handle = null;
       if (!running) return;
       if (mode === 'countdown' && remaining() <= 0) {
-        acc = total; running = false; ended = true;
+        accMs = total * 1000; running = false; ended = true;
         fire('tick'); fire('end');
         if (opts.sound !== false) beep();
         return;
       }
       fire('tick');
-      handle = setTimeout(loop, 250);
+      handle = setTimeout(loop, prec >= 2 ? 30 : prec === 1 ? 50 : 250);
     };
     const t = {
-      id, mode,
+      id, mode, precision: prec,
       get running() { return running; },
       get remaining() { return mode === 'countdown' ? remaining() : null; },
-      get elapsed() { return elapsed(); },
+      get elapsed() { return elapsed(); }, // 초(소수). 괄호 없이 t.elapsed
       get total() { return total; },
-      text() { return format(mode === 'countdown' ? remaining() : elapsed()); },
-      start() { if (running) return t; if (mode === 'countdown' && remaining() <= 0) { acc = 0; ended = false; } startedAt = Date.now(); running = true; fire('start'); loop(); return t; },
-      pause() { if (!running) return t; acc = elapsed(); running = false; if (handle) clearTimeout(handle); handle = null; fire('pause'); return t; },
+      get laps() { return laps.slice(); },
+      get count() { return laps.length; },
+      ms() { return Math.round(ms()); }, // 흐른 시간(밀리초)
+      text() { return format(mode === 'countdown' ? remaining() : elapsed(), prec); },
+      start() { if (running) return t; if (mode === 'countdown' && remaining() <= 0) { accMs = 0; ended = false; } if (target && laps.length >= target) { accMs = 0; laps = []; } startedAt = clock(); running = true; fire('start'); loop(); return t; },
+      // 멈춤: 'pause' 다음에 'stop' 알림(잰 값을 표에 넣는 곳은 'stop' 을 받으세요)
+      pause() { if (!running) return t; accMs = ms(); running = false; if (handle) clearTimeout(handle); handle = null; fire('pause'); fire('stop'); return t; },
+      stop() { return t.pause(); },
       toggle() { return running ? t.pause() : t.start(); },
-      reset(seconds) { if (handle) clearTimeout(handle); handle = null; running = false; acc = 0; ended = false; if (seconds != null) total = Math.max(0, Number(seconds) || 0); fire('reset'); return t; },
+      reset(seconds) { if (handle) clearTimeout(handle); handle = null; running = false; accMs = 0; ended = false; laps = []; if (seconds != null) total = Math.max(0, Number(seconds) || 0); fire('reset'); return t; },
       add(seconds) { total = Math.max(0, total + Number(seconds || 0)); fire('tick'); return t; },
-      on(fn) { listeners.push(fn); return t; },
+      // 한 번 세기(왕복·바퀴): 돌고 있을 때만. { n, ms, split(지난번부터 ms), seconds, text } 를 돌려줌
+      lap() {
+        if (!running) return null;
+        const m = ms(), prev = laps.length ? laps[laps.length - 1].ms : 0;
+        const l = { n: laps.length + 1, ms: Math.round(m), split: Math.round(m - prev), seconds: round(m / 1000, Math.max(2, prec)), text: format(m / 1000, prec) };
+        laps.push(l);
+        fire('lap', { lap: l });
+        if (target && laps.length >= target) t.pause();
+        return l;
+      },
+      // t.on((종류, 정보) => …) 모두 받기 · t.on('stop', 정보 => …) 그 종류만
+      on(type, fn) { if (typeof type === 'function') listeners.push({ fn: type }); else if (typeof fn === 'function') listeners.push({ type: String(type), fn }); return t; },
       get ended() { return ended; },
     };
     timers[id] = t;
     if (opts.autostart) t.start();
     return t;
   };
-  // 큰 숫자 + 시작/멈춤/처음으로 + 빠른 시간 버튼이 달린 타이머를 el 안에 그린다
+  // 큰 숫자 + 시작/멈춤/처음으로 + 빠른 시간 버튼이 달린 타이머를 el 안에 그린다. { laps: 10 } 이면 '한 번 세기' 버튼과 '3 / 10번'
   const mount = (el, opts = {}) => {
     if (typeof el === 'string') el = document.querySelector(el);
     if (!el) return null;
     const t = create(opts);
     const presets = opts.presets || (t.mode === 'countdown' ? [60, 180, 300, 600] : []);
+    const lapBtn = !!opts.laps;
     el.innerHTML = '<div class="ide-timer' + (t.mode === 'countdown' ? '' : ' ide-stopwatch') + '"><div class="ide-timer-face" aria-live="polite"></div>' +
-      '<div class="ide-timer-btns"><button type="button" data-t="toggle">시작</button><button type="button" data-t="reset">처음으로</button>' +
+      (lapBtn ? '<div class="ide-timer-count"></div>' : '') +
+      '<div class="ide-timer-btns"><button type="button" data-t="toggle">시작</button>' + (lapBtn ? '<button type="button" data-t="lap">한 번 세기</button>' : '') + '<button type="button" data-t="reset">처음으로</button>' +
       presets.map((s) => '<button type="button" data-t="preset" data-s="' + s + '">' + (s % 60 ? s + '초' : s / 60 + '분') + '</button>').join('') + '</div></div>';
     const face = el.querySelector('.ide-timer-face'), box = el.querySelector('.ide-timer'), tog = el.querySelector('[data-t="toggle"]');
+    const cnt = el.querySelector('.ide-timer-count'), lapB = el.querySelector('[data-t="lap"]');
+    const goal = Math.floor(Number(opts.laps) || 0);
     const draw = () => {
       face.textContent = t.text();
       tog.textContent = t.running ? '멈춤' : '시작';
+      if (cnt) cnt.textContent = t.count + (goal ? ' / ' + goal : '') + '번';
+      if (lapB) lapB.disabled = !t.running;
       box.classList.toggle('ide-timer-warn', t.mode === 'countdown' && t.running && t.remaining <= (opts.warnAt ?? 10));
       box.classList.toggle('ide-timer-end', t.ended);
     };
@@ -330,6 +378,7 @@ export const TIMER_RUNTIME = String.raw`(() => {
       const b = ev.target.closest('[data-t]');
       if (!b) return;
       if (b.dataset.t === 'toggle') t.toggle();
+      else if (b.dataset.t === 'lap') t.lap();
       else if (b.dataset.t === 'reset') t.reset();
       else if (b.dataset.t === 'preset') { t.reset(Number(b.dataset.s)); }
     });
@@ -345,7 +394,9 @@ export const TIMER_CSS = `.ide-timer { display: flex; flex-direction: column; al
 .ide-timer-btns button { font-size: 16px; padding: 6px 14px; }
 .ide-timer-warn .ide-timer-face { color: #d9480f; }
 .ide-timer-end .ide-timer-face { color: #c92a2a; animation: ide-timer-blink 1s steps(2) infinite; }
-@keyframes ide-timer-blink { 50% { opacity: .25; } }`;
+@keyframes ide-timer-blink { 50% { opacity: .25; } }
+.ide-timer-count { font-size: 18px; font-weight: 600; color: #495057; }
+.ide-timer-btns button[data-t="lap"] { font-weight: 700; }`;
 
 // ── 🟩 구글 시트 연동: app.sheets ──
 // 읽기: "링크가 있는 모든 사용자 보기" 시트 주소 → CSV 로 받아 표로.

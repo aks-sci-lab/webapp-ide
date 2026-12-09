@@ -10,7 +10,7 @@ import { importHtml } from './lib/importer.js';
 import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
 import { find, flatten, ancestors, isContainer, getScreens, stackBreakpoint } from './public/tree.js';
-import { generate, parseFiles, parseMemo, normalizeFiles, buildPrompt, relatedCode, errorMessage, MODELS, SYSTEM } from './lib/ai.js';
+import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, MODELS, SYSTEM, AI_EFFORT, clipText, clipCode } from './lib/ai.js';
 import { analyze, isOverlayHtml, lostIds, withFeatureIds, featureIdsIn } from './lib/features.js';
 import { featureDeps, planMove } from './lib/feature-deps.js';
 import {
@@ -22,7 +22,7 @@ import * as local from './lib/local.js';
 import * as cli from './lib/cli.js';
 import * as aiBridge from './lib/ai-bridge.js';
 import * as cliSetup from './lib/cli-setup.js';
-import { Logger, requestContext, redact } from './lib/logger.js';
+import { Logger, requestContext, redact, usageTokens, usageCost } from './lib/logger.js';
 import { Snapshots } from './lib/snapshots.js';
 import { checkRegionOutput, jsSyntaxError, offSkillsUsed } from './lib/validate.js';
 import { scanConnections, analyzeAppJs, extractFunction } from './lib/analysis.js';
@@ -50,12 +50,13 @@ import { buildFeatureMap, relatedRegions, regionLinksText, mapText } from './lib
 import { buildProjectAgentsMd, writeAgentFiles } from './lib/agents-md.js';
 import { SKELETON_SYSTEM, parsePartsResponse, guessPartsFromText, normalizeParts } from './public/skeleton.js';
 import { designPromptSection } from './public/design-tokens.js';
+import { ensureSemanticTokens } from './public/tokens.js';
 import { componentRefSection } from './lib/component-ref.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
   DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist,
   checkDistributePlan, PLAN_REVIEW_SYSTEM, buildPlanReviewPrompt, parsePlanReview, applyPlanReview,
-  REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt,
+  REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
 import { pruneStaleTests } from './lib/stale-tests.js';
 
@@ -433,17 +434,20 @@ app.get('/api/usage', wrap(async (req, res) => {
   const days = Math.min(365, Number(req.query.days) || 30);
   const s = await getSettings();
   const since = new Date(Date.now() - (days - 1) * 86400000).toISOString().slice(0, 10);
-  const bucket = () => ({ calls: 0, errors: 0, input: 0, output: 0, ms: 0, cost: 0 });
+  // input = 캐시 안 된 입력, cacheRead/cacheWrite = 프롬프트 캐시에서 읽은/쓴 입력, saved = 캐시 덕에 아낀 추정 비용
+  const bucket = () => ({ calls: 0, errors: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, ms: 0, cost: 0, saved: 0 });
   const add = (b, e) => {
     b.calls++;
     if (e.error) b.errors++;
-    const inp = Number(e.usage?.input_tokens) || 0;
-    const out = Number(e.usage?.output_tokens) || 0;
-    b.input += inp;
-    b.output += out;
+    const t = usageTokens(e.usage);
+    b.input += t.input;
+    b.output += t.output;
+    b.cacheRead += t.cacheRead;
+    b.cacheWrite += t.cacheWrite;
     b.ms += Number(e.ms) || 0;
-    const p = s.prices?.[e.model];
-    if (p) b.cost += (inp * p.in + out * p.out) / 1e6;
+    const { cost, noCache } = usageCost(e.usage, s.prices?.[e.model], e.provider, e.model);
+    b.cost += cost;
+    b.saved += noCache - cost;
   };
   const total = bucket();
   const group = { day: {}, model: {}, purpose: {}, project: {} };
@@ -469,8 +473,8 @@ async function todayUsageSummary() {
   for (const e of events) {
     if (e.type !== 'ai') continue;
     calls++;
-    const t = (Number(e.usage?.input_tokens) || 0) + (Number(e.usage?.output_tokens) || 0);
-    tokens += t;
+    const u = usageTokens(e.usage);
+    tokens += u.input + u.output + u.cacheRead + u.cacheWrite;
     byProvider[e.provider] = (byProvider[e.provider] || 0) + 1;
   }
   return { day: today, calls, tokens, byProvider };
@@ -881,7 +885,7 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
   const nextLayout = {
     ...cur,
     mode: 'grid',
-    appPrompt: cur.appPrompt || wf.workload.slice(0, 600),
+    appPrompt: cur.appPrompt || clipText(wf.workload, 2000),
     grid: builtScreens[0].grid,
     regions: builtScreens[0].regions,
     activeScreen: builtScreens[0].id,
@@ -961,7 +965,8 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   for (const item of dist.prompts) {
     await project.writeRegion(item.region, { prompt: item.prompt }, { backup: false });
     const target = find(layout, item.region)?.region;
-    if (target) target.summary = item.prompt.split('\n')[0].slice(0, 100);
+    // 다른 영역 AI 가 볼 요약: 앞 문장 + 공유 상태·이벤트·자료 모양 (앞 100자만 자르면 약속이 빠짐)
+    if (target) target.summary = regionContract(item.prompt);
   }
   await project.saveLayout(layout);
   const updated = await workflowStore().write({
@@ -1304,15 +1309,13 @@ async function regionPrompt(regionId, request, projectRequest = '', override = n
   const current = String(request || '').split('\n\n# 고쳐야 할 문제')[0].trim();
   if (history.at(-1)?.text === current) history = history.slice(0, -1);
   history = history.slice(-n);
-  // 켜 둔 스킬 사용법 + 🎨 디자인 토큰 + ⭐ 같은 공통 부품의 기존 코드
-  const skillNote = skillsPromptSection(await project.readSkills())
-    + designPromptSection(shared.css ?? await project.readShared('css').catch(() => ''))
-    + await componentRefSection(project, layout, region.id).catch(() => '');
+  // 켜 둔 스킬 사용법 + 🎨 디자인 토큰 (앱 전체에 같음 → 캐시되는 앞부분), ⭐ 같은 공통 부품의 기존 코드 (영역마다 다름 → 뒷부분)
+  const appNotes = skillsPromptSection(await project.readSkills())
+    + designPromptSection(shared.css ?? await project.readShared('css').catch(() => ''));
+  const regionNotes = await componentRefSection(project, layout, region.id).catch(() => '');
   const links = await featureMap().then((m) => regionLinksText(m, region.id)).catch(() => '');
-  const prompt = buildPrompt({ layout, region, files, request: request || files.prompt, shared, inherited, projectRequest, measured, decisions, history, links });
-  // 위 덧붙임은 "# 요청" 바로 앞에 넣는다 (스킬은 AI 가 직접 다시 만들지 않게, 토큰·공통 부품은 늘 지키게)
-  const at = prompt.lastIndexOf('\n# 요청\n');
-  return { region, files, prompt: skillNote ? (at >= 0 ? prompt.slice(0, at) + skillNote + prompt.slice(at) : prompt + skillNote) : prompt };
+  const { stable, volatile } = buildPromptParts({ layout, region, files, request: request || files.prompt, shared, inherited, projectRequest, measured, decisions, history, links, appNotes, regionNotes });
+  return { region, files, prompt: stable + volatile, stable };
 }
 
 // ── 스킬: 앱에 끼워 넣는 재사용 기능 (명단 업로드 · 양식 분석 · 인쇄 · 저장/백업) ──
@@ -1615,13 +1618,14 @@ async function* callSingleProvider(settings, ctx, meta) {
     ...ctx,
     prompt: stripLoneSurrogates(ctx.prompt),
     ...(ctx.system !== undefined ? { system: stripLoneSurrogates(ctx.system) } : {}),
+    ...(ctx.stable ? { stable: stripLoneSurrogates(ctx.stable) } : {}),
   };
   const model = { gemini: settings.geminiModel, local: settings.localModel, claude: settings.model, cli: `${settings.cliPreset || 'cli'}${settings.cliModel ? `:${settings.cliModel}` : ''}` }[settings.provider];
   const rec = logger.startAi({ ...meta, purpose: meta.purpose || 'ai', provider: settings.provider, tier: settings.tier, model, system: safeCtx.system || SYSTEM, prompt: safeCtx.images?.length ? `${safeCtx.prompt}\n\n[첨부 그림 ${safeCtx.images.length}장: ${safeCtx.images.map((im) => `${im.width}×${im.height}px ${Math.round(im.bytes / 1024)}KB ≈ ${imageTokens(im)} 토큰`).join(', ')}]` : safeCtx.prompt });
   const inner = {
     gemini: () => gemini.generate({ ...safeCtx, apiKey: geminiKey(settings), model: settings.geminiModel }),
     local: () => local.generate({ ...safeCtx, baseUrl: settings.localUrl, apiKey: localKey(settings), model: settings.localModel }),
-    cli: () => cli.generate({ ...safeCtx, preset: settings.cliPreset, command: settings.cliCommand, args: settings.cliArgs, model: settings.cliModel, cwd: project?.root || here }),
+    cli: () => cli.generate({ ...safeCtx, preset: settings.cliPreset, command: settings.cliCommand, args: settings.cliArgs, model: settings.cliModel, effort: AI_EFFORT, cwd: project?.root || here }),
     claude: () => generate({ ...safeCtx, apiKey: settings.apiKey, model: settings.model }),
   }[settings.provider]();
   let finished = false;
@@ -2015,7 +2019,7 @@ app.post('/api/regions/:id/generate', async (req, res) => {
     let result = null;
     for (let attempt = 1; attempt <= GENERATE_ATTEMPTS && !result; attempt++) {
       const req2 = feedback.length ? `${request}\n\n# 고쳐야 할 문제 (자동 검사 결과)\n${feedback.map((f) => `- ${f}`).join('\n')}` : request;
-      const { prompt } = await regionPrompt(id, req2, projectRequest, base, measured);
+      const { prompt, stable } = await regionPrompt(id, req2, projectRequest, base, measured);
       if (attempt > 1) send({ type: 'delta', text: `\n\n🔁 자동 검사에서 문제를 찾아 다시 요청합니다 (${attempt}/${GENERATE_ATTEMPTS}): ${feedback.join(' / ')}\n\n` });
       let text = '';
       let usage;
@@ -2034,7 +2038,7 @@ app.post('/api/regions/:id/generate', async (req, res) => {
           send({ type: 'delta', text: `📷 화면을 찍지 못해 글로 된 측정값만 보냅니다: ${e.message}\n\n` });
         }
       }
-      for await (const ev of runProvider(settings, { prompt, images }, { purpose: attempt > 1 || runtimeError ? 'region-fix' : 'region', region: id })) {
+      for await (const ev of runProvider(settings, { prompt, stable, images }, { purpose: attempt > 1 || runtimeError ? 'region-fix' : 'region', region: id })) {
         if (ev.type === 'delta') send(ev);
         else ({ text, usage } = ev);
       }
@@ -2514,7 +2518,8 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
   const spec = normalizeSpec(req.body?.spec);
   const designOnly = Boolean(req.body?.designOnly);
   const cur = await readGuide();
-  await project.writeShared('css', upsertDesignCss(await project.readShared('css'), spec.design));
+  // 상태 색(--ok·--warn·--danger)·계열 색(--c1~--c6)도 채워 둔다: '색은 토큰만' 규칙과 '모둠마다 다른 색' 이 부딪치지 않게
+  await project.writeShared('css', ensureSemanticTokens(upsertDesignCss(await project.readShared('css'), spec.design)));
   // 🧪 실험 수업 앱이면 실험 수업 가이드라인 줄도 (아니게 바뀌면 뺀다)
   const decisions = upsertTemplateDecisions(upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec)), spec.kind === 'lab' ? spec.template : '');
   await project.writeDecisions(decisions);
@@ -2654,7 +2659,7 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
   const multiScreen = Array.isArray(layout.screens) && layout.screens.length > 1;
   const wf = await new WorkflowStore(project).read().catch(() => null);
   const workloadNote = wf?.workload?.trim()
-    ? `\n# 앱 요구사항 요약\n${wf.workload.trim().slice(0, 1800)}\n`
+    ? `\n# 앱 요구사항 요약\n${clipText(wf.workload, 2400)}\n`
     : '';
   const regions = [];
   for (const sc of screens) {
@@ -2663,7 +2668,7 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
       const f = await project.readRegion(region.id);
       if (!f.html.trim()) continue;
       const scrTag = multiScreen ? ` [화면: ${sc.id} / ${sc.title || sc.id}]` : '';
-      regions.push(`## 영역 ${region.id} (${region.title || ''})${scrTag}\n\`\`\`html\n${f.html.slice(0, 2500)}\n\`\`\`\n\`\`\`js\n${f.js.slice(0, 2000)}\n\`\`\``);
+      regions.push(`## 영역 ${region.id} (${region.title || ''})${scrTag}\n\`\`\`html\n${clipCode(f.html, 3000, 'html')}\n\`\`\`\n\`\`\`js\n${clipCode(f.js, 2500)}\n\`\`\``);
     }
   }
   if (!regions.length) throw new Error('아직 구현된 영역 마크업이 없습니다');

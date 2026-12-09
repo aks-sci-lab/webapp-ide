@@ -26,6 +26,27 @@ test('계획 점검: 받기만 하는 이벤트·읽기만 하는 공유 값·�
   assert.ok(!kinds.some((k) => k.includes('form:paid')), '짝이 맞는 이벤트는 문제 아님');
 });
 
+test('계획 점검: 말로 쓴 보내기·persist·내장 이벤트는 헛오류로 만들지 않는다 (2026-12-09 실험 길잡이)', () => {
+  const pad = ' 자세한 지시를 적어 둡니다.'.repeat(3);
+  const issues = checkDistributePlan({
+    leaves: ['prep', 'rec', 'graph', 'other'],
+    prompts: [
+      { region: 'prep', prompt: "체크 목록, 누르면 exp:safety 저장·emit 'exp:safety:changed'. app.persist('heart-group', '1모둠'); 바꾸면 app.set('heart-group', 값). app.persist('prep-safety-ok', false)." + pad },
+      { region: 'rec', prompt: "app.on('exp:safety:changed') 로 다시 그림. app.on('heart-group') 혹은 상태 변화. app.get('prep-safety-ok') 가 false 면 띠. app.on('change:prep-safety-ok')." + pad },
+      { region: 'graph', prompt: "app.on('screen', …) 또는 탭 이동 뒤 g.update. app.on('screen:change') 와 app.on('timer:tick') 도 받음." + pad },
+      { region: 'other', prompt: "app.on('ghost:event') 를 받고 app.get('ghost-key') 를 읽습니다." + pad },
+    ],
+  });
+  const errors = issues.filter((i) => i.level === 'error').map((i) => i.name);
+  assert.deepEqual(errors.sort(), ['ghost-key', 'ghost:event'], JSON.stringify(issues));
+  const warn = (n) => issues.find((i) => i.name === n);
+  assert.match(warn('heart-group').text, /state:heart-group/);
+  assert.match(warn('screen').text, /screen:change/);
+  assert.match(warn('change:prep-safety-ok').text, /state:prep-safety-ok/);
+  assert.ok(!issues.some((i) => i.name === 'exp:safety:changed'), "emit 'x' 처럼 말로 쓴 것도 보내는 쪽");
+  assert.ok(!issues.some((i) => i.name === 'prep-safety-ok' && i.kind === 'get-no-set'), 'app.persist 도 넣는 쪽');
+});
+
 test('계획 검토: 덧붙일 지시만 받아 칸 지시 끝에 붙이고, 모르는 칸·깨진 답은 버린다', () => {
   const r = parsePlanReview('설명\n{"ok":false,"problems":["회원 명단을 넣는 곳이 없어요"],"fixes":[{"region":"rec-form","add":"회원 명단 추가·삭제 칸(rec-form-members)을 넣고 rec-form.members 에 저장"},{"region":"nope","add":"x"}]}', ['rec-form', 'rec-list']);
   assert.equal(r.ok, false);
