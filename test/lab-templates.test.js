@@ -129,3 +129,98 @@ test('실험 길잡이: 누가 어디서는 여러 개, 결과에 AI 와 보고�
   const ai = qs.find((q) => q.id === 'result').options.find((o) => o.id === 'aiReport');
   assert.ok(ai && ai.skills.includes('aiChat') && /붙여넣/.test(ai.feature) && /디펜스/.test(ai.feature));
 });
+
+// 실험 틀 2개 더(2026-12-09): 수레 운동(속력·가속도)·LED 로 플랑크 상수 구하기 → 모두 9개
+test('실험 틀 9개: 수레 운동·LED 플랑크 상수 틀을 한 줄 설명에서 찾고, 다른 틀의 말은 빼앗지 않는다', () => {
+  assert.equal(LAB_TEMPLATES.length, 9);
+  assert.equal(new Set(LAB_TEMPLATES.map((t) => t.id)).size, 9);
+  for (const [text, id] of [
+    ['초음파 거리 센서(블루투스)로 수레 가속도 실험', 'cart'], ['빗면을 내려가는 수레', 'cart'], ['속력 측정 실험', 'cart'], ['가속도 구하기 실험', 'cart'],
+    ['LED 로 플랑크 상수 구하기', 'led'], ['엘이디 문턱 전압 재기', 'led'], ['플랑크 상수 실험', 'led'], ['led 색깔별 문턱전압', 'led'],
+    // 먼저 있던 틀이 그대로 이긴다
+    ['자유 낙하 실험', 'freefall'], ['중력 가속도 구하기', 'freefall'], ['진자 주기로 중력 가속도 구하기', 'pendulum'],
+    ['빛 밝기 거리 실험', 'light'], ['LED 밝기와 거리', 'light'], ['카메라로 심장박동 재는 실험 앱', 'heart'],
+  ]) assert.equal(detectTemplate(text)?.id, id, text);
+  // 휴대폰 가속도 센서·소리의 속력·영어 낱말 속 led 는 틀로 잡지 않는다
+  for (const text of ['휴대폰 가속도 센서 실험', '소리의 속력 재기', 'called 실험', '모둠별 실험 결과 기록']) assert.equal(detectTemplate(text), null, text);
+});
+
+test('수레 운동 틀: 예시 값이 식(d = ½·a·t²)과 맞고, 표에는 시간·이동 거리로, 센서는 distance 연습 장치', () => {
+  const lab = labSandbox();
+  const t = LAB_TEMPLATES.find((x) => x.id === 'cart');
+  assert.equal(t.graph.shape, 'prop');
+  const f = lab.fit(t.sample, GRAPH_SHAPES[t.graph.shape].fit);
+  const a = 2 * f.a; // 기울기 = a/2
+  assert.ok(Math.abs(f.a - 23.0) < 0.05, `기울기 ${f.a}`);
+  assert.ok(Math.abs(a - 46.0) < 0.1, `가속도 ${a}`);
+  assert.ok(f.r2 > 0.998, `R² ${f.r2}`);
+  // 이론값 980 × 5 ÷ 100 = 49 cm/s², 마찰 때문에 조금 작게: 오차율 약 6.1%
+  assert.equal(t.theory.value, 980 * 5 / 100);
+  assert.ok(Math.abs(lab.errorRate(a, t.theory.value) - 6.1) < 0.1);
+  assert.ok(a < t.theory.value);
+  // 점마다 a = 2d/t² 도 이론값보다 조금 작은 범위
+  for (const [t2, d] of t.sample) assert.ok(2 * d / t2 > 44 && 2 * d / t2 < 49, `${t2}`);
+  const txt = sampleText(t);
+  assert.match(txt, /시간\(s\) → 이동 거리\(cm\): 0\.4 → 3\.8, 0\.6 → 8\.2, 0\.8 → 14\.9, 1\.0 → 22\.8, 1\.2 → 33\.3, 1\.4 → 45\.0/, txt);
+  assert.match(txt, /가속도 약 46\.0 cm\/s², 오차율 약 6\.1%/);
+  const items = templateItems('cart');
+  assert.match(items.measure[0], /시간\(s\) · 이동 거리\(cm\) · 시간²\(s²\) · 구간 속력\(cm\/s\)/);
+  assert.ok(items.analysis[0].includes("'prop'") && /기울기 = a\/2/.test(items.analysis[0]));
+  assert.match(items.analysis.join('\n'), /980 × 한쪽 높이 ÷ 빗면 길이/);
+  // 요청서(사람이 읽음)에는 쉬운 말만, 결정 메모(AI 가 읽음)에 연습 장치 종류
+  const sensorLine = items.measure.find((l) => /^센서 장치로 잴 때/.test(l));
+  assert.ok(sensorLine && !/app\.|practice/.test(sensorLine), sensorLine);
+  const memo = upsertTemplateDecisions('- 다른 결정\n', 'cart');
+  assert.match(memo, /\[실험 틀\] 수레 운동/);
+  assert.match(memo, /fit 'prop'/);
+  assert.match(memo, /app\.ble\.practice\('distance'\)/);
+  assert.match(memo, /블루투스\(app\.ble\)가 켜져 있을 때만/);
+  assert.ok(!/practice/.test(upsertTemplateDecisions(memo, 'pendulum')), '센서 줄이 없는 틀로 바꾸면 빠진다');
+  const spec = buildSpec({ kind: 'lab', template: 'cart', answers: templateAnswers('cart') });
+  assert.ok(spec.skills.includes('bluetooth') && spec.skills.includes('labGraph'));
+});
+
+test('LED 플랑크 상수 틀: 예시 값의 일차 추세선 기울기 × 16.02 ≈ 6.63, 절편이 있어 비례가 아니라 일차', () => {
+  const lab = labSandbox();
+  const t = LAB_TEMPLATES.find((x) => x.id === 'led');
+  assert.equal(t.graph.shape, 'linear');
+  // 진동수(×10¹⁴ Hz) = 3000 ÷ 파장(nm)
+  const nm = [630, 590, 525, 470, 405];
+  t.sample.forEach(([f], i) => assert.ok(Math.abs(f - 3000 / nm[i]) < 0.0006, `${nm[i]} nm`));
+  const f = lab.fit(t.sample, 'linear');
+  assert.ok(Math.abs(f.a - 0.414) < 0.001, `기울기 ${f.a}`);
+  assert.ok(Math.abs(f.b + 0.25) < 0.01, `절편 ${f.b}`);
+  assert.ok(f.r2 > 0.998);
+  // h = e × 기울기 = 1.602×10⁻¹⁹ C × (기울기 V ÷ 10¹⁴ Hz) → ×10⁻³⁴ J·s 로는 기울기 × 16.02
+  const h = f.a * 16.02;
+  assert.ok(Math.abs(1.602e-19 * f.a / 1e14 - h * 1e-34) < 1e-40);
+  assert.ok(Math.abs(h - 6.63) < 0.01, `h ${h}`);
+  assert.equal(t.theory.value, 6.626);
+  assert.ok(lab.errorRate(h, t.theory.value) < 0.5);
+  // 원점을 지나는 선(비례)으로 맞추면 기울기가 달라진다 — 그래서 일차
+  assert.ok(Math.abs(lab.fit(t.sample, 'prop').a * 16.02 - 6.626) > 0.3);
+  const txt = sampleText(t);
+  assert.match(txt, /파장\(nm\) → 문턱 전압\(V\): 630 → 1\.73, 590 → 1\.84, 525 → 2\.12, 470 → 2\.38, 405 → 2\.82/, txt);
+  const items = templateItems('led');
+  assert.ok(items.analysis[0].includes("'linear'") && /절편/.test(items.analysis[0]));
+  assert.match(items.analysis.join('\n'), /기울기 × 16\.02/);
+  assert.match(items.prep.join('\n'), /저항\(220 Ω 이상\)/);
+  const memo = upsertTemplateDecisions('', 'led');
+  assert.match(memo, /fit 'linear'/);
+  assert.match(memo, /app\.ble\.practice\('voltage'\)/);
+  // 처음 고른 측정 방법은 손으로 적기 (센서는 고르면 켜짐)
+  const spec = buildSpec({ kind: 'lab', template: 'led', answers: templateAnswers('led') });
+  assert.ok(!spec.skills.includes('bluetooth') && spec.skills.includes('labGraph'));
+  assert.match(specToWorkload(spec), /실험 틀: 🔆 LED 로 플랑크 상수 구하기/);
+});
+
+test('실험 틀의 연습 장치 종류는 📶 블루투스 모듈에 있는 것만', async () => {
+  const src = await (await import('node:fs/promises')).readFile(new URL('../public/modules/bluetooth.js', import.meta.url), 'utf8');
+  const withSensor = LAB_TEMPLATES.filter((t) => t.sensor);
+  assert.deepEqual(withSensor.map((t) => t.id), ['cart', 'led']);
+  for (const t of withSensor) {
+    assert.match(src, new RegExp(`\\n\\s+${t.sensor.kind}: \\(t`), t.sensor.kind);
+    assert.ok(t.sensor.how.includes(`app.ble.practice('${t.sensor.kind}')`));
+    assert.ok(!/app\.|practice|fit/.test(t.sensor.easy), '요청서 줄은 쉬운 말로');
+  }
+});
