@@ -328,7 +328,8 @@
       ],
       "lib": [
         "lib/layout-ops.js",
-        "lib/project.js"
+        "lib/project.js",
+        "lib/agents-md.js"
       ],
       "ai": [],
       "data": [
@@ -471,7 +472,7 @@
       "group": "parts",
       "icon": "🧩",
       "title": "스킬·모듈(넣는 기능)",
-      "what": "인쇄·백업·명단·양식 분석·성적·모둠·타이머·구글 시트·QR + 모듈(블루투스, AI 채팅). 켜면 앱에 런타임이 들어감.",
+      "what": "인쇄·백업·명단·양식 분석·성적·모둠·타이머·구글 시트·QR + 모듈(블루투스, AI 채팅, 📈 실험 그래프, ❤ 카메라 맥박). 켜면 앱에 런타임이 들어감.",
       "ui": [
         "상단 🧩 스킬",
         "길잡이 넣을 기능 고르기"
@@ -482,7 +483,9 @@
         "public/skills-more.js",
         "public/modules/index.js",
         "public/modules/bluetooth.js",
-        "public/modules/ai-chat.js"
+        "public/modules/ai-chat.js",
+        "public/modules/lab-graph.js",
+        "public/modules/camera-pulse.js"
       ],
       "routes": [
         "GET /api/skills",
