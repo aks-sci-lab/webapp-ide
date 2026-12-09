@@ -3,12 +3,14 @@
 // 대화창의 막연한 요청도 같은 모양의 작은 팝업으로 구체화한다. 순수 로직은 guide.js.
 import { addMissingToSpec } from './guide-missing.js';
 import { $, api, esc, toast } from './ui-core.js';
+import { buildStageList } from './chatflow.js';
 import {
   APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
   buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
-  recommendModules, applyModulesToSpec, detectLab, labAnswersFor, templateAnswers,
+  recommendModules, applyModulesToSpec, detectLab, labAnswersFor, labStartAnswers, labUsesSensor, EXTRA_SCREENS,
 } from './guide.js';
-import { LAB_TEMPLATES, GRAPH_SHAPES, labTemplate, detectTemplate, shapeSvg } from './lab-templates.js';
+import { LAB_TEMPLATES, labTemplate, detectTemplate, shapeSvg, graphCaption, templateFor } from './lab-templates.js';
+import { understood, understoodInSpec } from './guide-understood.js';
 import { SKILLS, recommendSkills } from './skills.js';
 import { qualityOn, setQualityOn, qualitySummaryHtml } from './quality-ui.js';
 
@@ -66,6 +68,7 @@ function openSheet() {
   sheet.hidden = false;
   requestAnimationFrame(() => sheet.classList.add('on'));
   render();
+  hooks.onSheet?.();
 }
 
 export function closeSheet() {
@@ -73,7 +76,9 @@ export function closeSheet() {
   sheet.classList.remove('on');
   closePop();
   setTimeout(() => { if (!sheet.classList.contains('on')) sheet.hidden = true; }, 220);
+  document.body.classList.remove('gd-docked');
   updateStartCard();
+  setTimeout(() => hooks.onSheet?.(), 240);
 }
 
 // 손잡이를 아래로 끌면 닫힘 (휴대폰 바텀시트처럼)
@@ -90,6 +95,8 @@ function bindGrabToClose(grab, panel) {
     y0 = null;
     panel.style.transition = '';
     panel.style.transform = '';
+    // 확인 목록(만든 뒤)은 닫지 않고 작게 접는다: 미리보기를 보다가 다시 펼칠 수 있게
+    if (G.step === 'check' && Math.abs(dy) > 40) { G.mini = dy > 0; render(); return hooks.onSheet?.(); }
     if (dy > 90 && !G.building) closeSheet();
   };
   grab.addEventListener('pointerup', end);
@@ -161,7 +168,7 @@ const STEP_ORDER = ['kind', 'q', 'design', 'spec', 'build', 'check'];
 function dots() {
   const t = G.kind === 'lab' ? 1 : 0; // 🧪 실험 틀 고르기 한 단계
   const total = 4 + t + G.questions.length;
-  const at = G.step === 'kind' ? 0 : G.step === 'tpl' ? 1 : G.step === 'q' ? 1 + t + G.qi : G.step === 'modules' ? 1 + t + G.questions.length : G.step === 'design' ? 2 + t + G.questions.length : total - 1;
+  const at = G.step === 'kind' ? 0 : G.step === 'tpl' || G.step === 'tplv' ? 1 : G.step === 'q' ? 1 + t + G.qi : G.step === 'modules' ? 1 + t + G.questions.length : G.step === 'design' ? 2 + t + G.questions.length : total - 1;
   if (['build', 'check'].includes(G.step)) return '';
   return `<div class="gd-progress" aria-label="${at + 1}/${total}단계"><i style="width:${Math.round(((at + 1) / total) * 100)}%"></i></div>`;
 }
@@ -172,14 +179,19 @@ function render() {
   const body = sheet.querySelector('.gd-body');
   const foot = sheet.querySelector('.gd-foot');
   sheet.classList.toggle('dock', G.step === 'check');
+  if (G.step !== 'check') G.mini = false;
+  sheet.classList.toggle('mini', Boolean(G.mini));
+  // 넓은 화면: 확인 목록이 미리보기를 덮지 않게 편집 화면을 그만큼 좁힌다 (guide.css body.gd-docked)
+  document.body.classList.toggle('gd-docked', G.step === 'check' && !G.mini);
   const canBack = !G.building && !['kind', 'check'].includes(G.step) && !(G.designOnly && G.step === 'design');
-  const titles = { kind: '무엇을 만들까요?', tpl: '어떤 실험인가요?', q: '골라 주세요', modules: '이런 기능도 넣을까요?', design: G.designOnly ? '디자인 바꾸기' : '어떤 모습이 좋아요?', spec: '이렇게 만들까요?', build: '만드는 중', check: '원하는 대로 됐나요?' };
+  const titles = { kind: '무엇을 만들까요?', tpl: '어떤 실험인가요?', tplv: '이 실험으로 시작할까요?', q: '골라 주세요', modules: '이런 기능도 넣을까요?', design: G.designOnly ? '디자인 바꾸기' : '어떤 모습이 좋아요?', spec: '이렇게 만들까요?', build: G.buildErr ? '잠깐 멈췄어요' : '만드는 중', check: '원하는 대로 됐나요?' };
   head.innerHTML = `${canBack ? '<button type="button" class="gd-icon-btn" data-gd="back" aria-label="뒤로">‹</button>' : '<span class="gd-icon-sp"></span>'}
     <b class="gd-title">🧭 ${esc(titles[G.step] || '')}</b>
     ${G.building ? '<span class="gd-icon-sp"></span>' : '<button type="button" class="gd-icon-btn" data-gd="close" aria-label="닫기">✕</button>'}
+    ${G.step === 'check' ? `<button type="button" class="gd-mini-btn" data-gd="mini" aria-expanded="${!G.mini}">${G.mini ? '▴ 확인 목록 펼치기' : '▾ 접고 앱 보기'}</button>` : ''}
     ${dots()}`;
   body.scrollTop = 0;
-  const r = { kind: renderKind, tpl: renderTpl, q: renderQuestion, modules: renderModules, design: renderDesign, spec: renderSpec, build: renderBuild, check: renderCheck }[G.step];
+  const r = { kind: renderKind, tpl: renderTpl, tplv: renderTplView, q: renderQuestion, modules: renderModules, design: renderDesign, spec: renderSpec, build: renderBuild, check: renderCheck }[G.step];
   const out = r();
   body.innerHTML = out.body;
   foot.innerHTML = out.foot || '';
@@ -212,7 +224,7 @@ function renderTpl() {
   const card = (t) => `<button type="button" class="gd-tpl ${t.id === G.template ? 'on' : ''}" data-tpl="${t.id}" aria-pressed="${t.id === G.template}">
       <span class="gd-tpl-top"><span class="gd-tpl-ic">${t.icon}</span>${guess?.id === t.id ? '<em>적어 준 말과 맞아요</em>' : ''}</span>
       <b>${esc(t.title)}</b><small>${esc(t.short)}</small>
-      <span class="gd-tpl-shape">${shapeSvg(t, 132, 54)}<i>${esc(GRAPH_SHAPES[t.graph.shape].label)}</i></span>
+      <span class="gd-tpl-shape">${shapeSvg(t, 132, 54)}<i>${esc(graphCaption(t).label)}</i></span>
     </button>`;
   return {
     body: `<p class="gd-lead">가까운 실험을 눌러 보세요. 표·그래프 모양·안전 점검이 그 실험에 맞게 미리 채워져서 <b>질문은 3개</b>만 남아요.</p>
@@ -222,10 +234,36 @@ function renderTpl() {
   };
 }
 
-function tplPreviewHtml(t) {
+// 처음 적은 말에서 알아들은 것 (AI 없이 낱말로) — 틀 미리보기와 요청서에 ✓ 칩으로 보인다. spec 을 주면 요청서에 정말 들어갔는지도
+function understoodHtml(spec = null) {
+  const list = spec ? understoodInSpec(G.oneLiner, spec) : understood(G.oneLiner).map((u) => ({ ...u, ok: true }));
+  if (!list.length) return '';
+  const lost = list.filter((u) => !u.ok);
+  const chips = `<div class="gd-got-chips">${list.map((u) => `<span class="gd-got-chip ${u.ok ? '' : 'off'}" title="${esc(u.into)}">${u.ok ? '✓' : '✕'} ${esc(u.icon)} ${esc(u.label)}</span>`).join('')}</div>`;
+  // 요청서에서는 한 줄로 접어 둔다 (화면 카드가 아래로 밀리지 않게). 빠진 것이 있으면 펼쳐서 보여 준다
+  if (spec) {
+    return `<details class="gd-got" ${lost.length ? 'open' : ''}><summary><b>${lost.length ? `⚠️ 말씀하신 ${list.length}가지 가운데 ${lost.length}가지가 요청서에 빠져 있어요` : `✅ 말씀하신 ${list.length}가지를 알아듣고 요청서에 넣었어요`}</b></summary>
+      ${chips}
+      <small>${lost.length ? '✕ 표시가 빠진 것이에요. ‹ 뒤로 가서 그 보기를 다시 고르거나, 아래 “＋ 기능 더하기”로 넣을 수 있어요.' : '더 적으신 것은 아래 카드에서 확인하고, 만든 뒤에 대화로 더해도 돼요.'}</small>
+    </details>`;
+  }
+  return `<div class="gd-got"><b>✅ 말씀하신 것 가운데 알아들은 것</b>
+      ${chips}
+      <small>나머지는 다음 질문에서 고르고, 더 적으신 것은 요청서에서 확인하거나 만든 뒤에 대화로 더할 수 있어요.</small>
+    </div>`;
+}
+
+// 실험 틀 미리보기: 팝업이 아니라 길잡이 시트 안의 한 단계 (‹ 뒤로 = 다른 실험 보기)
+function tplPreviewHtml(t0) {
+  // 센서 장치(📶 블루투스)로 잰다고 했으면 준비물·안전 점검을 센서에 맞는 글로 (유리 온도계 기준 글이 나오지 않게)
+  const sensor = labUsesSensor({ template: t0.id, oneLiner: G.oneLiner, answers: G.template === t0.id ? G.answers : labAnswersFor(G.oneLiner) });
+  const t = templateFor(t0, { sensor });
+  const cap = graphCaption(t);
   const li = (arr) => arr.map((x) => `<li>${esc(x)}</li>`).join('');
   return `<div class="gd-tplv">
-      <div class="gd-tplv-graph">${shapeSvg(t, 240, 92)}<span><b>${esc(GRAPH_SHAPES[t.graph.shape].label)}</b><small>${esc(t.graph.x)} → ${esc(t.graph.y)}</small></span></div>
+      <h3 class="gd-tplv-name"><span>${t.icon}</span>${esc(t.title)}${sensor ? '<em>📶 센서 장치로 재기</em>' : ''}</h3>
+      ${understoodHtml()}
+      <div class="gd-tplv-graph">${shapeSvg(t, 240, 92)}<span><b>${esc(cap.label)}</b><small>${esc(cap.desc)}</small><small>${esc(t.graph.x)} → ${esc(t.graph.y)}</small></span></div>
       <p class="gd-tplv-goal">🎯 ${esc(t.goal)}</p>
       <div class="gd-tplv-sec"><b>📋 측정값 표</b><div class="gd-tplv-cols">${t.table.map((c) => `<span>${esc(c)}</span>`).join('')}</div></div>
       <details class="gd-tplv-sec" open><summary><b>🦺 안전 점검</b></summary><ul>${li(t.safety)}</ul></details>
@@ -236,24 +274,36 @@ function tplPreviewHtml(t) {
     </div>`;
 }
 
-async function pickTemplate(id) {
+function renderTplView() {
+  if (G.loading) return renderKind();
+  const t = labTemplate(G.tplView);
+  if (!t) { G.step = 'tpl'; return renderTpl(); }
+  return {
+    body: tplPreviewHtml(t),
+    foot: '<button type="button" class="gd-btn ghost" data-gd="tplOther">다른 실험 보기</button><button type="button" class="gd-btn primary wide" data-gd="tplStart">이 실험으로 시작</button>',
+  };
+}
+
+function pickTemplate(id) {
   if (id === '__free') {
     G.template = '';
     G.tplPicked = true;
     G.answers = { ...labAnswersFor(G.oneLiner) };
     return loadQuestions();
   }
-  const t = labTemplate(id);
+  if (!labTemplate(id)) return;
+  G.tplView = id;
+  G.step = 'tplv';
+  render();
+}
+
+function startTemplate() {
+  const t = labTemplate(G.tplView);
   if (!t) return;
-  const r = await pop({ title: `${t.icon} ${t.title}`, html: tplPreviewHtml(t), options: [], okLabel: '이 실험으로 시작', cancelLabel: '다른 실험 보기' });
-  if (!r?.ok) return;
   G.template = t.id;
   G.tplPicked = true;
-  // 틀의 처음 값 + 적어 준 말의 센서 낱말(블루투스 등)
-  const extra = labAnswersFor(G.oneLiner).measure || [];
-  const a = templateAnswers(t.id);
-  a.measure = [...new Set([...(a.measure || []), ...extra.filter((x) => x === 'sensor')])];
-  G.answers = { ...a, ...(G.answers.use ? { use: G.answers.use } : {}) };
+  // 틀의 처음 값 + 적어 준 말에서 알아들은 것(센서 장치·AI 와 보고서 쓰기·전자칠판)
+  G.answers = labStartAnswers(t.id, G.oneLiner, G.answers);
   G.design = null;
   return loadQuestions();
 }
@@ -297,9 +347,12 @@ function mockHtml(design, spec) {
   const d = normalizeDesign(design);
   const t = designTokens(d);
   const style = Object.entries(t).map(([k, v]) => `${k}:${v}`).join(';');
-  const screens = (spec?.screens?.length ? spec.screens : [{ title: '첫 화면', items: [{ text: '기능 1' }, { text: '기능 2' }] }]).slice(0, 4);
+  // 탭은 모든 화면을 보여 준다 (전자칠판 수업 화면·보고서 쓰기 화면이 빠져 보이지 않게). 선생님 화면에는 🧑‍🏫, 본보기 내용은 학생 첫 화면으로
+  const all = (spec?.screens?.length ? spec.screens : [{ title: '첫 화면', items: [{ text: '기능 1' }, { text: '기능 2' }] }]).slice(0, 6);
+  const first = Math.max(0, all.findIndex((s) => !EXTRA_SCREENS[s.id]?.teacher));
+  const screens = [all[first], ...all.filter((_, i) => i !== first)];
   const items = (screens[0].items || []).slice(0, 3);
-  const tabs = screens.map((s, i) => `<span class="${i === 0 ? 'on' : ''}">${esc(s.title)}</span>`).join('');
+  const tabs = all.map((s, i) => `<span class="${i === first ? 'on' : ''}">${EXTRA_SCREENS[s.id]?.teacher ? '🧑‍🏫 ' : ''}${esc(s.title)}</span>`).join('');
   return `<div class="gd-mock nav-${d.nav}" style="${esc(style)}">
     <div class="gd-mock-top">${esc(spec?.title || '내 앱')}</div>
     ${d.nav === 'top' ? `<div class="gd-mock-tabs">${tabs}</div>` : ''}
@@ -323,8 +376,10 @@ function renderDesign() {
   return {
     body: `<p class="gd-lead">${G.designOnly ? '고르면 바로 아래 그림이 바뀌어요. "바로 적용"을 누르면 앱에도 바로 바뀌어요(AI 없이).' : '눌러 보면 아래 그림이 바로 바뀌어요. 마음에 드는 걸로 골라 주세요.'}</p>
       <div class="gd-mock-wrap">${mockHtml(d, specForMock)}</div>
+      ${specForMock.screens.length > 1 ? `<p class="gd-mock-screens"><b>화면 ${specForMock.screens.length}개</b>${specForMock.screens.map((sc) => `<span>${EXTRA_SCREENS[sc.id]?.teacher ? '🧑‍🏫 ' : ''}${esc(sc.title)}</span>`).join('')}</p>` : ''}
       ${row('mood', '분위기', DESIGN_MOODS, (x) => `<span class="gd-sw" style="background:${x.tokens['--bg']};border-color:${x.tokens['--border']}"><i style="background:${x.tokens['--primary']}"></i></span>${esc(x.label)}`)}
       ${row('size', '글씨', DESIGN_SIZES, (x) => `<span class="gd-aa" style="font-size:${Math.round(x.px * 0.9)}px">가</span>${esc(x.label)}`)}
+      ${specForMock.screens.some((sc) => EXTRA_SCREENS[sc.id]?.teacher) ? '<p class="gd-dnote">🧑‍🏫 전자칠판에 띄우는 수업 화면은 큰 화면에 맞춰 저절로 아주 크게 보여요. 여기서 고르는 글씨는 <b>학생 화면</b>에 쓰여요.</p>' : ''}
       ${row('corner', '모서리', DESIGN_CORNERS, (x) => `<span class="gd-corner" style="border-radius:${Math.min(x.px, 12)}px"></span>${esc(x.label)}`)}
       ${row('nav', '화면 이동', DESIGN_NAVS, (x) => `<span class="gd-navic n-${x.id}"><i></i></span>${esc(x.label)}`)}`,
     foot: G.designOnly
@@ -340,6 +395,7 @@ function renderSpec() {
     body: `<p class="gd-lead">고른 내용을 쉬운 말 요청서로 정리했어요. 기능 카드를 <b>꾹 눌러 끌면</b> 순서나 화면을 옮길 수 있고, <b>누르면</b> 고치거나 뺄 수 있어요.</p>
       <button type="button" class="gd-spec-title" data-gd="renameApp"><span>앱 이름</span><b>${esc(s.title)}</b><i>✏️</i></button>
       ${s.oneLiner ? `<p class="gd-quote">“${esc(s.oneLiner)}”</p>` : ''}
+      ${understoodHtml(s)}
       ${G.missingBusy ? '<p class="gd-missing-wait"><span class="gd-spin"></span> 처음 적으신 말에서 빠진 것이 없는지 보는 중…</p>' : ''}
       ${G.missing?.length ? `<div class="gd-missing"><b>💡 처음 적으신 말에 있는데 요청서에 빠진 것 같아요</b>
         ${G.missing.map((m, i) => `<button type="button" class="gd-missing-item" data-gd="addMissing" data-i="${i}"><span>＋</span><span>${esc(m.text)}<small>${m.newScreen ? '새 화면 ' : ''}“${esc(m.screen)}”에</small></span></button>`).join('')}
@@ -362,28 +418,25 @@ function renderSpec() {
 
 function renderBuild() {
   if (G.buildErr) {
+    // 칸을 만들다가 멈췄으면 처음부터 다시 하지 않고 남은 칸만 이어서 만들 수 있게
+    const left = hooks.interrupted?.();
     return {
-      body: `<div class="gd-wait err"><b>😥 만들다가 멈췄어요</b><p>${esc(G.buildErr)}</p></div>`,
-      foot: `${/AI|연결|키|모델/.test(G.buildErr) ? '<button type="button" class="gd-btn" data-gd="openSettings">⚙️ AI 연결하기</button>' : ''}<button type="button" class="gd-btn ghost" data-gd="backToSpec">요청서로</button><button type="button" class="gd-btn primary" data-gd="build">다시 해 보기</button>`,
+      body: `<div class="gd-wait err"><b>😥 만들다가 멈췄어요</b>${left ? `<p class="gd-left"><b>${esc(left.text)}</b> ${esc(left.keep)}</p>` : ''}<p>${esc(G.buildErr)}</p></div>`,
+      foot: `${/AI|연결|키|모델/.test(G.buildErr) ? '<button type="button" class="gd-btn" data-gd="openSettings">⚙️ AI 연결하기</button>' : ''}<button type="button" class="gd-btn ghost" data-gd="backToSpec">요청서로</button>${left
+        ? '<button type="button" class="gd-btn primary" data-gd="resumeBuild">▶ 멈춘 곳부터 이어서 만들기</button>'
+        : '<button type="button" class="gd-btn primary" data-gd="build">다시 해 보기</button>'}`,
     };
   }
   const p = hooks.progress?.() || {};
   const pct = p.total ? Math.round((p.current / p.total) * 100) : null;
-  const stages = ['요청서 저장', G.quality ? '설계서·화면 설계' : '화면 설계', '화면 배치', '화면마다 만들기', '자동 점검·고치기', ...(G.quality || G.polishing ? ['앱 전체 보며 다듬기'] : [])];
-  const at = stageIndex(p.label || G.stage || '');
+  // 끝난 단계 ✓ · 지금 단계 (돌아가는 표시) · 남은 단계 ○ — 단계는 뒤로 가지 않는다 (chatflow.js)
+  const list = buildStageList({ label: p.label || G.stage || '', prevAt: G.stageAt || 0, quality: G.quality, polishing: G.polishing, current: p.current, total: p.total });
+  G.stageAt = list.at;
   return {
-    body: `<div class="gd-wait"><span class="gd-spin"></span><b>${esc(p.label || G.stage || '준비 중…')}</b>${pct !== null ? `<div class="gd-progress big"><i style="width:${pct}%"></i></div>` : ''}<p>${p.elapsedSec ? `${p.elapsedSec}초 지났어요. ` : ''}몇 분 걸려요. 창을 닫지 말고 기다려 주세요.</p></div>
-      <ol class="gd-stages">${stages.map((s, i) => `<li class="${i < at ? 'done' : i === at ? 'on' : ''}">${i < at ? '✓' : i === at ? '…' : '○'} ${s}</li>`).join('')}</ol>`,
+    body: `<div class="gd-wait"><span class="gd-spin"></span><b>${esc(String(p.label || G.stage || '준비 중…').replace(/^\d\/\d\s*/, ''))}</b>${pct !== null ? `<div class="gd-progress big"><i style="width:${pct}%"></i></div>` : ''}<p>${p.elapsedSec ? `${p.elapsedSec}초 지났어요. ` : ''}몇 분 걸려요. 창을 닫지 말고 기다려 주세요.</p></div>
+      <ol class="gd-stages">${list.items.map((it) => `<li class="${it.state === 'todo' ? '' : it.state}">${it.state === 'done' ? '<span class="gd-st">✓</span>' : it.state === 'on' ? '<span class="gd-st"><i class="gd-spin sm"></i></span>' : '<span class="gd-st">○</span>'} ${esc(it.text)}${it.state === 'done' ? '<small>끝</small>' : it.state === 'on' ? '<small>하는 중</small>' : ''}</li>`).join('')}</ol>`,
     foot: '<button type="button" class="gd-btn ghost wide" data-gd="abort">⏹ 그만 만들기</button>',
   };
-}
-function stageIndex(label) {
-  if (/다듬|살펴보는/.test(label)) return 5;
-  if (/점검|검증|시나리오|수정 중/.test(label)) return 4;
-  if (/제작|만드는|구현/.test(label)) return 3;
-  if (/배치|반영|분배|백업/.test(label)) return 2;
-  if (/설계|추천|레이아웃/.test(label)) return 1;
-  return 0;
 }
 
 function renderCheck() {
@@ -391,7 +444,7 @@ function renderCheck() {
   if (!s) return { body: '<p class="gd-lead">아직 요청서가 없어요.</p>', foot: '<button type="button" class="gd-btn primary wide" data-gd="restart">🧭 처음부터 만들기</button>' };
   const down = s.screens.flatMap((sc) => sc.items).filter((it) => it.vote === 'down');
   return {
-    body: `${G.qualityHtml || ''}<p class="gd-lead">왼쪽 미리보기에서 직접 눌러 보고, <b>다른 것만 👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요. 나머지는 누르지 않아도 돼요.</p>
+    body: `${G.qualityHtml || ''}<p class="gd-lead">미리보기에서 직접 눌러 보고, <b>다른 것만 👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요. 나머지는 누르지 않아도 돼요.</p>
       ${s.screens.flatMap((sc) => sc.items).some((it) => !it.vote) ? '<button type="button" class="gd-btn wide gd-allok" data-gd="allOk">👍 나머지는 전부 됐어요</button>' : ''}
       ${s.screens.map((sc) => `<div class="gd-cgroup"><b class="gd-cg-title">${esc(sc.title)}</b>${sc.items.map((it) => `<div class="gd-citem ${it.vote || ''}">
         <span class="gd-citem-t">${esc(it.text)}${it.vote === 'down' && it.reason ? `<small>${esc(FIX_REASONS.find((r) => r.id === it.reason)?.label || '')}</small>` : ''}</span>
@@ -419,6 +472,7 @@ function back() {
     return render();
   }
   if (G.step === 'tpl') { G.step = 'kind'; return render(); }
+  if (G.step === 'tplv') { G.step = 'tpl'; return render(); }
   if (G.step === 'modules') { G.step = 'q'; G.qi = G.questions.length - 1; return render(); }
   if (G.step === 'design') { G.step = 'modules'; return render(); }
   if (G.step === 'spec') { G.step = 'design'; return render(); }
@@ -440,10 +494,10 @@ function nextQuestion() {
 function toTemplates() {
   G.step = 'tpl';
   G.questions = [];
-  render();
-  // 적어 준 말이 틀과 맞으면 그 틀 미리보기를 바로 띄운다 (한 번만 누르면 시작)
+  // 적어 준 말이 틀과 맞으면 그 틀 미리보기 단계로 바로 간다 (한 번만 누르면 시작). 팝업을 겹쳐 띄우지 않고 같은 시트 안에서
   const guess = detectTemplate(G.oneLiner);
-  if (guess && !G.tplPicked) setTimeout(() => G.step === 'tpl' && pickTemplate(guess.id), 150);
+  if (guess && !G.tplPicked) return pickTemplate(guess.id);
+  render();
 }
 
 async function loadQuestions() {
@@ -514,6 +568,8 @@ async function startBuild() {
   G.step = 'build';
   G.building = true;
   G.buildErr = '';
+  G.stageAt = 0;
+  G.polishing = false;
   G.stage = '요청서를 저장하는 중…';
   render();
   clearInterval(progTimer);
@@ -552,6 +608,7 @@ async function startPolish() {
   G.building = true;
   G.polishing = true;
   G.buildErr = '';
+  G.stageAt = 5;
   G.stage = '🔍 앱 전체를 살펴보는 중…';
   render();
   clearInterval(progTimer);
@@ -568,6 +625,40 @@ async function startPolish() {
   G.building = false;
   G.polishing = false;
   render();
+}
+
+// ▶ 멈춘 곳부터 이어서 만들기: 같은 "만드는 중" 화면에서 남은 칸만 만들고 점검까지 (run 은 editor.js 가 줌)
+export async function guideResume(run) {
+  if (G.building) return;
+  ensureSheet();
+  if (!G.spec) {
+    const st = await api('GET', '/api/guide').catch(() => ({}));
+    if (st.spec) G.spec = normalizeSpec(st.spec);
+  }
+  G.step = 'build';
+  G.building = true;
+  G.polishing = false;
+  G.buildErr = '';
+  G.stageAt = 3;
+  G.stage = '멈춘 곳부터 이어서 만드는 중…';
+  if (sheet.hidden) openSheet(); else render();
+  clearInterval(progTimer);
+  progTimer = setInterval(() => G.step === 'build' && !G.buildErr && render(), 800);
+  try {
+    await run();
+    G.building = false;
+    clearInterval(progTimer);
+    if (!G.spec) { closeSheet(); return toast('✨ 남은 칸을 다 만들었어요! 미리보기에서 눌러 보세요'); }
+    G.step = 'check';
+    await refreshQuality();
+    render();
+    toast('✨ 다 만들었어요! 미리보기에서 눌러 보고 원하는 대로 됐는지 알려 주세요');
+  } catch (e) {
+    clearInterval(progTimer);
+    G.building = false;
+    G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
+    render();
+  }
 }
 
 async function onClick(ev) {
@@ -658,6 +749,8 @@ async function onClick(ev) {
     return loadQuestions();
   }
   if (a === 'toLab') { G.kind = 'lab'; return toTemplates(); }
+  if (a === 'tplOther') { G.step = 'tpl'; return render(); }
+  if (a === 'tplStart') return startTemplate();
   if (a === 'next') return nextQuestion();
   if (a === 'toDesign') { G.step = 'design'; return render(); }
   if (a === 'toSpec') { ensureSpec(); G.step = 'spec'; saveSpec(); render(); return findMissing(); }
@@ -673,6 +766,8 @@ async function onClick(ev) {
   if (a === 'toggleQuality') { setQualityOn(!qualityOn()); return render(); }
   if (a === 'polish') return startPolish();
   if (a === 'abort') { hooks.abort?.(); return; }
+  if (a === 'mini') { G.mini = !G.mini; render(); return hooks.onSheet?.(); }
+  if (a === 'resumeBuild') return hooks.resume?.();
   if (a === 'openSettings') { closeSheet(); return $('#btnSettings')?.click(); }
   if (a === 'backToSpec') { G.step = 'spec'; G.buildErr = ''; return render(); }
   if (a === 'renameApp') {
@@ -1011,4 +1106,4 @@ export function initGuide(h = {}) {
   updateStartCard();
 }
 
-export const guideState = () => ({ step: G.step, building: G.building, spec: G.spec });
+export const guideState = () => ({ step: G.step, building: G.building, spec: G.spec, open: Boolean(sheet && !sheet.hidden), mini: Boolean(G.mini) });

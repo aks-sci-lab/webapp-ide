@@ -272,3 +272,48 @@
 .gd-missing-item small { display: block; color: #8a6d1a; font-size: 12px; margin-top: 2px; }
 .gd-missing-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
 .gd-missing-wait { display: flex; gap: 8px; align-items: center; color: #777; font-size: 13px; margin: 0 0 10px; }
+
+/* 만드는 중 진행 목록: 끝난 단계 ✓ · 지금 단계(돌아가는 표시) · 남은 단계 ○ */
+.gd-stages li { display: flex; align-items: center; gap: 8px; }
+.gd-stages li small { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }
+.gd-stages li.done small { color: var(--ok); }
+.gd-stages .gd-st { width: 20px; display: inline-grid; place-items: center; flex: none; }
+.gd-stages li.done .gd-st { font-weight: 800; }
+.gd-spin.sm { width: 14px; height: 14px; border-width: 2px; margin: 0; display: block; }
+.gd-wait .gd-left { color: var(--text); }
+
+/* 만든 뒤 확인 목록: 접어서 앱을 보고, 다시 펼친다 (한 시트 안에서) */
+.gd-mini-btn { grid-column: 1 / -1; justify-self: center; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 999px; padding: 5px 14px; font-size: 13px; cursor: pointer; }
+.gd-mini-btn:hover { border-color: var(--accent); }
+.gd-root.dock.mini .gd-body, .gd-root.dock.mini .gd-foot, .gd-root.dock.mini .gd-grab, .gd-root.dock.mini .gd-head > .gd-icon-sp { display: none; }
+/* 접었을 때: 제목 · 펼치기 · 닫기 한 줄짜리 작은 띠 (아래 입력창을 가리지 않게 그 위에 뜬다) */
+.gd-root.dock.mini .gd-head { grid-template-columns: minmax(0, 1fr) auto 40px; padding: 6px 8px 6px 14px; }
+.gd-root.dock.mini .gd-title { text-align: left; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gd-root.dock.mini .gd-mini-btn { grid-column: auto; order: 2; }
+.gd-root.dock.mini .gd-icon-btn { order: 3; }
+@media (max-width: 899px) { .gd-root.dock.mini .gd-sheet { bottom: 76px; width: calc(100vw - 20px); border-radius: 18px; } }
+@media (min-width: 900px) {
+  .gd-root.dock.mini .gd-sheet { top: auto; width: 360px; bottom: 84px; } /* 아래 입력창·보내기 버튼을 가리지 않게 */
+  /* 넓은 화면: 확인 목록 옆에 편집 화면을 좁혀 미리보기가 덮이지 않게 */
+  body.gd-docked .workspace { margin-right: 424px; }
+}
+
+/* 🧪 실험 틀 미리보기 단계 (시트 안) · ✅ 알아들은 것 칩 */
+.gd-tplv-name { margin: 0 0 2px; font-size: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gd-tplv-name span { font-size: 24px; }
+.gd-tplv-name em { font-style: normal; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.gd-got { margin: 0 0 4px; padding: 10px 12px; border-radius: 14px; background: #eefaf3; border: 1px solid #bfe5cf; display: grid; gap: 8px; color: #173b29; }
+.gd-got > b { font-size: 14px; }
+.gd-got-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.gd-got-chip { padding: 5px 10px; border-radius: 999px; background: #fff; border: 1px solid #bfe5cf; font-size: 13px; line-height: 1.3; }
+.gd-got-chip.off { background: #fff4f4; border-color: #f0c2c2; color: #8a2c2c; }
+.gd-got small { font-size: 12px; line-height: 1.5; color: #3d6a52; }
+.gd-screens ~ .gd-got, .gd-quote + .gd-got { margin-bottom: 12px; }
+.gd-dnote { margin: -4px 0 12px; padding: 8px 12px; border-radius: 12px; background: var(--accent-soft); font-size: 13px; line-height: 1.5; }
+.gd-got > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 14px; }
+.gd-got > summary::-webkit-details-marker { display: none; }
+.gd-got > summary::after { content: '펼치기 ▾'; margin-left: auto; font-size: 12px; color: #3d6a52; white-space: nowrap; }
+.gd-got[open] > summary::after { content: '접기 ▴'; }
+.gd-mock-screens { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin: 8px 0 14px; font-size: 13px; }
+.gd-mock-screens b { color: var(--muted); font-weight: 600; }
+.gd-mock-screens span { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }

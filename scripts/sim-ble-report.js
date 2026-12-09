@@ -146,6 +146,12 @@ async function runGuide() {
       if (await p.$('.gd-pop-card [data-pop="ok"]')) await p.click('.gd-pop-card [data-pop="ok"]'); else await p.locator('.gd-pop-opt').first().click();
       continue;
     }
+    // 적어 준 말과 맞는 실험 틀 미리보기 단계 (시트 안): 그대로 시작
+    if (await vis('[data-gd="tplStart"]')) {
+      pops.push((await p.locator('.gd-tplv').innerText().catch(() => '')).replace(/\n+/g, ' | ').slice(0, 600)); await shot('길잡이_틀미리보기');
+      await p.click('[data-gd="tplStart"]');
+      continue;
+    }
     if (await vis('.gd-wait')) { const w = await p.locator('.gd-wait').innerText().catch(() => ''); if (/멈췄어요/.test(w)) { step('길잡이 멈춤', { w }); return false; } await p.waitForTimeout(2000); continue; }
     if (await vis('.gd-tpl')) {
       const cards = await p.locator('.gd-tpl').allInnerTexts();

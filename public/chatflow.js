@@ -1,0 +1,139 @@
+// 💬 대화로 고치기·만들기 흐름에서 쓰는 순수 함수 (브라우저·시험 공용, 화면을 건드리지 않음)
+//  - 만드는 중 진행 목록: 끝난 단계 ✓ · 지금 단계 · 남은 단계 ○
+//  - 만들다가 멈춘 앱 알아보기
+//  - 계획 카드: 왜 묻는지 · 묻지 않고 실행해도 되는지 · 카드 상태(실행함·취소함·지난 계획)
+//  - 고친 뒤 점검 한 줄
+
+// ───────────── 만드는 중 진행 목록 ─────────────
+export function buildStages({ quality = false, polishing = false } = {}) {
+  return ['요청서 저장', quality ? '설계서·화면 설계' : '화면 설계', '화면 배치', '화면마다 만들기', '자동 점검·고치기', ...(quality || polishing ? ['앱 전체 보며 다듬기'] : [])];
+}
+
+// 진행 글 → 몇 번째 단계인지 (모르는 글이면 -1: 앞 단계를 그대로 둔다)
+export function buildStageIndex(label) {
+  const s = String(label || '');
+  if (/다듬|살펴보는/.test(s)) return 5;
+  if (/점검|검증|시나리오|수정 중|\d단계|써 보|눌러 보|빠르게 보는|안 되는 곳/.test(s)) return 4;
+  if (/제작|만드는|만들기|구현|이어서/.test(s)) return 3;
+  if (/배치|반영|분배|백업|나누는/.test(s)) return 2;
+  if (/설계|추천|레이아웃/.test(s)) return 1;
+  if (/저장|준비/.test(s)) return 0;
+  return -1;
+}
+
+// 목록 한 벌: 단계는 뒤로 가지 않는다 (점검 단계에서 처음 상태처럼 보이던 것 막기). prevAt 은 지난번에 돌려준 at
+export function buildStageList({ label = '', prevAt = 0, quality = false, polishing = false, current = 0, total = 0 } = {}) {
+  const stages = buildStages({ quality, polishing });
+  const at = Math.min(stages.length - 1, Math.max(Number(prevAt) || 0, buildStageIndex(label)));
+  const items = stages.map((text, i) => ({
+    text: i === 3 && total > 0 && at === 3 ? `${text} · 칸 ${Math.min(current, total)}/${total}` : text,
+    state: i < at ? 'done' : i === at ? 'on' : 'todo',
+  }));
+  return { at, items };
+}
+
+// ───────────── 만들다가 멈춘 앱 ─────────────
+// wf: /api/workflow 가 준 것 · leafIds: 내용이 들어갈 칸 · built: 코드가 있는 칸 · marker: 이 기기에 남긴 "만드는 중" 표시
+// 돌려주는 것: null(멈춘 것 없음) 또는 { total, built, left, stage: 'regions'|'check', text }
+export function interruptedBuild({ wf = {}, leafIds = [], built = [], marker = null } = {}) {
+  const leaves = [...new Set(leafIds)];
+  if (!leaves.length || !String(wf?.workload || '').trim()) return null;
+  const has = new Set(built);
+  const planned = (wf.distributed || []).map((d) => d.region).filter((id) => leaves.includes(id));
+  // 할 일을 나눈 칸이 있으면 그 칸만, 아직 나누기 전(배치만 끝남)에 멈췄으면 모든 칸
+  const want = planned.length ? planned : (marker ? leaves : []);
+  const left = want.filter((id) => !has.has(id));
+  if (left.length) {
+    const total = want.length;
+    const done = total - left.length;
+    return {
+      total, built: done, left, stage: 'regions',
+      text: done ? `${total}칸 가운데 ${done}칸을 만들었어요.` : `${total}칸을 만들기 전에 멈췄어요.`,
+      keep: done ? '만든 칸은 그대로 있어요. 처음부터 다시 하지 않고 남은 칸만 이어서 만들 수 있어요.' : '화면 배치까지는 끝났어요. 여기서부터 이어서 칸을 만들 수 있어요.',
+    };
+  }
+  if (marker && marker.stage !== 'done') {
+    return { total: want.length || leaves.length, built: want.length || leaves.length, left: [], stage: 'check', text: '칸은 모두 만들었고, 잘 되는지 점검하다가 멈췄어요.', keep: '만든 칸은 그대로 있어요. 이어서 하면 점검부터 다시 해요.' };
+  }
+  return null;
+}
+
+// AI·서버와 이어진 줄이 끊긴 오류인지 (이럴 때는 "이어서 만들기"를 안내한다)
+export function isConnectionError(message) {
+  return /failed to fetch|networkerror|network error|load failed|econnre|socket hang up|fetch failed|연결이 끊|연결할 수 없|연결하지 못|연결되어 있지|응답이 끝나지 않/i.test(String(message || ''));
+}
+
+// 만든 앱이 스스로 화면을 오가는 탭을 가졌는지: 모든 화면에 다른 화면으로 가는 칸이 있어야 한다
+// (그럴 때만 제작기의 "화면:" 줄을 숨겨도 길을 잃지 않는다). screenCodes: 화면마다 그 화면 칸들의 스크립트 글
+export function appHasOwnTabs(screenCodes = []) {
+  return screenCodes.length > 1 && screenCodes.every((list) => (list || []).some((js) => /\bnavigate\s*\(/.test(String(js || ''))));
+}
+
+// ───────────── 계획 카드 ─────────────
+const on = (list) => (list || []).filter((x) => x && x.enabled !== false && x.valid !== false);
+
+// 묻지 않고 실행하면 안 되는 계획이면 이유(쉬운 말), 괜찮으면 ''
+export function planAskReason(plan) {
+  if (!plan) return '';
+  const del = [...on(plan.deleteRegions), ...on(plan.removeRegions)];
+  if (del.length) return `칸 ${del.length}개를 지우는 계획이라`;
+  if ((plan.steps || []).some((s) => s && s.enabled !== false && /지우|지워|삭제|없애|초기화|비우|빼\s*(?:줘|주세요|고)|제거/.test(String(s.prompt || '')))) return '무언가를 지우는 계획이라';
+  return '';
+}
+
+// 계획에 든 일의 수 (칸 고치기 + 칸 만들기·지우기·옮기기·배치)
+export function planWorkCount(plan) {
+  if (!plan) return 0;
+  return on(plan.steps).length + (plan.newRegions || []).filter((n) => n && n.enabled !== false).length + on(plan.deleteRegions).length + on(plan.removeRegions).length + on(plan.featureMoves).length + (plan.layout?.enabled && plan.layout.valid ? 1 : 0);
+}
+
+// 계획 카드 첫 줄: 왜 바로 하지 않고 묻는지
+export function planWhyLine(plan, { autoRun = false } = {}) {
+  const reason = planAskReason(plan);
+  if (autoRun && reason) return `🙋 ${reason} 실행하기 전에 한 번 여쭤봐요. (지우는 일은 늘 먼저 묻습니다)`;
+  if (autoRun) return '⚡ "묻지 않고 바로 실행"을 켜 두셔서 바로 실행해요. (끄려면 대화칸 위의 "⚡ 바로 실행 켜짐"을 눌러 주세요)';
+  if (reason) return `🙋 ${reason} 먼저 계획을 보여 드려요. 한 칸만 고칠 때는 묻지 않고 바로 고칩니다.`;
+  return '🙋 여러 칸을 함께 고쳐야 해서 먼저 계획을 보여 드려요. 한 칸만 고칠 때는 묻지 않고 바로 고칩니다.';
+}
+
+// 카드에 든 선택지에서 계획 번호 찾기 (없으면 '')
+export function planUidOf(options) {
+  return (options || []).find((o) => o?.action === 'run-plan')?.planUid || '';
+}
+
+// 계획 카드 상태. done: { [uid]: 'ran'|'cancelled'|'running' } · current: 지금 기다리는 계획 { uid, ran } · latestUid: 대화에서 가장 아래 계획
+// 돌려주는 것: 'open'(누를 수 있음) | 'running' | 'ran' | 'cancelled' | 'old'(지난 계획·다시 켠 뒤 사라진 계획)
+export function planCardState({ uid = '', done = {}, current = null, latestUid = '' } = {}) {
+  if (!uid) return 'open';
+  if (done[uid] === 'running' && current?.uid === uid) return 'running';
+  if (done[uid] === 'ran' || done[uid] === 'running') return 'ran';
+  if (done[uid] === 'cancelled') return 'cancelled';
+  if (latestUid && uid !== latestUid) return 'old';
+  if (!current || current.uid !== uid) return 'old';
+  return current.ran ? 'ran' : 'open';
+}
+
+export const PLAN_STATE_TEXT = {
+  running: '⏳ 이 계획을 실행하는 중이에요…',
+  ran: '✓ 실행했어요',
+  cancelled: '✕ 취소한 계획이에요',
+  old: '지난 계획이에요. 다시 하려면 아래 입력창에 새로 적어 주세요.',
+};
+
+// ───────────── 고친 뒤 점검 한 줄 ─────────────
+// counts: countVerifyIssues(report) 가 준 것 · where: 점검한 곳 이름들 · quick: 눌러 보지 않고 빠르게만 봤는지
+export function checkLine(counts, { where = '', quick = false } = {}) {
+  if (!counts) return { kind: 'err', text: '⚠ 고친 뒤 점검을 하지 못했어요. 위쪽 ✅ 점검을 눌러 직접 점검해 주세요.' };
+  const n = Number(counts.totalErrors) || 0;
+  const tail = `${where ? ` (${where})` : ''}${quick ? ' · 빠르게만 봤어요' : ''}`;
+  return n
+    ? { kind: 'err', text: `⚠ 고친 뒤 점검에서 ${n}가지를 찾았어요${tail}` }
+    : { kind: 'ok', text: `✅ 고친 뒤 점검: 문제없어요${tail}` };
+}
+export const isCheckLine = (text) => /^(?:✅ 고친 뒤 점검:|⚠ 고친 뒤 점검에서)/.test(String(text || ''));
+
+// 연달아 고칠 때 점검을 한 번만 돌리게 모으는 도우미: 고친 곳을 더하고, 마지막 것만 실행
+export function mergeFocus(a, b) {
+  if (!a || !b) return null; // 한쪽이 "전체"면 전체
+  return { regions: [...new Set([...(a.regions || []), ...(b.regions || [])])], modules: [...new Set([...(a.modules || []), ...(b.modules || [])])] };
+}

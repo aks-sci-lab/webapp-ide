@@ -58,7 +58,7 @@
       "group": "start",
       "icon": "🧭",
       "title": "길잡이",
-      "what": "앱 종류 카드 → 눌러서 답하는 질문 → 보고 고르는 디자인 → 요청서(끌어 옮기기) → 만들기 → 원하는 대로 됐나요?",
+      "what": "앱 종류 카드 → (실험 수업: 실험 틀 미리보기 단계 · 처음 적은 말에서 알아들은 것 ✓ 칩) → 눌러서 답하는 질문 → 보고 고르는 디자인 → 요청서(끌어 옮기기) → 만들기 → 원하는 대로 됐나요?",
       "ui": [
         "상단 🧭 길잡이",
         "새 프로젝트 첫 화면 시작 카드"
@@ -68,7 +68,8 @@
         "public/guide.js",
         "public/lab-templates.js",
         "public/guide.css",
-        "public/guide-missing.js"
+        "public/guide-missing.js",
+        "public/guide-understood.js"
       ],
       "routes": [
         "GET /api/guide",
@@ -199,16 +200,22 @@
       "group": "edit",
       "icon": "💬",
       "title": "대화창(질문·고치기)",
-      "what": "미리보기 아래 입력창. AI 가 답하거나, 되묻거나(선택지), 실행(고치기·배치·모듈)한다. 막연한 말은 먼저 고르기 팝업. 하네스가 응답을 검사·교정.",
+      "what": "미리보기 아래 입력창. AI 가 답하거나, 되묻거나(선택지), 실행(고치기·배치·모듈)한다. 막연한 말은 먼저 고르기 팝업. 하네스가 응답을 검사·교정. 고친 뒤에는 조용히 점검해 대화칸에 한 줄로 알리고, 계획 카드는 실행·취소한 뒤 누를 수 없게 바뀐다. 만들다가 멈춘 앱은 다시 열면 이어서 만들기를 안내한다(chatflow-ui.js).",
       "ui": [
         "미리보기 아래 입력창 + 오른쪽 📡 대화 현황",
-        "🎯 요소 찍어 수정"
+        "🎯 요소 찍어 수정",
+        "계획 카드의 \"다음부터는 묻지 않고 바로 실행\" · 대화칸 위 \"⚡ 바로 실행 켜짐\"(끄기)",
+        "고친 뒤 점검 한 줄의 \"결과 보기\"(→ ✅ 점검 창)",
+        "미리보기 자리의 \"만들다가 멈췄어요 · ▶ 멈춘 곳부터 이어서 만들기\" 카드"
       ],
       "client": [
         "public/editor.js#runPreviewPrompt",
         "public/smart-router.js",
         "public/inspect-edit.js",
-        "public/image-attach.js"
+        "public/image-attach.js",
+        "public/chatflow.js",
+        "public/chatflow-ui.js",
+        "public/chatflow.css"
       ],
       "routes": [
         "POST /api/chat/ask",
@@ -245,7 +252,9 @@
         "region-build"
       ],
       "uses": [
-        "app-map"
+        "app-map",
+        "verify",
+        "workflow"
       ]
     },
     {
@@ -1223,7 +1232,7 @@
       "features": [
         "verify"
       ],
-      "evidence": "상단 🤖 AI 검증 봇(대화상자) · 🛠 ✅ 전체 자동 점검(오른쪽 칸 검증 세션) · 7단계 ⑥ · 검증 세션 버튼. ♿·🛡·🧪 예시 자료·🧪 테스트 편집도 각각 따로 창.",
+      "evidence": "상단 ✅ 점검(대화상자 '✅ 앱 점검') · 🛠 ✅ 전체 자동 점검(오른쪽 칸 검증 세션) · 7단계 ⑥ · 검증 세션 버튼. ♿·🛡·🧪 예시 자료·🧪 테스트 편집도 각각 따로 창.",
       "fix": "'점검' 버튼 하나 → 한 결과 화면(문제 카드 → 눌러서 고치기).",
       "source": "code",
       "status": "open"
