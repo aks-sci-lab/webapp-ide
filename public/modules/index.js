@@ -10,5 +10,6 @@
 import bluetooth from './bluetooth.js';
 import aiChat from './ai-chat.js';
 import labGraph from './lab-graph.js';
+import cameraPulse from './camera-pulse.js';
 
-export const MODULES = [bluetooth, aiChat, labGraph];
+export const MODULES = [bluetooth, aiChat, labGraph, cameraPulse];
