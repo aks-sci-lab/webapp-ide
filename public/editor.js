@@ -5512,6 +5512,10 @@ document.addEventListener('click', (ev) => {
     if (opt.action === 'export') return $('#btnExport')?.click();
     if (opt.action === 'run-plan') {
       if (!proj.plan?.steps?.length) return toast('실행할 대기 중인 계획이 없습니다', true);
+      // 예전 답에 남은 "이 계획대로 실행"을 다시 누르면 지난 계획이 한 번 더 돌던 것을 막는다
+      if (opt.planUid && opt.planUid !== proj.plan.uid) return toast('지난 계획이에요. 가장 아래의 새 계획에서 골라 주세요', true);
+      if (proj.plan.ran) return toast('이 계획은 이미 실행했어요. 다시 하려면 요청을 새로 보내 주세요', true);
+      proj.plan.ran = true;
       setLiveState('계획 실행 중…', true);
       pushLiveActivity('run', `⚡ 승인됨 — ${proj.plan.steps.length}개 단계 수정 실행 중…`, { session: 'integrated' });
       runPlan().then(() => {
@@ -5534,7 +5538,11 @@ document.addEventListener('click', (ev) => {
       if (inp) { inp.value = ''; inp.focus(); inp.placeholder = '💬 수정 계획의 방향을 어떻게 바꿀지 적어 주세요…'; }
       return;
     }
-    runPreviewPrompt({ overrideText: opt.prompt || opt.title, overrideMode: opt.action === 'ask' ? 'question' : 'edit' });
+    // 되묻는 답에서 미뤄 둔 기능 켜기는 이 선택지를 고를 때 함께 한다
+    (async () => {
+      if (opt.modules?.length) await applyModuleChanges(opt.modules);
+      runPreviewPrompt({ overrideText: opt.prompt || opt.title, overrideMode: opt.action === 'ask' ? 'question' : 'edit' });
+    })();
   }
   const prArcBtn = ev.target.closest?.('[data-pr-archive]');
   if (prArcBtn) {
@@ -5677,6 +5685,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const focus = { regions: targets.filter((t) => region(t)), modules: [] };
       if (focus.regions.length) pushLiveActivity('run', `🗺 기능 지도: ${focus.regions.map((t) => region(t)?.title || t).join(', ')} 와(과) 이어진 곳만 보고 계획합니다`, { session: 'integrated' });
       proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}) });
+      if (proj.plan) proj.plan.uid = `p${Date.now().toString(36)}`;
       const steps = proj.plan?.steps || [];
       const cleanDesc = (st) => {
         const raw = String(st.why || st.summary || st.prompt || '').split('\n')[0].trim();
@@ -5695,7 +5704,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         session: 'integrated',
         replyType: 'plan',
         options: steps.length ? [
-          { title: `이 계획대로 실행 (${steps.length}개 단계)`, desc: '안내된 영역들을 순서대로 수정하고 미리보기에 반영합니다.', action: 'run-plan', prompt: '' },
+          { title: `이 계획대로 실행 (${steps.length}개 단계)`, desc: '안내된 영역들을 순서대로 수정하고 미리보기에 반영합니다.', action: 'run-plan', prompt: '', planUid: proj.plan?.uid },
           { title: '방향 수정 의견 보내기', desc: '계획을 실행하지 않고 아래 입력창에 원하는 방향을 추가로 알려줍니다.', action: 'focus-input', prompt: '' },
           { title: '계획 취소', desc: '이번 수정 계획을 취소합니다.', action: 'cancel-plan', prompt: '' },
         ] : [],

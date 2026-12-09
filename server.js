@@ -1,3 +1,4 @@
+import { looseJson } from './lib/loose-json.js';
 import express from 'express';
 import fs from 'node:fs/promises';
 import { watch as fsWatch } from 'node:fs';
@@ -1018,14 +1019,33 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
     `\n\n# 사용자 배치 수정 요청\n${instruction}\n\n# 출력 형식 (다른 설명 없이 JSON 만, 모든 기존 영역 ID 를 정확히 한 번씩 포함)\n` +
     `{"summary":"바뀐 배치 한 줄 설명","layout":{"fill":${Boolean(g.fill)},"rows":[{"height":1,"cells":[{"id":"${regs[0].id}","width":12}]}]}}`;
 
-  let text = '';
-  for await (const ev of runProvider(await getSettings(), { prompt, system: '당신은 UI 레이아웃 디자이너입니다. 사용자의 배치 수정 요청에 맞게 기존 영역 ID 들을 12열 그리드 rows JSON 으로 재배치합니다. JSON 만 출력하세요.' }, { purpose: 'plan-layout-fix' })) {
-    if (ev.type === 'final') text = ev.text;
+  const system = '당신은 UI 레이아웃 디자이너입니다. 사용자의 배치 수정 요청에 맞게 기존 영역 ID 들을 12열 그리드 rows JSON 으로 재배치합니다. JSON 만 출력하세요.';
+  const ask = async (p) => {
+    let t = '';
+    for await (const ev of runProvider(await getSettings(), { prompt: p, system }, { purpose: 'plan-layout-fix' })) {
+      if (ev.type === 'final') t = ev.text;
+    }
+    return t;
+  };
+  // 약한 AI 는 JSON 을 깨뜨리거나(설명·끝 쉼표·잘림) 영역을 빠뜨린다 → 너그럽게 읽고, 그래도 안 되면 이유를 알려 한 번 더 묻는다
+  const tryRead = (t) => {
+    const parsed = looseJson(t, 'object');
+    if (!parsed) return { error: 'JSON 을 읽을 수 없었습니다' };
+    const rows = (parsed.layout || parsed).rows;
+    if (!Array.isArray(rows) || !rows.length) return { error: 'rows 배열이 없습니다' };
+    const seen = JSON.stringify(rows);
+    const missing = regs.map((r) => r.id).filter((id) => !seen.includes(`"${id}"`));
+    if (missing.length) return { error: `빠진 영역: ${missing.join(', ')}` };
+    return { parsed };
+  };
+  let text = await ask(prompt);
+  let got = tryRead(text);
+  if (got.error) {
+    text = await ask(`${prompt}\n\n# 앞 응답의 문제\n${got.error}. 모든 영역 ID 를 정확히 한 번씩 넣은 JSON 하나만 다시 출력하세요.`);
+    got = tryRead(text);
   }
-  const i = text.indexOf('{');
-  const j = text.lastIndexOf('}');
-  if (i < 0 || j <= i) throw new Error('AI 응답에서 레이아웃 JSON 을 찾지 못했습니다');
-  const parsed = JSON.parse(text.slice(i, j + 1));
+  if (got.error) throw new Error(`AI 가 배치를 알맞게 주지 못해 그대로 두었습니다 (${got.error}). 요청을 조금 더 짧게 적어 다시 해 보세요`);
+  const parsed = got.parsed;
   const nextGrid = layoutFromRows(parsed.layout || parsed, regs.map((r) => r.id));
 
   await project.backupLayout();
@@ -1757,13 +1777,8 @@ ${relatedCode(b.html, appJs, 2500) || '(없음)'}
   for await (const ev of runProvider(await getSettings(), { prompt, system: '당신은 웹앱 UI 를 분석해 기능을 한국어로 간결하게 설명하는 도우미입니다. JSON 만 출력합니다.' }, { purpose: 'describe', region: id })) {
     if (ev.type === 'final') text = ev.text;
   }
-  const json = text.slice(text.indexOf('['), text.lastIndexOf(']') + 1);
-  let list;
-  try {
-    list = JSON.parse(json);
-  } catch {
-    throw new Error('AI 응답을 해석하지 못했습니다. 다시 시도하세요');
-  }
+  const list = looseJson(text, 'array');
+  if (!list) throw new Error('AI 응답을 해석하지 못했습니다. 다시 시도하세요');
   const notes = await project.readFeatureNotes(id);
   for (const item of list) {
     const b = a.blocks[Number(item.index)];
@@ -1956,10 +1971,7 @@ ${transcript}`;
   }, { purpose: 'describe' })) {
     if (ev.type === 'final') text = ev.text;
   }
-  const s = text.indexOf('{');
-  const e = text.lastIndexOf('}');
-  if (s >= 0 && e > s) return JSON.parse(text.slice(s, e + 1));
-  return null;
+  return looseJson(text, 'object');
 }
 
 app.get('/api/chat/memory', wrap(async (req, res) => {
@@ -2487,10 +2499,9 @@ ${regions.join('\n\n')}
   for await (const ev of runProvider(await getSettings(), { prompt, system: '당신은 웹앱 QA 엔지니어입니다. 실제 DOM 선택자만 사용해 정확한 JSON 배열만 출력합니다.' }, { purpose: 'tests-gen' })) {
     if (ev.type === 'final') text = ev.text;
   }
-  const start = text.indexOf('[');
-  const end = text.lastIndexOf(']');
-  if (start < 0 || end <= start) throw new Error('AI 응답에서 테스트 JSON 배열을 찾지 못했습니다');
-  const generated = sanitizeTests(JSON.parse(text.slice(start, end + 1)));
+  const arr = looseJson(text, 'array');
+  if (!arr) throw new Error('AI 응답에서 테스트 JSON 배열을 찾지 못했습니다');
+  const generated = sanitizeTests(arr);
   if (!generated.length) throw new Error('유효한 테스트 단계가 생성되지 않았습니다');
   await project.writeTests(generated);
   logger.event('tests-ai-generated', { depth, count: generated.length });
@@ -2517,7 +2528,7 @@ app.post('/api/verify', wrap(async (req, res) => {
     status: report.ok ? 'ok' : 'error',
     summary: report.ok
       ? `${focus ? `🗺 이어진 곳만(${focus.regions.length}/${focus.total}) ` : ''}통합 검증 통과 (테스트 ${passed}/${tests.length}, 오류 0건)`
-      : `검증 문제 발견 (문법 ${report.syntaxErrors.length}, 연결 ${report.connectionIssues.length}, 런타임 ${report.browser?.runtimeErrors?.length || 0}, 테스트 ${passed}/${tests.length})`,
+      : `검증 문제 발견 (문법 ${report.syntaxErrors.length}, 연결 ${report.connectionIssues.length}, 런타임 ${report.browser?.runtimeErrors?.length || 0}, 테스트 ${passed}/${tests.length})${report.staleTests ? ' · 테스트 대부분이 사라진 요소를 찾음' : ''}`,
   }).catch(() => {});
   res.json(report);
 }));

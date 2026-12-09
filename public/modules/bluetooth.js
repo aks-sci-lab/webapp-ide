@@ -44,8 +44,10 @@ const RUNTIME = String.raw`(() => {
     if (!nav.bluetooth) out.bleReason = isIOS ? 'ios' : 'browser';
     else if (!policyAllows('bluetooth')) out.bleReason = 'frame';
     else out.ble = true;
-    if (!nav.serial || isIOS) out.serialReason = isMobile ? 'mobile' : 'serialBrowser';
+    // 막힌 칸(iframe)에서 navigator.serial 을 건드리면 크롬이 콘솔에 "Permissions policy violation" 을 쏟아 낸다 → 허용 여부부터 본다
+    if (isIOS) out.serialReason = isMobile ? 'mobile' : 'serialBrowser';
     else if (!policyAllows('serial')) out.serialReason = 'frame';
+    else if (!nav.serial) out.serialReason = isMobile ? 'mobile' : 'serialBrowser';
     else out.serial = true;
     return out;
   };
@@ -415,7 +417,7 @@ const RUNTIME = String.raw`(() => {
       emitChange();
     } catch {}
   };
-  if (nav.serial && nav.serial.addEventListener) {
+  if (policyAllows('serial') && nav.serial && nav.serial.addEventListener) {
     // USB 를 다시 꽂으면 그 포트를 쓰던 장치를 다시 연결
     nav.serial.addEventListener('connect', (e) => {
       const r = [...devs.values()].find((x) => x.port === e.target && (x.status === 'lost' || x.status === 'reconnecting'));
