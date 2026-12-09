@@ -50,6 +50,7 @@ import { componentRefSection } from './lib/component-ref.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
   DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist,
+  checkDistributePlan, PLAN_REVIEW_SYSTEM, buildPlanReviewPrompt, parsePlanReview, applyPlanReview,
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt,
 } from './lib/workflow.js';
 
@@ -859,6 +860,26 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
     if (ev.type === 'final') text = ev.text;
   }
   const dist = parseDistributeResponse(text, leaves.map((r) => r.id));
+  // 계획 점검: 지시 글만 보고 짝 안 맞는 이벤트·빠진 칸을 찾고, 계획을 쓴 모델과 따로 '주 모델'이 한 번 검토해 덧붙인다
+  // (설정에서 계획을 가벼운 모델로 보내도 검토는 주 모델이 한다. settings.planReview === false 면 건너뜀)
+  const skillsNow = await project.readSkills().catch(() => null);
+  const planIssues = checkDistributePlan({ prompts: dist.prompts, leaves: leaves.map((r) => r.id), provides: skillsProvides(skillsNow) });
+  let review = null;
+  if ((await getSettings()).planReview !== false) {
+    try {
+      let rt = '';
+      const rp = buildPlanReviewPrompt({ workload, layout, prompts: dist.prompts, issues: planIssues, skillsSection: skillsPromptSection(skillsNow) });
+      for await (const ev of runProvider(await getSettings(), { prompt: rp, system: PLAN_REVIEW_SYSTEM }, { purpose: 'plan-review' })) {
+        if (ev.type === 'final') rt = ev.text;
+      }
+      review = parsePlanReview(rt, leaves.map((r) => r.id));
+      if (review.fixes.length) dist.prompts = applyPlanReview(dist.prompts, review.fixes);
+    } catch (e) {
+      review = { ok: true, problems: [], fixes: [], error: e.message };
+    }
+  }
+  const remaining = checkDistributePlan({ prompts: dist.prompts, leaves: leaves.map((r) => r.id), provides: skillsProvides(skillsNow) });
+  logger.event('plan-review', { issues: planIssues.map((i) => i.text), problems: review?.problems || [], fixes: review?.fixes || [], remaining: remaining.map((i) => i.text) });
   for (const item of dist.prompts) {
     await project.writeRegion(item.region, { prompt: item.prompt }, { backup: false });
     const target = find(layout, item.region)?.region;
@@ -873,7 +894,8 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
     deployReady: false,
   });
   await sessionStore().append('integrated', { role: 'assistant', status: 'ok', summary: `④ 편집된 레이아웃 기준 ${dist.prompts.length}개 영역에 프롬프트 분배 완료 (기능 ${updated.checklist.length}개)` }).catch(() => {});
-  res.json({ workflow: updated, layout, summary: dist.summary });
+  if (review?.fixes?.length || remaining.length) await sessionStore().append('integrated', { role: 'assistant', status: remaining.some((i) => i.level === 'error') ? 'warn' : 'ok', summary: `🔎 계획 점검: ${review?.fixes?.length ? `빠진 것 ${review.fixes.length}곳 덧붙임 (${(review.problems || []).slice(0, 3).join(' / ')})` : '덧붙인 것 없음'}${remaining.length ? ` · 남은 점 ${remaining.length}개` : ''}` }).catch(() => {});
+  res.json({ workflow: updated, layout, summary: dist.summary, planCheck: { issues: planIssues, review, remaining } });
 }));
 
 // Step 5 → 6: 기능 목록 전수 점검 + 실제 브라우저 통합 검증
@@ -1311,11 +1333,13 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     throw new Error(errorMessage(err));
   }
   const valid = new Set(['shared:css', ...Object.keys(regions), ...planModules.map((m) => `module:${m.id}`)]);
-  const { rawLayout, ...parsed } = parsePlan(text, valid, { layout, overlays, features });
+  const topRegions = new Map();
+  for (const sc of (layout.screens?.length ? layout.screens : [{ id: '', regions: layout.regions }])) for (const r of sc.regions || []) topRegions.set(r.id, { title: r.title || r.id, screen: sc.id || '' });
+  const { rawLayout, ...parsed } = parsePlan(text, valid, { layout, overlays, features, topRegions, request });
   const plan = { request, createdAt: new Date().toISOString(), ...parsed };
   // 배치가 잘못됐으면(영역 빠짐·겹침 등) 오류를 알려 주고 한 번 더 고치게 한다
   // 새 영역·지울 영역을 반영한 최상위 영역으로 배치를 검사한다
-  const base = plannedLayout(layout, { newRegions: plan.newRegions, removeRegions: plan.removeRegions.filter((r) => r.valid).map((r) => r.id) });
+  const base = plannedLayout(layout, { newRegions: plan.newRegions, removeRegions: plan.removeRegions.filter((r) => r.valid).map((r) => r.id), deleteRegions: plan.deleteRegions.filter((r) => r.valid).map((r) => r.id) });
   if (plan.layout && !plan.layout.valid) {
     let fixed = '';
     try {
@@ -1336,6 +1360,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     newRegions: plan.newRegions,
     featureMoves: plan.featureMoves,
     removeRegions: plan.removeRegions,
+    deleteRegions: plan.deleteRegions,
   });
   await project.writeProjectPrompt({ request, plan });
   await project.appendProjectLog(`${request}\n\n**계획**: ${plan.summary}\n${plan.steps.map((s) => `- ${s.target}: ${s.prompt}`).join('\n')}`);
@@ -1646,9 +1671,38 @@ app.post('/api/project/reorganize', wrap(async (req, res) => {
   const newRegions = Array.isArray(req.body.newRegions) ? req.body.newRegions : [];
   const featureMoves = Array.isArray(req.body.featureMoves) ? req.body.featureMoves : [];
   const removeRegions = Array.isArray(req.body.removeRegions) ? req.body.removeRegions.map(String) : [];
+  const deleteRegions = Array.isArray(req.body.deleteRegions) ? req.body.deleteRegions.map(String) : [];
   const log = [];
   const snap = await autoSnapshot('화면 재구성 전');
   await project.backupLayout();
+
+  // 0. 사용자가 지우라고 한 칸: 기능이 남아 있어도 통째로 지운다 (폴더는 .trash, 실행 전 스냅샷으로 되돌리기). 어느 화면에 있든 된다
+  if (deleteRegions.length) {
+    const lay = await project.getLayout();
+    const screens = lay.screens?.length ? lay.screens : null;
+    for (const id of deleteRegions) {
+      const host = (screens || [lay]).find((sc) => (sc.regions || []).some((r) => r.id === id));
+      if (!host) { log.push({ ok: false, text: `칸 ${id}: 최상위 칸이 아니라 지우지 않음` }); continue; }
+      const gone = host.regions.find((r) => r.id === id);
+      host.regions = host.regions.filter((r) => r.id !== id);
+      if (!host.regions.length) { host.regions = [gone]; log.push({ ok: false, text: `칸 ${gone.title || id}: 화면의 마지막 칸이라 지우지 않음` }); continue; }
+      // 남은 칸이 빈자리를 채우게: 위→아래 줄을 그대로 두고 줄마다 폭을 다시 나눈다
+      const grid = host.grid || lay.grid;
+      const rows = [];
+      for (const r of [...host.regions].sort((a, b) => a.y - b.y || a.x - b.x)) {
+        const row = rows.find((x) => x.y === r.y);
+        if (row) row.cells.push({ id: r.id, width: r.w }); else rows.push({ y: r.y, height: r.h, cells: [{ id: r.id, width: r.w }] });
+      }
+      const next = layoutFromRows({ fill: grid?.fill !== false, rows }, host.regions.map((r) => r.id));
+      for (const p of next.regions) Object.assign(host.regions.find((r) => r.id === p.id) || {}, { x: p.x, y: p.y, w: p.w, h: p.h });
+      if (host.grid) host.grid = { ...host.grid, cols: next.cols || host.grid.cols, rows: next.rows || host.grid.rows };
+      if (host.breakpoints) for (const bp of Object.values(host.breakpoints)) if (bp?.regions) delete bp.regions[id];
+      for (const r of host.regions) if (r.jsRoots) { r.jsRoots = r.jsRoots.filter((x) => x !== id); if (r.jsRoots.length < 2) delete r.jsRoots; }
+      log.push({ ok: true, text: `칸 ${gone.title || id} 지움 (기능 포함, .trash 로 이동 · 스냅샷으로 되돌리기)` });
+    }
+    if (screens) lay.regions = screens[0].regions;
+    await project.saveLayout(lay);
+  }
 
   // 1. 새 영역 (최상위, 일단 맨 아래에 두고 4 단계에서 배치)
   let layout = await project.getLayout();
@@ -2548,7 +2602,7 @@ app.post('/api/verify', wrap(async (req, res) => {
     role: 'verify',
     status: report.ok ? 'ok' : 'error',
     summary: report.ok
-      ? `${focus ? `🗺 이어진 곳만(${focus.regions.length}/${focus.total}) ` : ''}통합 검증 통과 (테스트 ${passed}/${tests.length}, 오류 0건)`
+      ? `${focus ? `🗺 이어진 곳만(${focus.regions.length}/${focus.total}) ` : ''}통합 검증 통과 (테스트 ${report.testsUnchecked ? `${report.testsUnchecked}개 못 돌림 ⚠` : `${passed}/${tests.length}`}, 오류 0건)`
       : `검증 문제 발견 (문법 ${report.syntaxErrors.length}, 연결 ${report.connectionIssues.length}, 런타임 ${report.browser?.runtimeErrors?.length || 0}, 테스트 ${passed}/${tests.length})`,
   }).catch(() => {});
   res.json(report);
