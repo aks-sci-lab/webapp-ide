@@ -2120,6 +2120,10 @@ app.post('/api/agent/run', async (req, res) => {
     const request = String(req.body.request || '').slice(0, 6000);
     let brief = req.body.brief ?? null;
     if (!brief) {
+      // ✨ 꼼꼼하게 만들기의 📋 전문가 설계서가 있으면 그것을 체크리스트로 (없으면 아래 길잡이 요청서)
+      try { brief = JSON.parse(await fs.readFile(path.join(project.root, QUALITY_FILE), 'utf8'))?.brief || null; } catch {}
+    }
+    if (!brief) {
       // 🧭 길잡이로 만든 요청서가 있으면 체크리스트로 함께 보낸다
       try { brief = JSON.parse(await fs.readFile(path.join(project.root, '.sessions', 'guide.json'), 'utf8'))?.spec || null; } catch {}
     }
