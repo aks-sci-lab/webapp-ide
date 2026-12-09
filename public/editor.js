@@ -1,5 +1,5 @@
 // 웹앱 IDE 편집기: 레이아웃 캔버스 + 영역 인스펙터 + 바이브 코딩
-import { flatten, find, ancestors, containerAt, isContainer, fits, unionRect, sorted, DEFAULT_INNER_GRID, getScreens, activeScreenOf } from './tree.js';
+import { flatten, find, ancestors, containerAt, isContainer, fits, unionRect, sorted, DEFAULT_INNER_GRID, getScreens, activeScreenOf, stackBreakpoint } from './tree.js';
 import { readTokens, setToken, addDarkFromLight, isColor, toHex6 } from './tokens.js';
 import { pickGeminiModel, pickOpenAiModel } from './model-picker.js';
 import { APP_TEMPLATES, THEME_PRESETS, FREE_STYLE_KITS, upsertStyleKitHead, detectStyleKit, applyThemeTokens, buildThemeBaseCss } from './templates.js';
@@ -161,42 +161,48 @@ const DEVICES = {
 };
 
 // 화면 크기별 배치는 최상위 영역의 좌표만 따로 가진다. 편집은 복사본(가상 컨테이너)에서 하고 저장할 때 되쓴다
+// 크기별 배치를 가진 곳: 여러 화면 앱은 지금 화면, 한 화면 앱은 앱 자신
+const bpHost = () => currentScreen();
+
 function bpContainer() {
+  const host = bpHost();
   const v = state.bpView;
-  if (v && v.device === state.device && v.layout === state.layout && v.count === state.layout.regions.length) return v;
-  const saved = state.layout.breakpoints?.[state.device];
+  if (v && v.device === state.device && v.layout === state.layout && v.host === host && v.count === host.regions.length) return v;
+  const saved = host.breakpoints?.[state.device];
   const base = saved?.regions ? null : defaultBreakpoint(state.device);
   const grid = { ...(saved?.grid || base.grid) };
-  const regions = state.layout.regions.map((r) => {
-    const p = saved?.regions?.[r.id] || base?.regions[r.id] || { x: 0, y: 0, w: grid.cols, h: 1 };
+  // 저장된 배치 뒤에 새로 생긴 영역은 맨 아래 한 줄로 (겹치지 않게)
+  let bottom = Math.max(0, ...Object.values(saved?.regions || {}).map((p) => p.y + p.h));
+  const regions = sorted(host.regions).map((r) => {
+    let p = saved?.regions?.[r.id] || base?.regions[r.id];
+    if (!p) {
+      p = { x: 0, y: bottom, w: grid.cols, h: Math.max(2, Math.min(r.h, 6)) };
+      bottom += p.h;
+      grid.rows = Math.max(grid.rows, bottom);
+    }
     return { ...r, x: p.x, y: p.y, w: p.w, h: p.h };
   });
-  state.bpView = { device: state.device, layout: state.layout, count: regions.length, grid, regions, saved: Boolean(saved) };
+  state.bpView = { device: state.device, layout: state.layout, host, count: regions.length, grid, regions, saved: Boolean(saved) };
   return state.bpView;
 }
 
 // 처음 열 때의 기본값: 태블릿은 데스크톱 그대로, 모바일은 위에서부터 한 줄씩 세로로 쌓기
 function defaultBreakpoint(device) {
-  const g = state.layout.grid;
+  const host = bpHost();
+  const g = host.grid || state.layout.grid;
   if (device === 'tablet') {
-    return { grid: { cols: g.cols, rows: g.rows, gap: g.gap, fill: g.fill }, regions: Object.fromEntries(state.layout.regions.map((r) => [r.id, { x: r.x, y: r.y, w: r.w, h: r.h }])) };
+    return { grid: { cols: g.cols, rows: g.rows, gap: g.gap, fill: g.fill }, regions: Object.fromEntries(host.regions.map((r) => [r.id, { x: r.x, y: r.y, w: r.w, h: r.h }])) };
   }
-  let y = 0;
-  const regions = {};
-  for (const r of sorted(state.layout.regions)) {
-    const h = Math.max(2, Math.min(r.h, 6));
-    regions[r.id] = { x: 0, y, w: 12, h };
-    y += h;
-  }
-  return { grid: { cols: 12, rows: Math.max(y, 1), gap: g.gap, fill: false, rowHeight: 48 }, regions };
+  return stackBreakpoint(host.regions, { gap: g.gap });
 }
 
-// 가상 컨테이너의 좌표를 layout.breakpoints 에 되쓴다 (저장 직전)
+// 가상 컨테이너의 좌표를 그 화면의 breakpoints 에 되쓴다 (저장 직전)
 function syncBreakpoint() {
   if (!bpActive() || !state.bpView) return;
   const v = state.bpView;
-  state.layout.breakpoints ||= {};
-  state.layout.breakpoints[state.device] = { grid: { ...v.grid }, regions: Object.fromEntries(v.regions.map((c) => [c.id, { x: c.x, y: c.y, w: c.w, h: c.h }])) };
+  const host = v.host || bpHost();
+  host.breakpoints ||= {};
+  host.breakpoints[state.device] = { grid: { ...v.grid }, regions: Object.fromEntries(v.regions.map((c) => [c.id, { x: c.x, y: c.y, w: c.w, h: c.h }])) };
   v.saved = true;
 }
 
@@ -613,7 +619,7 @@ function renderDeviceSeg() {
   seg.hidden = state.layout.mode === 'flow';
   seg.innerHTML = Object.entries(DEVICES)
     .map(([k, d]) => {
-      const has = k !== 'desktop' && state.layout.breakpoints?.[k];
+      const has = k !== 'desktop' && bpHost().breakpoints?.[k];
       return `<button data-device="${k}" class="${state.device === k ? 'on' : ''}" title="${d.title}${k === 'desktop' ? '' : has ? ' — 따로 정한 배치 있음' : ' — 아직 따로 정하지 않음'}">${d.label}${has ? ' •' : ''}</button>`;
     })
     .join('');
@@ -630,17 +636,16 @@ $('#deviceSeg').addEventListener('click', (ev) => {
   state.bpView = null;
   state.path = [];
   state.multi.clear();
-  if (state.device !== 'desktop' && $('#stage').dataset.view === 'design') setView('split');
   renderAll();
   fitCanvas();
-  if (state.device !== 'desktop' && !state.layout.breakpoints?.[state.device]) {
+  if (state.device !== 'desktop' && !bpHost().breakpoints?.[state.device]) {
     toast(`${DEVICES[state.device].title} 배치를 처음 엽니다. 영역을 옮기면 이 화면용으로 저장됩니다`);
   }
 });
 
 // 이 화면 크기의 배치를 지우고 기본값(태블릿=데스크톱 그대로, 모바일=세로로 쌓기)으로
 function resetBreakpoint() {
-  if (state.layout.breakpoints) delete state.layout.breakpoints[state.device];
+  if (bpHost().breakpoints) delete bpHost().breakpoints[state.device];
   state.bpView = null;
   api('PUT', '/api/layout', state.layout).then(() => reloadPreview());
   renderAll();
@@ -1965,10 +1970,16 @@ function stopWfProgress() {
 async function quickUndoLatest() {
   try {
     const { list } = await api('GET', '/api/snapshots');
-    if (!list?.length) return toast('되돌릴 백업 기록이 아직 없습니다', true);
-    const latest = list[0];
+    // 되돌릴 때마다 '되돌리기 전 자동 저장'이 새로 생긴다 → 그것과 이미 되돌린 백업은 건너뛰어야
+    // 여러 번 누를 때 두 상태를 오가지 않고 점점 더 앞으로 간다
+    const usedKey = `ide-undo-used:${$('#projectSel')?.value || 'my-app'}`;
+    const used = new Set(JSON.parse(localStorage.getItem(usedKey) || '[]'));
+    const latest = (list || []).find((x) => !used.has(x.id) && !/^되돌리기 전 자동 저장/.test(x.label || ''));
+    if (!latest) return toast('더 되돌릴 백업 기록이 없습니다', true);
     if (!(await confirmBox(`가장 최근 백업으로 되돌릴까요?\n\n• ${latest.label || latest.id}\n• 시각: ${new Date(latest.createdAt).toLocaleString('ko-KR')}`, '되돌리기'))) return;
     await api('POST', `/api/snapshots/${encodeURIComponent(latest.id)}/restore`);
+    used.add(latest.id);
+    localStorage.setItem(usedKey, JSON.stringify([...used].slice(-200)));
     toast('이전 백업 상태로 되돌렸습니다');
     setTimeout(() => location.reload(), 400);
   } catch (e) {
@@ -3661,8 +3672,47 @@ function setView(view) {
   if (ws) ws.dataset.mode = v;
   document.querySelectorAll('#viewSeg button').forEach((x) => x.classList.toggle('on', x.dataset.view === v));
   try { localStorage.setItem('ide-view', v); } catch {}
+  placeChat(v);
   reloadPreview();
   if (v === 'design') fitCanvas();
+}
+
+// AI 대화창은 하나: 📐 레이아웃에서는 캔버스 오른쪽으로, 👁 미리보기에서는 원래 자리로 옮긴다 (기록·입력이 그대로 이어짐)
+function placeChat(view) {
+  const panel = $('#previewLivePanel');
+  const bar = $('#previewPromptBar');
+  const dock = $('#designChat');
+  if (!panel || !bar || !dock) return;
+  const inp = $('#previewPromptInput');
+  if (view === 'design') {
+    if (panel.parentElement !== dock) {
+      dock.replaceChildren();
+      const hint = document.createElement('p');
+      hint.className = 'pl-hint';
+      hint.textContent = '💬 만들 앱을 한 줄로 적으면 AI 가 화면·칸 배치(컴퓨터·태블릿·휴대폰)를 잡아 줍니다. 배치를 말로 고쳐도 됩니다.';
+      dock.append(hint, panel, bar);
+    }
+    if (inp) inp.placeholder = !needsAutoLayout()
+      ? '💬 배치를 말로 고치기 (예: 기록 칸을 오른쪽으로, 휴대폰에서 연결 버튼을 맨 위로)'
+      : '💬 만들 앱을 적어 주세요 (예: 블루투스로 온도 센서를 읽는 실험 앱)';
+  } else if (panel.parentElement === dock) {
+    $('.preview-main')?.append(panel);
+    $('#previewWrap')?.append(bar);
+    dock.replaceChildren();
+    if (inp) inp.placeholder = '💬 질문하거나 수정할 내용을 적고 Enter (예: 이 화면은 어떻게 동작해? / 버튼 파란색으로 바꿔줘)';
+  }
+}
+
+// 아직 AI 가 배치를 잡은 적 없는 빈 프로젝트인지: 코드가 없고, 칸이 없거나 AI 배치(③)를 아직 안 했을 때.
+// 배치를 잡은 뒤의 말("연결 칸을 위로")은 새 앱이 아니라 그 배치를 고치는 말로 대화에 보낸다
+function needsAutoLayout() {
+  if (hasAnyCode()) return false;
+  return !allRegions().some((r) => !isContainer(r)) || (proj.wf?.step || 1) < 3;
+}
+
+// 영역 코드가 하나라도 있는지 (없으면 아직 앱을 안 만든 빈 프로젝트)
+function hasAnyCode() {
+  return allRegions().some((r) => !isContainer(r) && hasCode(r.id));
 }
 $('#btnCollapseLayout')?.addEventListener('click', () => setView('prompt'));
 $('#toolsMenu')?.addEventListener('click', (ev) => {
@@ -5423,7 +5473,9 @@ function renderLivePanel() {
         <button type="button" class="btn tiny ghost" data-pr-archive="${esc(pr.id)}">📜 원본 로그 보기</button>
       </div>
     </details>`).join('');
+  const pro = document.body.classList.contains('pro-mode');
   const itemsHtml = liveActivities.map((a, idx) => {
+    if (!pro && /^↻ 파일 변경 감지/.test(String(a.text || ''))) return '';
     if (a.kind === 'ai') {
       const opts = (a.options || []).map((o, oi) => `
         <button type="button" class="pl-opt-btn" data-pl-opt="${idx}:${oi}">
@@ -5437,12 +5489,21 @@ function renderLivePanel() {
         ${opts ? `<div class="pl-opts"><span class="muted" style="font-size:11px">${a.replyType === 'plan' ? '이 방향으로 진행할까요?' : a.replyType === 'clarify' ? '원하는 방향을 고르거나 아래에 직접 답하세요:' : '진행방향을 선택하세요:'}</span>${opts}</div>` : ''}
       </div>`;
     }
+    // 쉬운 모드: "[세션 전달 완료 · rec-table] view.html: <div id=…>" 같은 코드 말 대신 어느 칸을 고쳤는지만
+    const hand = !document.body.classList.contains('pro-mode') && /^\[세션 전달 완료 · ([a-z][a-z0-9-]*)\]/.exec(String(a.text || ''));
+    if (hand) return `<div class="pl-item ok"><time>${esc(fmtTime(a.ts))}</time>✓ "${esc(region(hand[1])?.title || hand[1])}" 칸을 고쳤어요</div>`;
     return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)}</div>`;
   }).join('');
   box.innerHTML = (prHtml + itemsHtml) || '<span class="muted">아래 입력창에 <b>수정 요청</b>이나 <b>질문</b>을 적으면 변경 진행 상황과 AI 답변·진행방향 선택지가 여기에 표시됩니다.</span>';
   box.scrollTop = box.scrollHeight;
 }
+// 휴대폰 너비에서 대화 현황 칸은 머리를 눌러 접고 펼친다 (AI 답이 오면 저절로 펼침)
+$('#previewLivePanel .pl-head')?.addEventListener('click', (ev) => {
+  if (ev.target.closest('button')) return;
+  $('#previewLivePanel').classList.toggle('folded');
+});
 function pushLiveActivity(kind, text, extra = {}) {
+  if (kind === 'ai' || kind === 'err') $('#previewLivePanel')?.classList.remove('folded');
   const now = new Date();
   const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
   liveActivities.push({ kind, ts, text, ...extra });
@@ -5501,12 +5562,27 @@ document.addEventListener('click', (ev) => {
     const [aiIdx, optIdx] = optBtn.dataset.plOpt.split(':').map(Number);
     const opt = liveActivities[aiIdx]?.options?.[optIdx];
     if (!opt) return;
-    if (opt.action === 'module' && opt.module) return applyModuleChanges([opt.module]);
+    if (opt.action === 'module' && opt.module) {
+      // 기능을 빼면서 그 기능을 쓰던 칸도 함께 정리 (끄기만 하면 칸에 버튼·호출이 남는다)
+      const tg = (opt.targets || []).filter((id) => region(id));
+      if (opt.module.on || !opt.prompt || !tg.length) return applyModuleChanges([opt.module]);
+      return moduleOffWithCleanup(opt.module.id, opt.prompt, tg);
+    }
     if (opt.action === 'module-reset' && opt.moduleId) {
       return api('DELETE', `/api/modules/${encodeURIComponent(opt.moduleId)}/override`).then(() => {
         pushLiveActivity('ok', `↩ ${opt.moduleId} 모듈을 원래대로 되돌렸습니다`);
         reloadPreview();
       }).catch((e) => toast(e.message, true));
+    }
+    if (opt.action === 'build-app') return buildFromLayout();
+    if (opt.action === 'relayout') return autoLayoutFromRequest(proj.wf?.workload || opt.prompt, { feedback: '지난 배치와 다르게, 더 단순하고 쪼개지지 않게 다시 잡아 주세요.' });
+    if (opt.action === 'show-phone') {
+      setView('design');
+      state.device = 'mobile';
+      state.bpView = null;
+      state.path = [];
+      renderAll();
+      return fitCanvas();
     }
     if (opt.action === 'verify') return $('#btnAiQaBot')?.click();
     if (opt.action === 'export') return $('#btnExport')?.click();
@@ -5641,6 +5717,113 @@ async function applyModuleChanges(changes = []) {
   }
 }
 
+// 넣은 기능(모듈)을 빼면서 그 기능을 쓰던 칸의 코드·버튼도 함께 정리한다
+// (끄기만 하면 칸에 app.ble.mount 같은 호출이 남아 "Cannot read properties of undefined" 오류 글이 앱에 보인다)
+const MODULE_API = { bluetooth: 'ble', aiChat: 'ai' };
+async function moduleOffWithCleanup(moduleId, prompt, targets) {
+  const tg = targets.filter((id) => region(id));
+  const req = prompt || `넣은 기능 "${moduleId}" 를 앱에서 뺐습니다. 이 영역에서 그 기능을 부르는 코드(app.${MODULE_API[moduleId] || moduleId}.… 호출)와 그 기능을 보여 주던 칸·버튼·안내 글을 지우고, 나머지 기능·자료 처리는 그대로 두세요.`;
+  setLiveState('기능 빼는 중…', true);
+  try {
+    await api('POST', '/api/snapshots', { label: `기능 빼기 전: ${moduleId}`, auto: true }).catch(() => {});
+    await applyModuleChanges([{ id: moduleId, on: false }]);
+    for (const rid of tg) {
+      const res = await generateRegion(rid, req, '', { review: false });
+      pushLiveActivity(res.ok ? 'ok' : 'err', res.ok ? `✓ ${region(rid)?.title || rid} 칸에서도 지웠어요` : `✗ ${region(rid)?.title || rid} 칸 정리 실패: ${res.error}`, { session: `region:${rid}`, region: rid });
+    }
+    if (tg.length) await recheckConnected({ regions: tg }).catch(() => {});
+    reloadPreview();
+    renderAll();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    setLiveState('대기 중', false);
+  }
+}
+// 🧩 스킬 창에서 쓰는 칸이 있는 기능을 끌 때
+async function offerModuleOff(moduleId, title, used) {
+  const names = used.map((id) => `"${region(id)?.title || id}"`).join(', ');
+  const ok = await confirmBox(`${title} 기능을 쓰는 칸이 ${used.length}곳 있어요: ${names}\n\n끄기만 하면 그 칸에 오류 글이 보일 수 있어요. 기능을 끄면서 그 칸에서도 함께 지울까요? (AI 가 칸마다 고쳐요. ↩ 되돌리기로 돌아올 수 있어요)`, '함께 지우고 끄기');
+  if (ok) await moduleOffWithCleanup(moduleId, '', used);
+}
+
+// ── 🤖 AI 가 알아서 레이아웃 잡기: 아직 앱이 없는 프로젝트에 "만들어 줘" 한 줄 → 화면·칸 배치(컴퓨터·휴대폰)를 AI 가 정해 캔버스에 놓는다 ──
+// 질문처럼 보이는 글(물음표·"어떻게")은 대화로 보낸다
+const looksLikeQuestion = (t) => /[?？]\s*$|^(어떻게|왜|뭐|무엇|무슨|언제|어디|누가)|(뭐야|뭔가요|인가요|할까요|나요|까요)\s*$/.test(String(t).trim());
+
+async function autoLayoutFromRequest(text, { feedback = '' } = {}) {
+  if (!proj.loaded) await loadProject();
+  if (proj.wfBusy) return toast('지금 다른 제작 작업이 진행 중입니다', true);
+  setLiveState('배치 설계 중…', true);
+  if (!feedback) pushLiveActivity('user', `💬 ${text}`, { skipPersist: true });
+  pushLiveActivity('run', feedback ? '🔄 배치를 다시 잡는 중…' : '🧭 요청을 보고 화면과 칸 배치를 AI 가 정하는 중… (컴퓨터·태블릿·휴대폰)', { session: 'integrated' });
+  proj.wfBusy = true;
+  startWfProgress('AI 가 화면과 칸 배치를 정하는 중…');
+  try {
+    proj.wf = await api('POST', '/api/workflow/propose-layout', {
+      workload: text,
+      autoSkills: true,
+      ...(feedback ? { feedback, currentProposed: proj.wf?.proposed } : {}),
+    }, proj.wfAbortCtrl?.signal);
+    const turnedOn = proj.wf.skillsAdded || [];
+    proj.wfProgress.label = '캔버스에 놓는 중…';
+    const r = await api('POST', '/api/workflow/apply-layout', { proposed: proj.wf.proposed, keepSkills: true }, proj.wfAbortCtrl?.signal);
+    state.layout = r.layout;
+    state.activeScreenId = activeScreenOf(state.layout).id;
+    proj.wf = r.workflow;
+    state.path = [];
+    state.device = 'desktop';
+    state.bpView = null;
+    state.files = {};
+    await Promise.all([...allRegions().map((x) => loadRegion(x.id, true)), refreshSessions()]);
+    const screens = getScreens(state.layout);
+    const lines = [
+      `📐 ${proj.wf.proposed?.summary || '화면과 칸 배치를 잡았습니다.'}`,
+      ...screens.map((sc) => `• ${sc.title || sc.id}: ${sorted(sc.regions || []).map((x) => x.title || x.id).join(' · ')}`),
+      '📱 휴대폰에서는 칸이 위→아래 한 줄로 쌓입니다 (위 🖥/태블릿/모바일 단추로 확인·끌어서 바꾸기).',
+      turnedOn.length ? `🧩 요청에 맞는 기능을 켰습니다: ${turnedOn.join(', ')} (🧩 스킬에서 끌 수 있어요)` : '',
+      '칸은 끌어서 옮기고, 가장자리를 끌어 크기를 바꾸고, 눌러서 이름·내용을 고칠 수 있어요.',
+    ].filter(Boolean);
+    pushLiveActivity('ai', lines.join('\n'), {
+      session: 'integrated',
+      replyType: 'plan',
+      options: [
+        { title: '✨ 이 배치로 앱 만들기', desc: '칸마다 화면과 기능을 만들고, 스스로 점검·고치기까지 합니다.', action: 'build-app', prompt: '' },
+        { title: '🔄 배치 다시 잡기', desc: '같은 요청으로 다른 배치를 받아 봅니다.', action: 'relayout', prompt: text },
+        { title: '📱 휴대폰 배치 보기', desc: '휴대폰에서 칸이 쌓이는 순서를 보고 끌어서 바꿉니다.', action: 'show-phone', prompt: '' },
+      ],
+    });
+    setView('design');
+    renderAll();
+    fitCanvas();
+  } catch (e) {
+    if (e.name !== 'AbortError') {
+      pushLiveActivity('err', `✗ 배치를 잡지 못했습니다: ${e.message}`);
+      toast(e.message, true);
+    }
+  } finally {
+    stopWfProgress();
+    proj.wfBusy = false;
+    setLiveState('대기 중', false);
+  }
+}
+
+async function buildFromLayout() {
+  setLiveState('앱 만드는 중…', true);
+  pushLiveActivity('run', '🚀 이 배치로 앱을 만드는 중… (칸마다 만들기 → 점검 → 고치기)', { session: 'integrated' });
+  try {
+    await runWfAutopilot({ skipDistribute: false });
+    if (!proj.wfAborted) {
+      pushLiveActivity('ok', '✓ 앱을 만들었습니다. 미리보기에서 눌러 보세요.', { session: 'integrated' });
+      setView('preview');
+      reloadPreview();
+    }
+  } catch (e) {
+    pushLiveActivity('err', `✗ 만들기 오류: ${e.message}`);
+  }
+  setLiveState('대기 중', false);
+}
+
 async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const inp = $('#previewPromptInput');
   const btn = $('#btnPreviewPromptRun');
@@ -5655,6 +5838,12 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       text = refined;
       if (inp) inp.value = '';
     }
+  }
+  // 아직 만든 앱이 없으면 "만들어 줘" 한 줄로 AI 가 화면·칸 배치부터 잡는다 (질문은 그대로 대화)
+  if (!proj.loaded) await loadProject().catch(() => {});
+  if (forceMode !== 'question' && !state.inspected && needsAutoLayout() && !(forceMode === 'auto' && looksLikeQuestion(text))) {
+    if (inp && !overrideText) inp.value = '';
+    return autoLayoutFromRequest(text);
   }
   const route = classifySmartRequest(text, { hasInspected: Boolean(state.inspected), forceMode });
   const screenId = activeScreenOf(state.layout, state.activeScreenId).id;
@@ -5676,8 +5865,12 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       state.inspected = null;
       renderPreviewTarget();
     } else if (execKind === 'layout') {
-      const r = await api('POST', '/api/layout/ai-adjust', { instruction: execText, screenId });
+      const inDesign = $('#stage').dataset.view === 'design';
+      const device = inDesign && state.device !== 'desktop' ? state.device : '';
+      const r = await api('POST', '/api/layout/ai-adjust', { instruction: execText, screenId, device });
       state.layout = r.layout;
+      state.bpView = null;
+      if (inDesign) fitCanvas();
       pushLiveActivity('ok', `✓ 배치 조정 완료: ${r.summary}`, { session: 'layout' });
     } else {
       proj.request = execText;
@@ -5729,6 +5922,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         inspected: state.inspected,
         focus: state.mapFocus || undefined,
         allowExecute: forceMode === 'auto',
+        ...($('#stage').dataset.view === 'design' ? { view: 'layout', device: state.device } : {}),
         history: chatHistory.slice(-8),
       });
       chatHistory.push({ role: 'assistant', text: r.answer });
@@ -5796,7 +5990,8 @@ function startLiveWatch() {
       badge.classList.add('pulse');
       setTimeout(() => { badge.textContent = '● 자동 갱신'; badge.classList.remove('pulse'); }, 1800);
     }
-    pushLiveActivity('ok', `↻ 파일 변경 감지: ${msg.file}`);
+    // 파일 이름은 코딩을 모르는 사용자에게 뜻이 없다 → 전문가 모드에서만 남긴다
+    if (document.body.classList.contains('pro-mode')) pushLiveActivity('ok', `↻ 파일 변경 감지: ${msg.file}`);
     if (msg.file === 'layout.json') {
       state.layout = await api('GET', '/api/layout').catch(() => state.layout);
       renderAll();
@@ -5892,6 +6087,8 @@ async function boot() {
   });
   initSkillsPanel({
     reloadPreview: () => reloadPreview(),
+    moduleUsedIn: async (id) => ((await api('GET', '/api/modules')).modules.find((m) => m.id === id)?.usedIn || []).filter((rid) => region(rid)),
+    offerModuleOff: (id, title, used) => offerModuleOff(id, title, used),
     appendAppPrompt: (text) => {
       // 같은 양식을 다시 넣으면 앞에 넣은 것을 새 분석으로 바꾼다 (설명에 같은 표가 여러 번 쌓이지 않게)
       const head = text.split('\n')[0];
