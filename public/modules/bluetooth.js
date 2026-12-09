@@ -180,16 +180,41 @@ const RUNTIME = String.raw`(() => {
       lost(r);
     })();
   };
+  // 연습 장치가 보내는 값의 종류. t = 연결한 뒤 흐른 시간(초). 실험에 맞는 값을 보내야 계산·그래프를 미리 시험할 수 있다
+  const rnd = (a) => (Math.random() - 0.5) * 2 * a;
+  const LEDS = [[630, 1.8], [590, 2.0], [525, 2.4], [470, 2.65]]; // 빛깔(nm)과 켜지기 시작하는 전압(V)
+  const FAKE_KINDS = {
+    // 방 온도·밝기가 천천히 오르내림 (처음부터 있던 것)
+    basic: (t, r) => 'temp:' + (r.fk.base + Math.sin(t * 2 / 6) * 2 + rnd(0.15)).toFixed(1) + ',light:' + Math.round(r.fk.lux + 150 * Math.sin(t * 2 / 11) + rnd(8)),
+    // 뜨거운 물이 식는 곡선: 방 온도로 다가감 (3분쯤에 반)
+    cooling: (t, r) => 'temp:' + (r.fk.base + (80 - r.fk.base) * Math.exp(-t / 260) + rnd(0.1)).toFixed(1),
+    // 빗면 수레: 6초마다 10cm 에서 출발해 일정하게 빨라지며 멀어짐 (가속도 0.5 m/s²쯤), 끝에서 1초 멈춤
+    distance: (t) => { const u = t % 6; const d = u < 4.6 ? 10 + 0.5 * 50 * u * u / 10 : 10 + 0.5 * 50 * 4.6 * 4.6 / 10; return 'dist:' + (d + rnd(0.3)).toFixed(1); },
+    // LED 문턱 전압: 12초마다 0→3.3V 로 올리며 전류를 잼. 색(빛깔 nm)이 차례로 바뀜
+    voltage: (t) => { const [nm, v0] = LEDS[Math.floor(t / 12) % LEDS.length]; const v = Math.min(3.3, (t % 12) * 0.33); return 'v:' + (v + rnd(0.005)).toFixed(2) + ',i:' + Math.max(0, (v - v0) * 22 + rnd(0.03)).toFixed(2) + ',nm:' + nm; },
+    // 광원에서 멀어질수록 어두워짐: 20초 동안 10→60cm (거리 제곱에 반비례)
+    light: (t) => { const d = 10 + (t % 20) * 2.5; return 'dist:' + d.toFixed(1) + ',light:' + Math.round(40000 / (d * d) * 10 + rnd(3)); },
+    // 용수철에 추를 하나씩: 5초마다 힘 0.5N 씩, 늘어난 길이는 힘에 비례
+    force: (t) => { const n = Math.floor(t / 5) % 7; return 'force:' + (n * 0.5 + rnd(0.01)).toFixed(2) + ',len:' + (n * 2.1 + rnd(0.05)).toFixed(1); },
+  };
+  let fakeDefault = 'basic';
+  const fakeMaker = (k) => (typeof k === 'function' ? k : FAKE_KINDS[k] || null);
   const connectFake = async (r) => {
     await new Promise((ok) => setTimeout(ok, 250));
     if (r.removed) return;
-    let t = Math.random() * 50;
-    const base = 18 + Math.random() * 8, lux = 300 + Math.random() * 400;
+    const make = fakeMaker(r.kind) || fakeMaker(fakeDefault) || FAKE_KINDS.basic;
+    const step = r.interval || opts.fakeInterval;
+    // 시간은 보낸 횟수로 센다 (탭이 가려져 타이머가 느려져도 곡선 모양이 그대로)
+    let n = Math.floor(Math.random() * 20);
+    r.fk = r.fk || { base: 18 + Math.random() * 8, lux: 300 + Math.random() * 400 };
+    if (make !== FAKE_KINDS.basic) n = 0;
     clearInterval(r.fakeT);
     r.fakeT = setInterval(() => {
-      t++;
-      feed(r, 'temp:' + (base + Math.sin(t / 6) * 2 + Math.random() * 0.3).toFixed(1) + ',light:' + Math.round(lux + 150 * Math.sin(t / 11) + Math.random() * 15) + '\n');
-    }, r.interval || opts.fakeInterval);
+      n++;
+      let line = '';
+      try { line = make(n * Math.max(step, 500) / 1000, r); } catch (e) { line = ''; }
+      if (line != null && line !== '') feed(r, String(line).replace(/\r?\n$/, '') + '\n');
+    }, step);
   };
   const connect = async (r) => {
     clearTimeout(r.retryT);
@@ -296,19 +321,26 @@ const RUNTIME = String.raw`(() => {
       try { await connect(r); } catch (e) { setStatus(r, 'lost', e.message); throw e; }
       return handle(r);
     },
-    // 장치 없이 화면을 시험하는 가짜 장치 (temp·light 값을 0.5초마다 보냄)
+    // 장치 없이 화면을 시험하는 가짜 장치 (0.5초마다 한 줄). o.kind 로 보낼 값을 고름:
+    // 'basic'(temp·light) · 'cooling'(temp) · 'distance'(dist cm) · 'voltage'(v·i·nm) · 'light'(dist·light) · 'force'(force·len)
+    // 또는 o.make = (t초) => 'ph:7.2' 처럼 한 줄을 돌려주는 함수
     simulate(n = 1, o = {}) {
+      if (typeof n === 'object' && n) { o = n; n = 1; }
       const out = [];
       for (let i = 0; i < n && !full(); i++) {
         const k = [...devs.values()].filter((x) => x.via === 'fake').length + 1;
         const r = make({ id: 'fake-' + Date.now().toString(36) + '-' + seq, name: (o.name && n === 1 ? String(o.name) : '연습 장치 ' + k), via: 'fake' });
         r.interval = o.interval;
+        r.kind = typeof o.make === 'function' ? o.make : o.kind;
         connect(r).catch(() => {});
         out.push(handle(r));
       }
       emitChange();
       return out;
     },
+    // 장치 목록의 '연습용 가짜 장치'가 보낼 값: app.ble.practice('distance') 또는 app.ble.practice((t) => 'ph:' + …)
+    practice(k) { if (fakeMaker(k)) fakeDefault = k; return typeof fakeDefault === 'function' ? 'custom' : fakeDefault; },
+    practiceKinds: Object.keys(FAKE_KINDS),
     list() { return ordered().map(handle); },
     get(x) { const r = find(x); return r ? handle(r) : null; },
     connected() { return ordered().filter((r) => r.status === 'connected').map(handle); },
@@ -707,5 +739,5 @@ export default {
   runtime: RUNTIME,
   css: CSS,
   provides: { events: ['ble:change', 'ble:connected', 'ble:disconnected', 'ble:data', 'ble:error'], states: ['ble'] },
-  guide: "- 📶 블루투스 장치: navigator.bluetooth·navigator.serial 을 직접 쓰지 말고 app.ble 을 쓰세요. 장치 목록 화면은 app.ble.mount('#칸') 한 줄이면 됩니다(＋ 장치 추가 → 블루투스 BLE·시리얼(HC-06·USB)·연습용 가짜 장치 고르기, 여러 대 동시에(최대 7), 이름 바꾸기, 끌어서 순서 바꾸기, 끊기면 자동 다시 연결, 안 되는 브라우저 안내까지 들어 있음). 장치가 보내는 줄은 app.on('ble:data', d => …) 로 받습니다: d = { id, label(장치 이름), color, line(받은 글 한 줄), values('temp:23.5,hum:40' → { temp: 23.5, hum: 40 }, '1,2,3' → [1, 2, 3], 숫자가 아니면 null), value(첫 숫자), at(ms) }. 장치 목록: app.ble.list() 또는 공유 상태 'ble' (app.on('state:ble', list => …)) — 각 항목 { id, label, status('connected'|'connecting'|'reconnecting'|'lost'|'off'), statusText, color, last, count }. 장치마다 다른 color 를 그래프 선·표 색으로 쓰세요. 그래프용 숫자: app.ble.series(id, 'temp') → [{ t, v }]. 장치로 보내기: app.ble.sendLine(id, 'LED ON') (줄바꿈 붙임) / app.ble.send(id, 글) / app.ble.sendAll(글, { line: true }). 장치 연결은 사용자가 버튼을 누른 순간에만 열 수 있으므로(브라우저 규칙) 앱이 시작할 때 app.ble.add() 를 부르지 말고, 따로 버튼을 만들 때는 그 click 처리 안에서 곧바로 await app.ble.add() 하세요. app.ble.mount 를 쓰는 화면에는 따로 '장치 찾기·연결' 버튼을 또 만들지 마세요(목록 안 ＋ 장치 추가와 겹쳐 사용자가 헷갈립니다). 장치 없이 시험: app.ble.simulate(3) (temp·light 값을 보냄). 오류는 try/catch 로 받아 e.message(쉬운 말)를 보여 주고, e.cancelled 이면 조용히 넘기세요.",
+  guide: "- 📶 블루투스 장치: navigator.bluetooth·navigator.serial 을 직접 쓰지 말고 app.ble 을 쓰세요. 장치 목록 화면은 app.ble.mount('#칸') 한 줄이면 됩니다(＋ 장치 추가 → 블루투스 BLE·시리얼(HC-06·USB)·연습용 가짜 장치 고르기, 여러 대 동시에(최대 7), 이름 바꾸기, 끌어서 순서 바꾸기, 끊기면 자동 다시 연결, 안 되는 브라우저 안내까지 들어 있음). 장치가 보내는 줄은 app.on('ble:data', d => …) 로 받습니다: d = { id, label(장치 이름), color, line(받은 글 한 줄), values('temp:23.5,hum:40' → { temp: 23.5, hum: 40 }, '1,2,3' → [1, 2, 3], 숫자가 아니면 null), value(첫 숫자), at(ms) }. 장치 목록: app.ble.list() 또는 공유 상태 'ble' (app.on('state:ble', list => …)) — 각 항목 { id, label, status('connected'|'connecting'|'reconnecting'|'lost'|'off'), statusText, color, last, count }. 장치마다 다른 color 를 그래프 선·표 색으로 쓰세요. 그래프용 숫자: app.ble.series(id, 'temp') → [{ t, v }]. 장치로 보내기: app.ble.sendLine(id, 'LED ON') (줄바꿈 붙임) / app.ble.send(id, 글) / app.ble.sendAll(글, { line: true }). 장치 연결은 사용자가 버튼을 누른 순간에만 열 수 있으므로(브라우저 규칙) 앱이 시작할 때 app.ble.add() 를 부르지 말고, 따로 버튼을 만들 때는 그 click 처리 안에서 곧바로 await app.ble.add() 하세요. app.ble.mount 를 쓰는 화면에는 따로 '장치 찾기·연결' 버튼을 또 만들지 마세요(목록 안 ＋ 장치 추가와 겹쳐 사용자가 헷갈립니다). 장치 없이 시험: 연습 장치가 **이 실험이 재는 값**을 보내게 꼭 맞추세요 — 앱 시작 때 app.ble.practice('종류') 한 줄(목록의 🧪 연습용 가짜 장치가 그 값을 보냄). 종류: 'basic'(temp:23.5,light:410 — 기본) · 'cooling'(temp, 뜨거운 물이 식음) · 'distance'(dist cm, 빗면 수레가 빨라지며 멀어짐) · 'voltage'(v 전압·i 전류 mA·nm LED 빛깔, 전압을 올리며 켜지는 순간) · 'light'(dist cm·light, 멀수록 어두움) · 'force'(force N·len cm, 용수철). 맞는 종류가 없으면 app.ble.practice((t) => 'ph:' + (7 - t / 30).toFixed(2)) 처럼 t(초)를 받아 진짜 장치와 같은 모양의 한 줄을 돌려주는 함수를 주세요. 코드에서 바로 띄우기: app.ble.simulate(3) 또는 app.ble.simulate(1, { kind: 'distance' }). 받은 값의 키 이름(temp·dist·v …)은 진짜 장치가 보낼 이름과 같게 쓰고, 다른 값으로 대신 계산하지 마세요. 오류는 try/catch 로 받아 e.message(쉬운 말)를 보여 주고, e.cancelled 이면 조용히 넘기세요.",
 };

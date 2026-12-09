@@ -1,6 +1,7 @@
 // 🧭 초보 길잡이 화면: 휴대폰 앱처럼 아래에서 올라오는 시트 하나로
 //  종류 고르기 → 눌러서 답하는 질문(밀어서 넘기기) → 보고 고르는 디자인 → 요청서(기능 끌어 옮기기) → 만들기 → 원하는 대로 됐나요?
 // 대화창의 막연한 요청도 같은 모양의 작은 팝업으로 구체화한다. 순수 로직은 guide.js.
+import { addMissingToSpec } from './guide-missing.js';
 import { $, api, esc, toast } from './ui-core.js';
 import {
   APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
@@ -339,6 +340,10 @@ function renderSpec() {
     body: `<p class="gd-lead">고른 내용을 쉬운 말 요청서로 정리했어요. 기능 카드를 <b>꾹 눌러 끌면</b> 순서나 화면을 옮길 수 있고, <b>누르면</b> 고치거나 뺄 수 있어요.</p>
       <button type="button" class="gd-spec-title" data-gd="renameApp"><span>앱 이름</span><b>${esc(s.title)}</b><i>✏️</i></button>
       ${s.oneLiner ? `<p class="gd-quote">“${esc(s.oneLiner)}”</p>` : ''}
+      ${G.missingBusy ? '<p class="gd-missing-wait"><span class="gd-spin"></span> 처음 적으신 말에서 빠진 것이 없는지 보는 중…</p>' : ''}
+      ${G.missing?.length ? `<div class="gd-missing"><b>💡 처음 적으신 말에 있는데 요청서에 빠진 것 같아요</b>
+        ${G.missing.map((m, i) => `<button type="button" class="gd-missing-item" data-gd="addMissing" data-i="${i}"><span>＋</span><span>${esc(m.text)}<small>${m.newScreen ? '새 화면 ' : ''}“${esc(m.screen)}”에</small></span></button>`).join('')}
+        <div class="gd-missing-foot"><button type="button" class="gd-btn primary" data-gd="addMissingAll">모두 넣기</button><button type="button" class="gd-btn ghost" data-gd="dropMissing">괜찮아요</button></div></div>` : ''}
       <div class="gd-screens">${s.screens.map((sc, si) => `<div class="gd-screen" data-screen="${si}">
         <div class="gd-screen-head"><span class="gd-screen-no">${si + 1}</span><button type="button" class="gd-link" data-gd="renameScreen" data-si="${si}">${esc(sc.title)} ✏️</button>
           <span class="gd-sp"></span>
@@ -386,7 +391,8 @@ function renderCheck() {
   if (!s) return { body: '<p class="gd-lead">아직 요청서가 없어요.</p>', foot: '<button type="button" class="gd-btn primary wide" data-gd="restart">🧭 처음부터 만들기</button>' };
   const down = s.screens.flatMap((sc) => sc.items).filter((it) => it.vote === 'down');
   return {
-    body: `${G.qualityHtml || ''}<p class="gd-lead">왼쪽 미리보기에서 직접 눌러 보고, 요청서 항목마다 <b>👍 됐어요</b> / <b>👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요.</p>
+    body: `${G.qualityHtml || ''}<p class="gd-lead">왼쪽 미리보기에서 직접 눌러 보고, <b>다른 것만 👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요. 나머지는 누르지 않아도 돼요.</p>
+      ${s.screens.flatMap((sc) => sc.items).some((it) => !it.vote) ? '<button type="button" class="gd-btn wide gd-allok" data-gd="allOk">👍 나머지는 전부 됐어요</button>' : ''}
       ${s.screens.map((sc) => `<div class="gd-cgroup"><b class="gd-cg-title">${esc(sc.title)}</b>${sc.items.map((it) => `<div class="gd-citem ${it.vote || ''}">
         <span class="gd-citem-t">${esc(it.text)}${it.vote === 'down' && it.reason ? `<small>${esc(FIX_REASONS.find((r) => r.id === it.reason)?.label || '')}</small>` : ''}</span>
         <button type="button" class="gd-vote up ${it.vote === 'up' ? 'on' : ''}" data-vote="up" data-item="${esc(it.id)}" aria-label="됐어요">👍</button>
@@ -473,6 +479,22 @@ function ensureSpec() {
   G.spec = buildSpec({ kind: G.kind, template: G.kind === 'lab' ? G.template : '', oneLiner: G.oneLiner, answers: G.answers, questions: G.questions, design: G.design, title: G.ai?.title, screens: G.ai?.screens, purpose: G.ai?.purpose });
   if (G.modules) applyModulesToSpec(G.spec, G.modules);
   G.specSig = sig;
+}
+
+// 처음 적은 말이 길면(기능을 여럿 적었으면) 요청서에 빠진 것을 AI 가 찾아 "넣을까요?" 로 보여 준다. 같은 말·같은 요청서로는 한 번만
+async function findMissing() {
+  const line = (G.oneLiner || '').trim();
+  if (line.length < 30 || !G.spec || G.missingFor === G.specSig) return;
+  G.missingFor = G.specSig;
+  G.missing = [];
+  G.missingBusy = true;
+  render();
+  try {
+    const r = await api('POST', '/api/guide/missing', { oneLiner: line, spec: G.spec });
+    G.missing = r.missing || [];
+  } catch { G.missing = []; }
+  G.missingBusy = false;
+  if (G.step === 'spec') render();
 }
 
 const saveSpec = () => api('PUT', '/api/guide', { spec: G.spec }).catch(() => {});
@@ -622,6 +644,11 @@ async function onClick(ev) {
     return render();
   }
   const a = b.dataset.gd;
+  if (a === 'allOk' && G.spec) {
+    for (const sc of G.spec.screens) for (const it of sc.items) if (!it.vote) it.vote = 'up';
+    saveSpec();
+    return render();
+  }
   if (a === 'close') return G.building ? null : closeSheet();
   if (a === 'back') return back();
   if (a === 'toQuestions') {
@@ -633,7 +660,14 @@ async function onClick(ev) {
   if (a === 'toLab') { G.kind = 'lab'; return toTemplates(); }
   if (a === 'next') return nextQuestion();
   if (a === 'toDesign') { G.step = 'design'; return render(); }
-  if (a === 'toSpec') { ensureSpec(); G.step = 'spec'; saveSpec(); return render(); }
+  if (a === 'toSpec') { ensureSpec(); G.step = 'spec'; saveSpec(); render(); return findMissing(); }
+  if (a === 'addMissing' || a === 'addMissingAll') {
+    const picked = a === 'addMissingAll' ? G.missing.splice(0) : G.missing.splice(Number(b.dataset.i), 1);
+    addMissingToSpec(G.spec, picked);
+    saveSpec();
+    return render();
+  }
+  if (a === 'dropMissing') { G.missing = []; return render(); }
   if (a === 'editDesign') { G.step = 'design'; return render(); }
   if (a === 'build') return startBuild();
   if (a === 'toggleQuality') { setQualityOn(!qualityOn()); return render(); }

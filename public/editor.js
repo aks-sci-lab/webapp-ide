@@ -1576,7 +1576,7 @@ function layoutPreview(lp, newRegions = []) {
 // 계획의 화면 재구성 항목 (새 영역 · 기능 옮기기 · 빈 영역 지우기)
 function reorgItems(plan) {
   return [
-    ...(plan.newRegions || []).map((n, i) => ({ key: `new:${i}`, on: n.enabled, valid: true, html: `✚ 새 영역 <b>${esc(n.title)}</b> <span class="mono muted">#${esc(n.id)}</span>${n.purpose ? ` — <span class="muted">${esc(n.purpose)}</span>` : ''}` })),
+    ...(plan.newRegions || []).map((n, i) => ({ key: `new:${i}`, on: n.enabled, valid: true, html: `✚ 새 영역 <b>${esc(n.title)}</b> <span class="mono muted">#${esc(n.id)}</span>${n.newScreen ? ` <span class="tag">새 화면 "${esc(n.screenTitle || n.screen)}"</span>` : n.screen ? ` <span class="tag">화면 ${esc(n.screen)}</span>` : ''}${n.purpose ? ` — <span class="muted">${esc(n.purpose)}</span>` : ''}` })),
     ...(plan.featureMoves || []).map((m, i) => ({
       key: `move:${i}`, on: m.enabled && m.valid, valid: m.valid, warn: m.warn,
       html: `↗ 기능 <b>${esc(m.name)}</b>: ${esc(region(m.from)?.title || m.from || '?')} → ${esc(region(m.to)?.title || plan.newRegions?.find((n) => n.id === m.to)?.title || m.to)}`,
@@ -1748,7 +1748,7 @@ function renderProjectPanel(box) {
         ${lp ? `<div class="step layout-step ${proj.status.layout || ''}${lp.valid ? '' : ' invalid'}">
             <label class="step-head"><input type="checkbox" data-layout-on ${lp.enabled && lp.valid ? 'checked' : ''} ${lp.valid && !proj.running ? '' : 'disabled'}>
               <b>📐 레이아웃 재배치</b> <span class="mono muted">${lp.cols}×${lp.rows}${lp.fill ? ' · 화면 채우기' : ''}</span><span class="spacer"></span>${icon[proj.status.layout] || ''}</label>
-            ${lp.valid ? layoutPreview(lp, plan.newRegions?.filter((n) => n.enabled) || []) : `<span class="err small-note">AI 가 준 배치를 쓸 수 없습니다: ${esc(lp.error)}</span>`}
+            ${lp.valid ? layoutPreview(lp, plan.newRegions?.filter((n) => n.enabled && !n.screen) || []) : `<span class="err small-note">AI 가 준 배치를 쓸 수 없습니다: ${esc(lp.error)}</span>`}
             ${lp.autoAdded?.length ? `<span class="small-note">⚠ AI 가 빠뜨린 영역을 맨 아래에 붙였습니다: ${lp.autoAdded.map((id) => esc(region(id)?.title || id)).join(', ')} — 적용 후 캔버스에서 옮기세요</span>` : ''}
             <span class="muted small-note">영역 코드는 그대로 두고 IDE 레이아웃(영역 위치·크기)만 바꿉니다. 캔버스에도 바로 반영되고, 아래 "레이아웃 되돌리기"로 되돌릴 수 있습니다.</span>
           </div>` : ''}
@@ -3398,7 +3398,10 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
   if (state.busy.has(id)) return { ok: false, error: '이미 구현 중입니다' };
   let result = { ok: false, error: '응답이 끝나지 않았습니다' };
   const r = region(id);
-  r.summary = request.split('\n')[0].slice(0, 100);
+  // 칸 설명(기능 지도·다른 AI 가 읽음): 고치기 지시의 머리 줄('🔍 다듬기…', '공통: …')로 덮지 않는다.
+  // 설명이 이미 있으면 두고, 없을 때만 요청의 첫 '내용 줄'로
+  const firstLine = request.split('\n').map((x) => x.replace(/^[-•\s]+/, '').trim()).find((x) => x && !/^(🔍|🔧|공통\s*:|다듬기|\[(꼭|되도록|여유 있으면)\])/.test(x)) || '';
+  if (!String(r.summary || '').trim() || opts.setSummary) r.summary = (firstLine || request.split('\n')[0]).slice(0, 100);
   clearTimeout(saveTimer);
   await api('PUT', '/api/layout', state.layout);
 
@@ -4738,7 +4741,7 @@ $('#btnExport').addEventListener('click', async () => {
     <button type="button" class="share-card best" id="expToShare" style="width:100%;margin-bottom:8px">
       <span class="share-card-ic">📲</span>
       <span class="share-card-tx"><b>학생 휴대폰에 나눠 주기 (https 주소 · QR)</b><br>
-        <span class="muted">카메라·센서·블루투스를 쓰는 앱은 파일로 보내면 휴대폰에서 안 켜져요. 여기서 주소와 QR 을 만들어요.</span></span>
+        <span class="muted">카메라·센서·블루투스를 쓰는 앱은 파일로 보내면 <b>휴대폰</b>에서 안 켜져요. 여기서 주소와 QR 을 만들어요.<br>노트북·컴퓨터(크롬·엣지)는 아래 파일 하나로도 됩니다. 블루투스 장치는 아이폰·아이패드에서는 어떤 방법으로도 연결되지 않아요(안드로이드·윈도우·크롬북·맥의 크롬·엣지만).</span></span>
     </button>
     <div id="expLocalBox" class="wf-fold" style="margin-bottom:8px">
       <span class="muted small-note">🔍 이 앱을 파일 하나로 열 수 있는지 살펴보는 중…</span>
@@ -5525,7 +5528,7 @@ function renderLivePanel() {
   const actionLabel = { edit: '✨ 수정', layout: '📐 배치', verify: '🤖 검증', export: '📦 내보내기', ask: '💬 질문', 'run-plan': '✅ 계획 실행', 'cancel-plan': '✕ 취소', 'focus-input': '💬 의견 입력' };
   const prHtml = prSummaries.map((pr) => `
     <details class="pl-pr-card">
-      <summary><span>📌 ${esc(pr.title)}</span><span class="spacer"></span><span class="muted">${pr.itemCount || 0}건</span></summary>
+      <summary><span>📌 ${esc(String(pr.title || "").replace(/^PR #(\d+)/, "지난 대화 묶음 $1"))}</span><span class="spacer"></span><span class="muted">${pr.itemCount || 0}건</span></summary>
       <ul>${(pr.changes || []).map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
       <div class="pl-pr-meta">
         ${(pr.regions || []).slice(0, 4).map((r) => `<span class="badge-soft">${esc(r)}</span>`).join('')}
@@ -5624,7 +5627,7 @@ function renderPreviewTarget() {
     boxEl.innerHTML = `<span><b>🎯 선택 요소</b>: ${esc(title)} <code class="mono">${esc(info.selector)}</code></span><button type="button" class="btn tiny ghost" id="plClearTarget">해제</button>`;
   }
 }
-document.addEventListener('click', (ev) => {
+document.addEventListener('click', async (ev) => {
   if (ev.target.id === 'ppClearTarget' || ev.target.id === 'plClearTarget') {
     state.inspected = null;
     renderPreviewTarget();
@@ -5647,7 +5650,10 @@ document.addEventListener('click', (ev) => {
       if (opt.module.on || !opt.prompt || !tg.length) return applyModuleChanges([opt.module]);
       return moduleOffWithCleanup(opt.module.id, opt.prompt, tg);
     }
+    if (opt.action === 'noop') return pushLiveActivity('ok', opt.done || '👍 그대로 둘게요');
     if (opt.action === 'module-reset' && opt.moduleId) {
+      // 방금 고친 것을 실수로 되돌리지 않게 한 번 확인
+      if (!(await confirmBox('방금 고친 내용을 지우고 처음 넣은 모양으로 되돌릴까요?', '↩ 되돌리기'))) return;
       return api('DELETE', `/api/modules/${encodeURIComponent(opt.moduleId)}/override`).then(() => {
         pushLiveActivity('ok', `↩ ${opt.moduleId} 모듈을 원래대로 되돌렸습니다`);
         reloadPreview();
@@ -5767,7 +5773,10 @@ async function editModule(id, request) {
     pushLiveActivity('ai', `✓ '${r.title || label}' 을(를) 이 앱에 맞게 고쳤어요${r.summary ? `: ${r.summary}` : ''}${r.attempts > 1 ? ` (검사에서 문제가 있어 ${r.attempts - 1}번 다시 물었어요)` : ''}`, {
       session: 'integrated',
       replyType: 'answer',
-      options: [{ title: '↩ 원래대로 되돌리기', desc: '이 앱에서 고친 내용을 지우고 처음 넣은 모양으로 돌아갑니다.', action: 'module-reset', moduleId: id, prompt: '' }],
+      options: [
+        { title: '👍 좋아요, 이대로', desc: '고친 그대로 둡니다. 미리보기에서 눌러 확인해 보세요.', action: 'noop', done: '👍 고친 그대로 둘게요', prompt: '' },
+        { title: '↩ 원래대로 되돌리기', desc: '이 앱에서 고친 내용을 지우고 처음 넣은 모양으로 돌아갑니다.', action: 'module-reset', moduleId: id, prompt: '' },
+      ],
     });
     reloadPreview();
     return { ok: true };
@@ -5945,6 +5954,19 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   let text = (overrideText || inp?.value || '').trim();
   if (!text) return toast('질문하거나 수정할 내용을 아래 입력창에 적어 주세요', true);
   const forceMode = overrideMode || previewPromptMode;
+  // 승인을 기다리는 계획이 있는데 새 말을 치면 그 계획이 조용히 사라지던 것: 먼저 실행할지 묻는다
+  if (!overrideText && forceMode !== 'question' && proj.plan?.uid && !proj.plan.ran && (proj.plan.steps?.length || proj.plan.newRegions?.length)) {
+    const run = await confirmBox(`아직 실행하지 않은 계획이 있어요:\n“${String(proj.plan.request || proj.plan.summary || '').slice(0, 80)}”\n\n이 계획을 먼저 실행할까요?\n(취소를 누르면 이 계획은 버리고 새 요청만 보냅니다)`, '✅ 먼저 실행하기');
+    if (run) {
+      proj.plan.ran = true;
+      pushLiveActivity('run', '⚡ 기다리던 계획을 먼저 실행합니다…', { session: 'integrated' });
+      await runPlan().catch((e) => pushLiveActivity('err', `✗ 계획 실행 오류: ${e.message}`));
+      reloadPreview();
+    } else {
+      pushLiveActivity('ok', '기다리던 계획은 버리고 새 요청을 보냅니다.', { session: 'integrated' });
+      proj.plan = null;
+    }
+  }
   // 🧪 빈 앱에 실험 앱을 한 줄로 적으면 실험 수업 길잡이로 (질문 모드는 그대로 대화)
   if (!overrideText && forceMode !== 'question' && await guideFromChat(text)) {
     if (inp) inp.value = '';

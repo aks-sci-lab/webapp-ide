@@ -139,7 +139,9 @@ const NUMERIC_CALLS = new Set(['toFixed', 'toPrecision', 'toLocaleString', 'toLo
 // 받은 값의 위험을 그대로 물려주는 메서드
 const PASS_RECEIVER = new Set(['trim', 'trimStart', 'trimEnd', 'toUpperCase', 'toLowerCase', 'slice', 'substring', 'substr', 'padStart', 'padEnd', 'repeat', 'at', 'charAt', 'normalize', 'toString', 'split', 'filter', 'sort', 'reverse', 'flat', 'toSorted', 'toReversed', 'find', 'findLast', 'pop', 'shift', 'concat', 'join', 'replace', 'replaceAll', 'fill']);
 const SAFE_PROPS = new Set(['length', 'size', 'byteLength', 'childElementCount', 'clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight', 'scrollTop', 'selectedIndex', 'checked', 'valueAsNumber', 'PI']);
-const NUMERIC_FIELD = /^(rank|no|num|number|count|cnt|total|sum|avg|mean|average|score|exam|point|points|room|seat|idx|index|age|percent|pct|ratio|rate|x|y|w|h|width|height|min|max|level|order|year|month|hour|minute|sec|seconds|weight|qty|price|sd|std)$/i;
+const NUMERIC_FIELD = /^(i|j|k|n|rank|no|num|number|count|cnt|total|sum|avg|mean|average|score|exam|point|points|room|seat|idx|index|age|percent|pct|ratio|rate|x|y|w|h|width|height|min|max|level|order|year|month|hour|minute|sec|seconds|weight|qty|price|sd|std)$/i;
+// repScore·pasteCount·quiz_total 처럼 끝이 숫자 낱말인 이름도 계산한 숫자로 본다 (🔴 가 아니라 '확인하기')
+const NUMERIC_SUFFIX = /[a-z0-9](Score|Scores|Count|Total|Sum|Avg|Mean|Num|Idx|Index|Pct|Percent|Rate|Ratio|Penalty|Points)$|_(score|count|total|sum|avg|num|idx|pct|rate)$/;
 const SAFE_GLOBALS = new Set(['undefined', 'NaN', 'Infinity']);
 const ITER_INDEX = { map: 1, forEach: 1, filter: 1, flatMap: 1, some: 1, every: 1, find: 1, findIndex: 1, reduce: 2, from: 1 };
 
@@ -505,7 +507,7 @@ function makeAnalyzer(ast, code) {
           }
         }
         // 그냥 함수의 매개변수 속성(opts.max)은 부르는 곳에서 넘긴 값을 볼 수 있게 매개변수 정보를 남긴다
-        if (NUMERIC_FIELD.test(p)) {
+        if (NUMERIC_FIELD.test(p) || NUMERIC_SUFFIX.test(p)) {
           let root0 = obj;
           while (root0.type === 'MemberExpression') root0 = unchain(root0.object);
           const r0 = root0.type === 'Identifier' ? classify(root0, depth, stack) : null;

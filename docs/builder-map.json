@@ -67,18 +67,22 @@
         "public/guide-ui.js",
         "public/guide.js",
         "public/lab-templates.js",
-        "public/guide.css"
+        "public/guide.css",
+        "public/guide-missing.js"
       ],
       "routes": [
         "GET /api/guide",
         "POST /api/guide/questions",
         "PUT /api/guide",
-        "POST /api/guide/apply"
+        "POST /api/guide/apply",
+        "POST /api/guide/missing"
       ],
       "lib": [],
       "ai": [
         "guide-questions",
-        "guide-repair"
+        "guide-repair",
+        "guide-missing",
+        "guide-missing-repair"
       ],
       "data": [
         ".sessions/guide.json",

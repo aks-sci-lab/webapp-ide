@@ -131,6 +131,12 @@ test('서버: 설계서를 요청서에 붙이고, 검토는 하네스로 다시
   try {
     await srv.api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'sim', localModel: 'sim' });
     await srv.api('PUT', '/api/workflow', { step: 1, workload: '운동 뒤 심박수 회복 실험 앱' });
+    // 🧭 처음 적은 긴 말에 있는데 요청서에 빠진 것: 코딩 용어 답은 한 번 다시 묻는다
+    const gm = await srv.api('POST', '/api/guide/missing', { oneLiner: '전자칠판에 띄울 수업 화면과 보고서 붙여넣기 감점이 있는 심박수 실험 앱', spec: { title: '실험', screens: [{ id: 's1', title: '결과 정리', items: [{ id: 'f1', text: '보고서 인쇄' }] }] } });
+    assert.deepEqual(gm.missing.map((m) => [m.screen, m.newScreen]), [['결과 정리', false], ['수업 화면', true]]);
+    assert.match(gm.missing[0].text, /감점/);
+    assert.equal(ai.calls.filter((c) => c === 'guide-missing').length, 2);
+    assert.deepEqual((await srv.api('POST', '/api/guide/missing', { oneLiner: '짧은 말', spec: { screens: [] } })).missing, []);
     const b = await srv.api('POST', '/api/quality/brief', {});
     assert.equal(b.brief.mustHave.length, 4);
     assert.ok(b.workload.startsWith('운동 뒤 심박수 회복 실험 앱'));
@@ -176,6 +182,15 @@ test('서버: 설계서를 요청서에 붙이고, 검토는 하네스로 다시
     const tips = sum.regions.find((r) => r.id === 'tips');
     assert.deepEqual([tips?.y, tips?.w], [6, 12], JSON.stringify(sum));
     assert.ok(!re2.layout.screens[0].regions.some((r) => r.id === 'tips'));
+    // 없는 화면 ID + 이름 → 새 화면을 만들고 그 칸을 화면 가득 (대화로 "선생님 칠판 화면 따로")
+    const re3 = await srv.api('POST', '/api/project/reorganize', { newRegions: [
+      { id: 'board-main', title: '수업 안내', screen: 'board', screenTitle: '수업 화면(칠판)', newScreen: true },
+      { id: 'board-timer', title: '타이머', screen: 'board', screenTitle: '수업 화면(칠판)', newScreen: true },
+    ], featureMoves: [], removeRegions: [], deleteRegions: [] });
+    const board = re3.layout.screens.find((x) => x.id === 'board');
+    assert.equal(board.title, '수업 화면(칠판)');
+    assert.deepEqual(board.regions.map((r) => [r.id, r.y, r.h, r.w]), [['board-main', 0, 12, 12], ['board-timer', 12, 2, 12]]);
+    assert.equal(re3.layout.screens.length, 3);
     const reviewPrompt = ai.prompts.filter((p) => p.kind === 'quality-review').at(-1).user;
     assert.match(reviewPrompt, /\[m2\] 운동 뒤 0~5분 회복 곡선/, '검토자는 설계서를 봄');
     assert.match(reviewPrompt, /칸 measure "측정"/, '앱 전체 코드를 봄');

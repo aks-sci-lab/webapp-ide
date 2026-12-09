@@ -61,6 +61,7 @@ import {
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
 import { pruneStaleTests } from './lib/stale-tests.js';
+import { MISSING_SYSTEM, buildMissingPrompt, checkMissing } from './public/guide-missing.js';
 import { BRIEF_SYSTEM, BRIEF_HEAD, mustHaveTestGuide, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore } from './lib/quality.js';
 
 const GENERATE_ATTEMPTS = 3;
@@ -1572,14 +1573,14 @@ app.post('/api/shared/css/generate', wrap(async (req, res) => {
 const PURPOSE_ROUTE = {
   region: 'region', 'region-fix': 'fix', plan: 'plan', 'plan-layout-fix': 'plan', 'shared-css': 'css', 'tests-gen': 'describe',
   'describe-workload': 'describe', 'skeleton-read': 'describe', 'feature-names': 'describe', 'chat-summary': 'describe',
-  'chat-repair': 'fix', 'guide-questions': 'describe', 'guide-repair': 'fix', 'module-edit': 'region', 'module-edit-repair': 'fix',
+  'chat-repair': 'fix', 'guide-questions': 'describe', 'guide-repair': 'fix', 'guide-missing': 'describe', 'guide-missing-repair': 'fix', 'module-edit': 'region', 'module-edit-repair': 'fix',
   'quality-brief': 'plan', 'quality-brief-repair': 'fix',
   agent: 'plan', 'agent-repair': 'fix', // 🧠 통째로 맡기기: 구독 CLI 일 때만 쓰므로, 다른 제공자로 길이 바뀌면 주 설정의 CLI 를 그대로 씀
 };
 const PURPOSE_SESSION = {
   plan: 'integrated', 'plan-layout-fix': 'integrated', 'shared-css': 'integrated', region: 'region', 'region-fix': 'region', 'tests-gen': 'verify',
   'describe-workload': 'integrated', 'skeleton-read': 'region', 'feature-names': 'verify', 'chat-summary': 'integrated',
-  'chat-ask': 'integrated', 'chat-repair': 'integrated', 'guide-questions': 'integrated', 'guide-repair': 'integrated', 'module-edit': 'region', 'module-edit-repair': 'region',
+  'chat-ask': 'integrated', 'chat-repair': 'integrated', 'guide-questions': 'integrated', 'guide-repair': 'integrated', 'guide-missing': 'integrated', 'guide-missing-repair': 'integrated', 'module-edit': 'region', 'module-edit-repair': 'region',
   // 계획 검토는 계획을 쓴 모델과 따로: 가벼운 모델 칸(PURPOSE_ROUTE)에는 넣지 않고, 검증 세션 전용 모델이 있으면 그 모델이 본다
   'plan-review': 'verify',
   // ✨ 꼼꼼하게 만들기: 설계서는 통합 세션, 다듬기 검토는 계획 검토처럼 검증 세션 (가벼운 모델로 보내지 않음 — 품질이 목적)
@@ -1876,11 +1877,22 @@ app.post('/api/project/reorganize', wrap(async (req, res) => {
     }
     const color = REGION_COLORS[flatten(layout).length % REGION_COLORS.length];
     // 화면이 여러 개인 앱: 그 화면(없으면 첫 화면) 맨 아래에 한 줄로 더한다 (layout.regions 만 고치면 화면 앱에서는 사라짐)
-    const scr = layout.screens?.length ? (layout.screens.find((sc) => sc.id === String(n.screen || '')) || layout.screens[0]) : null;
+    const wantScreen = String(n.screen || '');
+    // 없는 화면 ID 를 주면 새 화면을 만든다 (선생님 칠판 화면처럼 탭 하나를 통째로 쓰는 것). 화면이 하나뿐인 앱은 화면 목록부터 만든다
+    if (wantScreen && ID_RE.test(wantScreen) && !(layout.screens || []).some((sc) => sc.id === wantScreen) && (n.newScreen || n.screenTitle)) {
+      if (!layout.screens?.length) {
+        layout.screens = [{ id: 'main', title: '메인 화면', grid: { ...(layout.grid || { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }) }, regions: layout.regions || [] }];
+        layout.activeScreen = 'main';
+      }
+      layout.screens.push({ id: wantScreen, title: String(n.screenTitle || n.title || wantScreen).slice(0, 30), grid: { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }, regions: [] });
+      log.push({ ok: true, text: `새 화면 "${String(n.screenTitle || n.title || wantScreen).slice(0, 30)}" 만듦` });
+    }
+    const scr = layout.screens?.length ? (layout.screens.find((sc) => sc.id === wantScreen) || layout.screens[0]) : null;
     if (scr) {
       const g = scr.grid || layout.grid;
       const bottom = Math.max(0, ...(scr.regions || []).map((r) => r.y + r.h));
-      const h = Math.max(1, Math.min(4, Math.round(Number(n.h) || 2)));
+      // 빈 새 화면의 첫 칸은 화면 가득, 그 뒤로는 아래에 쌓는다
+      const h = !(scr.regions || []).length ? (g.rows || 12) : Math.max(1, Math.min(6, Math.round(Number(n.h) || 2)));
       scr.regions = [...(scr.regions || []), { id, title: String(n.title || id).slice(0, 40), x: 0, y: bottom, w: g.cols, h, color }];
       if (scr.grid) scr.grid = { ...scr.grid, rows: Math.min(Math.max(scr.grid.rows, bottom + h), 48) };
       if (scr === layout.screens[0]) layout.regions = scr.regions;
@@ -2590,6 +2602,22 @@ app.post('/api/guide/questions', wrap(async (req, res) => {
     checks: got.checks,
     attempts: raws.length,
   });
+}));
+
+// 처음 적은 긴 요청에 있는데 요청서에 빠진 기능 찾기 (길잡이 요청서 화면의 "넣을까요?" 카드)
+app.post('/api/guide/missing', wrap(async (req, res) => {
+  const oneLiner = String(req.body?.oneLiner || '').trim().slice(0, 1200);
+  const spec = normalizeSpec(req.body?.spec);
+  const settings = training.applySettings(await getSettings()); // [연수 모드] applySettings
+  if (oneLiner.length < 30 || !spec.screens.length || !PROVIDER_READY[settings.provider]?.(settings)) return res.json({ missing: [] });
+  try {
+    const r = await askChecked({ prompt0: buildMissingPrompt({ oneLiner, spec }), system: MISSING_SYSTEM, purpose: 'guide-missing', check: (v) => checkMissing(v, { spec }) });
+    logger.event('guide-missing', { found: r.value?.missing?.length || 0, attempts: r.attempts });
+    res.json({ missing: r.value?.missing || [] });
+  } catch (err) {
+    logger.event('guide-missing', { error: errorMessage(err) });
+    res.json({ missing: [] });
+  }
 }));
 
 app.put('/api/guide', wrap(async (req, res) => {

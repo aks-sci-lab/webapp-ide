@@ -263,3 +263,12 @@
 .gd-quality-toggle.on { border-color: #7c5cff; background: #f4f0ff; color: #4b2fc9; }
 .gd-quality-card { display: flex; flex-direction: column; gap: 2px; margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; background: linear-gradient(135deg, #f4f0ff, #eef7ff); font-size: 13px; }
 .gd-quality-card small { color: #666; }
+.gd-allok { width: 100%; margin: 0 0 10px; }
+
+/* 처음 적은 말에 있는데 요청서에 빠진 것 */
+.gd-missing { margin: 0 0 12px; padding: 12px; border-radius: 14px; background: #fff8e6; border: 1px solid #f1d48a; display: grid; gap: 6px; }
+.gd-missing > b { font-size: 14px; }
+.gd-missing-item { display: flex; gap: 8px; align-items: flex-start; text-align: left; padding: 10px; min-height: 44px; border-radius: 10px; border: 1px solid #ead9a8; background: #fff; font: inherit; color: inherit; cursor: pointer; }
+.gd-missing-item small { display: block; color: #8a6d1a; font-size: 12px; margin-top: 2px; }
+.gd-missing-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+.gd-missing-wait { display: flex; gap: 8px; align-items: center; color: #777; font-size: 13px; margin: 0 0 10px; }

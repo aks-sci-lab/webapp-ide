@@ -284,3 +284,33 @@ test('serial (HC-06 / USB): reads lines, writes, unplug → lost', async () => {
   await until(() => h.status === 'lost');
   await h.remove();
 });
+
+test('연습 장치 종류: 실험에 맞는 값(거리·전압·식는 온도)과 직접 만든 값', async () => {
+  const { app } = sandbox();
+  const rows = {};
+  app.on('ble:data', (d) => { (rows[d.id] = rows[d.id] || []).push(d.values); });
+  const [dist] = app.ble.simulate(1, { kind: 'distance', interval: 5 });
+  const [volt] = app.ble.simulate({ kind: 'voltage', interval: 5 });
+  const [cool] = app.ble.simulate(1, { kind: 'cooling', interval: 5 });
+  const [mine] = app.ble.simulate(1, { make: (t) => 'ph:' + (7 - t / 10).toFixed(2), interval: 5 });
+  await until(() => [dist, volt, cool, mine].every((h) => (rows[h.id] || []).length >= 30));
+  // 수레: 출발 뒤 거리 차이가 점점 커짐 (일정하게 빨라짐)
+  const d = rows[dist.id].slice(0, 8).map((v) => v.dist);
+  assert.ok(d[7] - d[6] > d[2] - d[1] + 1, JSON.stringify(d));
+  // LED: 문턱 전압 아래에서는 전류 0, 위에서는 흐름
+  const v = rows[volt.id].slice(0, 20);
+  assert.equal(v[0].nm, 630);
+  assert.ok(v.filter((x) => x.v < 1.6).every((x) => x.i < 0.1));
+  assert.ok(v.some((x) => x.v > 2.2 && x.i > 5));
+  // 식는 물: 계속 내려감
+  const c = rows[cool.id].map((x) => x.temp);
+  assert.ok(c[0] > 70 && c[29] < c[0] - 1);
+  assert.ok(rows[mine.id][0].ph < 7 && rows[mine.id][0].ph > 6.8);
+  // 목록의 연습 장치가 보낼 값 바꾸기
+  assert.equal(app.ble.practice('nope'), 'basic');
+  assert.equal(app.ble.practice('distance'), 'distance');
+  const h = await app.ble.add({ via: 'fake', interval: 5 });
+  await until(() => (rows[h.id] || []).length >= 2);
+  assert.equal(typeof rows[h.id][0].dist, 'number');
+  for (const x of app.ble.list()) await x.remove();
+});
