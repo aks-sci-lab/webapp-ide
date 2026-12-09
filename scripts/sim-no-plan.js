@@ -142,7 +142,7 @@ async function churn(rounds = 5) {
   const order = ['bluetooth', 'timer', 'qr', 'bluetooth', 'timer'];
   for (let i = 0; i < rounds * 2; i++) {
     const id = order[i % order.length];
-    await p.click('#btnSkills');
+    await p.$eval('#btnSkills', (b) => b.click()) /* 쉬운 모드에선 ⋯ 더 보기 안에 숨은 버튼 */;
     await p.waitForSelector(`[data-skill="${id}"]`, { timeout: 10000 });
     const was = await p.locator(`[data-skill="${id}"]`).isChecked();
     await p.locator(`[data-skill="${id}"]`).click();
@@ -235,7 +235,7 @@ async function churn(rounds = 5) {
   // 5) ↩ 되돌리기 여러 번
   for (let i = 0; i < 4; i++) {
     const l0 = await api('GET', '/api/layout');
-    await p.click('#btnQuickUndo').catch(() => {});
+    await p.$eval('#btnQuickUndo', (b) => b.click()) /* 쉬운 모드에선 ⋯ 더 보기 안에 숨은 버튼 */.catch(() => {});
     await p.waitForTimeout(600);
     if (await p.$('#dlg[open]')) await p.click('#dlgOk');
     await p.waitForTimeout(1200);
@@ -262,7 +262,7 @@ try {
     // ② 아직 아무것도 없으면 길잡이로
     if (!(await regionCount())) {
       if (!(await p.$('.gd-root.on'))) {
-        if (!(await p.$('[data-start-kind="custom"]'))) await p.click('#btnGuide').catch(() => {});
+        if (!(await p.$('[data-start-kind="custom"]'))) await p.$eval('#btnGuide', (b) => b.click()) /* 쉬운 모드에선 ⋯ 더 보기 안에 숨은 버튼 */.catch(() => {});
         await p.click('[data-start-kind="custom"]');
         await p.fill('[data-gd-in="oneLiner"]', oneLiner);
         await shot('길잡이_한줄');

@@ -571,10 +571,10 @@
       "title": "전체 자동 점검",
       "what": "정적 검사 + 연결 지도 + 헤드리스 브라우저 시나리오 테스트 + 직접 눌러보기(explorer) + 크기별 화면 + 보안. 결과를 영역별 고치기로 넘김(Auto-Heal).",
       "ui": [
-        "상단 🤖 AI 검증 봇",
-        "🛠 도구 → ✅ 전체 자동 점검",
-        "오른쪽 칸 검증 세션",
-        "7단계 ⑥"
+        "상단 ✅ 점검",
+        "🛠 도구 → ✅ 전체 자동 점검(전문가)",
+        "오른쪽 칸 검증 세션(전문가)",
+        "7단계 ⑥(전문가)"
       ],
       "client": [
         "public/editor.js#runVerifySession",
@@ -933,8 +933,9 @@
       "title": "바탕: 서버·저장소·미리보기·빌드",
       "what": "Express 서버, 접근 검사, 프로젝트 저장소, 단일 HTML 빌드, 미리보기(다른 출처), 파일 감시, 브라우저 단독판(Firebase).",
       "ui": [
+        "위쪽 막대(쉬운 모드: 앱 고르기·＋ 새 앱·📐/👁·🎨·✅·💾·⋯ 더 보기)",
         "미리보기 iframe",
-        "새 창 ↗"
+        "💬 AI 와 대화(작업 기록은 접힘)"
       ],
       "client": [
         "public/editor.js",
@@ -942,7 +943,9 @@
         "public/tree.js",
         "public/browser-backend.js",
         "public/index.html",
-        "public/editor.css"
+        "public/editor.css",
+        "public/simple-bar.js",
+        "public/simple-bar.css"
       ],
       "routes": [
         "GET /api/watch"
@@ -1042,7 +1045,7 @@
       "evidence": "🗺 🧭 🎨 🤖 ↩ 🧩 🐞 📦 🧪 🛠▾ 🤖배지 ⚙. 휴대폰에서는 캔버스를 가림(PR #19 남은 문제).",
       "fix": "자주 쓰는 3~4개만 남기고 나머지는 '더 보기' 시트로.",
       "source": "code",
-      "status": "open"
+      "status": "pr"
     },
     {
       "id": "F7",
@@ -1319,6 +1322,30 @@
       "fix": "부품이 칸을 넘치면 칸 높이 늘리기 제안 (PR #19 자동 배치와 함께).",
       "source": "sim-weak-ai",
       "status": "open"
+    },
+    {
+      "id": "U1",
+      "kind": "fragment",
+      "title": "대화 현황이 작업 로그로 가득",
+      "features": [
+        "chat"
+      ],
+      "evidence": "'파일 변경 감지', '[세션 전달 완료 …]' 줄이 내 말과 AI 답 사이에 끼어 대화를 찾기 어려움 (처음 쓰는 사람 시뮬레이션 4번).",
+      "fix": "이어지는 작업 줄은 '🔧 작업 기록 N줄 · 마지막 줄' 한 줄로 접고 눌러서 펼침.",
+      "source": "sim-first-use",
+      "status": "pr"
+    },
+    {
+      "id": "U2",
+      "kind": "fragment",
+      "title": "쉬운 모드 위쪽 버튼 17개",
+      "features": [
+        "core"
+      ],
+      "evidence": "처음 쓰는 사람이 어디서 시작할지 모름 (sim-first-use 2번).",
+      "fix": "위쪽은 앱 고르기·＋ 새 앱·📐/👁·🎨 디자인·✅ 점검·💾 저장·내보내기·⋯ 더 보기만, 나머지는 더 보기 시트 그림 카드로.",
+      "source": "sim-first-use",
+      "status": "pr"
     }
   ],
   "incoming": {
