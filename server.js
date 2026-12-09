@@ -1233,6 +1233,14 @@ app.get('/api/skills/runtime.js', (req, res) => {
 app.put('/api/skills', wrap(async (req, res) => {
   const cur = await project.readSkills();
   const b = req.body || {};
+  // 기능을 켜고 끄는 것도 ↩ 되돌리기로 돌아올 수 있게 (없으면 되돌리기가 그 앞의 다른 고치기를 되돌렸다)
+  if (Array.isArray(b.enabled)) {
+    const was = new Set(cur.enabled || []);
+    const now = new Set(b.enabled);
+    const name = (id) => { const k = SKILLS.find((x) => x.id === id); return k ? `${k.icon} ${k.title}` : id; };
+    const diff = [...[...now].filter((id) => !was.has(id)).map((id) => `${name(id)} 켜기`), ...[...was].filter((id) => !now.has(id)).map((id) => `${name(id)} 끄기`)];
+    if (diff.length) await autoSnapshot(`${diff.join(', ')} 전`);
+  }
   await project.writeSkills({ enabled: Array.isArray(b.enabled) ? b.enabled : cur.enabled, options: { ...cur.options, ...(b.options || {}) } });
   res.json(await skillsState());
 }));
