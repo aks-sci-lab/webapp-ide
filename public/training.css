@@ -1,0 +1,35 @@
+/* 🎓 기간 한정 연수 모드 팝업 (training-ui.js) — 연수가 끝나면 지워도 되는 파일 */
+.training-pill { font-weight: 600; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+#dlg.tr-dlg { width: min(720px, 96vw); }
+#dlg.tr-dlg .dlg-actions button[value="cancel"] { display: none; }
+.tr-box { display: grid; gap: 10px; }
+.tr-box p { margin: 0; line-height: 1.5; }
+.tr-why { background: var(--accent-soft); border-radius: 12px; padding: 10px 12px; }
+.tr-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
+.tr-card {
+  display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 12px 14px; min-height: 84px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; line-height: 1.45; cursor: pointer;
+}
+.tr-card:hover { border-color: var(--accent); }
+.tr-card:active { transform: scale(.98); }
+.tr-card b { font-size: 15px; }
+.tr-ic { font-size: 30px; line-height: 1; }
+.tr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.tr-grid label, .tr-box > label { display: grid; gap: 4px; font-size: 13px; }
+.tr-box textarea { width: 100%; resize: vertical; }
+.tr-state { font-weight: 600; padding: 8px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+.tr-state.active { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.tr-code { font-size: 15px; }
+.tr-code b { font-size: 22px; letter-spacing: 2px; margin-left: 6px; }
+.tr-list { margin: 0; padding-left: 20px; }
+.tr-warn { background: #fff6e0; border: 1px solid #f1d48a; border-radius: 10px; padding: 8px 10px; font-size: 13px; }
+.tr-notice { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); border-radius: 10px; padding: 8px 10px; }
+.tr-ai { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; display: grid; gap: 4px; font-size: 13px; }
+.tr-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.tr-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tr-table th, .tr-table td { border-bottom: 1px solid var(--line); padding: 6px; text-align: left; }
+.tr-table tr.full td { color: var(--err, #c0392b); }
+@media (max-width: 600px) { .tr-grid { grid-template-columns: 1fr; } }
+.tr-box textarea { min-height: 56px; height: 64px; }
+.tr-ai label { display: flex; gap: 8px; align-items: center; }
+.tr-ai input[type="radio"] { width: auto; margin: 0; }
