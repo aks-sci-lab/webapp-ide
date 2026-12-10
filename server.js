@@ -5,7 +5,8 @@ import { watch as fsWatch, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Project, FILES, PROJECT_RE, ID_RE } from './lib/project.js';
-import { buildApp, testRunnerScript } from './lib/build.js';
+import { buildApp, testRunnerScript, readTeacherLock, TEACHER_LOCK_FILE } from './lib/build.js';
+import { makeTeacherLock, validTeacherLock } from './lib/teacher-runtime.js';
 import { importHtml } from './lib/importer.js';
 import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
@@ -165,7 +166,7 @@ function summarize(v, depth = 0) {
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((err) => {
     res.locals.error = err.message;
-    res.status(400).json({ error: err.message });
+    res.status(400).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
   });
 
 // ── 설정 (settings.json, 또는 ANTHROPIC_API_KEY / GEMINI_API_KEY 환경변수) ──
@@ -3242,6 +3243,7 @@ app.get('/api/export/electron/download-exe', wrap(async (req, res) => {
 // offline: true 면 CDN 라이브러리·폰트까지 내려받아 파일 하나에 넣는다 (인터넷 없이 열리게)
 // mode: 'electron' 이면 <outputDir>/electron/ 데스크톱 앱 패키지 생성 (offline 함께 지정 가능)
 app.post('/api/export', wrap(async (req, res) => {
+  await requireTeacherLock();
   const dist = resolveExportDir(req.body?.outputDir);
   lastExportDir = dist;
   await fs.mkdir(dist, { recursive: true });
@@ -3298,10 +3300,25 @@ app.post('/api/export', wrap(async (req, res) => {
   res.json({ mode: 'offline', outputDir: dist, path: out, file, downloadUrl: `/api/export/download?file=${encodeURIComponent(file)}&dir=${encodeURIComponent(dist)}`, bytes: Buffer.byteLength(offline), report, localCompatibility, security: await securityOf(offline) });
 }));
 
+// ── 🧑‍🏫 선생님 화면 잠금 숫자: 내보내기 전에 선생님이 정한다 (학생이 자기 기기에서 먼저 정하지 못하게). 앱에는 지문만 들어간다 ──
+const hasTeacherScreens = async () => getScreens(await project.getLayout()).some((sc) => sc.audience === 'teacher');
+const teacherLockStatus = async () => ({ needed: await hasTeacherScreens(), set: validTeacherLock(await readTeacherLock(project)) });
+async function requireTeacherLock() {
+  const st = await teacherLockStatus();
+  if (st.needed && !st.set) throw Object.assign(new Error('선생님 화면 잠금 숫자를 먼저 정해 주세요'), { code: 'need-teacher-pin' });
+}
+app.get('/api/teacher-lock', wrap(async (req, res) => res.json(await teacherLockStatus())));
+app.post('/api/teacher-lock', wrap(async (req, res) => {
+  await writeProjectJson(TEACHER_LOCK_FILE, makeTeacherLock(String(req.body?.pin || '')));
+  logger.event('teacher-lock-set', {});
+  res.json(await teacherLockStatus());
+}));
+
 // ── 📲 학생에게 나눠 주기: https 주소 + QR (lib/share.js) ──
 // 바깥 서비스(Netlify·GitHub)에 올리는 일이라 화면에서 한 번 더 묻고(confirm: true) 올린다.
 const SHARE_TOKEN_KEY = { netlify: 'shareNetlifyToken', github: 'shareGithubToken' };
 async function shareHtml() {
+  await requireTeacherLock();
   const built = await buildApp(project);
   // 학교 와이파이가 CDN 을 막아도 열리도록 라이브러리·폰트를 넣은 파일을 올린다 (실패하면 그냥 파일)
   let html = built;

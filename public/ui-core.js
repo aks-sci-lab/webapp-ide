@@ -20,8 +20,35 @@ export async function api(method, url, body, signal) {
     signal,
   });
   const data = await res.json().catch(() => ({}));
+  // 🧑‍🏫 선생님 화면이 있는 앱을 내보내거나 나눠 줄 때: 잠금 숫자를 먼저 정하게 하고 같은 요청을 한 번 더 보낸다
+  if (!res.ok && data.code === 'need-teacher-pin' && url !== '/api/teacher-lock') {
+    const pin = await askTeacherPin();
+    if (pin === null) throw new Error('선생님 화면 잠금 숫자를 정하지 않아 멈췄어요');
+    await api('POST', '/api/teacher-lock', { pin });
+    return api(method, url, body, signal);
+  }
   if (!res.ok) throw new Error(friendlyError(data.error || res.statusText));
   return data;
+}
+
+// 숫자 4개를 받는다 (취소하면 null). 이미 다른 창(내보내기 창 등)이 열려 있을 수 있어 따로 작은 창을 띄운다
+export function askTeacherPin({ change = false } = {}) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.className = 'tch-pin';
+    d.innerHTML = `<form method="dialog">
+      <h3>🧑‍🏫 선생님 화면 잠금 숫자 ${change ? '바꾸기' : '정하기'}</h3>
+      <p>이 앱에는 학생에게 숨기는 <b>선생님 화면</b>이 있어요. 선생님만 아는 <b>숫자 4개</b>를 정해 주세요. 만든 앱에서 🧑‍🏫 를 누르고 이 숫자를 넣어야 선생님 화면이 열립니다. 학생은 이 숫자를 바꿀 수 없어요.</p>
+      <input name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="숫자 4개" required>
+      <p class="tch-pin-note">학생이 실수로 열지 않게 하는 잠금이에요. 성적처럼 꼭 지켜야 하는 자료를 이 잠금에만 맡기지는 마세요.</p>
+      <menu><button value="cancel" formnovalidate>취소</button><button value="ok" class="primary">정하기</button></menu></form>`;
+    document.body.appendChild(d);
+    const input = d.querySelector('input');
+    input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, '').slice(0, 4); });
+    d.addEventListener('close', () => { const v = d.returnValue === 'ok' && /^\d{4}$/.test(input.value) ? input.value : null; d.remove(); resolve(v); });
+    d.showModal();
+    input.focus();
+  });
 }
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);

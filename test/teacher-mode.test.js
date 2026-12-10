@@ -274,3 +274,55 @@ test('화면 크기 점검: 선생님 화면은 노트북·전자칠판 크기�
     await fs.rm(dir2, { recursive: true, force: true });
   }
 });
+
+test('잠금 숫자를 내보낼 때 정해 두면: 앱에는 지문만 들어가고, 학생 기기에서 새로 정할 수 없고, 그 숫자로만 열린다', { skip: !chromium && 'playwright 없음' }, async () => {
+  const { makeTeacherLock, validTeacherLock, hashPin, teacherRuntime } = await import('../lib/teacher-runtime.js');
+  const lock = makeTeacherLock('4826');
+  assert.ok(validTeacherLock(lock));
+  assert.equal(hashPin('4826', lock.salt), lock.hash);
+  assert.notEqual(hashPin('4827', lock.salt), lock.hash);
+  assert.throws(() => makeTeacherLock('12'));
+  assert.throws(() => makeTeacherLock('abcd'));
+  const code = teacherRuntime({ preset: lock });
+  assert.doesNotMatch(code, /4826/);
+  assert.match(code, new RegExp(lock.hash));
+  assert.match(teacherRuntime({}), /const PRESET = null;/);
+  assert.match(teacherRuntime({ preset: { salt: '<script>', hash: 'x' } }), /const PRESET = null;/, '이상한 값은 넣지 않음');
+  assert.doesNotThrow(() => new Function(code));
+});
+
+test('내보낼 때 정한 숫자가 있는 앱: 학생 기기에서 처음 눌러도 "정해 주세요"가 아니라 숫자를 묻고, 맞는 숫자로만 열린다', { skip: !chromium && 'playwright 없음' }, async () => {
+  const { makeTeacherLock } = await import('../lib/teacher-runtime.js');
+  const { TEACHER_LOCK_FILE, readTeacherLock } = await import('../lib/build.js');
+  const { p, dir } = await project();
+  let browser;
+  try {
+    await fs.mkdir(path.dirname(path.join(dir, TEACHER_LOCK_FILE)), { recursive: true });
+    await fs.writeFile(path.join(dir, TEACHER_LOCK_FILE), JSON.stringify(makeTeacherLock('4826')));
+    assert.ok((await readTeacherLock(p)).hash);
+    const html = await buildApp(p);
+    assert.doesNotMatch(html, /4826/);
+    // 미리보기·점검용 빌드에는 넣지 않는다 (잠금 없이 모든 화면을 봄)
+    assert.match(await buildApp(p, { preview: true }), /const PRESET = null;/);
+    const file = path.join(dir, 'app.html');
+    await fs.writeFile(file, html);
+    browser = await chromium.launch(process.env.IDE_BROWSER ? { executablePath: process.env.IDE_BROWSER } : {});
+    const page = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    await page.goto('file://' + file);
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => window.app.navigate('board')), false);
+    assert.match(await page.innerText('#__ideTeacherSheet p'), /선생님 숫자 4개를/);
+    assert.doesNotMatch(await page.innerText('#__ideTeacherSheet p'), /처음이에요|정해 주세요/);
+    await press(page, '1111');
+    assert.match(await page.innerText('#__ideTeacherSheet p'), /숫자가 달라요/);
+    assert.equal(await shown(page), 'stu');
+    // 학생이 이 기기 저장 공간에 자기 숫자를 심어 두어도 통하지 않는다
+    await page.evaluate(() => localStorage.setItem('__ideStore:~teacher~:pin', JSON.stringify({ salt: 'aa', hash: '0000000000000000' })));
+    await press(page, '4826');
+    assert.equal(await shown(page), 'board');
+    assert.equal(await page.evaluate(() => window.app.role), 'teacher');
+  } finally {
+    await browser?.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

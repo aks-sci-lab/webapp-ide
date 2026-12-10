@@ -2,3 +2,14 @@
 .screen-tab .sc-aud { border: 0; background: transparent; cursor: pointer; font-size: 11px; padding: 0 3px; border-radius: 8px; opacity: .35; filter: grayscale(1); }
 .screen-tab .sc-aud:hover { opacity: .9; filter: none; }
 .screen-tab .sc-aud.on { opacity: 1; filter: none; background: var(--accent-soft); color: var(--accent); font-weight: 700; padding: 1px 6px; }
+
+/* 🧑‍🏫 선생님 화면 잠금 숫자 정하기 (내보내기 전·화면 줄의 🔑) */
+dialog.tch-pin { border: 0; border-radius: 20px; padding: 22px 24px; max-width: min(420px, 92vw); box-shadow: 0 20px 60px rgba(0, 0, 0, .3); }
+dialog.tch-pin::backdrop { background: rgba(0, 0, 0, .45); }
+dialog.tch-pin h3 { margin: 0 0 8px; font-size: 18px; }
+dialog.tch-pin p { margin: 0 0 12px; line-height: 1.6; font-size: 14px; }
+dialog.tch-pin input { width: 100%; box-sizing: border-box; font: 700 28px ui-monospace, monospace; letter-spacing: .5em; text-align: center; padding: 10px; border: 1px solid var(--line, #ccd); border-radius: 12px; margin-bottom: 10px; }
+dialog.tch-pin .tch-pin-note { color: var(--muted, #667); font-size: 12px; }
+dialog.tch-pin menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
+dialog.tch-pin menu button { min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line, #ccd); background: var(--panel, #fff); cursor: pointer; font: inherit; }
+dialog.tch-pin menu button.primary { background: var(--accent, #5b5bd6); color: #fff; border-color: transparent; }
