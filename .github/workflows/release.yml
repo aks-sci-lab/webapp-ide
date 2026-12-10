@@ -62,7 +62,8 @@ jobs:
         if: hashFiles('src-training/installer/build.sh') != ''
         run: |
           out=$(bash src-training/installer/build.sh "$RUNNER_TEMP/t" | tail -1)
-          mkdir -p out && mv "$out" "out/웹앱제작기-연수용-${{ steps.meta.outputs.tag }}.exe"
+          # GitHub 릴리스는 파일 이름의 한글을 지워 버리므로 영어 이름으로 올립니다
+          mkdir -p out && mv "$out" "out/WebappIDE-training-${{ steps.meta.outputs.tag }}.exe"
       - name: 배포용 만들기
         if: hashFiles('src-dist/installer/build.sh') != ''
         run: |
@@ -74,7 +75,7 @@ jobs:
       - name: 내려받기 페이지 만들기
         env:
           RELEASE_VERSION: ${{ steps.meta.outputs.tag }}
-          TRAINING_URL: https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/웹앱제작기-연수용-${{ steps.meta.outputs.tag }}.exe
+          TRAINING_URL: https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/WebappIDE-training-${{ steps.meta.outputs.tag }}.exe
           DIST_PASSWORD: ${{ github.event_name == 'pull_request' && 'pr-check-only-not-a-real-password' || secrets.DIST_PASSWORD }}
           DIST_NOTE: ${{ inputs.dist_note }}
         run: |
@@ -114,7 +115,7 @@ jobs:
           {
             echo "## 🧩 웹앱제작기 $TAG"
             echo
-            echo "- 🎓 **연수용**: 아래 Assets 의 \`웹앱제작기-연수용-$TAG.exe\`"
+            echo "- 🎓 **연수용**: 아래 Assets 의 \`WebappIDE-training-$TAG.exe\` (웹앱제작기 연수용 설치 파일)"
             echo "- 📦 **배포용**: [내려받기 페이지](https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/) 에서 암호를 넣고 받기 (암호는 연수가 끝난 뒤 알려 드려요)"
             echo
             cat docs/설치안내.md
