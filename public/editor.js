@@ -25,7 +25,7 @@ import { initAgent } from './agent-ui.js';
 import { appHasOwnTabs, planWhyLine, planAskReason, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError } from './chatflow.js';
 import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo } from './chatflow-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
-import { screenIcon, audienceButtonHtml, toggleAudience } from './teacher-ui.js';
+import { screenIcon, audienceButtonHtml, toggleAudience, setTeacherPin, pinButtonHtml } from './teacher-ui.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 
@@ -870,7 +870,7 @@ function renderScreenBar() {
         ${screens.length > 1 ? `<button type="button" class="sc-del" data-del-screen="${esc(sc.id)}" title="이 화면 삭제">✕</button>` : ''}
         ${skelView() === 'skel' && screens.length <= 12 ? screenShotHtml(sc, sc.grid || state.layout.grid) : ''}
       </div>`;
-    }).join('');
+    }).join('') + pinButtonHtml(screens);
   }
   if (pBar) {
     // 만든 뒤 확인 중이고 앱에 스스로 화면을 오가는 탭이 있으면, 제작기의 "화면:" 줄은 겹치므로 숨긴다
@@ -950,11 +950,14 @@ $('#screenBar')?.addEventListener('click', async (ev) => {
   const aud = ev.target.closest('[data-audience-screen]');
   if (aud) {
     const msg = toggleAudience(ensureScreensArray(), aud.dataset.audienceScreen);
-    saveLayout(true);
+    await saveLayout(true);
     renderScreenBar();
     if (msg) toast(msg);
+    // 선생님 화면이 생겼으면 그 자리에서 잠금 숫자를 정한다 (내보낼 때 학생이 먼저 정하지 못하게)
+    setTeacherPin({ onlyIfMissing: true });
     return;
   }
+  if (ev.target.closest('[data-teacher-pin]')) { setTeacherPin(); return; }
   const del = ev.target.closest('[data-del-screen]');
   if (del) {
     const id = del.dataset.delScreen;
