@@ -80,7 +80,9 @@ test('만들다가 멈춘 앱: 나눈 칸 가운데 못 만든 칸 · 표시가 
 test('계획 카드: 왜 묻는지 · 지우는 계획은 묻지 않고 실행하지 않는다 · 실행/취소/지난 계획은 누를 수 없는 상태', () => {
   const edit = { uid: 'p1', steps: [{ target: 'a', prompt: '버튼을 크게', enabled: true, valid: true }, { target: 'b', prompt: '버튼을 크게', enabled: true, valid: true }] };
   const del = { uid: 'p2', steps: [], deleteRegions: [{ id: 'c', enabled: true, valid: true }] };
-  const delStep = { uid: 'p3', steps: [{ target: 'a', prompt: '저장된 기록을 모두 지우세요', enabled: true, valid: true }] };
+  const delStep = { uid: 'p3', request: '저장된 기록을 모두 지워 줘', steps: [{ target: 'a', prompt: '기록을 비웁니다', enabled: true, valid: true }] };
+  // 지시 글 속 낱말(버튼 이름 "모두 지우기")만으로는 지우는 계획으로 보지 않는다
+  assert.equal(planAskReason({ uid: 'p4', request: '점수 화면을 하나 더 만들어 줘', steps: [{ target: 'a', prompt: '"모두 지우기" 버튼 옆에 점수 화면으로 가는 버튼을 넣으세요', enabled: true, valid: true }] }), '');
   assert.equal(planAskReason(edit), '');
   assert.match(planAskReason(del), /지우는/);
   assert.match(planAskReason(delStep), /지우는/);

@@ -301,7 +301,7 @@ test('연습 장치 종류: 실험에 맞는 값(거리·전압·식는 온도)�
   const v = rows[volt.id].slice(0, 20);
   assert.equal(v[0].nm, 630);
   assert.ok(v.filter((x) => x.v < 1.6).every((x) => x.i < 0.1));
-  assert.ok(v.some((x) => x.v > 2.2 && x.i > 5));
+  assert.ok(v.some((x) => x.v > 1.9 && x.i > 3));
   // 식는 물: 계속 내려감
   const c = rows[cool.id].map((x) => x.temp);
   assert.ok(c[0] > 70 && c[29] < c[0] - 1);

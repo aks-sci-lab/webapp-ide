@@ -572,7 +572,7 @@ export function skillSource(id, skills = null) {
 // 앱 런타임과 켜 둔 스킬이 스스로 보내는 이벤트·공유 상태 (연결 분석에서 "보내는 곳 없음" 오류로 보지 않게)
 export function skillsProvides(skills) {
   const on = new Set(normalizeSkills(skills).enabled);
-  const events = ['app:ready', 'screen:change'];
+  const events = ['app:ready', 'screen:change', 'role:changed']; // role:changed 는 🧑‍🏫 선생님 모드 런타임이 보냄
   const states = ['screen'];
   if (on.has('roster')) { events.push('roster:loaded'); states.push('roster'); }
   if (on.has('formScan')) { events.push('form:analyzed'); states.push('form'); }

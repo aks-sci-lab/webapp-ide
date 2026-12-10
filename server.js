@@ -1188,7 +1188,8 @@ app.post('/api/class-relay', wrap(async (req, res) => {
     const list = classRelay.lanAddresses();
     if (address && !list.some((a) => a.address === address)) return res.status(400).json({ error: '이 컴퓨터의 주소가 아닙니다' });
     try {
-      classRoom = await classRelay.startClassRelay({ ask: classAsk, address: address || undefined, hours: Number(req.body.hours) || undefined });
+      // IDE_CLASS_PORT: 시험·시뮬레이션에서 여러 제작기를 한 컴퓨터에 띄울 때만 (학생 앱은 늘 47816 으로 찾으므로 실제 수업에서는 쓰지 않음)
+      classRoom = await classRelay.startClassRelay({ ask: classAsk, address: address || undefined, hours: Number(req.body.hours) || undefined, ...(Number(process.env.IDE_CLASS_PORT) ? { port: Number(process.env.IDE_CLASS_PORT) } : {}) });
     } catch (e) {
       throw Object.assign(new Error(e.code === 'EADDRINUSE' ? '교실 모드가 쓰는 길(포트 47816)을 다른 프로그램이 쓰고 있습니다. 제작기를 껐다 켠 뒤 다시 해 주세요.' : e.message), { status: e.status || 409 });
     }
@@ -1939,6 +1940,7 @@ app.post('/api/project/reorganize', wrap(async (req, res) => {
 
   // 1. 새 영역 (최상위, 일단 맨 아래에 두고 4 단계에서 배치)
   let layout = await project.getLayout();
+  const freshScreens = new Set(); // 이번에 새로 만든 화면: 칸을 다 더한 뒤 12줄을 나눠 갖게 한다
   for (const n of newRegions) {
     const id = String(n.id || '');
     if (!ID_RE.test(id) || find(layout, id)) {
@@ -1955,6 +1957,7 @@ app.post('/api/project/reorganize', wrap(async (req, res) => {
         layout.activeScreen = 'main';
       }
       layout.screens.push({ id: wantScreen, title: String(n.screenTitle || n.title || wantScreen).slice(0, 30), grid: { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }, regions: [], ...(n.screenAudience === 'teacher' ? { audience: 'teacher' } : {}) });
+      freshScreens.add(wantScreen);
       log.push({ ok: true, text: `새 화면 "${String(n.screenTitle || n.title || wantScreen).slice(0, 30)}" 만듦${n.screenAudience === 'teacher' ? ' (🧑‍🏫 선생님 화면)' : ''}` });
     }
     const scr = layout.screens?.length ? (layout.screens.find((sc) => sc.id === wantScreen) || layout.screens[0]) : null;
@@ -1973,6 +1976,27 @@ app.post('/api/project/reorganize', wrap(async (req, res) => {
     }
     if (n.purpose) await project.writeRegion(id, { prompt: String(n.purpose) }, { backup: false });
     log.push({ ok: true, text: `새 영역 ${n.title || id}` });
+  }
+  // 새 화면에 칸이 둘 이상이면: 탭·메뉴 칸은 한 줄, 첫 본문 칸이 남은 줄을 갖는다
+  // (첫 칸이 12줄을 다 차지하면 탭 칸이 화면을 가득 채우고 본문이 아래로 밀려 납작해짐)
+  for (const sid of freshScreens) {
+    const scr = layout.screens?.find((sc) => sc.id === sid);
+    if (!scr || (scr.regions || []).length < 2) continue;
+    const rows = 12;
+    const isTabs = (r) => /(^|-)(tabs?|nav|tabbar|menu)$/i.test(r.id) || /탭|메뉴 줄/.test(r.title || '');
+    const thin = scr.regions.filter(isTabs);
+    const rest = scr.regions.filter((r) => !isTabs(r));
+    // 첫 본문 칸이 남는 줄을 다 갖고(적어도 4줄), 그 뒤 칸은 받은 높이(2~6줄) 그대로 → 될 수 있으면 한 화면에 다 보이게
+    const others = rest.slice(1).reduce((sum, r) => sum + r.h, 0);
+    const mainH = Math.max(4, rows - thin.length - others);
+    let y = 0;
+    for (const r of scr.regions) {
+      const h = !rest.length ? rows : isTabs(r) ? 1 : r === rest[0] ? mainH : r.h;
+      Object.assign(r, { x: 0, y, w: scr.grid.cols, h });
+      y += h;
+    }
+    scr.grid = { ...scr.grid, rows: Math.max(rows, y) };
+    if (scr === layout.screens[0]) layout.regions = scr.regions;
   }
   await project.saveLayout(layout);
 
