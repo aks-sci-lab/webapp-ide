@@ -190,8 +190,8 @@ const RUNTIME = String.raw`(() => {
     cooling: (t, r) => 'temp:' + (r.fk.base + (80 - r.fk.base) * Math.exp(-t / 260) + rnd(0.1)).toFixed(1),
     // 빗면 수레: 6초마다 10cm 에서 출발해 일정하게 빨라지며 멀어짐 (가속도 10 cm/s², 거리 = 10 + 5·t²), 4.2초에 끝에 닿아 멈춤
     distance: (t) => { const u = Math.min(t % 6, 4.2); const d = 10 + 0.5 * 10 * u * u; return 'dist:' + (d + rnd(0.3)).toFixed(1); },
-    // LED 문턱 전압: 12초마다 0→3.3V 로 올리며 전류를 잼. 색(빛깔 nm)이 차례로 바뀜
-    voltage: (t) => { const [nm, v0] = LEDS[Math.floor(t / 12) % LEDS.length]; const v = Math.min(3.3, (t % 12) * 0.33); return 'v:' + (v + rnd(0.005)).toFixed(2) + ',i:' + Math.max(0, (v - v0) * 22 + rnd(0.03)).toFixed(2) + ',nm:' + nm; },
+    // LED 문턱 전압: 12초마다 0V 에서 문턱 조금 위까지 올리며 전류를 잼. 색(빛깔 nm)이 차례로 바뀜
+    voltage: (t) => { const [nm, v0] = LEDS[Math.floor(t / 12) % LEDS.length]; const u = t % 12; const v = u < 2 ? u * (v0 - 0.2) / 2 : Math.min(3.3, v0 - 0.2 + (u - 2) * 0.05); /* 문턱 가까이에서는 0.025V 씩 천천히 */ return 'v:' + (v + rnd(0.005)).toFixed(2) + ',i:' + Math.max(0, (v - v0) * 22 + rnd(0.03)).toFixed(2) + ',nm:' + nm; },
     // 광원에서 멀어질수록 어두워짐: 20초 동안 10→60cm (거리 제곱에 반비례)
     light: (t) => { const d = 10 + (t % 20) * 2.5; return 'dist:' + d.toFixed(1) + ',light:' + Math.round(40000 / (d * d) * 10 + rnd(3)); },
     // 용수철에 추를 하나씩: 5초마다 힘 0.5N 씩, 늘어난 길이는 힘에 비례

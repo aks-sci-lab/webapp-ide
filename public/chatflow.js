@@ -77,7 +77,9 @@ export function planAskReason(plan) {
   if (!plan) return '';
   const del = [...on(plan.deleteRegions), ...on(plan.removeRegions)];
   if (del.length) return `칸 ${del.length}개를 지우는 계획이라`;
-  if ((plan.steps || []).some((s) => s && s.enabled !== false && /지우|지워|삭제|없애|초기화|비우|빼\s*(?:줘|주세요|고)|제거/.test(String(s.prompt || '')))) return '무언가를 지우는 계획이라';
+  // 칸에게 주는 지시 글 속의 낱말("모두 지우기" 버튼 이름 등)로는 판단하지 않는다 (새 화면 계획이 "지우는 계획"으로 잘못 나옴).
+  // 사용자의 요청 말 자체가 지우기·초기화일 때만 한 번 더 묻는다
+  if (/(지워|지우|삭제해|없애|초기화|비워)\s*(줘|주세요|라|요|$)/.test(String(plan.request || ''))) return '무언가를 지우는 요청이라';
   return '';
 }
 
@@ -93,6 +95,7 @@ export function planWhyLine(plan, { autoRun = false } = {}) {
   if (autoRun && reason) return `🙋 ${reason} 실행하기 전에 한 번 여쭤봐요. (지우는 일은 늘 먼저 묻습니다)`;
   if (autoRun) return '⚡ "묻지 않고 바로 실행"을 켜 두셔서 바로 실행해요. (끄려면 대화칸 위의 "⚡ 바로 실행 켜짐"을 눌러 주세요)';
   if (reason) return `🙋 ${reason} 먼저 계획을 보여 드려요. 한 칸만 고칠 때는 묻지 않고 바로 고칩니다.`;
+  if (planWorkCount(plan) <= 1) return '🙋 새로 만들 것이 있거나 어디를 고칠지 정해야 해서 먼저 계획을 보여 드려요. 고칠 칸이 분명할 때는 묻지 않고 바로 고칩니다.';
   return '🙋 여러 칸을 함께 고쳐야 해서 먼저 계획을 보여 드려요. 한 칸만 고칠 때는 묻지 않고 바로 고칩니다.';
 }
 

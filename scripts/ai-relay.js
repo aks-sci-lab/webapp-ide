@@ -18,7 +18,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function relayAi(dir, { model = 'relay-model', waitMs = 30 * 60 * 1000, route = null } = {}) {
   await fs.mkdir(dir, { recursive: true });
   const calls = [];
+  // 같은 폴더로 다시 띄우면 번호를 이어서 센다 (001 부터 다시 세면 지난 답 a-001.md 가 새 질문의 답으로 쓰임)
   let n = 0;
+  try { for (const f of fsSync.readdirSync(dir, { recursive: true })) { const m = /(?:^|[\\/])[qa]-(\d+)\.md$/.exec(String(f)); if (m) n = Math.max(n, Number(m[1])); } } catch {}
   const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url.endsWith('/models')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });

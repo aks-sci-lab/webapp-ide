@@ -56,8 +56,8 @@ const RUNTIME = String.raw`(() => {
     const ip = n >> BigInt(32);
     return [24, 16, 8, 0].map((sft) => Number((ip >> BigInt(sft)) & BigInt(255))).join('.');
   };
-  // 주소는 코드에서 나온다 (시험용으로 이 컴퓨터 주소를 따로 적어 둔 경우만 그 주소)
-  const classUrl = (c) => (c.url && localUrl(c.url) ? c.url.replace(/\/+$/, '') : 'http://' + classIp(c.key) + ':' + CLASS_PORT);
+  // 주소는 코드에서 나온다 (시험용으로 이 컴퓨터 주소나, 코드와 같은 주소에 다른 포트를 따로 적어 둔 경우만 그 주소)
+  const classUrl = (c) => (c.url && (localUrl(c.url) || c.url.indexOf('http://' + classIp(c.key) + ':') === 0) ? c.url.replace(/\/+$/, '') : 'http://' + classIp(c.key) + ':' + CLASS_PORT);
   const deviceId = () => {
     let v = '';
     try { v = (ls && ls.getItem('__ideAiDevice')) || ''; } catch {}
@@ -158,7 +158,7 @@ const RUNTIME = String.raw`(() => {
         res = await fetch(classUrl(c) + '/class/ask', {
           method: 'POST', signal,
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: classCode(c.key), device: deviceId(), who: String(o.who || '').slice(0, 24), system, messages }),
+          body: JSON.stringify({ code: classCode(c.key), device: deviceId(), who: String((typeof o.who === 'function' ? (() => { try { return o.who(); } catch (e) { return ''; } })() : o.who) || '').slice(0, 24), system, messages }),
         });
       } catch (e) {
         if (e.name === 'AbortError') throw e;
@@ -656,6 +656,7 @@ const RUNTIME = String.raw`(() => {
       fields.key.t.textContent = isClass ? '수업 코드' : isCli ? '연결 코드' : 'API 키';
       fields.key.i.type = isCli || isClass ? 'text' : 'password';
       fields.model.l.style.display = isClass ? 'none' : '';
+      fields.dailyLimit.l.style.display = isClass ? 'none' : ''; // 학생에게는 수업 코드 칸 하나만
       if (isClass) fields.model.i.value = '';
       fields.key.i.placeholder = P.keyHint;
       fields.model.t.textContent = isCli ? '모델 (비워 두면 그 CLI 의 기본 모델)' : '모델';
@@ -867,7 +868,7 @@ export default {
   runtime: RUNTIME,
   css: CSS,
   provides: { events: ['ai:ask', 'ai:answer', 'ai:blocked', 'ai:error'], states: [] },
-  guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 도우미', role: 'AI 의 역할 한두 문장', rules: ['짧게 답하기', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 글을 쓰면서 묻는 화면(보고서·글쓰기)에는 float: 'phone' 도 넘기세요: 휴대폰(640px 이하)에서는 칸 대신 '💬 도우미' 단추가 뜨고 누르면 같은 채팅이 아래에서 올라와 쓰던 글 칸이 위에 그대로 보입니다(넓은 화면에서는 칸 그대로, 단추·시트를 직접 만들지 말 것). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 관리하는 사람용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 연결 창의 첫 보기는 '🧑‍🏫 선생님 컴퓨터'(학생 기기는 수업 코드만 넣고, 질문은 선생님 컴퓨터가 대신 AI 에게 물어 답을 돌려줌 — 학생용 화면에 'API 키'라는 말을 쓰지 말고 '수업 코드'라고 안내, 모둠·번호를 알면 ask·mount 에 who: '3모둠' 을 넘기면 선생님 쪽 기록에 보임)이고, '💻 내 컴퓨터 AI (CLI)' 도 있어 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 키 없이 답할 수 있습니다(따로 코드 쓸 것 없음, 답이 10~60초 걸릴 수 있으니 기다리는 표시를 두세요). 사람 이름은 👥 명단 모듈과 공유 상태 roster·members·customers·students 목록에서 자동으로 가려집니다. 앱이 다른 곳에 사람 목록(회원·손님·직원 등)을 두면 mount·ask 에 names: () => 목록.map((x) => x.name) 을 꼭 넘기세요. 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 'ai:answer'·'ai:ask' 이벤트로 받습니다.
+  guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 도우미', role: 'AI 의 역할 한두 문장', rules: ['짧게 답하기', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 글을 쓰면서 묻는 화면(보고서·글쓰기)에는 float: 'phone' 도 넘기세요: 휴대폰(640px 이하)에서는 칸 대신 '💬 도우미' 단추가 뜨고 누르면 같은 채팅이 아래에서 올라와 쓰던 글 칸이 위에 그대로 보입니다(넓은 화면에서는 칸 그대로, 단추·시트를 직접 만들지 말 것). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 관리하는 사람용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 연결 창의 첫 보기는 '🧑‍🏫 선생님 컴퓨터'(학생 기기는 수업 코드만 넣고, 질문은 선생님 컴퓨터가 대신 AI 에게 물어 답을 돌려줌 — 학생용 화면에 'API 키'라는 말을 쓰지 말고 '수업 코드'라고 안내, 모둠·번호를 알면 ask·mount 에 who: () => 지금 모둠 이름 (함수로 주면 물을 때마다 새로 읽음) 을 넘기면 선생님 쪽 기록에 보임)이고, '💻 내 컴퓨터 AI (CLI)' 도 있어 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 키 없이 답할 수 있습니다(따로 코드 쓸 것 없음, 답이 10~60초 걸릴 수 있으니 기다리는 표시를 두세요). 사람 이름은 👥 명단 모듈과 공유 상태 roster·members·customers·students 목록에서 자동으로 가려집니다. 앱이 다른 곳에 사람 목록(회원·손님·직원 등)을 두면 mount·ask 에 names: () => 목록.map((x) => x.name) 을 꼭 넘기세요. 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 'ai:answer'·'ai:ask' 이벤트로 받습니다.
 - 💬 학생이 보고서를 쓰며 AI 에게 묻게 할 때(보고서 도우미): ⓪ 도우미 칸은 글 쓰는 칸들 옆이나 바로 아래에 두고(점수 칸·다른 칸에 가리지 않게, 화면 맨 끝에 두지 않기) mount 에 float: 'phone' 을 주세요. ① rules 에 '결론·문장을 대신 써 주지 말고 쓰는 순서와 힌트만 주기'를 넣으세요. ② 질문 하나에 AI 호출은 한 번(답)만: 질문(프롬프트) 평가는 질문마다 AI 를 한 번 더 부르지 말고, 보고서를 낼 때 지금까지 한 질문(app.ai.log() 의 q — 답을 받은 것만, blocked·오류는 빼고)을 모아 app.ai.ask 한 번(json: { score: 'number', comment: 'string', better: 'string' })으로 평가하세요. 평가 의견과 '더 좋은 질문'은 접지 말고 바로 보이게. ③ 붙여넣기 감점: 글 칸의 paste 이벤트에서 붙여넣은 글을 기억해 두고, **지금 칸에 남아 있는** 붙여넣은 글자만 세어 감점하세요(지우고 직접 다시 쓰면 감점이 줄어야 함 — 한 번 붙였다고 끝까지 깎거나 직접 쓴 글자 수에서 또 빼지 않기). 어느 칸에 몇 글자였는지 선생님이 보도록 점수표·인쇄 보고서에 적으세요. ④ 결론 지키기(디펜스) 평가: 좁은 칸이 아니라 화면을 넓게 쓰는 <dialog> 시트에서 질문 → 답 → 평가를 차례로 하고, 끝난 뒤에도 질문·내 답·평가가 보이게 남기세요. 디펜스 중에는 도우미 채팅을 잠그고 답 칸에도 붙여넣기 감지를 거세요. ⑤ AI 가 느릴 수 있으니(60초 넘게) 기다리는 표시를 두고, 같은 질문을 저절로 다시 보내지 마세요.`,
   options: () => ({}),
 };

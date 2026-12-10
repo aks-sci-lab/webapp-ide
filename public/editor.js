@@ -6057,7 +6057,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const forceMode = overrideMode || previewPromptMode;
   // 승인을 기다리는 계획이 있는데 새 말을 치면 그 계획이 조용히 사라지던 것: 먼저 실행할지 묻는다
   if (!overrideText && forceMode !== 'question' && proj.plan?.uid && !proj.plan.ran && (proj.plan.steps?.length || proj.plan.newRegions?.length)) {
-    const run = await confirmBox(`아직 실행하지 않은 계획이 있어요:\n“${String(proj.plan.request || proj.plan.summary || '').slice(0, 80)}”\n\n이 계획을 먼저 실행할까요?\n(취소를 누르면 이 계획은 버리고 새 요청만 보냅니다)`, '✅ 먼저 실행하기');
+    const run = await confirmBox(`아직 실행하지 않은 계획이 있어요:\n“${String(proj.plan.summary || proj.plan.request || '').replace(/<[^>]*>|`[^`]*`|\b[a-z]+(?:-[a-z0-9]+)+\b|\bdata-[a-z-]+(?:=\S+)?/gi, '').replace(/\s+/g, ' ').trim().slice(0, 80)}”\n\n이 계획을 먼저 실행할까요?\n(취소를 누르면 이 계획은 버리고 새 요청만 보냅니다)`, '✅ 먼저 실행하기');
     if (run) {
       await startPlanRun('⚡ 기다리던 계획을 먼저 실행합니다…');
     } else {
@@ -6131,7 +6131,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const focus = { regions: targets.filter((t) => region(t)), modules: [] };
       if (focus.regions.length) pushLiveActivity('run', `🗺 기능 지도: ${focus.regions.map((t) => region(t)?.title || t).join(', ')} 와(과) 이어진 곳만 보고 계획합니다`, { session: 'integrated' });
       proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}) });
-      if (proj.plan) proj.plan.uid = `p${Date.now().toString(36)}`;
+      if (proj.plan) { proj.plan.uid = `p${Date.now().toString(36)}`; proj.plan.request = proj.plan.request || execText; }
       const steps = proj.plan?.steps || [];
       const pl = proj.plan || {};
       // 칸 만들기·지우기·옮기기·배치만 있는 계획도 실행할 수 있어야 한다 (예: "이 칸 지워줘" → steps 는 비고 칸 지우기만)
@@ -6146,7 +6146,9 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const nWork = steps.length + structural.length;
       const cleanDesc = (st) => {
         const raw = String(st.why || st.summary || st.prompt || '').split('\n')[0].trim();
-        return raw.replace(/^(?:script\.js|style\.css|view\.html)(?:와|과|\s|,|만|\s*수정하세요\.?)+/i, '').trim().slice(0, 80) || '화면 동작·스타일 보완';
+        // 칸 AI 에게 가는 지시에는 코드 낱말(<button data-go=…>, screenAudience, app.xxx, 칸 ID)이 섞여 있다 → 화면에는 빼고 보여 준다
+        const easy = raw.replace(/^(?:script\.js|style\.css|view\.html)(?:와|과|\s|,|만|\s*수정하세요\.?)+/i, '').replace(/<[^>]*>|`[^`]*`|\bapp\.[\w.]+(?:\([^)]*\))?|\bdata-[a-z-]+(?:=\S+)?|\bscreen[A-Z]\w*\b(?:\s*[:=]?\s*['"]?\w+['"]?)?|#[a-z][\w-]*|\b[a-z]+(?:-[a-z0-9]+)+\b|\(\s*\)/g, '').replace(/\s+([,.·)])/g, '$1').replace(/\s+/g, ' ').trim();
+        return easy.slice(0, 80) || '화면 동작·모양 다듬기';
       };
       // 묻지 않고 바로 실행: 켜 두었고 지우는 일이 없는 계획만 (지우기·초기화는 늘 확인 — 하네스 규칙)
       const autoRun = autoRunOn();
