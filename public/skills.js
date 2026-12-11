@@ -443,7 +443,7 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       const wrap = document.createElement('div');
       wrap.id = '__ideBackupFab';
       wrap.className = 'no-print';
-      wrap.innerHTML = '<button type="button" data-b="toggle" title="데이터 백업">💾</button><div data-b="menu" hidden><button type="button" data-b="save">백업 파일 저장</button><button type="button" data-b="load">백업 불러오기</button><button type="button" data-b="errors" hidden>오류 기록 저장</button><small data-b="last"></small><small>백업 파일에는 학생 정보가 그대로 들어 있어요. 학교 PC·개인 USB 등 안전한 곳에만 두세요.</small></div>';
+      wrap.innerHTML = '<button type="button" data-b="toggle" title="데이터 백업">💾</button><div data-b="menu" hidden><button type="button" data-b="save">백업 파일 저장</button><button type="button" data-b="load">백업 불러오기</button><button type="button" data-b="errors" hidden>오류 기록 저장</button><button type="button" data-b="outbox" hidden>📮 못 보낸 것</button><small data-b="last"></small><small>백업 파일에는 학생 정보가 그대로 들어 있어요. 학교 PC·개인 USB 등 안전한 곳에만 두세요.</small></div>';
       const css = document.createElement('style');
       css.textContent = '#__ideBackupFab{position:fixed;right:max(14px, env(safe-area-inset-right, 0px));bottom:calc(14px + env(safe-area-inset-bottom, 0px));z-index:2147483000;font:13px system-ui,"Malgun Gothic",sans-serif}#__ideBackupFab>button{width:40px;height:40px;border-radius:50%;border:1px solid #ccd;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:pointer;font-size:18px}#__ideBackupFab [data-b=menu]{position:absolute;right:0;bottom:48px;background:#fff;border:1px solid #ccd;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:150px;max-width:230px;box-shadow:0 4px 16px rgba(0,0,0,.16);color:#222}#__ideBackupFab [data-b=menu][hidden]{display:none}#__ideBackupFab [data-b=menu] button{border:0;background:#f3f4f8;border-radius:6px;padding:7px 10px;text-align:left;cursor:pointer}#__ideBackupFab small{color:#777;padding:2px 4px}@media (max-width:600px){body{padding-bottom:60px}body:has(section[data-ide-bar=bottom]){padding-bottom:0}section:has(+section[data-ide-bar=bottom]){margin-bottom:52px}}';
       document.head.appendChild(css);
@@ -487,7 +487,12 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
           const eb = wrap.querySelector('[data-b=errors]');
           eb.hidden = !n;
           eb.textContent = '오류 기록 저장 (' + n + '건)';
+          const ob = wrap.querySelector('[data-b=outbox]');
+          const on = A.outbox ? A.outbox.count() : 0;
+          ob.hidden = !on;
+          ob.textContent = '📮 못 보낸 것 ' + on + '개 보기';
         } else if (b === 'save') { A.backup.download(); menu.hidden = true; }
+        else if (b === 'outbox') { menu.hidden = true; if (A.outbox) A.outbox.open(); }
         else if (b === 'errors') { if (window.__ideFieldErrors) window.__ideFieldErrors.download(); menu.hidden = true; }
         else if (b === 'load') { try { await A.backup.restore(); } catch (err) { alert(err.message); } menu.hidden = true; }
       });
@@ -572,7 +577,7 @@ export function skillSource(id, skills = null) {
 // 앱 런타임과 켜 둔 스킬이 스스로 보내는 이벤트·공유 상태 (연결 분석에서 "보내는 곳 없음" 오류로 보지 않게)
 export function skillsProvides(skills) {
   const on = new Set(normalizeSkills(skills).enabled);
-  const events = ['app:ready', 'screen:change', 'role:changed']; // role:changed 는 🧑‍🏫 선생님 모드 런타임이 보냄
+  const events = ['app:ready', 'screen:change', 'role:changed', 'outbox:queued', 'outbox:sent', 'outbox:removed', 'outbox:change', 'outbox:error']; // role:changed 는 🧑‍🏫 선생님 모드, outbox:* 는 📮 보낼 것 대기함 런타임이 보냄
   const states = ['screen'];
   if (on.has('roster')) { events.push('roster:loaded'); states.push('roster'); }
   if (on.has('formScan')) { events.push('form:analyzed'); states.push('form'); }

@@ -162,7 +162,7 @@ const RUNTIME = String.raw`(() => {
         });
       } catch (e) {
         if (e.name === 'AbortError') throw e;
-        throw Object.assign(new Error(location.protocol === 'https:' ? CLASS_HTTPS : '🧑‍🏫 선생님 컴퓨터에 닿지 않습니다. 선생님이 교실 모드를 켰는지, 이 기기가 교실 Wi-Fi 에 연결되어 있는지 확인해 주세요.'), { retry: false, bridgeDown: true });
+        throw Object.assign(new Error(location.protocol === 'https:' ? CLASS_HTTPS : '🧑‍🏫 선생님 컴퓨터에 닿지 않습니다. 선생님이 교실 모드를 켰는지, 이 기기가 교실 Wi-Fi 에 연결되어 있는지 확인해 주세요.'), { retry: false, bridgeDown: true, offline: location.protocol !== 'https:' });
       }
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -183,7 +183,7 @@ const RUNTIME = String.raw`(() => {
         });
       } catch (e) {
         if (e.name === 'AbortError') throw e;
-        throw Object.assign(new Error('💻 AI 연결 다리가 꺼져 있습니다. 선생님 컴퓨터에서 연결 다리를 켜 주세요 (웹앱제작기 🧩 스킬 → 💬 AI 채팅 → 💻 연결 다리, 또는 "AI 연결 다리 실행"). 이 기기가 그 컴퓨터가 아니면 쓸 수 없습니다.'), { retry: false, bridgeDown: true });
+        throw Object.assign(new Error('💻 AI 연결 다리가 꺼져 있습니다. 선생님 컴퓨터에서 연결 다리를 켜 주세요 (웹앱제작기 🧩 스킬 → 💬 AI 채팅 → 💻 연결 다리, 또는 "AI 연결 다리 실행"). 이 기기가 그 컴퓨터가 아니면 쓸 수 없습니다.'), { retry: false, bridgeDown: true, offline: true });
       }
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -312,7 +312,7 @@ const RUNTIME = String.raw`(() => {
           res = await call(c, system, messages, o, ac.signal);
           break;
         } catch (e) {
-          const err = e.name === 'AbortError' ? Object.assign(new Error('AI 답이 너무 늦어 멈췄습니다. 다시 물어보세요.'), { retry: false }) : e.status || e.bridgeDown ? e : Object.assign(new Error((navigator.onLine === false ? '인터넷 연결이 없습니다. ' : '') + 'AI 에 연결하지 못했습니다.' + (c.provider === 'openai' ? ' 로컬 LLM 이 켜져 있고 CORS 가 허용되어 있는지 확인하세요.' : '')), { retry: true });
+          const err = e.name === 'AbortError' ? Object.assign(new Error('AI 답이 너무 늦어 멈췄습니다. 다시 물어보세요.'), { retry: false }) : e.status || e.bridgeDown ? e : Object.assign(new Error((navigator.onLine === false ? '인터넷 연결이 없습니다. ' : '') + 'AI 에 연결하지 못했습니다.' + (c.provider === 'openai' ? ' 로컬 LLM 이 켜져 있고 CORS 가 허용되어 있는지 확인하세요.' : '')), { retry: true, offline: true });
           if (!err.retry || net === 1) { mark('connect', 'AI 연결', 'fail', err.message); A.emit('ai:error', { message: err.message }); throw err; }
           await new Promise((r) => setTimeout(r, 1500));
         } finally { clearTimeout(timer); }
@@ -506,7 +506,15 @@ const RUNTIME = String.raw`(() => {
     box.append(head, list, sugg, form);
     root.appendChild(box);
 
-    const history = [];
+    // 대화는 이 기기에 저장해 새로고침·연결 끊김 뒤에도 남긴다 (keep: false 면 저장 안 함)
+    const chatId = String(opts.id || root.id || (root.closest && root.closest('section[data-region]') ? root.closest('section[data-region]').dataset.region : '') || opts.title || 'chat').slice(0, 60);
+    const HIST_KEY = '__ideAiChat:' + APP + ':' + chatId;
+    const OB_KIND = 'ai-chat:' + chatId;
+    const keep = opts.keep !== false;
+    const history = keep ? (readJson(HIST_KEY, []) || []).filter((h) => h && (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string').slice(-40) : [];
+    const saveHist = () => { if (keep) { if (history.length) writeJson(HIST_KEY, history.slice(-40)); else { try { ls && ls.removeItem(HIST_KEY); } catch (e) {} } } };
+    // AI 에게 보낼 앞 대화: 아직 답을 못 받은 질문은 뺀다
+    const sentHistory = () => history.filter((h) => !h.pending && !h.dropped);
     let busy = false;
     const scroll = () => { list.scrollTop = list.scrollHeight; };
     const bubble = (role, text, extra = {}) => {
@@ -529,15 +537,31 @@ const RUNTIME = String.raw`(() => {
         });
         b.appendChild(badge);
       }
+      if (extra.pending) markPending(b, extra.pending);
       if (extra.setup) { const s = el('button', 'ide-ai-chip', '⚙ AI 연결하기'); s.type = 'button'; s.onclick = () => setup().then(() => { if (isConfigured()) bubble('ai', '연결되었습니다. 이제 물어보세요!'); }); b.appendChild(s); }
       list.appendChild(b);
       scroll();
       return b;
     };
-    const greet = () => {
+    // 연결이 끊겨 보관한 질문: 말풍선 아래에 '📮 연결되면 저절로 다시 물어요' + 지금 다시 묻기
+    const markPending = (b, id) => {
+      b.dataset.ob = id;
+      b.classList.add('pending');
+      const row = el('div', 'ide-ai-pending');
+      row.appendChild(el('span', '', '📮 연결이 끊겨 이 기기에 보관했어요. 연결되면 저절로 다시 물어요.'));
+      const again = el('button', 'ide-ai-chip', '↻ 지금 다시 묻기');
+      again.type = 'button';
+      again.onclick = () => { again.disabled = true; again.textContent = '묻는 중…'; Promise.resolve(A.outbox && A.outbox.retry(OB_KIND)).finally(() => { if (again.isConnected) { again.disabled = false; again.textContent = '↻ 지금 다시 묻기'; } }); };
+      row.appendChild(again);
+      b.appendChild(row);
+      scroll();
+    };
+    const greet = (restore) => {
       list.innerHTML = '';
       bubble('ai', opts.greeting || '안녕하세요! 무엇을 도와드릴까요?', isConfigured() ? {} : { setup: true });
+      if (restore) for (const h of history) { const b = bubble(h.role === 'assistant' ? 'ai' : 'user', h.text, h.pending ? { pending: h.pending } : {}); if (h.dropped) b.appendChild(el('div', 'ide-ai-pending', '보내지 않고 뺀 질문이에요.')); }
       sugg.innerHTML = '';
+      if (restore && history.length) return;
       for (const s of (opts.suggestions || []).slice(0, 4)) { const c = el('button', 'ide-ai-chip', s); c.type = 'button'; c.onclick = () => submit(s); sugg.appendChild(c); }
     };
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; };
@@ -549,7 +573,7 @@ const RUNTIME = String.raw`(() => {
       ta.value = '';
       grow();
       sugg.innerHTML = '';
-      bubble('user', qtext);
+      const userBubble = bubble('user', qtext);
       const wait = el('div', 'ide-ai-msg ai typing');
       wait.appendChild(el('span', 'ide-ai-dots', '● ● ●'));
       const st = el('span', 'ide-ai-stage', '');
@@ -558,15 +582,23 @@ const RUNTIME = String.raw`(() => {
       scroll();
       A.emit('ai:ask', { question: qtext });
       try {
-        const r = await ask(qtext, { ...opts, historyList: history, onStage: (s) => { st.textContent = s; } });
+        const r = await ask(qtext, { ...opts, historyList: sentHistory(), onStage: (s) => { st.textContent = s; } });
         wait.remove();
         bubble('ai', r.text, { checks: r.checks, attempts: r.attempts, setup: r.needsSetup });
         if (!r.blocked) history.push({ role: 'user', text: qtext }, { role: 'assistant', text: r.text });
         btnNew.disabled = !history.length;
         if (history.length > 40) history.splice(0, history.length - 40);
+        saveHist();
       } catch (e) {
         wait.remove();
-        bubble('ai err', e.message || String(e));
+        // 연결이 끊긴 것이면 질문을 📮 대기함에 보관했다가 연결되면 저절로 다시 묻는다 (시간 초과·키 오류는 다시 묻지 않음)
+        if (A.outbox && e && e.offline) {
+          const id = A.outbox.add(OB_KIND, { q: qtext }, { label: '💬 AI 에게 물은 질문: ' + qtext.slice(0, 40), error: e });
+          history.push({ role: 'user', text: qtext, pending: id });
+          saveHist();
+          btnNew.disabled = false;
+          markPending(userBubble, id);
+        } else bubble('ai err', e.message || String(e));
       } finally {
         busy = false;
         send.disabled = false;
@@ -578,9 +610,46 @@ const RUNTIME = String.raw`(() => {
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
     // 지울 대화가 없을 때는 🗑 를 꺼 둔다 (눌러도 아무 일 없는 버튼이 되지 않게)
     btnNew.disabled = true;
-    btnNew.onclick = () => { history.length = 0; btnNew.disabled = true; greet(); };
+    btnNew.onclick = () => {
+      // 아직 못 보낸 질문도 함께 지운다 (새 대화)
+      if (A.outbox) history.forEach((h) => { if (h.pending) A.outbox.remove(h.pending); });
+      history.length = 0; btnNew.disabled = true; saveHist(); greet();
+    };
     btnSet.onclick = () => setup();
-    greet();
+    greet(true);
+    btnNew.disabled = !history.length;
+    if (A.outbox) {
+      // 보관한 질문을 다시 묻는 방법 (앱을 새로 열어도 이 채팅이 다시 그려질 때 알려 줌)
+      A.outbox.register(OB_KIND, {
+        label: '💬 AI 질문',
+        send: async (p) => {
+          const before = history.filter((h) => !h.pending && !h.dropped);
+          const r = await ask(p.q, { ...opts, historyList: before });
+          return { text: r.text, checks: r.checks, attempts: r.attempts, blocked: !!r.blocked, needsSetup: !!r.needsSetup };
+        },
+        done: (r, p, info) => {
+          const id = info && info.id;
+          const h = history.find((x) => x.pending === id);
+          const b = id && list.querySelector('[data-ob="' + id + '"]');
+          if (b) { b.classList.remove('pending'); b.removeAttribute('data-ob'); const row = b.querySelector('.ide-ai-pending'); if (row) row.remove(); }
+          if (h) { delete h.pending; if (r.blocked) h.dropped = true; }
+          const at = h ? history.indexOf(h) + 1 : history.length;
+          if (!r.blocked) history.splice(at, 0, { role: 'assistant', text: r.text });
+          saveHist();
+          const ab = bubble('ai', r.text, { checks: r.checks, attempts: r.attempts, setup: r.needsSetup });
+          // 답은 그 질문 바로 아래에 둔다 (그사이 다른 말이 있었어도)
+          if (b && b.nextSibling !== ab) b.after(ab);
+          btnNew.disabled = !history.length;
+        },
+      });
+      A.on('outbox:removed', (x) => {
+        if (!x || x.kind !== OB_KIND) return;
+        const h = history.find((y) => y.pending === x.id);
+        if (h) { delete h.pending; h.dropped = true; saveHist(); }
+        const b = list.querySelector('[data-ob="' + x.id + '"]');
+        if (b) { b.classList.remove('pending'); b.removeAttribute('data-ob'); const row = b.querySelector('.ide-ai-pending'); if (row) row.textContent = '보내지 않고 뺀 질문이에요.'; }
+      });
+    }
     const fl = opts.float === 'phone' ? floating(root, box, head, opts) : null;
     const api = { ask: (t) => submit(t), clear: () => btnNew.onclick(), history: () => history.slice(), root: box, open: () => fl && fl.open(), close: () => fl && fl.close(), isOpen: () => (fl ? fl.isOpen() : false) };
     root.__ideAi = api;
@@ -798,6 +867,10 @@ const CSS = `.ide-ai { display: flex; flex-direction: column; height: 100%; min-
 .ide-ai-msg.typing { color: #7a8291; display: flex; gap: 8px; align-items: center; }
 .ide-ai-dots { letter-spacing: 2px; animation: ide-ai-blink 1.2s infinite; }
 .ide-ai-stage { font-size: 12px; }
+.ide-ai-msg.pending { opacity: .85; }
+.ide-ai-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: #7a4b00; }
+.ide-ai-pending .ide-ai-chip { min-height: 32px; padding: 4px 10px; font-size: 13px; margin: 0; }
+.ide-ai-msg.user .ide-ai-pending { color: #fff; }
 @keyframes ide-ai-blink { 50% { opacity: .35; } }
 .ide-ai-code { white-space: pre; overflow-x: auto; background: #1f2430; color: #e6e8ee; padding: 8px; border-radius: 8px; font: 13px ui-monospace, monospace; margin: 6px 0; }
 .ide-ai-msg code { background: #eef0f5; padding: 0 4px; border-radius: 4px; font: 13px ui-monospace, monospace; }
@@ -868,7 +941,7 @@ export default {
   runtime: RUNTIME,
   css: CSS,
   provides: { events: ['ai:ask', 'ai:answer', 'ai:blocked', 'ai:error'], states: [] },
-  guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 도우미', role: 'AI 의 역할 한두 문장', rules: ['짧게 답하기', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 글을 쓰면서 묻는 화면(보고서·글쓰기)에는 float: 'phone' 도 넘기세요: 휴대폰(640px 이하)에서는 칸 대신 '💬 도우미' 단추가 뜨고 누르면 같은 채팅이 아래에서 올라와 쓰던 글 칸이 위에 그대로 보입니다(넓은 화면에서는 칸 그대로, 단추·시트를 직접 만들지 말 것). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 관리하는 사람용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 연결 창의 첫 보기는 '🧑‍🏫 선생님 컴퓨터'(학생 기기는 수업 코드만 넣고, 질문은 선생님 컴퓨터가 대신 AI 에게 물어 답을 돌려줌 — 학생용 화면에 'API 키'라는 말을 쓰지 말고 '수업 코드'라고 안내, 모둠·번호를 알면 ask·mount 에 who: () => 지금 모둠 이름 (함수로 주면 물을 때마다 새로 읽음) 을 넘기면 선생님 쪽 기록에 보임)이고, '💻 내 컴퓨터 AI (CLI)' 도 있어 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 키 없이 답할 수 있습니다(따로 코드 쓸 것 없음, 답이 10~60초 걸릴 수 있으니 기다리는 표시를 두세요). 사람 이름은 👥 명단 모듈과 공유 상태 roster·members·customers·students 목록에서 자동으로 가려집니다. 앱이 다른 곳에 사람 목록(회원·손님·직원 등)을 두면 mount·ask 에 names: () => 목록.map((x) => x.name) 을 꼭 넘기세요. 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 'ai:answer'·'ai:ask' 이벤트로 받습니다.
+  guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 도우미', role: 'AI 의 역할 한두 문장', rules: ['짧게 답하기', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 글을 쓰면서 묻는 화면(보고서·글쓰기)에는 float: 'phone' 도 넘기세요: 휴대폰(640px 이하)에서는 칸 대신 '💬 도우미' 단추가 뜨고 누르면 같은 채팅이 아래에서 올라와 쓰던 글 칸이 위에 그대로 보입니다(넓은 화면에서는 칸 그대로, 단추·시트를 직접 만들지 말 것). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 관리하는 사람용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 연결 창의 첫 보기는 '🧑‍🏫 선생님 컴퓨터'(학생 기기는 수업 코드만 넣고, 질문은 선생님 컴퓨터가 대신 AI 에게 물어 답을 돌려줌 — 학생용 화면에 'API 키'라는 말을 쓰지 말고 '수업 코드'라고 안내, 모둠·번호를 알면 ask·mount 에 who: () => 지금 모둠 이름 (함수로 주면 물을 때마다 새로 읽음) 을 넘기면 선생님 쪽 기록에 보임)이고, '💻 내 컴퓨터 AI (CLI)' 도 있어 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 키 없이 답할 수 있습니다(따로 코드 쓸 것 없음, 답이 10~60초 걸릴 수 있으니 기다리는 표시를 두세요). 사람 이름은 👥 명단 모듈과 공유 상태 roster·members·customers·students 목록에서 자동으로 가려집니다. 앱이 다른 곳에 사람 목록(회원·손님·직원 등)을 두면 mount·ask 에 names: () => 목록.map((x) => x.name) 을 꼭 넘기세요. 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 'ai:answer'·'ai:ask' 이벤트로 받습니다. 채팅 창의 대화는 이 기기에 저절로 저장되고(새로고침해도 남음, 저장하지 않으려면 keep: false), 교실 Wi-Fi 가 끊겨 못 보낸 질문은 📮 보관했다가 연결되면 저절로 다시 물으니 대화 저장·다시 묻기를 따로 만들지 마세요. 화면 없이 app.ai.ask 로 묻는 것(보고서 평가·채점 등)을 잃으면 안 되면 app.outbox.register('영역ID:평가', { send: (p) => app.ai.ask(p.q, {…}), done: (r) => 결과 보여 주기 }) + app.outbox.send('영역ID:평가', { q }) 로 부르세요(연결이 끊기면 오류 e.offline 이 true → 보관했다가 다시 물음).
 - 💬 학생이 보고서를 쓰며 AI 에게 묻게 할 때(보고서 도우미): ⓪ 도우미 칸은 글 쓰는 칸들 옆이나 바로 아래에 두고(점수 칸·다른 칸에 가리지 않게, 화면 맨 끝에 두지 않기) mount 에 float: 'phone' 을 주세요. ① rules 에 '결론·문장을 대신 써 주지 말고 쓰는 순서와 힌트만 주기'를 넣으세요. ② 질문 하나에 AI 호출은 한 번(답)만: 질문(프롬프트) 평가는 질문마다 AI 를 한 번 더 부르지 말고, 보고서를 낼 때 지금까지 한 질문(app.ai.log() 의 q — 답을 받은 것만, blocked·오류는 빼고)을 모아 app.ai.ask 한 번(json: { score: 'number', comment: 'string', better: 'string' })으로 평가하세요. 평가 의견과 '더 좋은 질문'은 접지 말고 바로 보이게. ③ 붙여넣기 감점: 글 칸의 paste 이벤트에서 붙여넣은 글을 기억해 두고, **지금 칸에 남아 있는** 붙여넣은 글자만 세어 감점하세요(지우고 직접 다시 쓰면 감점이 줄어야 함 — 한 번 붙였다고 끝까지 깎거나 직접 쓴 글자 수에서 또 빼지 않기). 어느 칸에 몇 글자였는지 선생님이 보도록 점수표·인쇄 보고서에 적으세요. ④ 결론 지키기(디펜스) 평가: 좁은 칸이 아니라 화면을 넓게 쓰는 <dialog> 시트에서 질문 → 답 → 평가를 차례로 하고, 끝난 뒤에도 질문·내 답·평가가 보이게 남기세요. 디펜스 중에는 도우미 채팅을 잠그고 답 칸에도 붙여넣기 감지를 거세요. ⑤ AI 가 느릴 수 있으니(60초 넘게) 기다리는 표시를 두고, 같은 질문을 저절로 다시 보내지 마세요.`,
   options: () => ({}),
 };

@@ -3,6 +3,7 @@
 // API 키는 오직 사용자의 브라우저 localStorage 에만 저장되며 외부 서버로 전송되지 않는다.
 import { flatten, find, ancestors, isContainer, sorted, unionRect, splitSizes, uniqueId, DEFAULT_INNER_GRID } from './tree.js';
 import { APP_TEMPLATES, THEME_PRESETS, buildThemeBaseCss } from './templates.js';
+import { OUTBOX_RUNTIME } from './outbox-runtime.js';
 import { SKILLS, normalizeSkills, recommendSkills, skillsRuntime, skillsCss, skillsPromptSection } from './skills.js';
 
 const STORE_KEY = 'webapp-builder-standalone-v1';
@@ -203,7 +204,8 @@ const RUNTIME = `window.__ideApp = (() => {
     },
   };
 })();
-if (!window.app || window.app instanceof Element) window.app = window.__ideApp;`;
+if (!window.app || window.app instanceof Element) window.app = window.__ideApp;`
+  + '\n' + OUTBOX_RUNTIME; // 📮 보낼 것 대기함 (서버 버전 lib/build.js 와 같음)
 
 // 브라우저판 미리보기는 sandbox(IDE 와 다른 출처)로 열려 localStorage·sessionStorage 를 쓸 수 없다.
 // 앱이 오류 없이 돌도록 이 페이지가 열려 있는 동안만 기억하는 저장소로 바꿔 끼운다 (새로고침하면 비워진다)
