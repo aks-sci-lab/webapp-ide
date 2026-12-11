@@ -10,7 +10,7 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 function sandbox(enabled, extra = {}) {
   const store = new Map();
   const localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-  const win = { document: { title: '테스트앱', body: null, addEventListener() {} }, localStorage, console, TextDecoder, TextEncoder, Blob, location: {}, navigator: {}, addEventListener() {}, ...extra };
+  const win = { document: { title: '테스트앱', body: null, addEventListener() {} }, localStorage, console, TextDecoder, TextEncoder, Blob, location: {}, navigator: {}, addEventListener() {}, setTimeout: (f, t) => { const h = setTimeout(f, t); h.unref?.(); return h; }, clearTimeout, ...extra };
   win.window = win;
   vm.createContext(win);
   vm.runInContext(`${RUNTIME}\n${skillsRuntime({ enabled, options: extra.__options || {} })}`, win);

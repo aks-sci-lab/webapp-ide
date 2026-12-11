@@ -461,8 +461,6 @@ export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
     A.emit('sheets:error', { what, message: err.message });
     return err;
   };
-  const queue = () => load().queue || [];
-  const setQueue = (q) => { const v = load(); v.queue = q; saveCfg(v); };
   const post = async (payload, url) => {
     // text/plain 으로 보내면 브라우저가 사전 확인(CORS preflight)을 하지 않아 Apps Script 가 받는다
     const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload), redirect: 'follow' });
@@ -503,27 +501,29 @@ export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
       if (!url) throw fail(new Error('Apps Script 웹 앱 주소가 없습니다. app.sheets.setup() 으로 넣으세요'), '시트에 저장');
       let header = opts.header || null;
       if (rows.length && !Array.isArray(rows[0])) { header ||= Object.keys(rows[0]); rows = rows.map((r) => header.map((h) => r[h] ?? '')); }
-      const payload = { sheet: opts.sheet || '', mode: opts.mode === 'replace' ? 'replace' : 'append', header, rows };
+      const payload = { sheet: opts.sheet || '', mode: opts.mode === 'replace' ? 'replace' : 'append', header, rows, ...(opts.url ? { url } : {}) };
+      // 줄 더하기는 📮 보낼 것 대기함(app.outbox)으로: 연결이 끊기면 이 기기에 보관했다가 연결되면 차례대로 다시 보낸다 (앞에 못 보낸 줄이 있으면 그 뒤에)
+      if (A.outbox && opts.queue !== false && payload.mode === 'append') {
+        let r;
+        try { r = await A.outbox.send('sheets', payload, { label: '🟩 시트에 ' + rows.length + '줄 저장' + (payload.sheet ? ' (' + payload.sheet + ')' : '') }); }
+        catch (e) { throw fail(e, '시트에 저장'); }
+        if (r.queued) {
+          A.emit('sheets:queued', { pending: S.pending() });
+          // 예전에 만든 앱이 오류 칸에 띄워도 뜻이 맞게: 실패가 아니라 "보관했다"는 말
+          throw Object.assign(fail(new Error('연결이 끊겨 이 기기에 보관했어요. 연결되면 저절로 보내요'), '시트에 저장'), { queued: true });
+        }
+        A.emit('sheets:saved', { added: rows.length, sheet: payload.sheet });
+        return r.result || { ok: true };
+      }
       try {
-        await S.flush(url);
-        const data = await post(payload, url);
+        const { url: _u, ...body } = payload;
+        const data = await post(body, url);
         A.emit('sheets:saved', { added: rows.length, sheet: payload.sheet });
         return data;
-      } catch (e) {
-        if (opts.queue !== false && payload.mode === 'append') { setQueue([...queue(), payload]); A.emit('sheets:queued', { pending: queue().length }); }
-        throw fail(e, '시트에 저장');
-      }
+      } catch (e) { throw fail(e, '시트에 저장'); }
     },
-    pending() { return queue().length; },
-    async flush(url) {
-      const q = queue();
-      url ||= conf().writeUrl;
-      if (!q.length || !url) return 0;
-      let sent = 0;
-      for (const p of q) { await post(p, url); sent++; setQueue(q.slice(sent)); }
-      if (sent) A.emit('sheets:saved', { added: sent, flushed: true });
-      return sent;
-    },
+    pending() { return A.outbox ? A.outbox.count('sheets') : 0; },
+    async flush() { return A.outbox ? A.outbox.retry('sheets') : 0; },
     scriptCode() { return ${JSON.stringify(SHEETS_SCRIPT).replace(/</g, '\\u003c')}; },
     // 교사가 앱 화면에서 시트 주소를 넣는 작은 창
     setup() {
@@ -551,7 +551,24 @@ export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
     },
   };
   A.sheets = S;
-  window.addEventListener('online', () => { S.flush().catch(() => {}); });
+  if (A.outbox) {
+    A.outbox.register('sheets', {
+      label: '🟩 시트에 저장',
+      send: (p) => {
+        const u = (p && p.url) || conf().writeUrl;
+        if (!u) throw Object.assign(new Error('Apps Script 웹 앱 주소가 없습니다'), { retry: false });
+        const { url: _u, ...body } = p;
+        return post(body, u);
+      },
+      done: (res, p, info) => { if (info && info.late) A.emit('sheets:saved', { added: ((p && p.rows) || []).length, sheet: p && p.sheet, flushed: true }); },
+    });
+    // 예전 판이 따로 모아 둔 줄은 대기함으로 옮긴다
+    const old = load().queue;
+    if (Array.isArray(old) && old.length) {
+      old.forEach((p) => A.outbox.add('sheets', p, { label: '🟩 시트에 ' + ((p && p.rows) || []).length + '줄 저장' }));
+      const v = load(); delete v.queue; saveCfg(v);
+    }
+  }
 })();`;
 
 export const SHEETS_CSS = `.ide-sheets-dlg { max-width: 520px; width: calc(100% - 32px); border: 1px solid #ccd; border-radius: 10px; padding: 16px; }
