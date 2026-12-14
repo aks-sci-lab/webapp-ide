@@ -158,6 +158,17 @@ test('웹판 만들기: 지워도 되는 폴더에만 내놓는다', async () =>
   assert.equal(await checkOutDir(empty), empty);
   assert.equal(await checkOutDir(path.join(empty, '아직-없는-폴더')), path.join(empty, '아직-없는-폴더'));
 
+  // 폴더가 아니라 파일 하나를 주면 그 파일을 지우지 않고 멈춘다 (전에는 "빈 폴더"로 보고 지웠다)
+  const oneFile = path.join(mine, '내 문서.txt');
+  await assert.rejects(checkOutDir(oneFile), /폴더가 아니라 파일/);
+  await assert.rejects(buildWeb(oneFile), /폴더가 아니라 파일/);
+  assert.equal(fs.readFileSync(oneFile, 'utf8'), '지우면 안 되는 파일');
+
+  // 맨 위 폴더(/ 나 C:\)도 "제작기 폴더의 위 폴더"로 알아본다 (전에는 안에 파일이 있다는 것으로만 막혔다)
+  await assert.rejects(checkOutDir(path.parse(root).root), /제작기 폴더나 그 위 폴더/);
+  // 이름이 비슷할 뿐인 옆 폴더는 제작기 폴더 안으로 보지 않는다
+  assert.equal(await checkOutDir(root + '-옆-폴더-없음'), root + '-옆-폴더-없음');
+
   // 다른 곳에 복사해 둔 public/ 폴더(파일 이름은 같지만 이 명령이 만든 것이 아님)는 지우지 않는다
   const copy = tmp('copy');
   fs.writeFileSync(path.join(copy, 'index.html'), fs.readFileSync(path.join(root, 'public', 'index.html')));
