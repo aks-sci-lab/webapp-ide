@@ -514,7 +514,7 @@ window.__resolvePreviewUrl = async (pathAndQuery, { tab = false } = {}) => {
 };
 
 // /api/* fetch 인터셉터 설치
-// 🛡 보안 점검: 파서(acorn)는 처음 쓸 때만 불러온다 (scripts/build-web.js 가 vendor/acorn 에 복사)
+// 🛡 보안 점검: 파서(acorn)는 처음 쓸 때만 불러온다 (웹판 만들기 lib/web-bundle.js 가 vendor/acorn 에 복사)
 let securityCheckerPromise = null;
 function browserSecurityChecker() {
   securityCheckerPromise ||= Promise.all([import('./vendor/acorn/acorn.mjs'), import('./security-check.js')])
@@ -533,6 +533,60 @@ function browserSecuritySources(proj) {
   return out;
 }
 
+// ───────────── 이 판이 아직 못 하는 일 ─────────────
+// 이 판은 서버 쪽과 따로 쓴 두 번째 구현이라, 화면이 부르는 주소 가운데 답하지 못하는 것이 많습니다.
+// 모르는 주소에 빈 "됐어요"로 답하면 눌러도 아무 일이 없거나(대화·길잡이) 화면 상태가 깨집니다(칸 나누기·합치기).
+// 그래서 모르는 주소에는 "이 판에서는 아직 안 돼요"라고 답합니다 — 화면의 api() 가 이 글을 그대로 알림으로 보여 줍니다.
+export const WEB_EDITION_CODE = 'web-edition';
+// 주소 앞부분 → 화면에서 부르는 이름 (위에서부터 처음 맞는 줄). 셋째 칸은 덧붙일 한마디.
+const WEB_EDITION_MISSING = [
+  ['/api/workflow/verify-features', '✅ 눌러 보는 자동 점검', '지금까지 만든 것은 그대로 있어요.'],
+  ['/api/tests/generate', '✅ 써 보는 순서를 AI 가 만들기'],
+  ['/api/workflow/', '🚀 한 번에 자동으로 만들기'],
+  ['/api/guide', '🧭 길잡이'],
+  ['/api/chat/', '💬 AI 와 대화하며 묻고 고치기'],
+  ['/api/quality', '✨ 꼼꼼하게 만들기'],
+  ['/api/agent/', '🧠 큰 AI 에게 통째로 맡기기'],
+  ['/api/layout/ai-adjust', '✨ 말로 배치 고치기'],
+  ['/api/layout/', '화면 배치 통째로 바꾸기·되돌리기'],
+  ['/api/project/reorganize', '화면 다시 짜기(칸 더하기·기능 옮기기)'],
+  ['/api/project/decisions/', '결정 메모에 더하기'],
+  ['/api/projects/reset', '프로젝트 초기화'],
+  ['/api/features/', '기능을 다른 칸으로 옮기기'],
+  ['/api/analysis/appjs/', '공통 코드 옮기기'],
+  ['/api/feature-map', '🗺 기능 지도'],
+  ['/api/modules', '🔧 모듈 고치기'],
+  ['/api/class-relay', '🧑‍🏫 교실 모드'],
+  ['/api/ai-bridge', '💻 AI 연결 다리'],
+  ['/api/cli/', '💻 구독 CLI 준비'],
+  ['/api/share', '📲 학생에게 나눠 주기'],
+  ['/api/teacher-lock', '🧑‍🏫 선생님 화면 잠금'],
+  ['/api/training', '🎓 연수 모드'],
+  ['/api/field-errors', '🐞 실사용 오류 모아 보기'],
+  ['/api/import', '📥 기존 HTML 가져오기'],
+  ['/api/export/', '📦 내보내기의 이 부분(호환성 점검·폴더 고르기·실행 파일 만들기)'],
+  ['/api/open-folder', '📂 저장 폴더 열기'],
+  ['/api/logs/', '🕘 기록 자세히 보기'],
+];
+const WEB_EDITION_REGION_OPS = { split: '칸 나누기', unwrap: '안쪽 배치 풀기', rename: '칸 이름 바꾸기', skeleton: '🦴 화면 뼈대 만들기', describe: '칸의 기능 풀어 쓰기', prompt: '요청 글 다듬기' };
+export function webEditionMissing(path) {
+  let name = '';
+  let extra = '';
+  const reg = /^\/api\/regions\/([^/]+)(?:\/(.+))?$/.exec(path);
+  if (reg) {
+    const sub = reg[2] || '';
+    if (reg[1] === 'merge' && !sub) name = '칸 합치기';
+    else if (/^features\/.+\/deps$/.test(sub)) name = '기능을 다른 칸으로 옮기기';
+    else name = WEB_EDITION_REGION_OPS[sub] || '';
+  } else {
+    const hit = WEB_EDITION_MISSING.find(([prefix]) => path.startsWith(prefix));
+    if (hit) [, name, extra = ''] = hit;
+  }
+  const what = name ? `"${name}" 기능은` : '이 기능은';
+  return `${what} 웹 버전 제작기에서는 아직 쓸 수 없어요. 컴퓨터에 설치한 제작기에서 써 주세요.${extra ? ` ${extra}` : ''}`;
+}
+
+let lastExportUrl = '';
 export function installBrowserBackend() {
   if (!window.__WEB_STANDALONE__) return;
   window.fetch = async (input, init = {}) => {
@@ -867,6 +921,12 @@ export function installBrowserBackend() {
         saveStore(store);
         return jsonResp(meta);
       }
+      if (p.startsWith('/api/snapshots/') && method === 'DELETE') {
+        const id = decodeURIComponent(p.slice('/api/snapshots/'.length));
+        proj.snapshots = (proj.snapshots || []).filter((sn) => sn.id !== id);
+        saveStore(store);
+        return jsonResp({ ok: true });
+      }
       if (p.endsWith('/restore') && p.startsWith('/api/snapshots/')) {
         const id = p.split('/')[3];
         const snap = (proj.snapshots || []).find((s) => s.id === id);
@@ -886,10 +946,13 @@ export function installBrowserBackend() {
         a.href = URL.createObjectURL(blob);
         a.download = `${(proj.layout.name || 'webapp').replace(/[^\p{L}\p{N}_-]+/gu, '-')}.html`;
         a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        // 내보내기 창의 "⬇ HTML 파일 바로 다운로드" 링크는 화면이 주소를 직접 여는 것이라 이 파일이 가로채지 못한다.
+        // 서버 주소(/api/export/download) 대신 방금 만든 파일을 가리키게 주소를 살려 두고, 다음에 내보낼 때 앞의 것을 치운다.
+        if (lastExportUrl) URL.revokeObjectURL(lastExportUrl);
+        lastExportUrl = a.href;
         let security = null;
         try { security = (await browserSecurityChecker()).check({ sources: browserSecuritySources(proj), resourceHtml: html }); } catch (e) { security = { error: e.message }; }
-        return jsonResp({ path: `${a.download} (브라우저 다운로드)`, bytes: blob.size, security });
+        return jsonResp({ path: `${a.download} (브라우저 다운로드)`, file: a.download, bytes: blob.size, security, downloadUrl: lastExportUrl });
       }
       if (p === '/api/logs') return jsonResp({ dir: 'localStorage', enabled: true, keepDays: 30, days: [todayStr()] });
       if (p.startsWith('/api/logs/day/')) {
@@ -901,7 +964,8 @@ export function installBrowserBackend() {
         return jsonResp({ days: 30, total: { calls: u.calls, errors: 0, input: u.tokens, output: 0, ms: 0, cost: 0 }, group: { day: {}, model: {}, purpose: {}, project: {} }, hasPrices: false });
       }
       if (p === '/api/log') return jsonResp({ ok: true });
-      return jsonResp({ ok: true });
+      // 여기까지 왔으면 이 판이 모르는 주소: 빈 "됐어요"로 답하지 않는다 (위 "이 판이 아직 못 하는 일")
+      return jsonResp({ error: webEditionMissing(p), code: WEB_EDITION_CODE }, 501);
     } catch (err) {
       return jsonResp({ error: err.message || String(err) }, 400);
     }

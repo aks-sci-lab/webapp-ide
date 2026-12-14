@@ -6,19 +6,17 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { buildSpec, labQuestions, labAnswersFor, labStartAnswers, labUsesSensor, recommendModules, applyModulesToSpec, specToWorkload, detectLab, EXTRA_SCREENS } from '../public/guide.js';
 import { understood, understoodInSpec, UNDERSTOOD } from '../public/guide-understood.js';
 import { LAB_TEMPLATES, detectTemplate, templateFor, templateItems, templateDecisionLines, graphCaption } from '../public/lab-templates.js';
 import { SKILLS, recommendSkills } from '../public/skills.js';
 import { startGuideMockAi } from './fixtures/guide-mock-ai.js';
+import { findChromium } from './fixtures/browser.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-let chromium = null;
-try {
-  ({ chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright'));
-} catch {}
+// 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
+const chromium = await findChromium();
 
 export const ONE_LINERS = [
   { tpl: 'cooling', use: ['tablet', 'board'], text: '뜨거운 물이 식는 온도를 블루투스 온도 센서로 재서 보온병·종이컵·뚜껑 컵 3가지를 비교하는 실험 수업 앱. 전자칠판에 띄울 수업 화면, 학생은 태블릿으로 측정하고 결과 보고서를 쓰는데 AI 채팅 도움을 받고, 붙여넣기 한 부분은 찾아서 감점, 질문(프롬프트) 평가, 마지막에 결론에 대한 논문 디펜스식 평가' },
@@ -149,7 +147,7 @@ async function startServer() {
 
 // GUIDE_SHOTS=폴더 를 주면 단계마다 화면 그림을 남긴다 (사람이 눈으로 볼 때)
 test('브라우저: 긴 요청을 입력창에 적으면 미리보기가 시트 안 단계로(팝업 위 팝업 없음), 알아들은 것 칩 → 질문 미리 고름 → 요청서', { timeout: 180000 }, async (t) => {
-  if (!chromium) return t.skip('playwright 없음');
+  if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
   const ai = await startGuideMockAi({ jargonFirst: false });
   const srv = await startServer();
   const shots = process.env.GUIDE_SHOTS || '';

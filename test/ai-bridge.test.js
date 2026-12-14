@@ -12,12 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { startBridge, buildPrompt, originAllowed, redact, normCode, CLIS, newCode } from '../lib/ai-bridge.js';
 import { RUNTIME } from '../lib/build.js';
 import { skillsRuntime, skillsCss, recommendSkills } from '../public/skills.js';
+import { findChromium } from './fixtures/browser.js';
 
-let chromium = null;
-try {
-  const req = createRequire(import.meta.url);
-  ({ chromium } = req(process.env.PLAYWRIGHT_PATH || 'playwright'));
-} catch {}
+// 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
+const chromium = await findChromium();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FAKE = path.join(here, 'fixtures', 'fake-ai-cli.js');
@@ -191,7 +189,7 @@ const appHtml = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><met
 <body><div id="chat"></div><script>${RUNTIME}\n${skillsRuntime(skills)}\napp.ai.mount('#chat', { title: '💬 실험 도우미', role: '과학 실험 도우미', suggestions: ['끓는점이 뭐예요?'] });</script></body></html>`;
 const SHOTS = process.env.BRIDGE_SHOTS; // 화면 캡처를 남길 폴더 (선택)
 
-test('앱 화면: 연결 창에서 💻 내 컴퓨터 AI 를 골라 코드 넣고 확인 → 하네스를 거쳐 CLI 로 답', { skip: !chromium && 'playwright 없음' }, async () => {
+test('앱 화면: 연결 창에서 💻 내 컴퓨터 AI 를 골라 코드 넣고 확인 → 하네스를 거쳐 CLI 로 답', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withBridge({}, async (b, logs) => {
     // 앱은 진짜 로컬 서버에서 연다 (크롬의 로컬 네트워크 접근 규칙: 가로챈 가짜 주소는 "공용"으로 보여 127.0.0.1 을 막음)
     const site = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); r.end(appHtml); });

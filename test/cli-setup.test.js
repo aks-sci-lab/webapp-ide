@@ -6,13 +6,13 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { localEntry, resolveCli, startInstall, jobOf, loginStatus, loginScript, openLogin, preselectGeminiGoogleLogin, setupState, spawnSpec } from '../lib/cli-setup.js';
 import { startBridge, runCli } from '../lib/ai-bridge.js';
+import { findChromium } from './fixtures/browser.js';
 
-let chromium = null;
-try { ({ chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')); } catch {}
+// 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
+const chromium = await findChromium();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_NPM = { command: process.execPath, prefix: [path.join(here, 'fixtures', 'fake-npm.js')] };
@@ -162,7 +162,7 @@ test('연결 다리 창 버튼: 일회용 값·같은 주소가 아니면 거절
 });
 
 const SHOTS = process.env.BRIDGE_SHOTS;
-test('연결 다리 창 화면: 설치 → 로그인 → 시험을 눌러서 끝내기', { skip: !chromium && 'playwright 없음' }, async () => {
+test('연결 다리 창 화면: 설치 → 로그인 → 시험을 눌러서 끝내기', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   const login = tmp();
   process.env.FAKE_LOGIN_DIR = login;
   process.env.FAKE_NPM_MS = '1200';

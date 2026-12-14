@@ -28,6 +28,10 @@ import { initTraining, openTraining } from './training-ui.js'; // [연수 모드
 import { screenIcon, audienceButtonHtml, toggleAudience, setTeacherPin, pinButtonHtml } from './teacher-ui.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
+import { installProjectGuard } from './project-guard.js';
+
+// 🪟 창 지킴이: 다른 창에서 다른 프로젝트를 열었을 때 이 창의 저장이 그 프로젝트를 덮어쓰지 않게 (물어보고 이어 감)
+installProjectGuard();
 
 // 미리보기 주소: 미리보기는 늘 IDE 와 다른 포트(서버가 알려 주는 previewPort)에서 연다.
 // 출처가 달라서 미리보기 속 앱 코드(AI 가 만든 코드·가져온 HTML)가 IDE 화면이나 /api(설정·CLI 명령 등)를 건드리지 못한다.
@@ -2092,6 +2096,9 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
         await generateRegion(rid, fixReq, originalRequest(), { review: false });
       }
     }
+    // 1단계에서 ⏹ 멈춤을 눌렀으면 여기서 끝낸다. 아래 startWfProgress 는 멈춤 표시를 지우므로,
+    // 그대로 넘어가면 멈췄는데도 2단계(AI 가 써 보는 순서 만들기·고치기)가 이어졌다.
+    if (proj.wfAborted) return vr;
   }
 
   // 2단계: 심층 시나리오 검증 (요구사항 기반 AI 시나리오 6~10개 + 최대 5회 자동 수정)
@@ -2194,6 +2201,8 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
     let doneCount = already;
     let failRun = 0;
     let lostError = '';
+    // 여기까지 오는 동안 ⏹ 멈춤을 눌렀으면 칸을 만들기 전에 끝낸다 (아래 startWfProgress 가 멈춤 표시를 지우기 전에)
+    if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
     startWfProgress(`3/4 앱 제작 중 (${already}/${fullList.length})`, fullList.length);
     tickWfProgress(already);
     const runOne = async (d) => {
@@ -3498,6 +3507,7 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ request, projectRequest, sessionKey: opts.sessionKey || (state.selected === id && state.activeSessionKey) || `region:${id}`, review: Boolean(opts.review), runtimeError: opts.runtimeError || '', fromPending: Boolean(opts.fromPending), measured: measured.text, cell: measured.cell, images: opts.images || [] }),
+      signal: proj.wfAbortCtrl?.signal, // ⏹ 작업 중단·그만 만들기를 누르면 만들던 칸의 요청도 끊는다 (서버가 AI 호출을 멈추고 저장하지 않음)
     });
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -3539,8 +3549,9 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
       }
     }
   } catch (e) {
-    appendLog(`\n<span class="err">✗ ${esc(e.message)}</span>`);
-    result = { ok: false, error: e.message };
+    const msg = e.name === 'AbortError' ? '멈췄어요. 이 칸은 저장하지 않았습니다' : e.message;
+    appendLog(`\n<span class="err">✗ ${esc(msg)}</span>`);
+    result = { ok: false, error: msg };
   } finally {
     state.busy.delete(id);
     refreshQuotaBadge();
@@ -4625,7 +4636,7 @@ $('#btnProjectHub')?.addEventListener('click', async () => {
       const next = await promptBox(`"${src}" 복제할 새 프로젝트 이름`, `${src}-copy`);
       if (!next?.trim()) return;
       try {
-        if (src !== data.current) await api('POST', '/api/projects/open', { name: src });
+        if (src !== data.current || src !== (window.__ideProjectGuard?.project ?? src)) await api('POST', '/api/projects/open', { name: src }); // 이 창이 다른 프로젝트를 보고 있었으면 복제할 것을 먼저 연다
         await api('POST', '/api/projects/clone', { newName: next.trim() });
         location.reload();
       } catch (e) { toast(e.message, true); }
@@ -5126,7 +5137,7 @@ $('#btnSettings').addEventListener('click', async () => {
       <input type="number" id="setHistory" min="0" max="20" value="${s.historyCount ?? 8}" style="width:60px"><span class="muted">개까지 함께 보냄 (0 = 안 보냄)</span></label>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="setLogging" ${s.logging !== false ? 'checked' : ''}>
       작업·AI 로그 남기기 <span class="muted">(📜 로그, 보관</span><input type="number" id="setLogDays" min="1" max="365" value="${s.logKeepDays || 30}" style="width:60px"><span class="muted">일)</span></label>
-    <p class="muted">키는 이 컴퓨터의 webapp-ide/settings.json 에만 저장되고 로그에는 남지 않습니다.<br>프로젝트 폴더: <span class="mono">${esc(s.projectDir)}</span></p>`);
+    <p class="muted">${window.__WEB_STANDALONE__ ? '키는 이 브라우저의 저장 공간에만 저장됩니다. 다른 기기나 다른 브라우저에서는 다시 넣어야 해요.' : `키는 이 컴퓨터의 설정 파일(<span class="mono">${esc(s.settingsPath || 'settings.json')}</span>)에만 저장되고 로그에는 남지 않습니다.`}<br>프로젝트 폴더: <span class="mono">${esc(s.projectDir)}</span></p>`);
 
   const showSection = () => {
     const p = $('#setProvider').value;
@@ -6313,6 +6324,8 @@ async function guideBuild(workload, onStage, opts = {}) {
     proj.wfBusy = false;
   }
   renderAll();
+  // 화면을 놓는 동안 멈춤을 눌렀으면 자동 제작을 시작하지 않는다 (시작하면 멈춤 표시가 지워진다)
+  if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
   const built = await runWfAutopilot({ skipDistribute: false });
   if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
   if (built?.error) throw new Error(built.error); // 길잡이가 "만들다가 멈췄어요 · 이어서 만들기"를 보여 준다

@@ -14,8 +14,9 @@ test('맞는 암호로만 풀리고, 잠근 파일 안에 원래 내용·암호�
   assert.deepEqual(await unlock(locked, pw), plain);
   await assert.rejects(unlock(locked, pw + 'x'), /암호가 맞지 않아요/);
   await assert.rejects(unlock(new Uint8Array(100), pw), /모양이 아니에요/);
-  const s = Buffer.from(locked).toString('latin1');
-  assert.ok(!s.includes('MZ') && !Buffer.from(locked).includes(Buffer.from(pw)));
+  // 원래 내용의 앞 12바이트('MZ 설치 …')가 그대로 보이면 안 된다.
+  // (두 글자 'MZ' 만 찾으면 무작위로 잠긴 12,000바이트 안에 우연히 나올 수 있어서 6번에 1번쯤 시험이 실패했다)
+  assert.ok(!Buffer.from(locked).includes(Buffer.from(plain.subarray(0, 12))) && !Buffer.from(locked).includes(Buffer.from(pw)));
   // 같은 내용도 잠글 때마다 다르게 (salt·iv 무작위)
   assert.notDeepEqual(await lock(plain, pw, { iterations: 1000 }), locked);
 });
