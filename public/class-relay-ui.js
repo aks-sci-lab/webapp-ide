@@ -17,7 +17,7 @@ function draw() {
   const many = st.addresses.length > 1;
   const none = !st.addresses.length;
   box.innerHTML = `<div class="bridge-panel class-panel">
-    <div class="bridge-head"><b>🧑‍🏫 교실 모드 — 학생 AI 는 이 컴퓨터가 대신 물어봐요</b>
+    <div class="bridge-head"><b>🧑‍🏫 교실 모드 — 학생 AI 질문과 칠판에 낸 결과를 이 컴퓨터가 받아요</b>
       <span class="bridge-state ${st.running ? 'on' : ''}">${st.running ? '● 켜짐' : '○ 꺼짐'}</span>
       <button type="button" class="btn small ${st.running ? '' : 'primary'}" data-class="${st.running ? 'stop' : 'start'}" ${busy || (!st.running && none) ? 'disabled' : ''}>${st.running ? '끄기' : '켜기'}</button></div>
     <p class="muted small-note">학생 기기의 앱은 AI 를 직접 부르지 않고 <b>질문 글만</b> 이 컴퓨터로 보냅니다. 이 컴퓨터가 ⚙ AI 연결에 넣어 둔 AI 로 물어보고 답만 돌려줍니다. AI 키·로그인은 이 컴퓨터 밖으로 나가지 않습니다.</p>
@@ -27,7 +27,7 @@ function draw() {
       <div class="bridge-code class-code"><code>${esc(st.code)}</code>
         <button type="button" class="btn small" data-class-big>📺 크게 보기</button></div>
       <p class="muted small-note">학생은 앱의 <b>⚙ AI 연결 → 🧑‍🏫 선생님 컴퓨터</b> 에 이 <b>수업 코드</b>만 넣습니다. 학생 기기와 이 컴퓨터가 같은 교실 Wi-Fi 에 있어야 하고, 앱은 파일로 받아서 열어야 합니다. ${hhmm(st.until)} 에 저절로 꺼지고, 다시 켜면 코드가 바뀝니다.</p>
-      <p class="muted small-note">지금까지 기기 ${st.stats.devices}대 · 질문 ${st.stats.asked}번${st.stats.failed ? ` · 답 못 함 ${st.stats.failed}번` : ''}${st.stats.waiting ? ` · 기다리는 질문 ${st.stats.waiting}개` : ''}</p>
+      <p class="muted small-note">지금까지 기기 ${st.stats.devices}대 · 질문 ${st.stats.asked}번${st.stats.results ? ` · 칠판에 낸 결과 ${st.stats.results}개` : ''}${st.stats.failed ? ` · 답 못 함 ${st.stats.failed}번` : ''}${st.stats.waiting ? ` · 기다리는 질문 ${st.stats.waiting}개` : ''}</p>
       ${st.log.length ? `<details class="bridge-more"><summary>학생이 물어본 것 보기 (최근 ${st.log.length}개, 끄면 지워져요)</summary>
         <ul class="class-log">${st.log.map((l) => `<li class="${l.ok === false ? 'no' : ''}"><span class="muted">${hhmm(l.at)} · ${esc(l.who || '기기 ' + l.device)}</span> ${esc(l.ask)}${l.ok === false ? ` <b>→ 답 못 함${l.error ? ': ' + esc(l.error) : ''}</b>` : l.ok === null ? ' <i>(답하는 중…)</i>' : ''}</li>`).join('')}</ul></details>` : ''}`
     : `${many ? `<label class="skill-opt">교실 Wi-Fi 주소 고르기 <select data-class-address>${st.addresses.map((a) => `<option value="${esc(a.address)}">${esc(a.address)} (${esc(a.name)})</option>`).join('')}</select></label>` : ''}

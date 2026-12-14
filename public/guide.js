@@ -300,7 +300,7 @@ export const LAB_USE = Q('use', '누가 어디서 쓰나요? (여러 개 골라�
   { id: 'groupPhone', label: '모둠이 휴대폰으로', icon: '📱', desc: '학생이 직접 재고 적어요', text: '모둠 학생이 휴대폰 세로 화면에서 직접 측정·기록(버튼 크게, 한 손으로, 옆으로 밀리는 화면 없이)', design: 'phone' },
   { id: 'tablet', label: '모둠마다 태블릿·노트북', icon: '💻', desc: '넓은 화면에서 표와 그래프를 함께', text: '모둠마다 태블릿·노트북 한 대로, 가로 화면에서 표와 그래프를 나란히' },
   // 예전에는 '모둠 휴대폰 + 선생님 큰 화면' 한 칸이라 태블릿과 칠판을 함께 고를 수 없었다 (LED 실험 시뮬, 2026-12-09) → 여러 개 고르기로
-  { id: 'board', label: '선생님 큰 화면(전자칠판)도', icon: '📺', desc: '칠판에 식·단계·모둠 결과', text: '선생님은 전자칠판·TV 에 실험 식과 단계, 모둠 결과를 크게 모아 보여 주기(멀리서 보이는 글씨, 모둠 값은 결과 파일·QR 로 모으기). 학생 화면과 같은 앱이면 선생님 화면에는 모둠 고르기·입력 칸을 숨기기', screenAdd: 'board', skills: ['timer'] },
+  { id: 'board', label: '선생님 큰 화면(전자칠판)도', icon: '📺', desc: '칠판에 식·단계·모둠 결과', text: '선생님은 전자칠판·TV 에 실험 식과 단계, 모둠 결과를 크게 모아 보여 주기(멀리서 보이는 글씨, 모둠 값은 📋 칠판에 모으기로 수업 코드만 넣고 바로 모으고, Wi-Fi 가 막힌 교실을 위해 결과 파일로 모으는 길도 함께). 학생 화면과 같은 앱이면 선생님 화면에는 모둠 고르기·입력 칸을 숨기기', screenAdd: 'board', skills: ['timer', 'classBoard'] },
   { id: 'teacher', label: '선생님 혼자', icon: '🧑‍🏫', desc: '시연·모둠 값 받아 적기', text: '선생님이 컴퓨터에서 모둠 값을 받아 적고 칠판에 크게 띄우기(글씨 크게)', design: 'big' },
 ], ['groupPhone']);
 const LAB_SAVE = Q('save', '적은 자료는 어떻게 남길까요?', 'one', [
@@ -928,6 +928,7 @@ export const MODULE_FEATURES = {
   phoneMotion: '📱 휴대폰 기울기·가속도 재기',
   micSound: '🎤 마이크로 소리 크기·높이 재기',
   lightMeter: '💡 빛 세기 재기',
+  classBoard: '📋 모둠 결과를 칠판에 바로 모으기 (학생은 내기 버튼, 선생님 화면은 모인 결과 표)',
 };
 
 const SENSOR_MODULES = new Set(['bluetooth', 'cameraPulse', 'phoneMotion', 'micSound', 'lightMeter']);
