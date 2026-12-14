@@ -10,6 +10,13 @@ export const PROJECT_HEADER = 'x-ide-project';
 // 서버가 "바로 이 요청이 프로젝트를 바꿨다" 고 알려 주는 표시 (만들기·열기·이름 바꾸기·복제·가져오기·열린 프로젝트 지우기)
 export const PROJECT_SWITCHED = 'x-ide-project-switched';
 export const PROJECT_CHANGED = 'project-changed';
+// ⏹ 멈춤 이름표: 멈춤 단추가 닿는 요청에 화면이 붙여 보내고, 멈춤을 누르면 그 이름표를 /api/stop 으로 알린다.
+// 서버는 연결이 끊긴 것만으로는 AI 작업을 그만두지 않는다 (와이파이가 잠깐 끊기거나 휴대폰이 화면을 재워도 만든 것을 잃지 않게).
+// 사람이 멈춤을 눌렀을 때만 그만둔다.
+export const STOP_HEADER = 'x-ide-stop';
+export const STOP_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+// 이름표 만들기: 다른 기기에서 http 로 연 화면에는 crypto.randomUUID 가 없어서 getRandomValues 로 만든다
+export const newStopId = () => Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 // 프로젝트 이름에는 한글·빈칸이 들어갈 수 있어서 머리글에는 % 로 바꿔 싣는다
 export const encodeProjectName = (name) => encodeURIComponent(String(name || ''));
@@ -22,13 +29,14 @@ export function decodeProjectName(raw) {
 }
 
 // 창이 어느 프로젝트를 보고 있든 받아야 하는 요청: 지금 열린 프로젝트를 읽지도 고치지도 않는 일
-//   목록 보기 · 프로젝트 열기(고르는 일 자체) · 새 프로젝트 만들기 · HTML 가져오기(새 프로젝트) · 화면 오류 기록
+//   목록 보기 · 프로젝트 열기(고르는 일 자체) · 새 프로젝트 만들기 · HTML 가져오기(새 프로젝트) · 화면 오류 기록 · 멈춤 알리기
 const FREE_ROUTES = [
   ['GET', /^\/api\/projects\/?$/],
   ['POST', /^\/api\/projects\/?$/],
   ['POST', /^\/api\/projects\/open\/?$/],
   ['POST', /^\/api\/import\/?$/],
   ['POST', /^\/api\/log\/?$/],
+  ['POST', /^\/api\/stop\/?$/],
 ];
 
 // 서버용: 이 요청을 돌려보내야 하면 { yours, current }, 받아도 되면 null.
@@ -43,10 +51,29 @@ export function projectMismatch({ header, current, method, path }) {
 
 // 브라우저용: fetch 를 감싸서 ① 이 창이 보는 프로젝트를 첫 응답에서 배우고 ② /api 요청마다 그 이름을 싣고
 // ③ 서버가 "다른 프로젝트가 열려 있다" 고 돌려보내면 한 번 묻고, 고른 대로 다시 보내거나 새로 고친다.
+// ④ 멈춤 신호(signal)가 붙은 요청에는 멈춤 이름표를 싣고, 그 신호가 꺼지면(멈춤 단추) 서버에 한 번 알린다.
 //   ask({ mine, current }) → 'reopen'(이 창의 프로젝트를 다시 열고 계속) | 그 밖(지금 열린 프로젝트 보기)
-export function createProjectGuard({ fetch: rawFetch, ask, reload, origin = '' }) {
+export function createProjectGuard({ fetch: rawFetch, ask, reload, origin = '', newId = newStopId }) {
   let mine = null; // 이 창이 보고 있는 프로젝트 이름 (아직 모르면 null)
   let asking = null; // 팝업은 한 번에 하나만
+  const stopIds = new WeakMap(); // 멈춤 신호 → 이름표 (신호 하나에 이름표 하나: 한 번 멈추면 그 신호로 보낸 요청이 모두 멈춘다)
+
+  // 이 신호의 이름표. 처음 볼 때 "꺼지면 서버에 알리기" 를 한 번 걸어 둔다.
+  // 창을 닫거나 연결이 끊기는 것은 신호가 꺼지는 일이 아니라서 알리지 않는다 → 서버는 하던 일을 끝내고 저장한다
+  const stopIdOf = (signal) => {
+    if (!signal || typeof signal.addEventListener !== 'function' || signal.aborted) return '';
+    let id = stopIds.get(signal);
+    if (!id) {
+      id = newId();
+      stopIds.set(signal, id);
+      signal.addEventListener('abort', () => {
+        Promise.resolve()
+          .then(() => rawFetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }), keepalive: true }))
+          .catch(() => {}); // 알리지 못해도 화면은 이미 멈췄다 (서버는 하던 일을 끝낸다)
+      }, { once: true });
+    }
+    return id;
+  };
 
   const pathOf = (input) => {
     const s = typeof input === 'string' ? input : input instanceof URL ? input.href : '';
@@ -58,9 +85,11 @@ export function createProjectGuard({ fetch: rawFetch, ask, reload, origin = '' }
     const p = pathOf(input);
     if (!p.startsWith('/api/')) return rawFetch(input, init);
     const send = () => {
-      if (!mine) return rawFetch(input, init);
+      const stopId = stopIdOf(init?.signal);
+      if (!mine && !stopId) return rawFetch(input, init);
       const headers = new Headers(init?.headers || {});
-      headers.set(PROJECT_HEADER, encodeProjectName(mine));
+      if (mine) headers.set(PROJECT_HEADER, encodeProjectName(mine));
+      if (stopId) headers.set(STOP_HEADER, stopId);
       return rawFetch(input, { ...init, headers });
     };
     const res = await send();
@@ -98,7 +127,7 @@ function askWhichProject({ mine, current }) {
     const d = document.createElement('dialog');
     d.className = 'tch-pin';
     d.innerHTML = `<form method="dialog">
-      <h3>🪟 다른 창에서 다른 프로젝트를 열었어요</h3>
+      <h3>🪟 다른 창이나 다른 기기에서 다른 프로젝트를 열었어요</h3>
       <p>지금 열려 있는 프로젝트는 <b>${esc(current)}</b> 예요. 이 창에 보이는 <b>${esc(mine)}</b> 의 일은 두 프로젝트가 섞이지 않게 잠시 멈춰 두었어요.</p>
       <p class="tch-pin-note">제작기는 한 번에 프로젝트 하나만 열 수 있어요. 어느 쪽으로 계속할지 골라 주세요.</p>
       <menu style="flex-wrap:wrap"><button value="reload">${esc(current)} 보러 가기</button><button value="reopen" class="primary">${esc(mine)} 다시 열고 계속하기</button></menu></form>`;

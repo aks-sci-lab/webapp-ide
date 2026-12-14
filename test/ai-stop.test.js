@@ -1,4 +1,5 @@
-// ⏹ 멈춤 시험: 화면에서 멈추면 AI 호출도 멈추고 아무것도 저장하지 않는지,
+// ⏹ 멈춤 시험: 화면에서 멈춤을 누르면 AI 호출도 멈추고 아무것도 저장하지 않는지,
+// 연결만 끊긴 것(와이파이 끊김·화면 잠듦·창 닫기)은 멈춤이 아니라서 끝까지 해서 저장하는지,
 // AI 가 답하는 사이 다른 프로젝트가 열리면 그 답을 엉뚱한 프로젝트에 저장하지 않는지
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -229,7 +230,7 @@ async function waitForServer(baseUrl) {
   throw new Error('시험용 서버가 켜지지 않았습니다');
 }
 
-test('서버: 칸을 만드는 중에 멈추면 AI 호출이 끊기고 저장되지 않는다 · 그 사이 다른 프로젝트가 열려도 섞이지 않는다', async () => {
+test('서버: 칸을 만드는 중에 멈춤을 누르면 AI 호출이 끊기고 저장되지 않는다 · 연결만 끊기면 끝까지 해서 저장한다 · 그 사이 다른 프로젝트가 열려도 섞이지 않는다', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-stop-'));
   const port = await freePortPair();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -253,7 +254,10 @@ test('서버: 칸을 만드는 중에 멈추면 AI 호출이 끊기고 저장되
   };
   const region = (id) => ({ id, title: id, x: 0, y: 0, w: 12, h: 6 });
   const viewHtml = (name, id) => fs.readFile(path.join(tmp, 'projects', name, 'regions', id, 'view.html'), 'utf8').catch(() => null);
-  const generate = (id, request, signal) => fetch(`${baseUrl}/api/regions/${id}/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request }), signal });
+  // stopId = 화면이 멈출 수 있는 요청에 붙이는 멈춤 이름표 (public/project-guard.js 가 붙이는 것과 같은 머리글)
+  const generate = (id, request, signal, stopId) => fetch(`${baseUrl}/api/regions/${id}/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(stopId ? { 'X-IDE-Stop': stopId } : {}) }, body: JSON.stringify({ request }), signal });
+  // 화면의 멈춤 단추가 하는 일: 기다리기를 그만두고(signal) 서버에 멈춤 이름표를 알린다
+  const pressStop = async (ctrl, stopId) => { ctrl.abort(); return call('POST', '/api/stop', { id: stopId }); };
   try {
     await waitForServer(baseUrl);
     await call('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'k', localModel: 'm', logging: true });
@@ -261,22 +265,29 @@ test('서버: 칸을 만드는 중에 멈추면 AI 호출이 끊기고 저장되
     await call('POST', '/api/projects', { name: 'alpha' });
     await call('PUT', '/api/layout', { ...(await call('GET', '/api/layout')), regions: [region('aa'), { ...region('ab'), y: 6 }] });
 
-    // 1) 멈춤: 화면이 기다리기를 그만두면 서버도 AI 호출을 끊고 저장하지 않는다
+    // 1) 멈춤: 사람이 멈춤을 누르면 서버도 AI 호출을 끊고 저장하지 않는다
     const stop = new AbortController();
-    const first = generate('aa', '글 하나 보여 줘', stop.signal).then(async (r) => { for await (const _ of r.body) { /* 흘려보냄 */ } return 'done'; }).catch((e) => e.name);
+    const first = generate('aa', '글 하나 보여 줘', stop.signal, 'stop-test-0001').then(async (r) => { for await (const _ of r.body) { /* 흘려보냄 */ } return 'done'; }).catch((e) => e.name);
     assert.ok(await until(() => ai.st.started === 1));
     await sleep(150);
-    stop.abort();
+    assert.equal((await pressStop(stop, 'stop-test-0001')).stopped, 1, '멈출 요청 하나를 찾아 멈췄다');
     assert.equal(await first, 'AbortError');
     assert.ok(await until(() => ai.st.cutShort === 1), '서버가 AI 쪽 연결을 끊었다 (예전에는 끝까지 받았다)');
     await sleep(1500); // 예전이라면 답이 다 와서 저장됐을 시간
     assert.equal(ai.st.finished, 0);
     assert.doesNotMatch(String(await viewHtml('alpha', 'aa')), /AI 가 만든 글/, '멈춘 칸에는 저장되지 않았다');
 
-    // 2) 멈추지 않으면 예전처럼 저장된다
-    const ok = await (await generate('aa', '글 하나 보여 줘')).text();
-    assert.match(ok.trim().split('\n').pop(), /"type":"done"/);
-    assert.match(String(await viewHtml('alpha', 'aa')), /AI 가 만든 글/);
+    // 2) 연결만 끊긴 것은 멈춤이 아니다 (와이파이가 끊김·휴대폰이 화면을 재움·창을 닫음): AI 답을 끝까지 받아 저장한다
+    //    멈춤 이름표가 붙은 요청이어도 /api/stop 이 오지 않으면 그대로 끝낸다
+    const gone = new AbortController();
+    const second = generate('aa', '글 하나 보여 줘', gone.signal, 'stop-test-0002').then(async (r) => { for await (const _ of r.body) { /* 흘려보냄 */ } return 'done'; }).catch((e) => e.name);
+    assert.ok(await until(() => ai.st.started === 2));
+    await sleep(150);
+    gone.abort(); // 화면 쪽 연결만 끊는다
+    assert.equal(await second, 'AbortError');
+    assert.ok(await until(() => ai.st.finished === 1, 6000), 'AI 답을 끝까지 받았다');
+    assert.ok(await until(async () => /AI 가 만든 글/.test(String(await viewHtml('alpha', 'aa'))), 6000), '연결이 끊긴 뒤에도 만든 것을 저장했다');
+    assert.equal(ai.st.cutShort, 1, 'AI 쪽 연결을 더 끊지 않았다');
 
     // 3) AI 가 답하는 사이 다른 프로젝트가 열리면: 그 답을 새로 열린 프로젝트에 저장하지 않는다
     const running = generate('ab', '다른 글 보여 줘').then((r) => r.text());
@@ -299,11 +310,11 @@ test('서버: 칸을 만드는 중에 멈추면 AI 호출이 끊기고 저장되
     // 5) 나눠 주기: 계획 검토 중에 멈추면 칸 지시·진행 단계를 저장하지 않는다
     //    (검토 오류는 "검토만 건너뛰고 계속" 이라, 멈춤도 그렇게 삼키면 멈춘 뒤에 저장돼 버린다)
     const promptOf = (name, id) => fs.readFile(path.join(tmp, 'projects', name, 'regions', id, 'prompt.md'), 'utf8').catch(() => '');
-    const distribute = (signal) => fetch(`${baseUrl}/api/workflow/distribute`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workload: '알파 앱을 만들어 줘' }), signal });
+    const distribute = (signal, stopId) => fetch(`${baseUrl}/api/workflow/distribute`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(stopId ? { 'X-IDE-Stop': stopId } : {}) }, body: JSON.stringify({ workload: '알파 앱을 만들어 줘' }), signal });
     const stop2 = new AbortController();
-    const cut = distribute(stop2.signal).then((r) => r.status).catch((e) => e.name);
+    const cut = distribute(stop2.signal, 'stop-test-0005').then((r) => r.status).catch((e) => e.name);
     assert.ok(await until(() => ai.st.started === 6), '지시 쓰기 → 검토까지 갔다');
-    stop2.abort();
+    assert.equal((await pressStop(stop2, 'stop-test-0005')).stopped, 1);
     assert.equal(await cut, 'AbortError');
     await sleep(1500);
     assert.doesNotMatch(await promptOf('alpha', 'aa'), /알파 전용 지시/, '멈춘 뒤 칸 지시가 저장되지 않았다');
@@ -325,6 +336,22 @@ test('서버: 칸을 만드는 중에 멈추면 AI 호출이 끊기고 저장되
     const fine = await distribute();
     assert.equal(fine.status, 200);
     assert.match(await promptOf('alpha', 'aa'), /알파 전용 지시 AA/);
+
+    // 8) 멈춤 알림이 본 요청보다 먼저 닿아도 멈춘다 (둘은 따로 가는 요청이라 차례가 바뀔 수 있다): AI 를 부르지 않고 저장하지 않는다
+    const before = ai.st.started;
+    assert.equal((await call('POST', '/api/stop', { id: 'stop-test-0008' })).stopped, 0);
+    const late = JSON.parse((await (await generate('ab', '또 다른 글 보여 줘', undefined, 'stop-test-0008')).text()).trim().split('\n').pop());
+    assert.equal(late.type, 'error');
+    assert.match(late.message, /멈춰서/);
+    assert.equal(ai.st.started, before, 'AI 를 부르지 않았다');
+
+    // 9) 이름표가 이상하면 받지 않는다 · 다른 이름표의 요청은 멈추지 않는다
+    const bad = await fetch(`${baseUrl}/api/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: '../x' }) });
+    assert.equal(bad.status, 400);
+    const other = generate('ab', '또 다른 글 보여 줘', undefined, 'stop-test-0009').then((r) => r.text());
+    assert.ok(await until(() => ai.st.started === before + 1));
+    assert.equal((await call('POST', '/api/stop', { id: 'stop-test-none' })).stopped, 0);
+    assert.match((await other).trim().split('\n').pop(), /"type":"done"/);
   } finally {
     child.kill();
     await new Promise((r) => child.once('exit', r));

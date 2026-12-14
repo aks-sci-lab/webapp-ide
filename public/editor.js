@@ -5132,7 +5132,7 @@ $('#btnSettings').addEventListener('click', async () => {
       <input type="number" id="setHistory" min="0" max="20" value="${s.historyCount ?? 8}" style="width:60px"><span class="muted">개까지 함께 보냄 (0 = 안 보냄)</span></label>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="setLogging" ${s.logging !== false ? 'checked' : ''}>
       작업·AI 로그 남기기 <span class="muted">(📜 로그, 보관</span><input type="number" id="setLogDays" min="1" max="365" value="${s.logKeepDays || 30}" style="width:60px"><span class="muted">일)</span></label>
-    <p class="muted">키는 이 컴퓨터의 webapp-ide/settings.json 에만 저장되고 로그에는 남지 않습니다.<br>프로젝트 폴더: <span class="mono">${esc(s.projectDir)}</span></p>`);
+    <p class="muted">${window.__WEB_STANDALONE__ ? '키는 이 브라우저의 저장 공간에만 저장됩니다. 다른 기기나 다른 브라우저에서는 다시 넣어야 해요.' : `키는 이 컴퓨터의 설정 파일(<span class="mono">${esc(s.settingsPath || 'settings.json')}</span>)에만 저장되고 로그에는 남지 않습니다.`}<br>프로젝트 폴더: <span class="mono">${esc(s.projectDir)}</span></p>`);
 
   const showSection = () => {
     const p = $('#setProvider').value;

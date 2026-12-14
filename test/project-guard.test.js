@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, projectMismatch, encodeProjectName, decodeProjectName, createProjectGuard, installProjectGuard } from '../public/project-guard.js';
+import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, STOP_HEADER, STOP_ID_RE, newStopId, projectMismatch, encodeProjectName, decodeProjectName, createProjectGuard, installProjectGuard } from '../public/project-guard.js';
 import { Project } from '../lib/project.js';
 import { freePortPair } from './fixtures/free-port.js';
 
@@ -23,6 +23,8 @@ test('projectMismatch: 다른 프로젝트를 보는 창의 요청만 돌려보�
   assert.equal(projectMismatch({ header: 'a', current: 'b', method: 'GET', path: '/api/projects' }), null);
   assert.equal(projectMismatch({ header: 'a', current: 'b', method: 'POST', path: '/api/projects/open' }), null);
   assert.equal(projectMismatch({ header: 'a', current: 'b', method: 'POST', path: '/api/log' }), null);
+  // 멈춤 알리기는 지금 열린 프로젝트를 읽지도 고치지도 않으므로 어느 창에서 와도 받는다
+  assert.equal(projectMismatch({ header: 'a', current: 'b', method: 'POST', path: '/api/stop' }), null);
   // 새 프로젝트를 만드는 일(만들기·HTML 가져오기)은 지금 열린 프로젝트를 건드리지 않으므로 받는다
   assert.equal(projectMismatch({ header: 'a', current: 'b', method: 'POST', path: '/api/projects' }), null);
   assert.equal(projectMismatch({ header: 'a', current: 'b', method: 'POST', path: '/api/import' }), null);
@@ -125,6 +127,70 @@ test('createProjectGuard: "보러 가기" 면 새로 고치고, 창을 떠나며
   // 다른 이유의 409 는 그대로 돌려준다
   const guard2 = createProjectGuard({ fetch: async () => json({ error: '다른 409' }, { status: 409, project: 'alpha' }), ask: () => assert.fail('묻지 않는다'), reload: () => assert.fail() });
   assert.equal((await guard2.fetch('/api/x')).status, 409);
+});
+
+test('createProjectGuard: 멈춤 신호가 붙은 요청에 멈춤 이름표를 싣고, 멈춤을 누르면 서버에 한 번 알린다 (연결만 끊기면 알리지 않는다)', async () => {
+  const seen = [];
+  let n = 0;
+  const guard = createProjectGuard({
+    fetch: async (url, init) => {
+      const h = new Headers(init?.headers || {});
+      seen.push({ url, stop: h.get(STOP_HEADER), project: h.get(PROJECT_HEADER), body: init?.body, keepalive: init?.keepalive });
+      return json({ ok: true }, { project: '출석부' });
+    },
+    ask: () => assert.fail('물어볼 일이 없어야 한다'),
+    reload: () => assert.fail('새로 고칠 일이 없어야 한다'),
+    newId: () => `stop-id-000${++n}`,
+  });
+  const ctrl = new AbortController();
+  // 이 창의 프로젝트를 아직 몰라도 멈춤 이름표는 싣는다
+  await guard.fetch('/api/workflow/distribute', { method: 'POST', signal: ctrl.signal });
+  await guard.fetch('/api/regions/aa/generate', { method: 'POST', signal: ctrl.signal });
+  await guard.fetch('/api/layout'); // 멈춤 신호가 없는 요청에는 싣지 않는다
+  await guard.fetch('/modules/index.js', { signal: ctrl.signal }); // /api 가 아니면 건드리지 않는다
+  assert.deepEqual(seen.map((x) => x.stop), ['stop-id-0001', 'stop-id-0001', null, null], '신호 하나에 이름표 하나');
+  assert.equal(seen[1].project, encodeProjectName('출석부'), '프로젝트 이름도 함께 싣는다');
+  assert.match(seen[0].stop, STOP_ID_RE);
+
+  // 멈춤 단추 = 신호를 끈다 → 서버에 그 이름표를 한 번 알린다 (프로젝트 이름 없이, 창이 닫혀도 가게 keepalive)
+  ctrl.abort();
+  ctrl.abort();
+  await new Promise((r) => setTimeout(r, 10));
+  const told = seen.filter((x) => x.url === '/api/stop');
+  assert.equal(told.length, 1);
+  assert.deepEqual(JSON.parse(told[0].body), { id: 'stop-id-0001' });
+  assert.equal(told[0].keepalive, true);
+  assert.equal(told[0].project, null);
+
+  // 이미 꺼진 신호로는 요청이 나가지 않으므로 이름표도 알림도 새로 만들지 않는다
+  const before = seen.length;
+  await guard.fetch('/api/layout', { signal: ctrl.signal });
+  assert.equal(seen[before].stop, null);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(seen.filter((x) => x.url === '/api/stop').length, 1);
+
+  // 다른 멈춤 신호는 다른 이름표 · 끄지 않으면(창 닫기·연결 끊김) 서버에 알리지 않는다
+  const other = new AbortController();
+  await guard.fetch('/api/regions/ab/generate', { method: 'POST', signal: other.signal });
+  assert.equal(seen.at(-1).stop, 'stop-id-0002');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(seen.filter((x) => x.url === '/api/stop').length, 1);
+
+  // 서버에 알리지 못해도(끊김) 화면 쪽에 오류를 던지지 않는다
+  const quiet = createProjectGuard({ fetch: async (url) => { if (url === '/api/stop') throw new Error('끊김'); return json({}, { project: 'a' }); }, ask: () => 'reload', reload: () => {}, newId: () => 'stop-id-quiet' });
+  const c3 = new AbortController();
+  await quiet.fetch('/api/layout', { signal: c3.signal });
+  c3.abort();
+  await new Promise((r) => setTimeout(r, 10));
+});
+
+test('newStopId: 이름표는 서버가 받는 모양이고 매번 다르다 (http 로 연 다른 기기 화면에서도 만들 수 있게 getRandomValues 만 씀)', () => {
+  const a = newStopId();
+  const b = newStopId();
+  assert.match(a, STOP_ID_RE);
+  assert.notEqual(a, b);
+  assert.equal(STOP_ID_RE.test('../x'), false);
+  assert.equal(STOP_ID_RE.test('short'), false);
 });
 
 test('installProjectGuard: 브라우저 창이 없는 곳(node)에서는 아무것도 하지 않는다', () => {

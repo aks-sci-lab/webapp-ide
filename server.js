@@ -47,7 +47,7 @@ import { QuotaGuard, DEFAULT_FREE_MODE, normalizeFreeMode, isRateOrOverloadError
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { apiRequestAllowed } from './lib/access.js';
-import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, projectMismatch, encodeProjectName } from './public/project-guard.js';
+import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, STOP_HEADER, STOP_ID_RE, projectMismatch, encodeProjectName } from './public/project-guard.js';
 import { createTraining } from './lib/training.js'; // [연수 모드] 연수 뒤 지울 줄
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
@@ -164,12 +164,46 @@ app.use('/api', (req, res, next) => {
       yours: mismatch.yours,
     });
   }
-  // ⏹ 화면이 답을 기다리다 그만두면(멈춤 버튼·창 닫기) AI 호출도 멈출 수 있게 신호를 만들어 둔다 (callSingleProvider 가 씀).
+  // ⏹ 사람이 멈춤을 누르면 AI 호출도 멈출 수 있게 신호를 만들어 둔다 (callSingleProvider 가 씀).
+  // 연결이 끊긴 것만으로는 멈추지 않는다: 와이파이가 잠깐 끊기거나 휴대폰이 화면을 재워도 하던 AI 작업은 끝내고 저장한다.
+  // 화면은 멈출 수 있는 요청에 멈춤 이름표(X-IDE-Stop)를 붙여 보내고, 멈춤을 누르면 POST /api/stop 으로 그 이름표를 알린다.
   // opened = 이 요청이 시작될 때 열려 있던 프로젝트. AI 가 답하는 사이 다른 프로젝트가 열리면 그 답을 저장하지 않는다
   const stop = new AbortController();
-  res.on('close', () => { if (!res.writableEnded) stop.abort(); });
+  watchStop(String(req.headers[STOP_HEADER] || ''), stop, res);
   requestContext.run({ via, project: projectName, signal: stop.signal, opened: project, res }, next);
 });
+
+// ⏹ 멈춤 이름표 → 그 이름표로 들어와 아직 일하고 있는 요청들. 이름표는 화면이 멈춤 신호마다 하나씩 만든다 (public/project-guard.js)
+const stoppable = new Map(); // 이름표 → Set<{ ctrl, res, at }>
+const stoppedLately = new Map(); // 이름표 → 멈춘 시각 (멈춤 알림이 본 요청보다 먼저 닿았을 때를 위해 잠깐 기억)
+const STOP_KEEP_MS = 60 * 1000;
+const STOP_MAX_AGE_MS = 60 * 60 * 1000;
+function tidyStops(now = Date.now()) {
+  for (const [id, at] of stoppedLately) if (now - at > STOP_KEEP_MS) stoppedLately.delete(id);
+  for (const [id, set] of stoppable) {
+    // 답을 다 보낸 요청과 아주 오래된 것은 치운다. 연결만 끊긴 요청은 일이 끝날 때까지 남겨 둔다 (끊긴 뒤에 온 멈춤도 듣게)
+    for (const e of set) if (e.res.writableEnded || now - e.at > STOP_MAX_AGE_MS) set.delete(e);
+    if (!set.size) stoppable.delete(id);
+  }
+}
+function watchStop(id, ctrl, res) {
+  if (!STOP_ID_RE.test(id)) return;
+  tidyStops();
+  if (stoppedLately.has(id)) return ctrl.abort();
+  const entry = { ctrl, res, at: Date.now() };
+  if (!stoppable.has(id)) stoppable.set(id, new Set());
+  stoppable.get(id).add(entry);
+  res.on('finish', () => { stoppable.get(id)?.delete(entry); if (!stoppable.get(id)?.size) stoppable.delete(id); });
+}
+function stopById(id) {
+  tidyStops();
+  stoppedLately.set(id, Date.now());
+  const set = stoppable.get(id);
+  stoppable.delete(id);
+  let n = 0;
+  for (const e of set || []) { if (!e.ctrl.signal.aborted) { e.ctrl.abort(); n++; } }
+  return n;
+}
 
 // 요청 본문 요약: 긴 문자열·배열은 줄여서
 function summarize(v, depth = 0) {
@@ -355,7 +389,7 @@ app.get('/api/settings', wrap(async (req, res) => {
     gemini: Boolean(geminiKey(s) && s.geminiModel),
     claude: Boolean(claudeKey(s)),
     local: Boolean(s.localModel),
-    cli: Boolean(s.cliCommand || cli.CLI_PRESETS[s.cliPreset]?.bin),
+    cli: cli.cliPresent({ preset: s.cliPreset, command: s.cliCommand }),
   }[s.provider];
   res.json({
     provider: s.provider,
@@ -375,6 +409,7 @@ app.get('/api/settings', wrap(async (req, res) => {
     geminiKeySource: keySource(s.geminiKey, 'GEMINI_API_KEY'),
     localKeySource: keySource(s.localKey, 'OPENAI_API_KEY'),
     projectDir: project.root,
+    settingsPath: SETTINGS_PATH,
     logging: s.logging !== false,
     logKeepDays: s.logKeepDays,
     previewPort: PREVIEW_PORT,
@@ -555,6 +590,14 @@ app.get('/api/quota', wrap(async (req, res) => {
 app.post('/api/log', wrap(async (req, res) => {
   logger.event('client', summarize(req.body));
   res.json({ ok: true });
+}));
+
+// ⏹ 멈춤: 화면에서 멈춤을 누르면 그 멈춤 이름표로 일하고 있는 AI 요청을 모두 그만두게 한다 (저장하지 않음).
+// 지금 열린 프로젝트를 읽지도 고치지도 않으므로 어느 프로젝트를 보는 창에서 와도 받는다 (project-guard.js 의 FREE_ROUTES)
+app.post('/api/stop', wrap(async (req, res) => {
+  const id = String(req.body?.id || '');
+  if (!STOP_ID_RE.test(id)) return res.status(400).json({ error: '멈출 작업을 알 수 없어요' });
+  res.json({ ok: true, stopped: stopById(id) });
 }));
 
 async function projectSummary(name) {
@@ -1748,7 +1791,8 @@ function wantImage(mode, request, measured) {
 const PROVIDER_READY = {
   gemini: (s) => Boolean(geminiKey(s) && s.geminiModel),
   local: (s) => Boolean(s.localModel && s.localUrl),
-  cli: (s) => Boolean(s.cliCommand || cli.CLI_PRESETS[s.cliPreset]?.bin),
+  // 고르기만 하고 설치하지 않은 CLI 는 "연결됨" 이 아니다 (이 컴퓨터에 그 프로그램이 있는지 본다 — lib/cli.js cliPresent)
+  cli: (s) => cli.cliPresent({ preset: s.cliPreset, command: s.cliCommand }),
   claude: (s) => Boolean(claudeKey(s) && s.model),
   training: (s) => Boolean(s.training), // [연수 모드]
 };
@@ -1764,7 +1808,7 @@ function liveRequest() {
   return store?.res && !store.res.writableEnded ? store : null;
 }
 // 이 요청을 그만둬야 하는 까닭(Error), 계속해도 되면 null.
-// ① 화면이 요청을 끊었다(⏹ 멈춤·창 닫기) ② 요청이 시작된 뒤 다른 프로젝트가 열렸다 (같은 프로젝트를 다시 연 것은 괜찮다 → 폴더로 견준다)
+// ① 사람이 화면에서 멈춤을 눌렀다(⏹ — POST /api/stop) ② 요청이 시작된 뒤 다른 프로젝트가 열렸다 (같은 프로젝트를 다시 연 것은 괜찮다 → 폴더로 견준다)
 function requestLeft() {
   const reqCtx = liveRequest();
   if (!reqCtx) return null;
