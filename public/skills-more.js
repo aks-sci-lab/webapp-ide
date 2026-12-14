@@ -489,6 +489,7 @@ export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
           rows = parseCsv(text.replace(/^﻿/, ''));
         }
         const out = { rows, objects: objects(rows), at: new Date().toISOString() };
+        if (opts.quiet) return out; // 조용히 읽기(📋 칠판에 모으기가 몇 초마다 읽을 때): 상태·알림을 건드리지 않는다
         A.set('sheet', out);
         A.emit('sheets:loaded', out);
         return out;

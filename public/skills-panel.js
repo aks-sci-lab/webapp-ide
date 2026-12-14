@@ -45,6 +45,7 @@ async function openSkills() {
           ${k.id === 'backup' ? `<br><span class="skill-opt"><input type="checkbox" data-opt="backupButton" ${st.options.backupButton ? 'checked' : ''}> 화면 오른쪽 아래에 💾 백업 버튼 보이기</span>` : ''}
           ${k.id === 'formScan' ? '<br><button type="button" class="btn small" data-form-analyze>📋 양식 파일 미리 분석하기</button>' : ''}
           ${k.id === 'aiChat' ? '<br><button type="button" class="btn small primary" data-class-open>🧑‍🏫 교실 모드 (학생 AI 는 이 컴퓨터가 대신)</button> <button type="button" class="btn small" data-bridge-open>💻 내 컴퓨터 AI (CLI) 연결 다리</button>' : ''}
+          ${k.id === 'classBoard' ? '<br><button type="button" class="btn small primary" data-class-open>🧑‍🏫 교실 모드 켜기 (수업 코드 보기)</button> <span class="muted">제작기가 없는 선생님은 🟩 구글 시트 연동을 함께 켜 주세요.</span>' : ''}
           ${k.id === 'sheets' ? `<span class="skill-opt skill-opt-col">
             <span>불러올 시트 주소 (공유: 링크가 있는 모든 사용자 → 뷰어)</span>
             <input type="url" data-opt-text="sheetsUrl" placeholder="https://docs.google.com/spreadsheets/d/…" value="${esc(st.options.sheetsUrl || '')}">
