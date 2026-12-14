@@ -514,7 +514,7 @@ window.__resolvePreviewUrl = async (pathAndQuery, { tab = false } = {}) => {
 };
 
 // /api/* fetch 인터셉터 설치
-// 🛡 보안 점검: 파서(acorn)는 처음 쓸 때만 불러온다 (scripts/build-web.js 가 vendor/acorn 에 복사)
+// 🛡 보안 점검: 파서(acorn)는 처음 쓸 때만 불러온다 (웹판 만들기 lib/web-bundle.js 가 vendor/acorn 에 복사)
 let securityCheckerPromise = null;
 function browserSecurityChecker() {
   securityCheckerPromise ||= Promise.all([import('./vendor/acorn/acorn.mjs'), import('./security-check.js')])

@@ -8,11 +8,12 @@
 // (빈 "됐어요"는 눌러도 아무 일이 없거나 화면 상태를 깨뜨렸습니다 — docs/builder-map.json 의 C15).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { EDITOR_TAG, withStandaloneBootstrap, checkOutDir, buildWeb } from '../scripts/build-web.js';
+import { EDITOR_TAG, withStandaloneBootstrap, checkOutDir, buildWeb } from '../lib/web-bundle.js';
 import { flatten, isContainer } from '../public/tree.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -156,6 +157,57 @@ test('웹판 만들기: 지워도 되는 폴더에만 내놓는다', async () =>
   const empty = tmp('empty');
   assert.equal(await checkOutDir(empty), empty);
   assert.equal(await checkOutDir(path.join(empty, '아직-없는-폴더')), path.join(empty, '아직-없는-폴더'));
+
+  // 다른 곳에 복사해 둔 public/ 폴더(파일 이름은 같지만 이 명령이 만든 것이 아님)는 지우지 않는다
+  const copy = tmp('copy');
+  fs.writeFileSync(path.join(copy, 'index.html'), fs.readFileSync(path.join(root, 'public', 'index.html')));
+  fs.writeFileSync(path.join(copy, 'browser-backend.js'), '// 복사본');
+  await assert.rejects(checkOutDir(copy), /다른 파일이 있어서/);
+  // 전에 이 명령이 만든 폴더(시작 표시가 있음)는 다시 내놓아도 된다
+  fs.writeFileSync(path.join(copy, 'index.html'), withStandaloneBootstrap(fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8')));
+  assert.equal(await checkOutDir(copy), copy);
+
+  // 바로가기(링크)를 거친 길로 제작기 폴더 안을 가리켜도 속지 않는다 (링크를 만들 수 없는 컴퓨터에서는 이 부분만 건너뜀)
+  const link = path.join(tmp('link'), '제작기-바로가기');
+  let linked = true;
+  try { fs.symlinkSync(root, link, 'junction'); } catch { linked = false; }
+  if (linked) {
+    await assert.rejects(checkOutDir(path.join(link, 'public')), /dist-web 에만/);
+    await assert.rejects(checkOutDir(link), /내놓을 수 없어요/);
+    assert.ok(fs.existsSync(path.join(root, 'public', 'index.html')));
+  }
+});
+
+// 만드는 명령은 어떤 길로 불러도 정말 만들어야 한다. 전에는 "명령으로 불렸는지"를 스스로 알아맞히다가
+// 바로가기(링크)를 거친 길이나 .js 를 뺀 이름으로 부르면 아무것도 만들지 않고 "됐어요"(0)로 끝났다.
+test('웹판 만들기 명령: 어떤 길로 불러도 정말 만들고, 못 만들면 실패로 끝난다', (t) => {
+  const script = path.join(root, 'scripts', 'build-web.js');
+  const home = tmp('cmd');
+  const run = (file, out) => spawnSync(process.execPath, [file, out], { cwd: home, encoding: 'utf8', env: { ...process.env, LANG: 'C.UTF-8' } });
+  const built = (out) => fs.existsSync(path.join(out, 'index.html')) && fs.existsSync(path.join(out, 'browser-backend.js'));
+
+  const ways = [['그대로', script], ['.js 를 빼고', script.replace(/\.js$/, '')]];
+  const fileLink = path.join(home, 'build-web-바로가기.js');
+  try { fs.symlinkSync(script, fileLink); ways.push(['파일 바로가기로', fileLink]); } catch { t.diagnostic('이 컴퓨터에서는 파일 바로가기를 만들 수 없어 그 길은 건너뜀'); }
+  const dirLink = path.join(home, '제작기-바로가기');
+  try { fs.symlinkSync(root, dirLink, 'junction'); ways.push(['폴더 바로가기를 거쳐', path.join(dirLink, 'scripts', 'build-web.js')]); } catch { t.diagnostic('이 컴퓨터에서는 폴더 바로가기를 만들 수 없어 그 길은 건너뜀'); }
+
+  ways.forEach(([name, file], i) => {
+    const out = path.join(home, `out-${i}`);
+    const r = run(file, out);
+    assert.equal(r.status, 0, `${name} 불렀을 때 실패: ${r.stderr}`);
+    assert.ok(built(out), `${name} 불렀는데 아무것도 만들지 않았어요 (출력: ${r.stdout.trim() || '없음'})`);
+    assert.match(r.stdout, /Built/);
+  });
+
+  // 못 만들 때는 조용히 "됐어요"로 끝나지 않는다: 지우면 안 되는 폴더를 주면 실패(0 이 아님)로 끝나고 까닭을 말한다
+  const keep = path.join(home, 'keep');
+  fs.mkdirSync(keep);
+  fs.writeFileSync(path.join(keep, '내 문서.txt'), '지우면 안 되는 파일');
+  const bad = run(script, keep);
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /만들지 못했어요.*다른 파일이 있어서/);
+  assert.ok(fs.existsSync(path.join(keep, '내 문서.txt')));
 });
 
 test('웹판: 만든 폴더가 온전하고, 바탕 일이 서버 없이 브라우저 저장 공간만으로 된다', async (t) => {

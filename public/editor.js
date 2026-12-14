@@ -2096,6 +2096,9 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
         await generateRegion(rid, fixReq, originalRequest(), { review: false });
       }
     }
+    // 1단계에서 ⏹ 멈춤을 눌렀으면 여기서 끝낸다. 아래 startWfProgress 는 멈춤 표시를 지우므로,
+    // 그대로 넘어가면 멈췄는데도 2단계(AI 가 써 보는 순서 만들기·고치기)가 이어졌다.
+    if (proj.wfAborted) return vr;
   }
 
   // 2단계: 심층 시나리오 검증 (요구사항 기반 AI 시나리오 6~10개 + 최대 5회 자동 수정)
@@ -2198,6 +2201,8 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
     let doneCount = already;
     let failRun = 0;
     let lostError = '';
+    // 여기까지 오는 동안 ⏹ 멈춤을 눌렀으면 칸을 만들기 전에 끝낸다 (아래 startWfProgress 가 멈춤 표시를 지우기 전에)
+    if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
     startWfProgress(`3/4 앱 제작 중 (${already}/${fullList.length})`, fullList.length);
     tickWfProgress(already);
     const runOne = async (d) => {
@@ -6319,6 +6324,8 @@ async function guideBuild(workload, onStage, opts = {}) {
     proj.wfBusy = false;
   }
   renderAll();
+  // 화면을 놓는 동안 멈춤을 눌렀으면 자동 제작을 시작하지 않는다 (시작하면 멈춤 표시가 지워진다)
+  if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
   const built = await runWfAutopilot({ skipDistribute: false });
   if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
   if (built?.error) throw new Error(built.error); // 길잡이가 "만들다가 멈췄어요 · 이어서 만들기"를 보여 준다
