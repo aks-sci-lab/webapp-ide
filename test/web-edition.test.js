@@ -4,7 +4,8 @@
 // index.html 한 줄만 달라져도 "만들어지긴 하는데 아무것도 안 되는 판"이 조용히 나올 수 있었습니다.
 // 여기서는 ① 만드는 명령이 조용히 틀리지 않는지 ② 이 판이 스스로 한다고 하는 바탕 일
 // (프로젝트·칸 저장·되돌릴 지점·내보내기·AI 연결 저장)이 실제로 되는지만 봅니다.
-// 이 판이 답하지 않는 주소(길잡이·기능 지도·통째로 맡기기 등)는 docs/builder-map.json 의 C15 에 적어 두었습니다.
+// ③ 이 판이 모르는 주소(길잡이·대화·칸 나누기 등)에 빈 "됐어요"로 답하지 않고 "이 판에서는 아직 안 돼요"라고 답하는지도 봅니다
+// (빈 "됐어요"는 눌러도 아무 일이 없거나 화면 상태를 깨뜨렸습니다 — docs/builder-map.json 의 C15).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,6 +19,117 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const tmpDirs = [];
 const tmp = (name) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), `web-edition-${name}-`)); tmpDirs.push(d); return d; };
 test.after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
+
+// 화면 코드(public/ 아래, vendor 와 browser-backend.js 빼고)에 글자로 적힌 /api 주소를 모은다.
+// `${…}` 자리는 x1 로 바꾸고, 바로 앞 인자나 뒤따르는 method: 에서 보내는 방법을 읽는다 (못 읽으면 GET).
+function screenApiCalls(pubDir) {
+  const calls = new Set();
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'vendor' ? [] : walk(path.join(dir, e.name))) : [path.join(dir, e.name)]));
+  for (const file of walk(pubDir).filter((f) => f.endsWith('.js') && !f.endsWith('browser-backend.js'))) {
+    const src = fs.readFileSync(file, 'utf8');
+    let from = 0;
+    for (;;) {
+      const i = src.indexOf('/api/', from);
+      if (i < 0) break;
+      from = i + 5;
+      const q = src[i - 1];
+      if (!["'", '"', '`'].includes(q)) continue;
+      let j = i;
+      let out = '';
+      let closed = false;
+      while (j < src.length) {
+        const c = src[j];
+        if (q === '`' && c === '$' && src[j + 1] === '{') {
+          let depth = 1;
+          j += 2;
+          while (j < src.length && depth) { if (src[j] === '{') depth++; else if (src[j] === '}') depth--; j++; }
+          out += 'x1';
+          continue;
+        }
+        if (c === q) { closed = true; break; }
+        if (c === '\n' && q !== '`') break;
+        out += c;
+        j++;
+      }
+      if (!closed) continue;
+      const bare = out.replace(/\?.*$/, '');
+      const p = bare.endsWith('/x1') ? bare : bare.replace(/x1$/, '');
+      if (p === '/api/') continue; // 주소 앞부분만 적은 글자
+      const before = src.slice(Math.max(0, i - 60), i - 1);
+      const after = src.slice(j, j + 260);
+      const m1 = /\(\s*['"`](GET|POST|PUT|DELETE|PATCH)['"`]\s*,\s*$/.exec(before);
+      const m2 = /^[^;]{0,200}?method:\s*['"`](GET|POST|PUT|DELETE|PATCH)['"`]/.exec(after);
+      calls.add(`${m1 ? m1[1] : m2 ? m2[1] : 'GET'} ${p}`);
+    }
+  }
+  return [...calls].sort();
+}
+
+// 웹에 올리는 판이 실제로 답하는 주소 (화면 코드에 적힌 것 가운데). 여기 없는 주소는 "이 판에서는 아직 안 돼요"로 답해야 한다.
+// 이 판에 기능을 더하면 여기에 그 주소를 더하고, README·AGENTS.md 의 "웹에 올리는 판" 설명도 함께 고치세요.
+const WEB_ANSWERS = `
+DELETE /api/projects/x1
+DELETE /api/seed
+DELETE /api/sessions/x1
+DELETE /api/snapshots/x1
+GET /api/analysis/appjs
+GET /api/analysis/connections
+GET /api/gemini/models
+GET /api/layout
+GET /api/layout/backups
+GET /api/local/models
+GET /api/logs
+GET /api/logs/day/x1
+GET /api/project
+GET /api/projects
+GET /api/quota
+GET /api/regions/x1
+GET /api/regions/x1/features
+GET /api/regions/x1/pending
+GET /api/security-check
+GET /api/seed
+GET /api/sessions
+GET /api/sessions/verify
+GET /api/settings
+GET /api/shared/css
+GET /api/shared/head
+GET /api/shared/x1
+GET /api/skills
+GET /api/skills/runtime.js
+GET /api/snapshots
+GET /api/tests
+GET /api/usage
+GET /api/workflow
+POST /api/export
+POST /api/log
+POST /api/project/plan
+POST /api/projects
+POST /api/projects/clone
+POST /api/projects/open
+POST /api/projects/rename
+POST /api/regions/x1/generate
+POST /api/regions/x1/pending/apply
+POST /api/regions/x1/pending/discard
+POST /api/regions/x1/restore
+POST /api/security-check/html
+POST /api/sessions/region
+POST /api/shared/css/generate
+POST /api/snapshots
+POST /api/snapshots/x1/restore
+POST /api/tests/auto
+POST /api/verify
+PUT /api/layout
+PUT /api/project
+PUT /api/regions/x1
+PUT /api/seed
+PUT /api/settings
+PUT /api/shared/css
+PUT /api/shared/head
+PUT /api/shared/x1
+PUT /api/skills
+PUT /api/tests
+PUT /api/workflow
+`.trim().split('\n');
 
 test('웹판 만들기: 편집기를 불러오는 줄을 못 찾으면 조용히 넘어가지 않고 멈춘다', () => {
   const real = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
@@ -46,7 +158,7 @@ test('웹판 만들기: 지워도 되는 폴더에만 내놓는다', async () =>
   assert.equal(await checkOutDir(path.join(empty, '아직-없는-폴더')), path.join(empty, '아직-없는-폴더'));
 });
 
-test('웹판: 만든 폴더가 온전하고, 바탕 일이 서버 없이 브라우저 저장 공간만으로 된다', async () => {
+test('웹판: 만든 폴더가 온전하고, 바탕 일이 서버 없이 브라우저 저장 공간만으로 된다', async (t) => {
   const home = tmp('site');
   // 임시 폴더 안의 .js 를 모듈로 읽게 (저장소의 package.json 이 닿지 않는 곳이라)
   fs.writeFileSync(path.join(home, 'package.json'), JSON.stringify({ type: 'module' }));
@@ -80,7 +192,7 @@ test('웹판: 만든 폴더가 온전하고, 바탕 일이 서버 없이 브라�
   URL.revokeObjectURL = () => {};
   globalThis.__WEB_STANDALONE__ = true;
 
-  const { installBrowserBackend } = await import(pathToFileURL(path.join(site, 'browser-backend.js')).href);
+  const { installBrowserBackend, webEditionMissing, WEB_EDITION_CODE } = await import(pathToFileURL(path.join(site, 'browser-backend.js')).href);
   installBrowserBackend();
   const webFetch = globalThis.fetch;
   const call = async (method, url, body) => {
@@ -123,13 +235,22 @@ test('웹판: 만든 폴더가 온전하고, 바탕 일이 서버 없이 브라�
 
   // 되돌릴 지점
   await call('POST', '/api/snapshots', { label: '시험 지점' });
-  assert.equal((await call('GET', '/api/snapshots')).json.list.length, 1);
+  await new Promise((r) => setTimeout(r, 5)); // 지점 이름표가 시각이라 같은 순간에 둘을 만들지 않게
+  const extra = (await call('POST', '/api/snapshots', { label: '지울 지점' })).json;
+  assert.equal((await call('GET', '/api/snapshots')).json.list.length, 2);
+  // 지점 지우기: 고른 것만 지워진다 (전에는 "됐어요"라고만 하고 지우지 않았음)
+  assert.equal((await call('DELETE', `/api/snapshots/${encodeURIComponent(extra.id)}`)).status, 200);
+  const left = (await call('GET', '/api/snapshots')).json.list;
+  assert.deepEqual(left.map((x) => x.label), ['시험 지점']);
 
   // 내보내기: 방금 고친 칸이 들어간 HTML 파일 하나 + 🛡 보안 점검(복사해 둔 파서로)이 돈다
   const exp = (await call('POST', '/api/export', {})).json;
   assert.match(exp.path, /\.html/);
   assert.ok(exp.bytes > 500);
   assert.ok(exp.security && !exp.security.error, `보안 점검이 돌아야 해요: ${exp.security?.error || ''}`);
+  // 내보내기 창의 "바로 다운로드" 링크는 서버 주소가 아니라 방금 만든 파일을 가리킨다 (서버 주소는 이 판에 없음)
+  assert.equal(exp.downloadUrl, 'blob:web-test');
+  assert.equal(exp.file, '웹판-시험앱.html');
   const exported = await lastBlob.text();
   assert.match(exported, /^<!doctype html>/i);
   assert.ok(exported.includes('웹판 시험 표시'));
@@ -142,4 +263,69 @@ test('웹판: 만든 폴더가 온전하고, 바탕 일이 서버 없이 브라�
   await call('POST', '/api/projects/open', { name: '웹판-시험앱' });
   assert.equal((await call('GET', `/api/regions/${rid}`)).json.files.html, '<p class="mark">웹판 시험 표시</p>');
   assert.deepEqual(outside, [], '바탕 일은 바깥 요청 없이 되어야 해요');
+
+  await t.test('모르는 주소에는 빈 "됐어요" 대신 "이 판에서는 아직 안 돼요"라고 답한다', async () => {
+    globalThis.addEventListener ||= () => {}; // ui-core.js 가 불러올 때 창의 오류 알림을 듣기 시작한다
+    const { api, friendlyError } = await import(pathToFileURL(path.join(site, 'ui-core.js')).href);
+    const storeBefore = mem.get('webapp-builder-standalone-v1');
+    const layoutBefore = (await call('GET', '/api/layout')).json;
+    const cases = [
+      ['POST', '/api/chat/ask', '대화'],
+      ['GET', '/api/guide', '길잡이'],
+      ['POST', '/api/guide/questions', '길잡이'],
+      ['POST', '/api/workflow/propose-layout', '한 번에 자동으로 만들기'],
+      ['POST', '/api/workflow/verify-features', '자동 점검'],
+      ['POST', '/api/layout/ai-adjust', '말로 배치 고치기'],
+      ['POST', `/api/regions/${rid}/split`, '칸 나누기'],
+      ['POST', `/api/regions/${rid}/unwrap`, '안쪽 배치 풀기'],
+      ['POST', `/api/regions/${rid}/rename`, '칸 이름 바꾸기'],
+      ['POST', '/api/regions/merge', '칸 합치기'],
+      ['GET', '/api/agent/ready', '통째로 맡기기'],
+      ['GET', '/api/field-errors', '실사용 오류'],
+      ['GET', '/api/teacher-lock', '선생님 화면 잠금'],
+      ['POST', '/api/아직-없는-주소', '이 기능은'],
+    ];
+    for (const [method, url, word] of cases) {
+      const r = await call(method, url, method === 'GET' ? undefined : { dir: 'h', count: 2, ids: [leaf.id], newId: 'zz', request: 'x' });
+      assert.equal(r.status, 501, `${method} ${url} 는 "아직 안 돼요"로 답해야 해요`);
+      assert.equal(r.json.code, WEB_EDITION_CODE);
+      assert.ok(!('ok' in r.json), `${method} ${url} 에 "됐어요"가 섞이면 안 돼요`);
+      assert.match(r.json.error, /웹 버전 제작기에서는 아직 쓸 수 없어요\. 컴퓨터에 설치한 제작기에서 써 주세요\./);
+      assert.ok(r.json.error.includes(word), `${method} ${url} 의 안내에 "${word}" 가 있어야 해요: ${r.json.error}`);
+      assert.equal(r.json.error, webEditionMissing(new URL(url, 'http://web.test').pathname));
+      // 화면의 알림 글 고치기(friendlyError)가 이 안내를 "AI 한도" 같은 다른 말로 바꾸지 않는다
+      assert.equal(friendlyError(r.json.error), r.json.error);
+    }
+    // 화면이 쓰는 요청 도우미(api)는 이 답을 받으면 그 글로 멈춘다 → 화면 상태(state.layout 등)에 빈 답이 들어가지 않는다
+    await assert.rejects(api('POST', `/api/regions/${rid}/split`, { dir: 'h', count: 2 }), /"칸 나누기" 기능은 웹 버전 제작기에서는 아직 쓸 수 없어요/);
+    await assert.rejects(api('POST', '/api/chat/ask', { text: '안녕' }), /웹 버전 제작기에서는 아직 쓸 수 없어요/);
+    // 안 되는 일을 눌렀다고 저장된 것이 달라지지 않는다 (칸 합치기 주소가 "merge" 라는 칸을 만들어 두지 않음)
+    assert.deepEqual((await call('GET', '/api/layout')).json, layoutBefore);
+    assert.equal(mem.get('webapp-builder-standalone-v1'), storeBefore);
+    // 조용히 받아 두는 기록 주소는 그대로 "됐어요"
+    assert.deepEqual(await call('POST', '/api/log', { kind: 'toast' }), { status: 200, json: { ok: true } });
+  });
+
+  await t.test('화면 코드에 적힌 /api 주소는 모두 제대로 답하거나 "아직 안 돼요"라고 답한다', async (tt) => {
+    const calls = screenApiCalls(path.join(root, 'public'));
+    assert.ok(calls.length > 100, `화면 코드에서 주소를 너무 적게 찾았어요 (${calls.length}개) — 찾는 방법이 깨졌을 수 있어요`);
+    const answered = [];
+    const missing = [];
+    for (const key of calls) {
+      const [method, p] = key.split(' ');
+      const res = await webFetch(p, { method, body: method === 'GET' ? undefined : JSON.stringify({ name: 'zz-new', newName: 'zz-new2', request: 'x', enabled: [], tests: [], text: '', html: '', regionId: 'x1' }) });
+      const type = res.headers.get('content-type') || '';
+      const json = type.includes('json') && !type.includes('ndjson') ? await res.json() : null;
+      if (res.status === 501) {
+        assert.equal(json?.code, WEB_EDITION_CODE, `${key}: 501 인데 이 판의 안내가 아니에요`);
+        assert.match(json.error, /웹 버전 제작기에서는 아직 쓸 수 없어요/);
+        missing.push(key);
+      } else {
+        // 빈 "됐어요"가 "이 판이 모르는 주소"의 답으로 다시 쓰이지 않게: 답하는 주소는 아래 목록에 있는 것뿐
+        answered.push(key);
+      }
+    }
+    assert.deepEqual(answered, WEB_ANSWERS, '웹에 올리는 판이 답하는 주소가 달라졌어요. 일부러 바꿨으면 이 시험의 WEB_ANSWERS 와 README·AGENTS.md 의 설명을 함께 고치세요');
+    tt.diagnostic(`화면 코드에 적힌 주소 ${calls.length}개 가운데 이 판이 답하는 것 ${answered.length}개, "아직 안 돼요"로 답하는 것 ${missing.length}개`);
+  });
 });
