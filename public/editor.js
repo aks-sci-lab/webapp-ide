@@ -28,6 +28,10 @@ import { initTraining, openTraining } from './training-ui.js'; // [연수 모드
 import { screenIcon, audienceButtonHtml, toggleAudience, setTeacherPin, pinButtonHtml } from './teacher-ui.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
+import { installProjectGuard } from './project-guard.js';
+
+// 🪟 창 지킴이: 다른 창에서 다른 프로젝트를 열었을 때 이 창의 저장이 그 프로젝트를 덮어쓰지 않게 (물어보고 이어 감)
+installProjectGuard();
 
 // 미리보기 주소: 미리보기는 늘 IDE 와 다른 포트(서버가 알려 주는 previewPort)에서 연다.
 // 출처가 달라서 미리보기 속 앱 코드(AI 가 만든 코드·가져온 HTML)가 IDE 화면이나 /api(설정·CLI 명령 등)를 건드리지 못한다.
@@ -3498,6 +3502,7 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ request, projectRequest, sessionKey: opts.sessionKey || (state.selected === id && state.activeSessionKey) || `region:${id}`, review: Boolean(opts.review), runtimeError: opts.runtimeError || '', fromPending: Boolean(opts.fromPending), measured: measured.text, cell: measured.cell, images: opts.images || [] }),
+      signal: proj.wfAbortCtrl?.signal, // ⏹ 작업 중단·그만 만들기를 누르면 만들던 칸의 요청도 끊는다 (서버가 AI 호출을 멈추고 저장하지 않음)
     });
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -3539,8 +3544,9 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
       }
     }
   } catch (e) {
-    appendLog(`\n<span class="err">✗ ${esc(e.message)}</span>`);
-    result = { ok: false, error: e.message };
+    const msg = e.name === 'AbortError' ? '멈췄어요. 이 칸은 저장하지 않았습니다' : e.message;
+    appendLog(`\n<span class="err">✗ ${esc(msg)}</span>`);
+    result = { ok: false, error: msg };
   } finally {
     state.busy.delete(id);
     refreshQuotaBadge();
@@ -4625,7 +4631,7 @@ $('#btnProjectHub')?.addEventListener('click', async () => {
       const next = await promptBox(`"${src}" 복제할 새 프로젝트 이름`, `${src}-copy`);
       if (!next?.trim()) return;
       try {
-        if (src !== data.current) await api('POST', '/api/projects/open', { name: src });
+        if (src !== data.current || src !== (window.__ideProjectGuard?.project ?? src)) await api('POST', '/api/projects/open', { name: src }); // 이 창이 다른 프로젝트를 보고 있었으면 복제할 것을 먼저 연다
         await api('POST', '/api/projects/clone', { newName: next.trim() });
         location.reload();
       } catch (e) { toast(e.message, true); }

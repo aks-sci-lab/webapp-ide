@@ -4,14 +4,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { Project } from '../lib/project.js';
 import { buildApp, bottomBarIds, topBarIds, topTabIds } from '../lib/build.js';
+import { findChromium } from './fixtures/browser.js';
 
-let chromium = null;
-try {
-  ({ chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright'));
-} catch {}
+// 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
+const chromium = await findChromium();
 
 const grid = { cols: 12, rows: 8, gap: 8, fill: true, rowHeight: 60 };
 const nav = (on) => `<nav class="tabs">${['a', 'b'].map((s) => `<button type="button" data-go="${s}" class="${s === on ? 'on' : ''}">${s === 'a' ? '측정' : '정리'}</button>`).join('')}</nav>`;
@@ -76,7 +74,7 @@ test('빌드: 탭 칸 표시, 휴대폰 CSS(아래 붙이기·안전 영역·한
 });
 
 test('휴대폰에서 열기: 한 줄, 탭은 늘 화면 아래, 💾 는 탭 위, 가로 넘침 없음', { timeout: 60000 }, async (t) => {
-  if (!chromium) return t.skip('playwright 없음');
+  if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
   const { p, dir } = await project();
   let browser;
   try {
@@ -170,7 +168,7 @@ test('위쪽 탭 칸 찾기: 맨 위 줄 전체의 탭만 있는 <nav>, 앱 이�
 });
 
 test('휴대폰: 위쪽 탭 칸이 화면 아래에 붙고 탭이 모두 보임, 💬 도우미는 단추 → 글 쓰던 칸을 가리지 않는 시트', { timeout: 90000 }, async (t) => {
-  if (!chromium) return t.skip('playwright 없음');
+  if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
   const { p, dir } = await reportProject();
   let browser;
   try {
@@ -255,7 +253,7 @@ test('휴대폰: 위쪽 탭 칸이 화면 아래에 붙고 탭이 모두 보임,
 });
 
 test('💬 도우미: float 를 주지 않으면 휴대폰에서도 예전처럼 칸 안에 (이전에 만든 앱 그대로)', { timeout: 60000 }, async (t) => {
-  if (!chromium) return t.skip('playwright 없음');
+  if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
   const { p, dir } = await reportProject({ float: false });
   let browser;
   try {

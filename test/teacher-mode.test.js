@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { Project } from '../lib/project.js';
 import { buildApp } from '../lib/build.js';
 import { checkViewports } from '../lib/viewport-check.js';
@@ -13,11 +12,10 @@ import { parseProposeResponse } from '../lib/workflow.js';
 import { parsePlan } from '../lib/planner.js';
 import { buildPromptParts } from '../lib/ai.js';
 import { buildSpec, specToWorkload } from '../public/guide.js';
+import { findChromium } from './fixtures/browser.js';
 
-let chromium = null;
-try {
-  ({ chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright'));
-} catch {}
+// 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
+const chromium = await findChromium();
 
 const grid = { cols: 12, rows: 8, gap: 8, fill: true, rowHeight: 60 };
 const tabs = '<nav class="tabs"><button type="button" data-go="stu">측정</button><button type="button" data-go="board">수업 화면</button></nav>';
@@ -118,7 +116,7 @@ test('영역 프롬프트: 선생님 화면 안내는 바뀌는 뒷부분에만'
 });
 
 test('학생은 선생님 화면을 못 보고, 숫자를 정한 뒤 맞게 눌러야 열린다', { timeout: 90000 }, async (t) => {
-  if (!chromium) return t.skip('playwright 없음');
+  if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
   const { p, dir } = await project();
   let browser;
   try {
@@ -223,7 +221,7 @@ test('학생은 선생님 화면을 못 보고, 숫자를 정한 뒤 맞게 눌�
 });
 
 test('선생님 화면이 없는 앱: 🧑‍🏫 단추·시트가 없고 화면 이동은 예전 그대로', { timeout: 60000 }, async (t) => {
-  if (!chromium) return t.skip('playwright 없음');
+  if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
   const { p, dir } = await project({ teacher: false });
   let browser;
   try {
@@ -275,7 +273,7 @@ test('화면 크기 점검: 선생님 화면은 노트북·전자칠판 크기�
   }
 });
 
-test('잠금 숫자를 내보낼 때 정해 두면: 앱에는 지문만 들어가고, 학생 기기에서 새로 정할 수 없고, 그 숫자로만 열린다', { skip: !chromium && 'playwright 없음' }, async () => {
+test('잠금 숫자를 내보낼 때 정해 두면: 앱에는 지문만 들어가고, 학생 기기에서 새로 정할 수 없고, 그 숫자로만 열린다', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   const { makeTeacherLock, validTeacherLock, hashPin, teacherRuntime } = await import('../lib/teacher-runtime.js');
   const lock = makeTeacherLock('4826');
   assert.ok(validTeacherLock(lock));
@@ -291,7 +289,7 @@ test('잠금 숫자를 내보낼 때 정해 두면: 앱에는 지문만 들어�
   assert.doesNotThrow(() => new Function(code));
 });
 
-test('내보낼 때 정한 숫자가 있는 앱: 학생 기기에서 처음 눌러도 "정해 주세요"가 아니라 숫자를 묻고, 맞는 숫자로만 열린다', { skip: !chromium && 'playwright 없음' }, async () => {
+test('내보낼 때 정한 숫자가 있는 앱: 학생 기기에서 처음 눌러도 "정해 주세요"가 아니라 숫자를 묻고, 맞는 숫자로만 열린다', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   const { makeTeacherLock } = await import('../lib/teacher-runtime.js');
   const { TEACHER_LOCK_FILE, readTeacherLock } = await import('../lib/build.js');
   const { p, dir } = await project();

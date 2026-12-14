@@ -4,16 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
-import { createRequire } from 'node:module';
 import { makeCode, codeToIp, showCode, normCode, lanAddresses, checkAsk, redact, startClassRelay, LIMITS, CLASS_PORT } from '../lib/class-relay.js';
 import { RUNTIME } from '../lib/build.js';
 import { skillsRuntime, skillsCss, skillsPromptSection } from '../public/skills.js';
+import { findChromium } from './fixtures/browser.js';
 
-let chromium = null;
-try {
-  const req = createRequire(import.meta.url);
-  ({ chromium } = req(process.env.PLAYWRIGHT_PATH || 'playwright'));
-} catch {}
+// 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
+const chromium = await findChromium();
 
 const start = (over = {}) => startClassRelay({ ask: async ({ messages }) => '답: ' + messages.at(-1).content, address: '192.168.0.7', host: '127.0.0.1', port: 0, ...over });
 const post = (r, body) => fetch(`http://127.0.0.1:${r.port}/class/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -113,7 +110,7 @@ test('중계: AI 가 실패하면 학생에게는 사정을 숨기고, 1분 횟�
   } finally { r.close(); }
 });
 
-test('앱(진짜 브라우저): 🧑‍🏫 선생님 컴퓨터로 물으면 질문만 가고 답이 온다. 키는 어디에도 없다', { skip: !chromium && 'playwright 없음' }, async () => {
+test('앱(진짜 브라우저): 🧑‍🏫 선생님 컴퓨터로 물으면 질문만 가고 답이 온다. 키는 어디에도 없다', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   const got = [];
   const r = await start({ ask: async (a) => { got.push(a); return '선생님 컴퓨터가 답했어요'; } });
   const skills = { enabled: ['aiChat'] };
@@ -240,6 +237,13 @@ test('제작기 서버: 교실 모드를 켜면 학생 질문을 이 컴퓨터�
     const st = (await api('GET', '/api/class-relay')).data;
     assert.equal(st.stats.asked, 1);
     assert.equal(st.log[0].who, '1모둠');
+    // 수업 중에 선생님이 제작기에서 다른 프로젝트를 열어도 학생 질문에는 계속 답한다
+    // (교실 모드를 켠 요청의 "그때 열려 있던 프로젝트" 를 학생 질문에 잘못 적용하지 않는다)
+    assert.equal((await api('POST', '/api/projects', { name: '수업 중에 연 앱' })).status, 200);
+    const res2 = await ask(on.code);
+    assert.equal(res2.status, 200);
+    assert.match(await res2.text(), /마찰 때문에/);
+    assert.equal(ai.calls.length, 2);
     const stop = (await api('POST', '/api/class-relay', { action: 'stop' })).data;
     assert.equal(stop.running, false);
     await assert.rejects(ask(on.code));

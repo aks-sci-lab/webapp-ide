@@ -2,15 +2,12 @@
 // AI 서버는 가짜 fetch 로 바꿔 끼워, 앱이 보낸 요청을 들여다보고 정해 둔 답을 돌려준다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { RUNTIME } from '../lib/build.js';
 import { SKILLS, normalizeSkills, recommendSkills, skillsRuntime, skillsCss, skillsPromptSection, skillsProvides } from '../public/skills.js';
+import { findChromium } from './fixtures/browser.js';
 
-let chromium = null;
-try {
-  const req = createRequire(import.meta.url);
-  ({ chromium } = req(process.env.PLAYWRIGHT_PATH || 'playwright'));
-} catch {}
+// 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
+const chromium = await findChromium();
 
 const skills = { enabled: ['aiChat'] };
 const page0 = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>실험 도우미</title><style>${skillsCss(skills)} #chat{height:520px}</style></head>
@@ -58,7 +55,7 @@ async function withPage(fn) {
 }
 const connect = (page, c) => page.evaluate((c) => localStorage.setItem('__ideAi:실험 도우미', JSON.stringify(c)), c);
 
-test('하네스: 이름·전화번호 가리고 답에서 이름 되돌리기, 규칙·자료 울타리', { skip: !chromium && 'playwright 없음' }, async () => {
+test('하네스: 이름·전화번호 가리고 답에서 이름 되돌리기, 규칙·자료 울타리', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withPage(async (page) => {
     await connect(page, { provider: 'gemini', key: 'k1', model: 'gemini-flash-latest' });
     const r = await page.evaluate(async () => {
@@ -81,7 +78,7 @@ test('하네스: 이름·전화번호 가리고 답에서 이름 되돌리기, �
   });
 });
 
-test('하네스: 명단 모듈 없이 앱이 가진 회원 목록(members)·names 함수의 이름도 가린다', { skip: !chromium && 'playwright 없음' }, async () => {
+test('하네스: 명단 모듈 없이 앱이 가진 회원 목록(members)·names 함수의 이름도 가린다', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withPage(async (page) => {
     await connect(page, { provider: 'gemini', key: 'k1', model: 'gemini-flash-latest' });
     const r = await page.evaluate(async () => {
@@ -98,7 +95,7 @@ test('하네스: 명단 모듈 없이 앱이 가진 회원 목록(members)·name
   });
 });
 
-test('하네스: 금지어가 든 답은 다시 묻고, 질문의 금지어는 보내지 않음, 비밀값 숨김', { skip: !chromium && 'playwright 없음' }, async () => {
+test('하네스: 금지어가 든 답은 다시 묻고, 질문의 금지어는 보내지 않음, 비밀값 숨김', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withPage(async (page) => {
     await connect(page, { provider: 'openai', url: 'http://localhost:1234/v1', model: 'local-model' });
     const r = await page.evaluate(async () => {
@@ -118,7 +115,7 @@ test('하네스: 금지어가 든 답은 다시 묻고, 질문의 금지어는 �
   });
 });
 
-test('하네스: JSON 답 검사·다시 묻기, Claude 요청 머리글', { skip: !chromium && 'playwright 없음' }, async () => {
+test('하네스: JSON 답 검사·다시 묻기, Claude 요청 머리글', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withPage(async (page) => {
     await connect(page, { provider: 'claude', key: 'sk-ant-test', model: 'claude-opus-5-5' });
     const r = await page.evaluate(async () => {
@@ -136,7 +133,7 @@ test('하네스: JSON 답 검사·다시 묻기, Claude 요청 머리글', { ski
   });
 });
 
-test('하네스: 연결 안 됨·키 오류·1분 한도', { skip: !chromium && 'playwright 없음' }, async () => {
+test('하네스: 연결 안 됨·키 오류·1분 한도', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withPage(async (page) => {
     const r0 = await page.evaluate(() => app.ai.ask('안녕'));
     assert.equal(r0.needsSetup, true);
@@ -154,7 +151,7 @@ test('하네스: 연결 안 됨·키 오류·1분 한도', { skip: !chromium && 
   });
 });
 
-test('채팅 화면: 말풍선·추천 질문·검사 배지 팝업·새 대화', { skip: !chromium && 'playwright 없음' }, async () => {
+test('채팅 화면: 말풍선·추천 질문·검사 배지 팝업·새 대화', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withPage(async (page) => {
     await page.evaluate(() => app.ai.mount('#chat', { title: '🔬 실험 도우미', suggestions: ['온도는 어떻게 재요?'] }));
     assert.equal(await page.locator('.ide-ai-msg.ai .ide-ai-chip').count(), 1); // 연결하기 버튼
@@ -190,7 +187,7 @@ test("사용법: 글 쓰는 화면은 float: 'phone', 질문 하나에 AI 호출
   assert.match(g, /단추·시트를 직접 만들지 말 것/);
 });
 
-test("채팅 화면 float: 'phone': 휴대폰에서는 💬 단추 → 시트에서 묻고 답 받기(호출 1번), 검사 팝업의 Esc 는 시트를 닫지 않음", { skip: !chromium && 'playwright 없음' }, async () => {
+test("채팅 화면 float: 'phone': 휴대폰에서는 💬 단추 → 시트에서 묻고 답 받기(호출 1번), 검사 팝업의 Esc 는 시트를 닫지 않음", { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withPage(async (page) => {
     await page.setViewportSize({ width: 390, height: 800 });
     await connect(page, { provider: 'gemini', key: 'k', model: 'm' });

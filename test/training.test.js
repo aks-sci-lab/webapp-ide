@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -130,6 +131,40 @@ const generateRegion = async (base, id) => {
   const r = await fetch(`${base}/api/regions/${id}/generate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: '제목을 크게', review: false }) });
   return (await r.text()).trim().split('\n').map((l) => JSON.parse(l));
 };
+
+test('연수자 쪽 연결이 끊겨도 강사 컴퓨터는 그 호출을 끝까지 받아 쓴 양을 센다 (한도에서 빠지지 않게)', async () => {
+  const file = await tmpFile();
+  let started;
+  const begun = new Promise((r) => { started = r; });
+  let goOn;
+  const wait = new Promise((r) => { goOn = r; });
+  // 가짜 AI: 첫 글자를 보낸 뒤 기다렸다가 끝낸다 (그 사이에 연수자 쪽 연결이 끊긴다)
+  const generate = async function* () {
+    yield { type: 'delta', text: '가' };
+    started();
+    await wait;
+    yield { type: 'final', text: '끝까지 받음', usage: { input_tokens: 200000, output_tokens: 20000 } };
+  };
+  const t = createTraining({ file, generate });
+  await t.setup({ role: 'host', start: kstDay(), end: kstDay(new Date(Date.now() + 86400e3)), apiKey: 'sk-ant-secret' });
+  const res = Object.assign(new EventEmitter(), {
+    writableEnded: false,
+    lines: [],
+    setHeader() {},
+    status() { return this; },
+    json(o) { this.lines.push(o); this.writableEnded = true; },
+    write(x) { this.lines.push(JSON.parse(x)); return true; },
+    end() { this.writableEnded = true; },
+  });
+  const done = t.handleRelay({ body: { code: t.config.code, name: '3번', prompt: '제목을 크게', purpose: 'chat' } }, res);
+  await begun;
+  res.emit('close'); // 연수자가 멈췄거나 창을 닫음
+  goOn();
+  await done;
+  const final = res.lines.find((l) => l.type === 'final');
+  assert.ok(final, '끊긴 뒤에도 끝까지 받는다');
+  assert.ok(final.left < t.config.dailyUsd, `쓴 양이 한도에서 빠져야 한다 (남은 ${final.left} / 하루 ${t.config.dailyUsd})`);
+});
 
 test('강사 제작기 ↔ 연수자 제작기: 열쇠는 강사에게만, 모델 고정, 같은 칸 고치기·하루 한도, 지우기', { timeout: 60000 }, async () => {
   const mock = await startMockAnthropic();

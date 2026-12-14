@@ -47,6 +47,7 @@ import { QuotaGuard, DEFAULT_FREE_MODE, normalizeFreeMode, isRateOrOverloadError
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { apiRequestAllowed } from './lib/access.js';
+import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, projectMismatch, encodeProjectName } from './public/project-guard.js';
 import { createTraining } from './lib/training.js'; // [연수 모드] 연수 뒤 지울 줄
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
@@ -149,7 +150,25 @@ app.use('/api', (req, res, next) => {
       logger.event('request', { via, project: projectName, status: res.statusCode, ms: Date.now() - started, body: summarize(req.body), error: res.locals.error });
     }
   });
-  requestContext.run({ via, project: projectName }, next);
+  // 🪟 창 지킴이: 응답마다 지금 열린 프로젝트 이름을 싣고, 다른 프로젝트를 보고 있는 창의 요청은 아무것도 하지 않고 돌려보낸다
+  // (창 두 개로 서로 다른 프로젝트를 볼 때 먼저 연 창의 저장이 나중에 연 프로젝트를 덮어쓰지 않게 — public/project-guard.js)
+  // (연수 중계 주소는 다른 컴퓨터가 부르는 곳이라 이 컴퓨터의 프로젝트 이름을 싣지 않는다)
+  if (projectName && !req.path.startsWith('/training/relay')) res.setHeader(PROJECT_HEADER, encodeProjectName(projectName));
+  const mismatch = projectMismatch({ header: req.headers[PROJECT_HEADER], current: projectName, method: req.method, path: `${req.baseUrl}${req.path}` });
+  if (mismatch) {
+    res.locals.error = PROJECT_CHANGED;
+    return res.status(409).json({
+      error: `지금은 "${mismatch.current}" 프로젝트가 열려 있어서 "${mismatch.yours}" 프로젝트에는 저장하지 않았어요. 화면을 새로 고치거나 프로젝트를 다시 열어 주세요.`,
+      code: PROJECT_CHANGED,
+      current: mismatch.current,
+      yours: mismatch.yours,
+    });
+  }
+  // ⏹ 화면이 답을 기다리다 그만두면(멈춤 버튼·창 닫기) AI 호출도 멈출 수 있게 신호를 만들어 둔다 (callSingleProvider 가 씀).
+  // opened = 이 요청이 시작될 때 열려 있던 프로젝트. AI 가 답하는 사이 다른 프로젝트가 열리면 그 답을 저장하지 않는다
+  const stop = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) stop.abort(); });
+  requestContext.run({ via, project: projectName, signal: stop.signal, opened: project, res }, next);
 });
 
 // 요청 본문 요약: 긴 문자열·배열은 줄여서
@@ -293,6 +312,15 @@ async function openProject(name, layout) {
     if (AGENTS_SYNC_KINDS.has(e.kind)) scheduleAgentsSync(p);
   };
   project = p;
+  // 이 요청이 직접 프로젝트를 바꿨다: 응답에 싣는 이름과 "시작할 때 열려 있던 프로젝트" 를 새 것으로 맞춘다
+  const reqCtx = requestContext.getStore();
+  if (reqCtx) {
+    reqCtx.opened = p;
+    if (reqCtx.res && !reqCtx.res.headersSent) {
+      reqCtx.res.setHeader(PROJECT_HEADER, encodeProjectName(name));
+      reqCtx.res.setHeader(PROJECT_SWITCHED, '1');
+    }
+  }
   scheduleAgentsSync(p, 0);
   logger.event('project-open', { project: name });
   const s = await getSettings();
@@ -662,10 +690,14 @@ app.delete('/api/projects/:name', wrap(async (req, res) => {
   const trashDir = path.join(PROJECTS_DIR, '.trash');
   await fs.mkdir(trashDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const wasOpen = path.basename(project.root) === name;
   await fs.rename(projectPath(name), path.join(trashDir, `${name}-${stamp}`));
   logger.event('project-delete', { name });
-  const rest = await listProjects();
-  await openProject(rest[0] || 'my-app');
+  // 지금 열린 프로젝트를 지웠을 때만 다른 것을 연다 (다른 프로젝트를 지웠는데 보던 프로젝트가 바뀌지 않게)
+  if (wasOpen) {
+    const rest = await listProjects();
+    await openProject(rest[0] || 'my-app');
+  }
   res.json({ ok: true, current: path.basename(project.root) });
 }));
 
@@ -983,9 +1015,11 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
       review = parsePlanReview(rt, leaves.map((r) => r.id));
       if (review.fixes.length) dist.prompts = applyPlanReview(dist.prompts, review.fixes);
     } catch (e) {
+      stillHere(); // 멈췄거나 다른 프로젝트가 열렸으면 검토만 건너뛰고 저장하면 안 된다
       review = { ok: true, problems: [], fixes: [], error: e.message };
     }
   }
+  stillHere();
   const remaining = checkDistributePlan({ prompts: dist.prompts, leaves: leaves.map((r) => r.id), provides: skillsProvides(skillsNow) });
   const modulesTurnedOn = await enableModulesUsedBy(dist.prompts.map((p) => p.prompt));
   if (modulesTurnedOn.length) await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `🧩 칸 지시가 쓰는 기능을 켰습니다: ${modulesTurnedOn.join(', ')}` }).catch(() => {});
@@ -1161,11 +1195,16 @@ async function classAsk({ system, messages }) {
     logger.event('class-relay', { via: `cli:${id}`, ms: r.ms, chars: prompt.length });
     return r.text;
   }
-  let text = '';
-  for await (const ev of runProvider(settings, { prompt, system: sys, stable: '' }, { purpose: 'class-relay' })) {
-    if (ev.type === 'final') text = ev.text;
-  }
-  return text;
+  // 학생 질문은 제작기 화면의 요청이 아니다: 교실 모드를 켠 요청의 맥락(멈춤 신호·그때 열려 있던 프로젝트)을 물려받지 않게 새 맥락에서 부른다.
+  // (수업 중에 선생님이 다른 프로젝트를 열거나, 켜던 창을 닫아도 학생 질문에는 계속 답한다)
+  const was = requestContext.getStore();
+  return requestContext.run({ via: was?.via, project: was?.project }, async () => {
+    let text = '';
+    for await (const ev of runProvider(settings, { prompt, system: sys, stable: '' }, { purpose: 'class-relay' })) {
+      if (ev.type === 'final') text = ev.text;
+    }
+    return text;
+  });
 }
 const classStatus = async () => {
   const s = training.applySettings(await getSettings(), 'class-relay'); // [연수 모드]
@@ -1558,7 +1597,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
       for await (const ev of runProvider(await getSettings(), { prompt: fixPrompt, system: PLAN_SYSTEM }, { purpose: 'plan-layout-fix' })) {
         if (ev.type === 'final') fixed = ev.text;
       }
-    } catch {}
+    } catch { stillHere(); }
     const retry = normalizeLayoutPlan(base, parseLayoutJson(fixed), overlays);
     if (retry?.valid) plan.layout = { ...retry, retried: true };
   }
@@ -1574,6 +1613,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     removeRegions: plan.removeRegions,
     deleteRegions: plan.deleteRegions,
   });
+  stillHere();
   await project.writeProjectPrompt({ request, plan });
   await project.appendProjectLog(`${request}\n\n**계획**: ${plan.summary}\n${plan.steps.map((s) => `- ${s.target}: ${s.prompt}`).join('\n')}`);
   await sessionStore().append('integrated', { role: 'assistant', status: 'ok', summary: `계획 수립 (${plan.steps.length}단계): ${plan.summary || request.slice(0, 80)}` }).catch(() => {});
@@ -1716,6 +1756,29 @@ const PROVIDER_READY = {
 // JS .slice() 가 이모지(UTF-16 서로게이트 쌍) 중간을 잘라 생긴 깨진 문자를 제거해 API 400 오류를 원천 차단
 const stripLoneSurrogates = (s) => String(s ?? '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
 
+// ⏹ 지금 이 코드를 돌리고 있는 화면 요청 (답을 아직 다 보내지 않은 것만).
+// 이미 답을 다 보낸 요청의 것은 쓰지 않는다: 요청 안에서 만든 서버·타이머가 그 요청의 맥락을 물려받아
+// 한참 뒤에 AI 를 부를 수 있는데, 그때 "그 요청이 시작될 때의 프로젝트" 로 막으면 안 된다
+function liveRequest() {
+  const store = requestContext.getStore();
+  return store?.res && !store.res.writableEnded ? store : null;
+}
+// 이 요청을 그만둬야 하는 까닭(Error), 계속해도 되면 null.
+// ① 화면이 요청을 끊었다(⏹ 멈춤·창 닫기) ② 요청이 시작된 뒤 다른 프로젝트가 열렸다 (같은 프로젝트를 다시 연 것은 괜찮다 → 폴더로 견준다)
+function requestLeft() {
+  const reqCtx = liveRequest();
+  if (!reqCtx) return null;
+  if (reqCtx.signal?.aborted) return Object.assign(new Error('화면에서 멈춰서 AI 작업을 그만두었어요. 아무것도 저장하지 않았습니다.'), { code: 'stopped' });
+  if (reqCtx.opened && project?.root !== reqCtx.opened.root) return Object.assign(new Error('AI 가 답하는 사이에 다른 프로젝트가 열려서 이 답은 저장하지 않았어요. 원래 프로젝트를 다시 열고 한 번 더 해 주세요.'), { code: PROJECT_CHANGED });
+  return null;
+}
+// AI 오류를 삼키고 이어 가는 곳(검토·다시 고치기)과, AI 답을 받은 뒤 여러 파일을 쓰기 직전에 부른다.
+// 멈췄거나 프로젝트가 바뀌었으면 여기서 던져서 저장 코드까지 가지 않게 한다
+function stillHere() {
+  const why = requestLeft();
+  if (why) throw why;
+}
+
 async function* callSingleProvider(settings, ctx, meta) {
   const safeCtx = {
     ...ctx,
@@ -1724,13 +1787,17 @@ async function* callSingleProvider(settings, ctx, meta) {
     ...(ctx.stable ? { stable: stripLoneSurrogates(ctx.stable) } : {}),
   };
   const model = { gemini: settings.geminiModel, local: settings.localModel, claude: settings.model, training: settings.model, cli: `${settings.cliPreset || 'cli'}${settings.cliModel ? `:${settings.cliModel}` : ''}` }[settings.provider];
+  // ⏹ 이 AI 호출을 부른 화면 요청이 아직 답을 기다리는지 (requestLeft 참고). 요청 밖에서 부른 것이면 신호가 없다
+  const signal = liveRequest()?.signal;
+  const leftWhy = requestLeft;
+  stillHere();
   const rec = logger.startAi({ ...meta, purpose: meta.purpose || 'ai', provider: settings.provider, tier: settings.tier, model, system: safeCtx.system || SYSTEM, prompt: safeCtx.images?.length ? `${safeCtx.prompt}\n\n[첨부 그림 ${safeCtx.images.length}장: ${safeCtx.images.map((im) => `${im.width}×${im.height}px ${Math.round(im.bytes / 1024)}KB ≈ ${imageTokens(im)} 토큰`).join(', ')}]` : safeCtx.prompt });
   const inner = {
-    gemini: () => gemini.generate({ ...safeCtx, apiKey: geminiKey(settings), model: settings.geminiModel }),
-    local: () => local.generate({ ...safeCtx, baseUrl: settings.localUrl, apiKey: localKey(settings), model: settings.localModel }),
-    cli: () => cli.generate({ ...safeCtx, preset: settings.cliPreset, command: settings.cliCommand, args: settings.cliArgs, model: settings.cliModel, effort: AI_EFFORT, cwd: project?.root || here }),
-    claude: () => generate({ ...safeCtx, apiKey: settings.apiKey, model: settings.model }),
-    training: () => training.relay({ ...safeCtx, purpose: meta.purpose, region: meta.region, project: project ? path.basename(project.root) : '' }), // [연수 모드]
+    gemini: () => gemini.generate({ ...safeCtx, apiKey: geminiKey(settings), model: settings.geminiModel, signal }),
+    local: () => local.generate({ ...safeCtx, baseUrl: settings.localUrl, apiKey: localKey(settings), model: settings.localModel, signal }),
+    cli: () => cli.generate({ ...safeCtx, preset: settings.cliPreset, command: settings.cliCommand, args: settings.cliArgs, model: settings.cliModel, effort: AI_EFFORT, cwd: project?.root || here, signal }),
+    claude: () => generate({ ...safeCtx, apiKey: settings.apiKey, model: settings.model, signal }),
+    training: () => training.relay({ ...safeCtx, purpose: meta.purpose, region: meta.region, project: project ? path.basename(project.root) : '', signal }), // [연수 모드]
   }[settings.provider]();
   let finished = false;
   try {
@@ -1740,9 +1807,15 @@ async function* callSingleProvider(settings, ctx, meta) {
         finished = true;
         rec.finish({ text: ev.text, usage: ev.usage });
       }
+      // 멈췄거나 프로젝트가 바뀌었으면 답을 넘기지 않는다 → 부른 쪽의 저장 코드까지 가지 않는다.
+      // (여기서 던지면 for await 가 제공자 쪽 정리(finally)를 불러 CLI·스트림도 함께 끝난다)
+      const left = leftWhy();
+      if (left) throw left;
       yield ev;
     }
-  } catch (err) {
+  } catch (err0) {
+    // 멈춤 신호로 끊긴 것은 제공자마다 오류 글이 달라서 같은 말로 바꾼다
+    const err = (signal?.aborted && err0?.code !== 'stopped' && leftWhy()) || err0;
     if (!finished) rec.finish({ error: errorMessage(err) });
     finished = true;
     throw err;
@@ -2210,11 +2283,12 @@ app.post('/api/regions/:id/generate', async (req, res) => {
       throw new Error(`자동 검사를 ${GENERATE_ATTEMPTS}번 통과하지 못해 저장하지 않았습니다: ${feedback.join(' / ')}`);
     }
 
+    stillHere(); // AI 답을 검사하는 사이에 멈췄거나 다른 프로젝트가 열렸으면 여기서 그만둔다 (아래부터 저장)
     // 코드가 꺼 둔 스킬·모듈(app.timer 등)을 쓰면 AI 를 다시 부르지 않고 그 기능을 켠다 (안 켜면 앱이 멈춤)
     const skNow = await project.readSkills();
     const needSkills = offSkillsUsed(`${result.candidate.js}\n${result.candidate.html}`, skNow.enabled);
     if (needSkills.length) {
-      await project.writeSkills({ ...skNow, enabled: [...skNow.enabled, ...needSkills] });
+      await project.enableSkills(needSkills);
       logger.event('skills-auto-on', { region: id, skills: needSkills });
       const names = needSkills.map((sid) => { const k = SKILLS.find((x) => x.id === sid); return k ? `${k.icon} ${k.title}` : sid; });
       send({ type: 'delta', text: `\n🧩 이 칸이 쓰는 기능을 켰어요: ${names.join(', ')}\n` });

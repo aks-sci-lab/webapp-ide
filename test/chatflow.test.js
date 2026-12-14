@@ -5,7 +5,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
   buildStageIndex, buildStageList, interruptedBuild, isConnectionError, appHasOwnTabs,
@@ -13,12 +12,11 @@ import {
 } from '../public/chatflow.js';
 import { buildSpec } from '../public/guide.js';
 import { startGuideMockAi } from './fixtures/guide-mock-ai.js';
+import { findChromium } from './fixtures/browser.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-let chromium = null;
-try {
-  ({ chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright'));
-} catch {}
+// 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
+const chromium = await findChromium();
 
 test('진행 목록: 점검·고치기·다듬기 단계 글도 제 단계로, 단계는 뒤로 가지 않고 끝난 단계는 done', () => {
   // 전에는 이 글들이 0단계(요청서 저장)로 떨어져 처음 상태처럼 보였다
@@ -181,7 +179,7 @@ async function seedApp(srv, built) {
 }
 
 test('브라우저: 만들다가 멈춘 앱은 다시 열면 "멈춘 곳부터 이어서 만들기"를 안내하고, 나중에를 누르면 얇은 띠로 남는다', async (t) => {
-  if (!chromium) return t.skip('playwright 없음');
+  if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
   const srv = await startServer();
   let browser;
   try {
@@ -216,7 +214,7 @@ test('브라우저: 만들다가 멈춘 앱은 다시 열면 "멈춘 곳부터 �
 });
 
 test('브라우저: 계획 카드는 실행한 뒤 "✓ 실행했어요"로 바뀌어 다시 눌리지 않고, 점검 결과가 대화칸에 한 줄로 남는다 · 확인 목록은 미리보기를 덮지 않는다', async (t) => {
-  if (!chromium) return t.skip('playwright 없음');
+  if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
   const ai = await startGuideMockAi({ jargonFirst: false });
   const srv = await startServer();
   let browser;

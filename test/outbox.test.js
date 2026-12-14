@@ -3,17 +3,17 @@
 // 네트워크는 가짜 fetch 로 바꿔 끼우고, sessionStorage 'net' 이 'off' 이면 연결이 끊긴 것처럼 실패시킨다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { RUNTIME } from '../lib/build.js';
 import { skillsRuntime, skillsCss, skillsProvides } from '../public/skills.js';
 import { SYSTEM } from '../lib/ai.js';
 import { REGION_RULES } from '../lib/agents-md.js';
 import { makeCode } from '../lib/class-relay.js';
+import { findChromium } from './fixtures/browser.js';
 
 const CODE = makeCode('127.0.0.1', Buffer.from([1, 2, 3, 4]));
 
-let chromium = null;
-try { ({ chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')); } catch {}
+// 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
+const chromium = await findChromium();
 
 const FAKE_NET = () => {
   window.__posts = [];
@@ -63,7 +63,7 @@ test('규칙: 영역 AI·만든 앱 AGENTS.md 가 app.outbox 를 알고, 대기�
   assert.doesNotThrow(() => new Function(RUNTIME));
 });
 
-test('끊겼을 때 보관 → 새로고침해도 남음 → 연결되면 들어온 차례대로 보내고 done 이 불림, 거절은 보관하지 않음', { skip: !chromium && 'playwright 없음' }, async () => {
+test('끊겼을 때 보관 → 새로고침해도 남음 → 연결되면 들어온 차례대로 보내고 done 이 불림, 거절은 보관하지 않음', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withBrowser(demoPage, async (page) => {
     // 연결될 때는 바로 보내짐
     let r = await page.evaluate(() => app.outbox.send('res:submit', { group: '1모둠', v: 3.1 }));
@@ -114,7 +114,7 @@ test('끊겼을 때 보관 → 새로고침해도 남음 → 연결되면 들어
   });
 });
 
-test('시트에서 빼기는 한 번 더 확인하고, 앞의 것이 못 가면 뒤의 것도 기다림(순서 지킴)', { skip: !chromium && 'playwright 없음' }, async () => {
+test('시트에서 빼기는 한 번 더 확인하고, 앞의 것이 못 가면 뒤의 것도 기다림(순서 지킴)', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withBrowser(demoPage, async (page) => {
     await page.evaluate(() => sessionStorage.setItem('net', 'off'));
     await page.evaluate(() => app.outbox.send('res:submit', { group: 'A' }, { label: '가 결과' }));
@@ -149,7 +149,7 @@ app.ai.mount('#chat', { title: '💬 도우미', greeting: '무엇이든 물어�
 __ideApp.__markReady();
 </script></body></html>`;
 
-test('💬 AI 채팅: 교실 Wi-Fi 가 끊기면 질문을 보관 → 새로고침해도 대화가 남음 → 연결되면 다시 물어 답이 그 질문 아래에', { skip: !chromium && 'playwright 없음' }, async () => {
+test('💬 AI 채팅: 교실 Wi-Fi 가 끊기면 질문을 보관 → 새로고침해도 대화가 남음 → 연결되면 다시 물어 답이 그 질문 아래에', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withBrowser(chatPage, async (page) => {
     assert.equal(await page.evaluate(() => app.ai.configured), true);
     // 연결될 때 한 번 묻기
@@ -193,7 +193,7 @@ test('💬 AI 채팅: 교실 Wi-Fi 가 끊기면 질문을 보관 → 새로고�
   });
 });
 
-test('🟩 시트 저장이 끊기면 대기함에 보관했다가 다음 저장 때 앞의 것부터 보냄 (예전 판이 모아 둔 줄도 옮김)', { skip: !chromium && 'playwright 없음' }, async () => {
+test('🟩 시트 저장이 끊기면 대기함에 보관했다가 다음 저장 때 앞의 것부터 보냄 (예전 판이 모아 둔 줄도 옮김)', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withBrowser(chatPage, async (page) => {
     await page.evaluate(() => sessionStorage.setItem('net', 'off'));
     const e = await page.evaluate(() => app.sheets.append([{ 이름: '가', 값: 1 }]).then(() => null, (err) => ({ m: err.message, q: err.queued })));

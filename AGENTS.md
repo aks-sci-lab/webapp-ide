@@ -33,7 +33,8 @@
 | `lib/class-relay.js` + `public/class-relay-ui.js` | 🧑‍🏫 교실 모드: 학생 기기의 AI 질문을 선생님 컴퓨터가 대신 물어 줌 (선생님이 켰을 때만 교실 Wi-Fi 쪽 47816, 수업 코드) |
 | `public/editor.js` | 편집기 화면 본체 (큼). 패널은 `ui-core.js` `history-panels.js` `skills-panel.js` `guide-ui.js` `feature-map-ui.js` `skeleton-ui.js` `design-ui.js` … 로 나눠 둠 |
 | `public/skills.js` `skills-more.js` | 스킬(인쇄·백업·명단·양식·성적·모둠·타이머·시트·QR) 런타임·사용법(`GUIDE`) |
-| `public/modules/` | 모듈(📶 블루투스, 💬 AI 채팅). 모양은 `index.js` 머리 주석. 새 모듈 = 파일 하나 + `MODULES` 에 한 줄 |
+| `public/modules/` | 모듈 7개(📶 블루투스, 💬 AI 채팅, 📈 실험 그래프·분석, ❤ 카메라 맥박, 📱 휴대폰 기울기·가속도, 🎤 마이크 소리, 💡 빛 세기) + 센서 모듈이 함께 쓰는 바탕 `sensor-kit.js`. 모양은 `index.js` 머리 주석. 새 모듈 = 파일 하나 + `MODULES` 에 한 줄 |
+| `public/project-guard.js` | 🪟 창 지킴이: 창마다 보고 있는 프로젝트 이름을 `/api` 요청에 붙이고, 서버(`server.js` 의 `/api` 첫 검사)는 지금 열린 프로젝트와 다르면 저장하지 않고 409 로 답합니다. 화면은 팝업 하나로 "다시 열고 계속하기 / 보러 가기"를 묻습니다 |
 | `public/guide.js` `guide-ui.js` | 🧭 길잡이 (초보가 눌러서 고르면 요청서 → 자동 제작) |
 | `public/tree.js` `skeleton.js` `tokens.js` | 서버·브라우저 공용 순수 함수 (레이아웃 트리·뼈대 부품·디자인 토큰) |
 | `scripts/` | 시뮬레이션·점검 명령 (`sim-*.js`, `check-imported.js`, `ai-relay.js`, `ai-bridge.js`, `build-web.js`) |
@@ -49,6 +50,7 @@
 - 약한 모델(Haiku·낮은 노력)도 견디게: JSON 은 `lib/loose-json.js`(있으면)·`extractJson` 처럼 느슨하게 읽고, 되묻는 답에서는 아무것도 실행하지 않습니다.
 - 새 AI 용도(purpose)를 만들면 서버의 `PURPOSE_ROUTE`/세션 표에도 넣어 ⚙ 설정의 "가벼운 작업용 모델"·세션별 모델이 적용되게 하세요.
 - 사용량·프롬프트는 `logger` 로 남깁니다 (비밀값은 `redact`).
+- **멈추면 정말 멈추게**: 제작기 AI 는 `runProvider` 한 곳으로 부릅니다. 따로인 곳은 둘뿐입니다 — 연수 강사 쪽 중계 `handleRelay`(쓴 양을 세려고 연수자가 끊어도 끝까지 받음)와 🧠 통째로 맡기기(`lib/agent-mode.js`, CLI 를 직접 부르고 시작할 때의 프로젝트를 끝까지 쓰며 중간에 멈추지 않음). `runProvider` 에서는 ① 화면이 요청을 끊으면(⏹ 작업 중단·창 닫기) 켜지는 멈춤 신호(`signal`)를 제공자에게 넘기고 ② 답을 넘기기 전에 요청이 시작될 때의 프로젝트가 그대로인지 봅니다 (`requestLeft`). 새 제공자를 만들면 `signal` 을 받아 연결·자식 프로그램을 끝내고, 답을 다 읽지 않고 나가도 뒷정리(`finally`)가 되게 하세요. AI 오류를 삼키고 이어 가는 곳(`catch` 뒤에 저장이 이어지는 곳)과 AI 답을 받은 뒤 여러 파일을 쓰기 직전에는 `stillHere()` 를 부르세요 — 안 그러면 멈춘 뒤에 저장됩니다. 화면 쪽은 멈춤 단추가 닿는 요청에 `proj.wfAbortCtrl?.signal` 을 넘겨야 서버까지 멈춥니다 (지금은 계획·배치·나눠 주기·칸 만들기). `runProvider` 를 거치지 않고 AI 를 부르면 이 모두가 빠집니다.
 
 ### 프롬프트 캐시 규칙
 - 프롬프트는 **안 바뀌는 것 → 바뀌는 것** 순서로: system 지침 → 앱 설명·결정 메모·그리드 → 프로젝트 전체 요청 → 켜 둔 스킬·모듈 사용법·디자인 토큰 → (여기까지 앞부분) → 다른 영역·구현할 영역·현재 코드·잰 값·최근 요청 → 고쳐야 할 문제·요청. 영역 프롬프트는 `lib/ai.js` `buildPromptParts` 가 `{ stable, volatile }` 로 나눕니다.
@@ -79,7 +81,8 @@ node scripts/check-imported.js 앱.html   # 바깥에서 만든 HTML 한 파일 
 ```
 
 - `test/` 아래 **모든 `.js` 가 시험으로 실행됩니다.** 시험 도우미(fixture)는 `test/fixtures/` 에 두고, 표준입력을 기다리는 코드를 넣지 마세요 (전체 시험이 멈춤).
-- 서버를 띄우는 시험은 `PROJECTS_DIR`·`LOGS_DIR`·`SETTINGS_PATH` 를 임시 폴더로 주고 무작위 포트를 씁니다 (`test/e2e-vibe-sim.test.js` 참고). 진짜 `projects/` 를 건드리지 마세요.
+- 서버를 띄우는 시험은 `PROJECTS_DIR`·`LOGS_DIR`·`SETTINGS_PATH` 를 임시 폴더로 주고 무작위 포트를 씁니다 (`test/e2e-vibe-sim.test.js` 참고). 새 시험은 `test/fixtures/free-port.js` 의 `freePortPair()` 로 빈 포트를 얻으세요 (같은 때 도는 다른 시험의 서버와 겹치지 않게). 진짜 `projects/` 를 건드리지 마세요.
+- 브라우저를 띄우는 시험은 `test/fixtures/browser.js` 의 `findChromium()` 으로 브라우저를 얻습니다. 실제로 한 번 띄워 보고 안 되면 `null` 을 주므로 그 시험은 건너뜁니다 (playwright 는 있는데 브라우저 파일이 없는 컴퓨터에서 전체 시험이 멈추지 않게).
 - 브라우저 점검: root 에서는 크로미움에 `--no-sandbox` 가 자동으로 붙습니다. `IDE_BROWSER` 로 브라우저 경로, `PLAYWRIGHT_PATH` 로 playwright 위치를 줄 수 있습니다. 한글 내려받기 이름이 깨지면 `LANG=C.UTF-8`.
 - 진짜 AI 없이 흐름 시험: `scripts/ai-relay.js` (프롬프트를 파일로 내놓고 다른 AI 세션이 답함), 가짜 CLI `test/fixtures/fake-ai-cli.js`.
 - 실패한 시험만 다시 돌리고, 전체는 마지막에 한 번.
@@ -91,6 +94,7 @@ node scripts/check-imported.js 앱.html   # 바깥에서 만든 HTML 한 파일 
 - 서버·브라우저 둘 다 쓰는 순수 함수는 `public/` 에 (node 전용 모듈 없이), node 전용은 `lib/`.
 - 만든 앱 런타임(`window.app`, 스킬, 모듈)은 **이전에 만든 앱이 계속 돌아가게** 사용법을 바꾸지 마세요. 모듈은 가드 `if (A.<ns>) return;` 를 지킵니다.
 - 영역 코드 규칙(만든 앱 쪽)을 바꾸면 `lib/ai.js` `SYSTEM`, `lib/validate.js`, `lib/agents-md.js`(프로젝트 AGENTS.md 의 영역 규칙)를 함께 맞추세요.
+- 서버는 **열린 프로젝트를 하나만** 압니다(전역 `project`). 열린 프로젝트는 `openProject` 로만 바꾸세요 — 그래야 응답에 "이 요청이 프로젝트를 바꿨다"는 표시가 실려 창 지킴이(`public/project-guard.js`)가 "이 창이 보는 프로젝트"를 따라 고칩니다. 지금 열린 프로젝트를 읽지도 고치지도 않는 주소(새로 만들기·가져오기처럼)만 그 파일의 `FREE_ROUTES` 에 넣습니다. 같은 파일을 읽고 → 고치고 → 쓰는 일이 동시에 일어날 수 있으면 `Project.enableSkills` 처럼 한 줄로 세우세요.
 - 프로젝트 파일 감시(`/api/watch`)가 다시 그릴 필요 없는 파일은 무시 목록에 넣으세요 (`.sessions/`, `verify-shots/`, `AGENTS.md` 등).
 - README 의 해당 절도 함께 고치세요 (주인이 README 로 기능을 확인합니다).
 
