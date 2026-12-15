@@ -132,6 +132,23 @@ test('📱 연습용 진자 + 정해진 시간 재기(measure)', async () => {
   assert.equal(app.motion.state().running, false);
 });
 
+test('📱 연습용 진자: 실 길이를 주면 2π√(L/g) 주기로 흔들리고, practice.length 로 길이를 바꿀 수 있다', async () => {
+  let tick = null;
+  const { app } = makeApp(motion, { extra: { window: { setInterval: (fn) => { tick = fn; return 1; }, clearInterval() {} } } });
+  await app.motion.start({ practice: true, mode: 'pendulum', length: 1.0 });
+  assert.ok(tick, '연습 장치가 돌기 시작');
+  for (let i = 0; i < 120; i++) tick(); // 12초어치 (한 번에 0.1초)
+  let r = app.motion.period();
+  assert.ok(r.ok, r.message);
+  assert.ok(Math.abs(r.period - 2 * Math.PI * Math.sqrt(1 / G)) < 0.05, `길이 1 m → ${r.period}초`);
+  app.motion.practice.length(0.25);
+  for (let i = 0; i < 120; i++) tick();
+  r = app.motion.period();
+  assert.ok(r.ok, r.message);
+  assert.ok(Math.abs(r.period - 2 * Math.PI * Math.sqrt(0.25 / G)) < 0.05, `길이 0.25 m → ${r.period}초`);
+  app.motion.stop();
+});
+
 // ───────── 🎤 소리 ─────────
 test('🎤 소리 높이: 진동수 칸에서 꼭대기를 ±2Hz 로, 잡음만이면 null', () => {
   const { app } = makeApp(sound);

@@ -122,6 +122,8 @@ export const SENSOR_KIT = String.raw`
     function mount(sel, o = {}) {
       const root = typeof sel === 'string' ? document.querySelector(sel) : sel;
       if (!root) return null;
+      // 같은 칸에 다시 그리면 앞 그림(그리기 고리·단추 처리)을 먼저 치운다 — 안 그러면 보이지 않는 그림이 계속 돈다
+      if (root.__ideSensorMount) root.__ideSensorMount.destroy();
       let viewName = o.show && cfg.views[o.show] ? o.show : cfg.view;
       root.classList.add('ide-sensor');
       root.setAttribute('data-ide-live', ns); // 제작기 자동 점검: 센서 상태 글은 저장 자료가 아님
@@ -152,13 +154,14 @@ export const SENSOR_KIT = String.raw`
       const tabs = root.querySelector('.ide-sensor-tabs');
       const markTab = () => { if (tabs) tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', b.dataset.v === viewName ? 'true' : 'false')); unit.textContent = cfg.views[viewName].unit || ''; };
       markTab();
-      root.addEventListener('click', async (ev) => {
+      const onClick = async (ev) => {
         const b = ev.target.closest && ev.target.closest('button');
         if (!b || !root.contains(b)) return;
         if (b.dataset.v) { viewName = b.dataset.v; markTab(); return; }
         if (b === go) { if (st) stop(); else { lastErr = ''; go.disabled = true; await start(o.startOptions || {}); go.disabled = false; } return; }
         if (b === prac) { lastErr = ''; await start({ ...(o.startOptions || {}), practice: true }); }
-      });
+      };
+      root.addEventListener('click', onClick);
       function draw() {
         raf = requestAnimationFrame(draw);
         const v = cfg.views[viewName], last = buf[buf.length - 1];
@@ -192,10 +195,12 @@ export const SENSOR_KIT = String.raw`
       draw();
       mounts.add(m);
       m.status();
-      return {
+      const handle = {
         show(name) { if (cfg.views[name]) { viewName = name; markTab(); } },
-        destroy() { cancelAnimationFrame(raf); mounts.delete(m); root.innerHTML = ''; root.classList.remove('ide-sensor'); root.removeAttribute('data-ide-live'); },
+        destroy() { cancelAnimationFrame(raf); mounts.delete(m); root.removeEventListener('click', onClick); root.innerHTML = ''; root.classList.remove('ide-sensor'); root.removeAttribute('data-ide-live'); if (root.__ideSensorMount === handle) root.__ideSensorMount = null; },
       };
+      root.__ideSensorMount = handle;
+      return handle;
     }
 
     const K = {

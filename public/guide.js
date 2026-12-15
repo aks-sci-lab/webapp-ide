@@ -932,6 +932,7 @@ export const SKILL_API = {
   phoneMotion: /\bapp\.motion\b/,
   micSound: /\bapp\.sound\.(?:start|mount|measure|stop|pipe|spectrum|calibrate|supported)\b/,
   lightMeter: /\bapp\.light\.(?:start|mount|measure|stop|pipe|supported)\b/,
+  classBoard: /\bapp\.board\b/,
 };
 
 // 앱 종류마다 먼저 추천하는 것

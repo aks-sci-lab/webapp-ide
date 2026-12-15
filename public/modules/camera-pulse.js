@@ -334,6 +334,8 @@ const RUNTIME = String.raw`(() => {
   function mount(sel, o = {}) {
     const root = typeof sel === 'string' ? document.querySelector(sel) : sel;
     if (!root) return null;
+    // 같은 칸에 다시 그리면 앞 그림(그리기 고리)을 먼저 치운다
+    if (root.__idePulseMount) root.__idePulseMount.destroy();
     root.classList.add('ide-pulse');
     root.setAttribute('data-ide-live', 'pulse'); // 제작기 자동 점검: 카메라 상태 글은 저장 자료가 아님
     root.innerHTML = '<div class="ide-pulse-top"><div class="ide-pulse-cam" aria-hidden="true"></div><div class="ide-pulse-num"><b>--</b><small>회/분</small></div><div class="ide-pulse-heart" aria-hidden="true">❤</div></div>' +
@@ -367,7 +369,9 @@ const RUNTIME = String.raw`(() => {
     mounts.add(m);
     if (st) { m.status({ ...pub(), message: MSG[st.phase] || '' }); if (video && video.srcObject) m.preview(video); }
     else m.status({ running: false, phase: 'stopped', message: o.idle || '시작을 누르고 손가락 끝으로 뒤 카메라를 덮어요.' });
-    return { destroy() { cancelAnimationFrame(raf); mounts.delete(m); root.innerHTML = ''; root.classList.remove('ide-pulse'); } };
+    const handle = { destroy() { cancelAnimationFrame(raf); mounts.delete(m); root.innerHTML = ''; root.classList.remove('ide-pulse'); if (root.__idePulseMount === handle) root.__idePulseMount = null; } };
+    root.__idePulseMount = handle;
+    return handle;
   }
 
   A.pulse = {

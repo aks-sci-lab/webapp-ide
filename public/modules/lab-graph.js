@@ -249,6 +249,19 @@ const RUNTIME = String.raw`(() => {
   }
   // 그림 저장·인쇄·다른 칸에 옮겨도 모양이 같게 선·글자 꾸밈은 CSS 가 아니라 SVG 속성으로 둔다 (CSS 는 화면 색만 덮어씀)
   const TXT = ' font-size="12" font-family="system-ui, sans-serif" fill="#555"';
+  // 점 모양: 계열마다 shape: 'circle'(기본)|'square'|'triangle'|'diamond' — 색을 못 가리는 사람·흑백 인쇄에서도 계열이 구별되게
+  const SHAPES = ['circle', 'square', 'triangle', 'diamond'];
+  const shapeOf = (v) => (SHAPES.indexOf(v) >= 0 ? v : 'circle');
+  function marker(shape, x, y, r, fill, attrs) {
+    const f = (n) => (+n).toFixed(1), a = attrs || '';
+    if (shape === 'square') { const h = r * 0.9; return '<rect' + a + ' x="' + f(x - h) + '" y="' + f(y - h) + '" width="' + f(2 * h) + '" height="' + f(2 * h) + '" fill="' + fill + '"/>'; }
+    if (shape === 'triangle') { const h = r * 1.3; return '<path' + a + ' d="M' + f(x) + ' ' + f(y - h) + 'L' + f(x + h * 0.95) + ' ' + f(y + h * 0.65) + 'L' + f(x - h * 0.95) + ' ' + f(y + h * 0.65) + 'Z" fill="' + fill + '"/>'; }
+    if (shape === 'diamond') { const h = r * 1.3; return '<path' + a + ' d="M' + f(x) + ' ' + f(y - h) + 'L' + f(x + h) + ' ' + f(y) + 'L' + f(x) + ' ' + f(y + h) + 'L' + f(x - h) + ' ' + f(y) + 'Z" fill="' + fill + '"/>'; }
+    return '<circle' + a + ' cx="' + f(x) + '" cy="' + f(y) + '" r="' + r + '" fill="' + fill + '"/>';
+  }
+  // 범례의 작은 점 (화면 HTML 쪽): 동그라미가 아니면 작은 SVG
+  const keyMark = (shape, color) => (shapeOf(shape) === 'circle' ? '<i style="background:' + esc(color) + '"></i>'
+    : '<i class="ide-lab-shape"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">' + marker(shapeOf(shape), 6, 6, 4.6, esc(color)) + '</svg></i>');
   // 화면 SVG → 홀로 서는 SVG 글자 (흰 바탕 + 꾸밈 + 아래에 범례 줄)
   function standaloneSvg(plot, lines) {
     const svg = plot.querySelector('svg'); if (!svg) return '';
@@ -256,7 +269,7 @@ const RUNTIME = String.raw`(() => {
     const rows = (lines || []).filter((l) => l && l.text);
     const h = h0 + (rows.length ? rows.length * 18 + 8 : 0);
     let extra = '';
-    rows.forEach((l, k) => { const y = h0 + 14 + k * 18; extra += '<circle cx="12" cy="' + (y - 4) + '" r="5" fill="' + esc(l.color || '#888') + '"/><text' + TXT + ' x="22" y="' + y + '">' + esc(l.text) + '</text>'; });
+    rows.forEach((l, k) => { const y = h0 + 14 + k * 18; extra += marker(shapeOf(l.shape), 12, y - 4, 5, esc(l.color || '#888')) + '<text' + TXT + ' x="22" y="' + y + '">' + esc(l.text) + '</text>'; });
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '"><rect width="100%" height="100%" fill="#fff"/>' + svg.innerHTML + extra + '</svg>';
   }
   const svgDataUrl = (text) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text);
@@ -283,7 +296,7 @@ const RUNTIME = String.raw`(() => {
     if (!root) throw new Error('그래프를 넣을 칸을 찾지 못했어요: ' + target);
     let o = { x: 'x', y: 'y', fit: 'none', height: 300, maxPoints: 2000, series: [], ...opts };
     let series = [];
-    const setSeries = (list) => { series = (list || []).map((s, i) => ({ label: s.label || ((i + 1) + '모둠'), color: s.color || COLORS[i % COLORS.length], points: (s.points || []).slice(), line: !!s.line, fit: s.fit, base: s.base })); };
+    const setSeries = (list) => { series = (list || []).map((s, i) => ({ label: s.label || ((i + 1) + '모둠'), color: s.color || COLORS[i % COLORS.length], points: (s.points || []).slice(), line: !!s.line, fit: s.fit, base: s.base, shape: shapeOf(s.shape) })); };
     setSeries(o.series);
     root.classList.add('ide-lab');
     root.innerHTML = '<div class="ide-lab-plot" role="img"></div><div class="ide-lab-legend"></div><div class="ide-lab-tip" hidden></div>';
@@ -307,19 +320,21 @@ const RUNTIME = String.raw`(() => {
         .filter((p) => Number.isFinite(tX(p.x)) && Number.isFinite(tY(p.y)));
       series.forEach((s, i) => { s.c = resolveColor(root, s.color, i); });
       fits = series.map((s) => { const t = s.fit || o.fit; return t && t !== 'none' && s.points.length ? fit(s.points, t, { base: s.base != null ? s.base : o.base }) : null; });
-      lines = series.map((s, si) => ({ color: s.c, text: s.label + (fits[si] ? '  ' + fitText(fits[si]) : '') }));
+      lines = series.map((s, si) => ({ color: s.c, shape: s.shape, text: s.label + (fits[si] ? '  ' + fitText(fits[si]) : '') }));
       const all = series.flatMap(ptsOf);
       const refs = (o.refs || []).filter((r) => r && typeof r === 'object');
       if (!all.length) {
         // 값이 하나도 없으면 뜻 없는 축 대신 안내
         plot.innerHTML = '<div class="ide-lab-empty" style="height:' + Math.round(H * 0.6) + 'px">' + esc(o.empty || '값을 넣으면 그래프가 그려져요') + '</div>';
         plot.setAttribute('aria-label', '아직 값이 없는 그래프');
-        legend.innerHTML = series.map((s) => '<span class="ide-lab-key"><i style="background:' + esc(s.c) + '"></i>' + esc(s.label) + '</span>').join('');
+        legend.innerHTML = series.map((s) => '<span class="ide-lab-key">' + keyMark(s.shape, s.c) + esc(s.label) + '</span>').join('');
         return;
       }
       const xs = all.map((p) => tX(p.x)), ys = all.map((p) => tY(p.y));
       for (const r of refs) { if (Number.isFinite(tY(num(r.y)))) ys.push(tY(num(r.y))); if (Number.isFinite(tX(num(r.x)))) xs.push(tX(num(r.x))); }
-      if (o.zero !== false) { if (!lx) xs.push(0); if (!ly) ys.push(0); }
+      // 0 부터 그리기: 기본은 두 축 모두. zero: 'x' 면 가로축만(세로축은 값 둘레로 — 식는 온도·심박처럼 0 에서 먼 값), 'y' 면 세로축만, false 면 둘 다 값 둘레로
+      const zx = o.zero !== false && o.zero !== 'y', zy = o.zero !== false && o.zero !== 'x';
+      if (zx && !lx) xs.push(0); if (zy && !ly) ys.push(0);
       const X = lx ? logNice(Math.min(...xs), Math.max(...xs)) : nice(Math.min(...xs), Math.max(...xs));
       const Y = ly ? logNice(Math.min(...ys), Math.max(...ys)) : nice(Math.min(...ys), Math.max(...ys));
       const label = (A2, t) => (A2.log ? trim0(sig(Math.pow(10, t), 2)) : tickText(t, A2.step));
@@ -332,10 +347,27 @@ const RUNTIME = String.raw`(() => {
       g += '<line class="axis" stroke="#888" x1="' + L + '" x2="' + (W - R) + '" y1="' + (H - B) + '" y2="' + (H - B) + '"/><line class="axis" stroke="#888" x1="' + L + '" x2="' + L + '" y1="' + T + '" y2="' + (H - B) + '"/>';
       // 곡선: 칸 밖으로 나가는 부분은 그리지 않는다 (위에 붙어 납작한 선이 생기지 않게) — 가파른 곡선도 촘촘히
       const curve = (fn) => { let d = '', pen = false; for (let k = 0; k <= 160; k++) { const xt = X.lo + (X.hi - X.lo) * k / 160, x = lx ? Math.pow(10, xt) : xt, yt = tY(fn(x)); if (Number.isFinite(yt) && yt >= Y.lo && yt <= Y.hi) { d += (pen ? 'L' : 'M') + px(xt).toFixed(1) + ' ' + py(yt).toFixed(1); pen = true; } else pen = false; } return d; };
+      // 기준선 이름표가 서로 겹치지 않게: 앞에 놓은 이름표와 부딪히면 한 줄씩 비켜 놓는다 (가까운 세로선 둘 — 중화점·가장 높은 점 등)
+      const placed = [];
+      const textW = (t) => [...String(t)].reduce((w, ch) => w + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(ch) ? 12 : 7), 0);
+      const place = (x1, y, w, step) => {
+        let yy = y;
+        for (let k = 0; k < 6; k++) { if (!placed.some((q) => q.x1 < x1 + w + 4 && x1 < q.x2 + 4 && Math.abs(q.y - yy) < 13)) break; yy += step; }
+        placed.push({ x1, x2: x1 + w, y: yy });
+        return yy;
+      };
       for (const r of refs) {
         const col = esc(resolveColor(root, r.color || '#888', 0)), lab = esc(r.label || '');
-        if (Number.isFinite(tY(num(r.y)))) { const yy = py(tY(num(r.y))); g += '<line class="ref" style="stroke:' + col + '" stroke-dasharray="3 4" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/><text class="tick"' + TXT + ' x="' + (W - R - 4) + '" y="' + (yy - 5) + '" text-anchor="end">' + lab + ' ' + esc(sig(r.y, 3)) + '</text>'; }
-        else if (Number.isFinite(tX(num(r.x)))) { const xx = px(tX(num(r.x))); g += '<line class="ref" style="stroke:' + col + '" stroke-dasharray="3 4" x1="' + xx + '" x2="' + xx + '" y1="' + T + '" y2="' + (H - B) + '"/><text class="tick"' + TXT + ' x="' + (xx + 4) + '" y="' + (T + 12) + '">' + lab + '</text>'; }
+        if (Number.isFinite(tY(num(r.y)))) {
+          const yy = py(tY(num(r.y))), text = (r.label || '') + ' ' + sig(r.y, 3), w = textW(text);
+          const ty = place(W - R - 4 - w, yy - 5, w, -14);
+          g += '<line class="ref" style="stroke:' + col + '" stroke-dasharray="3 4" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '"/><text class="tick"' + TXT + ' x="' + (W - R - 4) + '" y="' + ty + '" text-anchor="end">' + lab + ' ' + esc(sig(r.y, 3)) + '</text>';
+        }
+        else if (Number.isFinite(tX(num(r.x)))) {
+          const xx = px(tX(num(r.x))), w = textW(r.label || ''), end = xx + 4 + w > W - R; // 오른쪽 끝을 넘으면 선 왼쪽에
+          const ty = lab ? place(end ? xx - 4 - w : xx + 4, T + 12, w, 14) : T + 12;
+          g += '<line class="ref" style="stroke:' + col + '" stroke-dasharray="3 4" x1="' + xx + '" x2="' + xx + '" y1="' + T + '" y2="' + (H - B) + '"/><text class="tick"' + TXT + ' x="' + (end ? xx - 4 : xx + 4) + '" y="' + ty + '"' + (end ? ' text-anchor="end"' : '') + '>' + lab + '</text>';
+        }
         else {
           const fn = typeof r.fn === 'function' ? r.fn : Number.isFinite(num(r.slope)) ? ((x) => num(r.slope) * x + (num(r.intercept) || 0)) : null;
           if (!fn) continue;
@@ -353,15 +385,15 @@ const RUNTIME = String.raw`(() => {
         if (f && !f.err) g += '<path class="fit" fill="none" stroke-width="2" stroke-dasharray="6 4" d="' + curve(f.f) + '" stroke="' + col + '"/>';
         if (s.line && pts.length > 1) g += '<path class="conn" fill="none" stroke-width="1.5" opacity=".6" d="' + pts.map((p, k) => (k ? 'L' : 'M') + px(tX(p.x)).toFixed(1) + ' ' + py(tY(p.y)).toFixed(1)).join('') + '" stroke="' + col + '"/>';
         // 실시간 센서처럼 점이 아주 많은 선은 점을 빼고 선만 (점 수백 개가 선을 가린다)
-        if (!(s.line && pts.length > 150)) for (const p of pts) g += '<circle class="pt" stroke="#fff" stroke-width="1.5" data-s="' + si + '" data-i="' + p.i + '" cx="' + px(tX(p.x)).toFixed(1) + '" cy="' + py(tY(p.y)).toFixed(1) + '" r="5" fill="' + col + '"/>';
+        if (!(s.line && pts.length > 150)) for (const p of pts) g += marker(s.shape, px(tX(p.x)), py(tY(p.y)), 5, col, ' class="pt" stroke="#fff" stroke-width="1.5" data-s="' + si + '" data-i="' + p.i + '"');
       });
       plot.innerHTML = '<svg class="ide-lab-svg" xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' + g + '</svg>';
       plot.setAttribute('aria-label', o.y + ' 대 ' + o.x + ' 그래프');
-      legend.innerHTML = series.map((s, si) => { const f = fits[si]; return '<span class="ide-lab-key"><i style="background:' + esc(s.c) + '"></i><span class="ide-lab-name">' + esc(s.label) + '</span>' + (f ? (f.err ? ' <small>' + esc(f.err) + '</small>' : ' <b>' + esc(f.eq) + '</b>' + (f.r2 != null ? ' <small>R² = ' + sig(f.r2, 4) + '</small>' : '') + (f.type === 'exp' ? ' <small>k = ' + esc(sig(f.k, 3)) + (unit() ? '/' + esc(unit()) : '') + ' · ' + esc(o.halfLabel || '반감 시간') + ' ' + sig(f.half, 2) + ' ' + esc(unit()) + '</small>' : '') + (f.type === 'power' ? ' <small>지수 ' + esc(sig(f.b, 3).replace('-', '−')) + '</small>' : '')) : '') + '</span>'; }).join('');
+      legend.innerHTML = series.map((s, si) => { const f = fits[si]; return '<span class="ide-lab-key">' + keyMark(s.shape, s.c) + '<span class="ide-lab-name">' + esc(s.label) + '</span>' + (f ? (f.err ? ' <small>' + esc(f.err) + '</small>' : ' <b>' + esc(f.eq) + '</b>' + (f.r2 != null ? ' <small>R² = ' + sig(f.r2, 4) + '</small>' : '') + (f.type === 'exp' ? ' <small>k = ' + esc(sig(f.k, 3)) + (unit() ? '/' + esc(unit()) : '') + ' · ' + esc(o.halfLabel || '반감 시간') + ' ' + sig(f.half, 2) + ' ' + esc(unit()) + '</small>' : '') + (f.type === 'power' ? ' <small>지수 ' + esc(sig(f.b, 3).replace('-', '−')) + '</small>' : '')) : '') + '</span>'; }).join('');
     }
     // 점을 누르면 값 보기 (휴대폰에서도 손가락으로)
     plot.addEventListener('click', (ev) => {
-      const c = ev.target.closest && ev.target.closest('circle.pt');
+      const c = ev.target.closest && ev.target.closest('.pt');
       if (!c) { tip.hidden = true; return; }
       const s = series[+c.dataset.s], p = s && s.points[+c.dataset.i];
       if (!p) return;
@@ -497,6 +529,8 @@ const CSS = String.raw`.ide-lab { display: block; min-width: 0; height: auto !im
 .ide-lab-key { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .ide-lab-key b, .ide-lab-key small { overflow-wrap: anywhere; }
 .ide-lab-key i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; }
+.ide-lab-key i.ide-lab-shape { border-radius: 0; background: none; line-height: 0; }
+.ide-lab-key i.ide-lab-shape svg { display: block; }
 .ide-lab-empty { display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px; border: 1px dashed var(--border, #d0d5dd); border-radius: var(--radius, 8px); color: var(--muted, #666); }
 @media print { .ide-lab-plot svg { width: 100%; height: auto; } .ide-lab-tip { display: none !important; } }
 .ide-lab-key small { color: var(--muted, #666); }
@@ -512,5 +546,5 @@ export default {
   default: false,
   runtime: RUNTIME,
   css: CSS,
-  guide: "- 📈 실험 그래프·분석: 추세선·R²·평균·오차율을 직접 계산하거나 차트 라이브러리(CDN)를 넣지 말고 app.lab 을 쓰세요.\n  · 그래프: const g = app.lab.chart('#칸', { x: '시간 (분)', y: '온도 (°C)', fit: 'exp', base: 22, series: [{ label: '1모둠', points: [{ x: 0, y: 80 }, …] }] }) — 축 이름에는 단위를 괄호로. points 는 [{x,y}] 또는 [[x,y]]. 값이 없으면 '값을 넣으면 그래프가 그려져요' 안내가 저절로 나옵니다(empty: '글' 로 바꾸기).\n  · fit: 'none'|'prop'(y=ax)|'linear'(y=ax+b)|'quad'|'exp'(y = base + a·e^(−k·x): 식는 온도·회복 심박, base 는 다가가는 값 — 방 온도·쉴 때 심박을 알면 base: 값)|'invsq'(y=a/x²)|'power'(y=a·x^b, 빛 세기의 지수 ≈ −2 확인)|'auto'. 계열마다 { fit, base, color, line: true(점 잇기) } 를 따로 줄 수 있고, 아래 범례에 계열마다 식·R²(exp 는 k·반감 시간, power 는 지수)가 자동으로 나옵니다(휴대폰에서 줄바꿈). exp 범례 낱말은 halfLabel: '반쯤 회복' 으로 바꿀 수 있음.\n  · 색: 안 주면 app.lab.colors 차례(['#e8590c','#1c7ed6','#2f9e44','#ae3ec9','#f08c00','#0ca678','#d6336c','#5c7cfa']). 모둠 색을 끝까지 고정하려면(어떤 모둠만 보이거나 차례가 바뀌어도) N모둠 계열에 color: 'var(--cN)' (예: 3모둠 → 'var(--c3)') 를 주고 칩·표도 같은 var(--cN) 으로 칠하세요. color: 'var(--primary)' 같은 다른 디자인 색도 됨.\n  · 기준선·이론선(점선): refs: [{ y: 22, label: '방 온도' }, { x: 5, label: '5분' }, { slope: 4.03, intercept: 0, label: '이론 g=9.8' }, { fn: (x) => 4 / (x * x), label: '역제곱' }] (color 선택).\n  · 로그 눈금: log: 'xy' (또는 true; 'x'·'y' 한쪽만) — 0 이하 값은 빠짐. 예: { fit: 'power', log: 'xy' } 면 직선 기울기 = 지수.\n  · 바꾸기 g.update({ series }) · g.update({ fit: 'quad' }), 실시간 g.add('1모둠', { x: 초, y: 값 }, 색) (app.ble: app.on('ble:data', d => g.add(d.label, { x: (d.at - 시작) / 1000, y: d.value }, d.color))), 지우기 g.clear(), 그림 저장 g.downloadPng('이름').\n  · 인쇄 보고서: 숨은 칸(print-only·다른 화면)에 그린 그래프도 보이게 되거나 인쇄할 때 저절로 다시 그려집니다. 보고서에 넣을 때는 reportEl.appendChild(g.toImage()) — 범례(식·R²)까지 든 <img> 라 어디서든 그대로 인쇄됩니다(g.toDataUrl() 은 주소 글자). svg 를 복사하지 말고 toImage 를 쓰세요.\n  · 계산만: app.lab.fit(points, type, { base }) 또는 app.lab.fit(xs, ys, type, { base }) → 늘 { type, n, eq: 'y = 2.01x + 0.300', f(x), r2, err(자료가 모자랄 때 쉬운 말, 이때 다른 값 없음) } 에 더해 prop/linear: { a(=slope 기울기), b(=intercept 절편) } · quad: { a, b, c } · exp: { base, a, k(빠르기 상수, 1/x 단위), tau(=1/k), half(차이가 절반이 되는 x = ln2/k) } · invsq: { a } · power: { a, b(=exponent 지수), r2(로그-로그 직선의 R²) }. 화면의 표·요약 숫자는 그래프와 같게 g.fits()[i] (= [{ label, ...위 결과 }], 계열 차례) 를 쓰거나 그래프와 똑같은 type·base 로 app.lab.fit 을 부르세요 — 같은 입력이면 같은 수가 나옵니다. 따로 다른 방식으로 다시 계산하지 마세요.\n  · 조건별 비교(찬물·뜨거운 물처럼 x 가 숫자가 아닐 때)는 막대: const b = app.lab.bars('#칸', { x: '물 온도', y: '녹는 시간 (s)', groups: [{ label: '찬물', values: [92, 88, 97] }, …] }) — 평균 막대·±표준편차·각 회 점·튀는 값 빨간 점(평균에서 뺌)이 자동. b.set('찬물', [값…]) · b.update({ groups }) · b.stats() · b.toImage() · b.downloadPng('이름').\n  · app.lab.stats(values, { tol: 0.2 }) → { n, mean, sd(표본 표준편차), min, max, median, outliers, trend, kept: { n, mean, sd }(튀는 값을 뺀 값) } — 튀는 값을 \"계산에서 빼요\" 라고 표시했으면 평균·표준편차는 kept 를 쓰세요(mean 은 모두 넣은 값). 같은 양을 여러 번 잰 값(1회·2회·3회)에만 쓰세요. outliers = 넘긴 배열에서의 자리 번호(빈칸 포함, 0부터), 3개 이상일 때 중앙값과 tol(20%)보다 더 다른 값(4개 이상이면 통계로 크게 벗어난 값도), 절반 이상은 고르지 않음. 시간 기록(0분·1분…의 온도)에는 쓰지 마세요 — 처음 값이 튀는 값으로 잡힙니다(꾸준히 오르내리는 5개 이상이면 trend: true, outliers []).\n  · app.lab.errorRate(측정값, 이론값) → 부호 없는 % (못 구하면 null), { signed: true } 면 크면 +. app.lab.sig(값, 3) → 유효숫자 3개 글자.\n  · 표 내보내기 app.lab.downloadCsv('측정값', rows, ['모둠', '시간(분)', '온도(°C)']) — rows 는 배열의 배열([['1모둠', 0, 80], …], 머리글 차례대로) 또는 객체 배열(이때 머리글이 곧 객체 열쇠: [{ 모둠: '1모둠', '시간(분)': 0 }]). 소수 찌꺼기는 12자리로 다듬고 엑셀에서 한글이 안 깨짐.",
+  guide: "- 📈 실험 그래프·분석: 추세선·R²·평균·오차율을 직접 계산하거나 차트 라이브러리(CDN)를 넣지 말고 app.lab 을 쓰세요.\n  · 그래프: const g = app.lab.chart('#칸', { x: '시간 (분)', y: '온도 (°C)', fit: 'exp', base: 22, series: [{ label: '1모둠', points: [{ x: 0, y: 80 }, …] }] }) — 축 이름에는 단위를 괄호로. points 는 [{x,y}] 또는 [[x,y]]. 값이 없으면 '값을 넣으면 그래프가 그려져요' 안내가 저절로 나옵니다(empty: '글' 로 바꾸기).\n  · fit: 'none'|'prop'(y=ax)|'linear'(y=ax+b)|'quad'|'exp'(y = base + a·e^(−k·x): 식는 온도·회복 심박, base 는 다가가는 값 — 방 온도·쉴 때 심박을 알면 base: 값)|'invsq'(y=a/x²)|'power'(y=a·x^b, 빛 세기의 지수 ≈ −2 확인)|'auto'. 계열마다 { fit, base, color, line: true(점 잇기), shape: 'square'|'triangle'|'diamond'(점 모양, 기본 동그라미) } 를 따로 줄 수 있고(앱으로 잰 값과 손으로 센 값처럼 같은 양을 두 방법으로 잰 계열은 색과 함께 shape 도 달리 — 흑백 인쇄·색을 못 가리는 사람도 구별, 범례에도 같은 모양), 아래 범례에 계열마다 식·R²(exp 는 k·반감 시간, power 는 지수)가 자동으로 나옵니다(휴대폰에서 줄바꿈). exp 범례 낱말은 halfLabel: '반쯤 회복' 으로 바꿀 수 있음.\n  · 색: 안 주면 app.lab.colors 차례(['#e8590c','#1c7ed6','#2f9e44','#ae3ec9','#f08c00','#0ca678','#d6336c','#5c7cfa']). 모둠 색을 끝까지 고정하려면(어떤 모둠만 보이거나 차례가 바뀌어도) N모둠 계열에 color: 'var(--cN)' (예: 3모둠 → 'var(--c3)') 를 주고 칩·표도 같은 var(--cN) 으로 칠하세요. color: 'var(--primary)' 같은 다른 디자인 색도 됨.\n  · 기준선·이론선(점선): refs: [{ y: 22, label: '방 온도' }, { x: 5, label: '5분' }, { slope: 4.03, intercept: 0, label: '이론 g=9.8' }, { fn: (x) => 4 / (x * x), label: '역제곱' }] (color 선택).\n  · 세로축 범위: 기본은 두 축 모두 0 부터(비례·원점 확인용). 식는 물 온도·심박·중화 온도처럼 값이 0 에서 먼 시간 기록은 zero: 'x' (가로축만 0 부터, 세로축은 값 둘레로 — 0 부터면 곡선이 납작해 보임), 둘 다 값 둘레로는 zero: false.\n  · 로그 눈금: log: 'xy' (또는 true; 'x'·'y' 한쪽만) — 0 이하 값은 빠짐. 예: { fit: 'power', log: 'xy' } 면 직선 기울기 = 지수.\n  · 바꾸기 g.update({ series }) · g.update({ fit: 'quad' }), 실시간 g.add('1모둠', { x: 초, y: 값 }, 색) (app.ble: app.on('ble:data', d => g.add(d.label, { x: (d.at - 시작) / 1000, y: d.value }, d.color))), 지우기 g.clear(), 그림 저장 g.downloadPng('이름').\n  · 인쇄 보고서: 숨은 칸(print-only·다른 화면)에 그린 그래프도 보이게 되거나 인쇄할 때 저절로 다시 그려집니다. 보고서에 넣을 때는 reportEl.appendChild(g.toImage()) — 범례(식·R²)까지 든 <img> 라 어디서든 그대로 인쇄됩니다(g.toDataUrl() 은 주소 글자). svg 를 복사하지 말고 toImage 를 쓰세요.\n  · 계산만: app.lab.fit(points, type, { base }) 또는 app.lab.fit(xs, ys, type, { base }) → 늘 { type, n, eq: 'y = 2.01x + 0.300', f(x), r2, err(자료가 모자랄 때 쉬운 말, 이때 다른 값 없음) } 에 더해 prop/linear: { a(=slope 기울기), b(=intercept 절편) } · quad: { a, b, c } · exp: { base, a, k(빠르기 상수, 1/x 단위), tau(=1/k), half(차이가 절반이 되는 x = ln2/k) } · invsq: { a } · power: { a, b(=exponent 지수), r2(로그-로그 직선의 R²) }. 화면의 표·요약 숫자는 그래프와 같게 g.fits()[i] (= [{ label, ...위 결과 }], 계열 차례) 를 쓰거나 그래프와 똑같은 type·base 로 app.lab.fit 을 부르세요 — 같은 입력이면 같은 수가 나옵니다. 따로 다른 방식으로 다시 계산하지 마세요.\n  · 조건별 비교(찬물·뜨거운 물처럼 x 가 숫자가 아닐 때)는 막대: const b = app.lab.bars('#칸', { x: '물 온도', y: '녹는 시간 (s)', groups: [{ label: '찬물', values: [92, 88, 97] }, …] }) — 평균 막대·±표준편차·각 회 점·튀는 값 빨간 점(평균에서 뺌)이 자동. b.set('찬물', [값…]) · b.update({ groups }) · b.stats() · b.toImage() · b.downloadPng('이름').\n  · app.lab.stats(values, { tol: 0.2 }) → { n, mean, sd(표본 표준편차), min, max, median, outliers, trend, kept: { n, mean, sd }(튀는 값을 뺀 값) } — 튀는 값을 \"계산에서 빼요\" 라고 표시했으면 평균·표준편차는 kept 를 쓰세요(mean 은 모두 넣은 값). 같은 양을 여러 번 잰 값(1회·2회·3회)에만 쓰세요. outliers = 넘긴 배열에서의 자리 번호(빈칸 포함, 0부터), 3개 이상일 때 중앙값과 tol(20%)보다 더 다른 값(4개 이상이면 통계로 크게 벗어난 값도), 절반 이상은 고르지 않음. 시간 기록(0분·1분…의 온도)에는 쓰지 마세요 — 처음 값이 튀는 값으로 잡힙니다(꾸준히 오르내리는 5개 이상이면 trend: true, outliers []).\n  · app.lab.errorRate(측정값, 이론값) → 부호 없는 % (못 구하면 null), { signed: true } 면 크면 +. app.lab.sig(값, 3) → 유효숫자 3개 글자.\n  · 표 내보내기 app.lab.downloadCsv('측정값', rows, ['모둠', '시간(분)', '온도(°C)']) — rows 는 배열의 배열([['1모둠', 0, 80], …], 머리글 차례대로) 또는 객체 배열(이때 머리글이 곧 객체 열쇠: [{ 모둠: '1모둠', '시간(분)': 0 }]). 소수 찌꺼기는 12자리로 다듬고 엑셀에서 한글이 안 깨짐.",
 };
