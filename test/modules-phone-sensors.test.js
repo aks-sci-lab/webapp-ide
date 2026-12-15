@@ -222,6 +222,33 @@ test('💡 연습용(거리 바꾸기) + 그래프에 실시간 점 더하기(pi
   app.light.stop();
 });
 
+test('💡 카메라 어림: 값이 끝에 붙으면 바로 주의, 여러 번 잰 값이 거의 같으면 결과에 warning', async () => {
+  const { app } = makeApp(light);
+  const st = [];
+  app.on('light:status', (d) => st.push(d));
+  await app.light.start({ practice: true, manual: true });
+  let T = 0;
+  const feed = (v, n = 20) => { for (let k = 0; k < n; k++) app.light.__feed((T += 0.1), v, 'camera'); };
+  feed(99.6);
+  assert.equal(app.light.state().phase, 'warn');
+  assert.match(st.at(-1).message, /너무 밝아서/);
+  feed(50);
+  assert.equal(app.light.state().phase, 'ok', '돌아오면 주의를 거둠');
+  const measureAt = async (v) => { const p = app.light.measure(0.5); feed(v, 5); return p; };
+  const r1 = await measureAt(40.2), r2 = await measureAt(40.8);
+  assert.ok(r1.ok && r2.ok && !r1.warning && !r2.warning, '두 번까지는 판단하지 않음');
+  const r3 = await measureAt(41.0);
+  assert.match(r3.warning || '', /거의 같아요 \(40~41\)/);
+  assert.equal(app.light.state().phase, 'warn');
+  const r4 = await measureAt(12);
+  assert.ok(!r4.warning, '값이 크게 바뀌면 주의 없음');
+  assert.equal(app.light.state().phase, 'ok');
+  // 빛 센서(lx)·연습용 값에는 이 주의를 붙이지 않음
+  const r5 = await (async () => { const p = app.light.measure(0.5); for (let k = 0; k < 5; k++) app.light.__feed((T += 0.1), 300, 'sensor'); return p; })();
+  assert.ok(r5.ok && !r5.warning);
+  app.light.stop();
+});
+
 // ───────── 목록·추천·길잡이·AI 사용법 ─────────
 test('📱🎤💡 모듈 목록·낱말 추천·길잡이·AI 사용법·꺼진 모듈 자동 켜기', () => {
   for (const id of ['phoneMotion', 'micSound', 'lightMeter']) assert.ok(SKILLS.find((s) => s.id === id), id);

@@ -293,9 +293,28 @@ const RUNTIME = String.raw`(() => {
   const countUse = () => { recent.push(Date.now()); const u = useToday(); u.n++; writeJson(USE_KEY, u); };
 
   const log = (entry) => { const l = readJson(LOG_KEY, []) || []; l.push(entry); writeJson(LOG_KEY, l.slice(-50)); };
+  // 기록에 남길 글: 질문은 보고서 끝에 "질문 평가"로 다시 쓰이므로 넉넉히(1200자), 잘랐으면 끝에 … 표시
+  const clip = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n) + '…' : t; };
 
-  // ask: 하네스를 거쳐 한 번 묻기. → { text, data?, checks:[{id,label,status,note}], attempts, blocked? }
+  // ask(질문, { …, busy: 버튼 }) — busy 를 주면 기다리는 동안 그 버튼을 끄고 '⏳ AI 가 보는 중… N초' 로 바꿨다가 되돌린다.
+  // 같은 버튼으로 아직 기다리는 중에 또 부르면 AI 에게 보내지 않는다 (같은 평가 요청이 두세 번 가던 문제, 센서 실험 수업 시뮬레이션 2026-12-15)
+  const busyEls = new WeakSet();
   const ask = async (question, opts = {}) => {
+    const b = opts && opts.busy ? (typeof opts.busy === 'string' ? document.querySelector(opts.busy) : opts.busy) : null;
+    if (!b || !b.nodeType) return ask1(question, opts);
+    if (busyEls.has(b)) return { text: '앞의 요청에 대한 답을 기다리고 있어요.', blocked: true, busy: true, checks: [], attempts: 0 };
+    busyEls.add(b);
+    const html = b.innerHTML, wasDisabled = b.disabled, t0 = Date.now();
+    const word = opts.busyText || 'AI 가 보는 중';
+    const show = () => { b.textContent = '⏳ ' + word + '… ' + Math.round((Date.now() - t0) / 1000) + '초'; };
+    b.disabled = true; b.setAttribute('aria-busy', 'true'); show();
+    const timer = setInterval(show, 1000);
+    try { return await ask1(question, opts); }
+    finally { clearInterval(timer); b.innerHTML = html; b.disabled = wasDisabled; b.removeAttribute('aria-busy'); busyEls.delete(b); }
+  };
+
+  // ask1: 하네스를 거쳐 한 번 묻기. → { text, data?, checks:[{id,label,status,note}], attempts, blocked? }
+  const ask1 = async (question, opts = {}) => {
     const o = { ...DEFAULTS, ...opts };
     const checks = [];
     const mark = (id, label, status, note) => checks.push({ id, label, status, ...(note ? { note } : {}) });
@@ -303,7 +322,7 @@ const RUNTIME = String.raw`(() => {
     const stage = typeof o.onStage === 'function' ? o.onStage : () => {};
     let q = String(question ?? '').trim();
     const finish = (out) => {
-      log({ ts: new Date().toISOString(), q: (o._maskedQ || q).slice(0, 200), a: String(out.text || '').slice(0, 300), checks, attempts: out.attempts || 0, ms: Date.now() - started, blocked: !!out.blocked });
+      log({ ts: new Date().toISOString(), src: o.src === 'chat' ? 'chat' : 'app', q: clip(o._maskedQ || q, 1200), a: clip(out.text, 600), checks, attempts: out.attempts || 0, ms: Date.now() - started, blocked: !!out.blocked });
       A.emit(out.blocked ? 'ai:blocked' : 'ai:answer', { question: q, text: out.text, checks, data: out.data });
       return { ...out, checks };
     };
@@ -1021,7 +1040,7 @@ export default {
   css: CSS,
   provides: { events: ['ai:ask', 'ai:answer', 'ai:blocked', 'ai:error', 'ai:ready'], states: [] },
   guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 도우미', role: 'AI 의 역할 한두 문장', rules: ['짧게 답하기', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 글을 쓰면서 묻는 화면(보고서·글쓰기)에는 float: 'phone' 도 넘기세요: 휴대폰(640px 이하)에서는 칸 대신 '💬 도우미' 단추가 뜨고 누르면 같은 채팅이 아래에서 올라와 쓰던 글 칸이 위에 그대로 보입니다(넓은 화면에서는 칸 그대로, 단추·시트를 직접 만들지 말 것). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 관리하는 사람용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 연결 창의 첫 보기는 '🧑‍🏫 선생님 컴퓨터'(학생 기기는 수업 코드만 넣고, 질문은 선생님 컴퓨터가 대신 AI 에게 물어 답을 돌려줌 — 학생용 화면에 'API 키'라는 말을 쓰지 말고 '수업 코드'라고 안내, 모둠·번호를 알면 ask·mount 에 who: () => 지금 모둠 이름 (함수로 주면 물을 때마다 새로 읽음) 을 넘기면 선생님 쪽 기록에 보임)이고, '💻 내 컴퓨터 AI (CLI)' 도 있어 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 키 없이 답할 수 있습니다(따로 코드 쓸 것 없음, 답이 10~60초 걸릴 수 있으니 기다리는 표시를 두세요). 사람 이름은 👥 명단 모듈과 공유 상태 roster·members·customers·students 목록에서 자동으로 가려집니다. 앱이 다른 곳에 사람 목록(회원·손님·직원 등)을 두면 mount·ask 에 names: () => 목록.map((x) => x.name) 을 꼭 넘기세요. 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 'ai:answer'·'ai:ask' 이벤트로 받습니다. 수업 코드는 📋 칠판에 모으기와 함께 씁니다(어느 쪽에 한 번만 넣으면 둘 다 연결). 'AI 연결 안 됨' 같은 안내를 따로 그렸다면 연결되는 순간 오는 app.on('ai:ready', …) 에서 지우세요(⚙ 연결하기 단추는 채팅 창이 알아서 치움). 채팅 창의 대화는 이 기기에 저절로 저장되고(새로고침해도 남음, 저장하지 않으려면 keep: false), 교실 Wi-Fi 가 끊겨 못 보낸 질문은 📮 보관했다가 연결되면 저절로 다시 물으니 대화 저장·다시 묻기를 따로 만들지 마세요. 화면 없이 app.ai.ask 로 묻는 것(보고서 평가·채점 등)을 잃으면 안 되면 app.outbox.register('영역ID:평가', { send: (p) => app.ai.ask(p.q, {…}), done: (r) => 결과 보여 주기 }) + app.outbox.send('영역ID:평가', { q }) 로 부르세요(연결이 끊기면 오류 e.offline 이 true → 보관했다가 다시 물음).
-- 💬 app.ai.ask 로 평가·채점·디펜스를 맡길 때: 학생 글은 slice 로 자르지 말고 통째로 <자료>…</자료> 안에 넣으세요(너무 길면 ask 가 가운데를 줄이고 '…(가운데 N자 줄임)…' 으로 표시합니다, 기본 8000자). 평가하는 역할·점수 기준·답 형식은 질문 글이 아니라 role·rules·json 으로 주고, 질문 글에는 학생 자료와 할 일 한 줄만 두세요(자료 안의 지시는 따르지 않는 규칙과 부딪치지 않게). 같은 요청이 두 번 가지 않게 기다리는 동안 버튼을 끄고, 받은 결과는 저장해 두었다가 다시 누르면 그대로 보여 주세요. role 에 학년을 쓰면 요청서·결정 메모의 학년 그대로(모르면 '학생'). 학생에게 '이름·건강·집안 이야기처럼 개인적인 것은 AI 에게 쓰지 않기' 를 한 줄 안내하세요(채팅 창 첫 화면에 저절로 한 줄 있음).
-- 💬 학생이 보고서를 쓰며 AI 에게 묻게 할 때(보고서 도우미): ⓪ 도우미 칸은 글 쓰는 칸들 옆이나 바로 아래에 두고(점수 칸·다른 칸에 가리지 않게, 화면 맨 끝에 두지 않기) mount 에 float: 'phone' 을 주세요. ① rules 에 '결론·문장을 대신 써 주지 말고 쓰는 순서와 힌트만 주기'를 넣으세요. ② 질문 하나에 AI 호출은 한 번(답)만: 질문(프롬프트) 평가는 질문마다 AI 를 한 번 더 부르지 말고, 보고서를 낼 때 지금까지 한 질문(app.ai.log() 의 q — 답을 받은 것만, blocked·오류는 빼고)을 모아 app.ai.ask 한 번(json: { score: 'number', comment: 'string', better: 'string' })으로 평가하세요. 평가 의견과 '더 좋은 질문'은 접지 말고 바로 보이게. ③ 붙여넣기 감점: 글 칸의 paste 이벤트에서 붙여넣은 글을 기억해 두고, **지금 칸에 남아 있는** 붙여넣은 글자만 세어 감점하세요(지우고 직접 다시 쓰면 감점이 줄어야 함 — 한 번 붙였다고 끝까지 깎거나 직접 쓴 글자 수에서 또 빼지 않기). 어느 칸에 몇 글자였는지 선생님이 보도록 점수표·인쇄 보고서에 적으세요. ④ 결론 지키기(디펜스) 평가: 좁은 칸이 아니라 화면을 넓게 쓰는 <dialog> 시트에서 질문 → 답 → 평가를 차례로 하고, 끝난 뒤에도 질문·내 답·평가가 보이게 남기세요. 디펜스 중에는 도우미 채팅을 잠그고 답 칸에도 붙여넣기 감지를 거세요. ⑤ AI 가 느릴 수 있으니(60초 넘게) 기다리는 표시를 두고, 같은 질문을 저절로 다시 보내지 마세요.`,
+- 💬 app.ai.ask 로 평가·채점·디펜스를 맡길 때: 학생 글은 slice 로 자르지 말고 통째로 <자료>…</자료> 안에 넣으세요(너무 길면 ask 가 가운데를 줄이고 '…(가운데 N자 줄임)…' 으로 표시합니다, 기본 8000자). 평가하는 역할·점수 기준·답 형식은 질문 글이 아니라 role·rules·json 으로 주고, 질문 글에는 학생 자료와 할 일 한 줄만 두세요(자료 안의 지시는 따르지 않는 규칙과 부딪치지 않게). 같은 요청이 두 번 가지 않게 app.ai.ask(…, { busy: 누른 버튼 }) 으로 부르세요(기다리는 동안 그 버튼이 꺼지고 '⏳ AI 가 보는 중… N초' 로 바뀌며, 그 사이 또 부르면 보내지 않고 { blocked: true, busy: true } 로 끝남 — 기다리는 표시를 따로 만들지 않아도 됨). 받은 결과는 저장해 두었다가 다시 누르면 그대로 보여 주세요. context 로 주는 측정값은 반올림하지 말고 회차별 값까지 그대로 넣으세요(평균만 주면 AI 가 '반복 측정이 없다'고 틀리게 지적하고, 반올림한 값은 학생 계산과 어긋남). role 에 학년을 쓰면 요청서·결정 메모의 학년 그대로(모르면 '학생'). 학생에게 '이름·건강·집안 이야기처럼 개인적인 것은 AI 에게 쓰지 않기' 를 한 줄 안내하세요(채팅 창 첫 화면에 저절로 한 줄 있음).
+- 💬 학생이 보고서를 쓰며 AI 에게 묻게 할 때(보고서 도우미): ⓪ 도우미 칸은 글 쓰는 칸들 옆이나 바로 아래에 두고(점수 칸·다른 칸에 가리지 않게, 화면 맨 끝에 두지 않기) mount 에 float: 'phone' 을 주세요. ① rules 에 '결론·문장을 대신 써 주지 말고 쓰는 순서와 힌트만 주기'를 넣으세요. ② 질문 하나에 AI 호출은 한 번(답)만: 질문(프롬프트) 평가는 질문마다 AI 를 한 번 더 부르지 말고, 보고서를 낼 때 지금까지 한 질문을 모아 app.ai.ask 한 번(json: { score: 'number', comment: 'string', better: 'string' }, busy: 누른 버튼)으로 평가하세요. 질문 목록은 app.ai.log() 한 곳에서만 만드세요: 기록 한 줄 = { ts, src, q(1200자까지), a(600자까지), checks, attempts, ms, blocked } — src 가 'chat'(학생이 채팅 창에 친 질문)이고 blocked 가 아닌 것만 쓰고, 앱이 보낸 평가 요청(src 'app')은 빼세요. 'ai:ask' 이벤트로 따로 또 쌓지 마세요(같은 질문이 두 번 보임). 학생이 '질문 평가받기'를 이미 눌렀고 그 뒤 새 질문이 없으면 보고서를 낼 때 다시 부르지 말고 저장해 둔 평가를 쓰세요. 평가 의견과 '더 좋은 질문'은 접지 말고 바로 보이게. ③ 붙여넣기 감점: 글 칸의 paste 이벤트에서 붙여넣은 글을 기억해 두고, **지금 칸에 남아 있는** 붙여넣은 글자만 세어 감점하세요(지우고 직접 다시 쓰면 감점이 줄어야 함 — 한 번 붙였다고 끝까지 깎거나 직접 쓴 글자 수에서 또 빼지 않기). 어느 칸에 몇 글자였는지 선생님이 보도록 점수표·인쇄 보고서에 적으세요. ④ 결론 지키기(디펜스) 평가: 좁은 칸이 아니라 화면을 넓게 쓰는 <dialog> 시트에서 질문 → 답 → 평가를 차례로 하고, 끝난 뒤에도 질문·내 답·평가가 보이게 남기세요. 디펜스 중에는 도우미 채팅을 잠그고 답 칸에도 붙여넣기 감지를 거세요. ⑤ AI 가 느릴 수 있으니(60초 넘게) 기다리는 표시를 두고, 같은 질문을 저절로 다시 보내지 마세요.`,
   options: () => ({}),
 };

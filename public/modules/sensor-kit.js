@@ -4,7 +4,8 @@
 //
 // sensorKit(cfg) → K
 //   cfg: { ns: 'motion', name: '움직임 센서', icon: '📱', views: { 이름: { key, unit, label, color, fmt(s), sub(s), range, draw(c, w, h, K) } }, view: '기본 보기',
-//          start(opts) → Promise<{ok, reason, message}>, stop(), practice(K) → 멈추는 함수, messages: {...} }
+//          start(opts) → Promise<{ok, reason, message}>, stop(), practice(K) → 멈추는 함수, messages: {...},
+//          measured(res) (있으면) → 정해진 시간 재기 결과에 주의할 점 res.warning 을 붙임 }
 //   K.push(sample)  : 센서 값 하나({ t: 초, ... })를 넣으면 모아 두고 이벤트(ns:data)·화면·측정에 나눠 준다
 //   K.api           : app.<ns> 에 붙일 공통 함수 (start, stop, state, mount, measure, cancelMeasure, pipe, samples, latest)
 
@@ -94,6 +95,8 @@ export const SENSOR_KIT = String.raw`
           const res = { ok: ok && samples.length > 0, seconds: Math.round((now() - t0) * 10) / 10, samples, stats };
           if (!ok) res.message = message || '측정을 멈췄어요.';
           else if (!samples.length) res.message = '값이 하나도 들어오지 않았어요. 센서가 켜졌는지 확인해 주세요.';
+          // 모듈이 결과를 보고 주의할 점(res.warning)을 붙일 수 있게 (예: 카메라 밝기가 거의 안 바뀜)
+          if (cfg.measured) try { cfg.measured(res); } catch (e) {}
           A.emit(ns + ':measured', res);
           resolve(res);
         }
@@ -219,7 +222,7 @@ export const SENSOR_CSS = String.raw`.ide-sensor { display: block; min-width: 0;
 .ide-sensor-tabs button[aria-selected="true"] { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }
 .ide-sensor-graph { display: block; width: 100%; height: 120px; margin-top: 10px; border-radius: var(--radius, 10px); background: var(--bg, color-mix(in srgb, CanvasText 4%, Canvas)); }
 .ide-sensor-msg { margin: 8px 0 0; min-height: 1.4em; font-size: .96em; }
-.ide-sensor[data-phase="error"] .ide-sensor-msg, .ide-sensor[data-phase="waiting"] .ide-sensor-msg { color: #c2410c; font-weight: 600; }
+.ide-sensor[data-phase="error"] .ide-sensor-msg, .ide-sensor[data-phase="waiting"] .ide-sensor-msg, .ide-sensor[data-phase="warn"] .ide-sensor-msg { color: #c2410c; font-weight: 600; }
 .ide-sensor-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .ide-sensor-btns button { min-height: 44px; padding: 8px 16px; border-radius: var(--radius, 10px); border: 1px solid var(--border, #ced4da); background: var(--surface, Canvas); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 .ide-sensor-btns .ide-sensor-go { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }

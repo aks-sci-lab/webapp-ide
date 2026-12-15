@@ -26,6 +26,10 @@ const RUNTIME = String.raw`(() => {
     camera: '카메라로 밝기를 어림하고 있어요 (0~100, 같은 휴대폰끼리만 비교하세요). 앞 카메라를 빛 쪽으로 두세요.',
     cameraAuto: '카메라로 어림 중이에요. 이 카메라는 밝기를 스스로 맞춰서 작은 차이는 잘 안 보여요. 같은 휴대폰으로, 크게 다른 곳끼리 비교하세요.',
     practice: '연습용 가짜 값이에요. 진짜 센서가 아니에요.',
+    // 카메라로 어림할 때 값이 믿기 어려우면 (센서 실험 수업 시뮬레이션 2026-12-15: 6 lx 와 1406 lx 에서 모두 40~41 이었는데 아무 말이 없었음)
+    bright: '너무 밝아서 카메라 값이 끝(100)에 붙었어요. 빛에서 조금 떨어지거나 카메라를 살짝 비스듬히 두고 다시 재 주세요.',
+    dark: '너무 어두워서 카메라 값이 0 에 붙었어요. 카메라가 빛 쪽을 보고 있는지, 손가락·케이스가 가리지 않았는지 확인해 주세요.',
+    flat: '여러 번 잰 값이 거의 같아요 ({lo}~{hi}). 거리나 밝기를 바꿨는데도 이렇다면 카메라가 밝기를 스스로 맞추고 있는 거예요 — 빛 센서가 있는 기기·조도계로 재거나, 방을 어둡게 하고 빛을 카메라에 더 가까이 해서 다시 재 주세요.',
   };
 
   function supported() {
@@ -47,11 +51,45 @@ const RUNTIME = String.raw`(() => {
 
   let sensor = null, stream = null, track = null, video = null, cv = null, cx = null, raf = null, locked = false;
   const r1 = (v) => Math.round(v * 10) / 10;
+  const camNote = () => locked ? MSG.camera : MSG.cameraAuto;
 
   // 값 하나: value(빛 센서면 lx, 카메라면 0~100 상대 밝기), unit('lx' | '%'), source('sensor'|'camera'|'practice')
   function feed(t, value, source) {
     if (!K.st() || !Number.isFinite(value)) return;
     K.push({ t: Math.round(t * 1000) / 1000, value: source === 'camera' ? r1(value) : Math.round(value), unit: source === 'camera' ? '%' : 'lx', source });
+    if (source === 'camera') checkCamera(value);
+  }
+
+  // 카메라 값이 끝(0·100)에 붙으면 바로 알려 주고, 돌아오면 원래 안내로 (잠깐 튀는 것은 무시: 천천히 따라가는 평균으로 봄)
+  function checkCamera(v) {
+    const s = K.st(); if (!s) return;
+    s.camAvg = s.camAvg == null ? v : s.camAvg + (v - s.camAvg) * 0.2;
+    const a = s.camAvg, w = s.warn || '';
+    // 한 번 경고하면 조금 더 돌아와야 푼다 (경계에서 글이 깜빡이지 않게)
+    const want = a >= 98 || (w === 'bright' && a >= 95) ? 'bright' : a <= 2 || (w === 'dark' && a <= 5) ? 'dark' : '';
+    if (want && (want !== w || s.phase !== 'warn')) { s.warn = want; K.status('warn', MSG[want], true); }
+    else if (!want && (w === 'bright' || w === 'dark')) { s.warn = ''; K.status('ok', camNote(), true); }
+  }
+
+  // 정해진 시간 재기 결과: 카메라 값이면 끝에 붙었는지, 여러 번 잰 평균이 거의 같은지 보고 res.warning 을 붙인다
+  function checkMeasured(res) {
+    const s = K.st();
+    if (!s || !res || !res.ok || !res.stats || !res.stats.value) return;
+    const cam = res.samples.filter((x) => x.source === 'camera').length;
+    if (!cam || cam < res.samples.length / 2) return;
+    const mean = res.stats.value.mean;
+    if (mean >= 98) { res.warning = MSG.bright; return; }
+    if (mean <= 2) { res.warning = MSG.dark; return; }
+    const ms = s.camMeans || (s.camMeans = []);
+    ms.push(mean); if (ms.length > 4) ms.shift();
+    if (ms.length >= 3) {
+      const lo = Math.min(...ms), hi = Math.max(...ms), mid = (lo + hi) / 2;
+      if (hi - lo < Math.max(1.5, mid * 0.03)) {
+        res.warning = MSG.flat.replace('{lo}', String(Math.round(lo))).replace('{hi}', String(Math.round(hi)));
+        s.warn = 'flat'; K.status('warn', res.warning, true); return;
+      }
+    }
+    if (s.warn === 'flat') { s.warn = ''; K.status('ok', camNote(), true); }
   }
 
   function trySensor(st) {
@@ -109,7 +147,7 @@ const RUNTIME = String.raw`(() => {
       feed(t, y / (d.length / 4) / 255 * 100, 'camera');
     };
     grab();
-    setTimeout(async () => { if (K.st() !== st) return; locked = await lockExposure(); K.status('ok', locked ? MSG.camera : MSG.cameraAuto, true); }, 1200);
+    setTimeout(async () => { if (K.st() !== st) return; locked = await lockExposure(); if (K.st() === st && !st.warn) K.status('ok', camNote(), true); }, 1200);
   }
 
   const K = sensorKit({
@@ -148,6 +186,7 @@ const RUNTIME = String.raw`(() => {
       return () => clearInterval(id);
     },
     errMessage: (e) => errMessage(e).message,
+    measured: checkMeasured,
   });
 
   A.light = {
@@ -174,5 +213,5 @@ export default {
   runtime: RUNTIME,
   css: SENSOR_CSS,
   provides: { events: ['light:status', 'light:data', 'light:error', 'light:measured'], states: ['light'] },
-  guide: "- 💡 빛 세기: AmbientLightSensor·카메라 밝기 계산을 직접 짜지 말고 app.light 를 쓰세요. 화면: app.light.mount('#칸') 한 줄이면 큰 숫자·실시간 그림·▶ 켜기/■ 끄기·쉬운 안내·(안 되면) '연습용으로 해 보기' 버튼까지 나옵니다. 직접 켤 때는 반드시 버튼 click 안에서 const r = await app.light.start() (r.ok 가 false 면 r.message 를 보이고 연습 버튼 app.light.start({ practice: true }) 내밀기). 빛 센서가 있으면 lx(럭스), 없으면 앞 카메라 밝기 0~100(상대값)으로 자동으로 바꿔 잽니다 → 단위는 값마다 들어 있는 s.unit('lx' 또는 '%')이나 app.light.unit() 을 그대로 표·그래프 축 이름에 쓰고, 카메라일 때는 '같은 휴대폰끼리만 비교' 안내를 넣기. 값: app.on('light:data', s => …) s = { t(초), value, unit, source('sensor'|'camera'|'practice') }. 정해진 시간 재기(흔들림 줄이기): const res = await app.light.measure(3) → 평균 res.stats.value.mean. 거리별 측정 실험이면 거리마다 measure 평균을 표에 적고 📈 app.lab.chart 로 그리기(역제곱이면 app.lab.chart 에 fit: 'invsq' (y = a/거리²) 로 그대로 그리기, 지수를 확인하려면 fit: 'power' 와 log: 'xy' — 지수 ≈ −2). 실시간 그래프 const off = app.light.pipe(g, { label: '빛 세기' }). https 이거나 이 컴퓨터에서 연 파일이어야 켜짐(app.light.supported()), 영상은 저장·전송하지 말 것.",
+  guide: "- 💡 빛 세기: AmbientLightSensor·카메라 밝기 계산을 직접 짜지 말고 app.light 를 쓰세요. 화면: app.light.mount('#칸') 한 줄이면 큰 숫자·실시간 그림·▶ 켜기/■ 끄기·쉬운 안내·(안 되면) '연습용으로 해 보기' 버튼까지 나옵니다. 직접 켤 때는 반드시 버튼 click 안에서 const r = await app.light.start() (r.ok 가 false 면 r.message 를 보이고 연습 버튼 app.light.start({ practice: true }) 내밀기). 빛 센서가 있으면 lx(럭스), 없으면 앞 카메라 밝기 0~100(상대값)으로 자동으로 바꿔 잽니다 → 단위는 값마다 들어 있는 s.unit('lx' 또는 '%')이나 app.light.unit() 을 그대로 표·그래프 축 이름에 쓰고, 카메라일 때는 '같은 휴대폰끼리만 비교' 안내를 넣기. 값: app.on('light:data', s => …) s = { t(초), value, unit, source('sensor'|'camera'|'practice') }. 정해진 시간 재기(흔들림 줄이기): const res = await app.light.measure(3) → 평균 res.stats.value.mean. 카메라로 어림할 때 res.warning 이 있으면(값이 0·100 끝에 붙음, 여러 번 잰 값이 거의 같음 = 카메라가 밝기를 스스로 맞춤) 그 글을 학생에게 보여 주고 표에 넣을지·다시 잴지 고르게 하세요 — 그대로 계산(배경 빼기·기울기)에 쓰지 말 것 (app.light.mount 칸은 이 안내를 저절로 보여 줌, 이벤트 light:status 의 phase 'warn'). 표·그래프에는 값마다 단위를 함께 적고, 카메라 값(%)과 빛 센서·조도계 값(lx)을 같은 열에 섞지 마세요 — 단위가 바뀌면 열을 따로 두고, 조도계로 손으로 적은 값과 비교하려면 두 열을 나란히 두기. 거리별 측정 실험이면 거리마다 measure 평균을 표에 적고 📈 app.lab.chart 로 그리기(역제곱이면 app.lab.chart 에 fit: 'invsq' (y = a/거리²) 로 그대로 그리기, 지수를 확인하려면 fit: 'power' 와 log: 'xy' — 지수 ≈ −2). 실시간 그래프 const off = app.light.pipe(g, { label: '빛 세기' }). https 이거나 이 컴퓨터에서 연 파일이어야 켜짐(app.light.supported()), 영상은 저장·전송하지 말 것.",
 };
