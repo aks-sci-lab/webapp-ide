@@ -160,7 +160,7 @@ const RUNTIME = String.raw`(() => {
     },
     // 계속 보기(전자칠판 화면): 바뀔 때마다 cb(items, { via }) . 돌려주는 함수를 부르면 멈춘다. 오류는 cb 를 부르지 않고 'board:error' 로.
     watch(name, cb, opts = {}) {
-      let alive = true, timer = 0, lastKey = null;
+      let alive = true, timer = 0, lastKey = null, slow = 1;
       const w = { name, tick: null };
       const tick = async () => {
         if (!alive) return;
@@ -169,11 +169,16 @@ const RUNTIME = String.raw`(() => {
         try {
           if (how) {
             const items = await B.read(name);
+            slow = 1;
             const key = JSON.stringify(items);
             if (alive && key !== lastKey) { lastKey = key; try { cb(items, { via: how }); } catch (e) { console.error(e); } A.emit('board:items', { board: name, count: items.length, via: how }); }
           }
-        } catch (e) { if (alive) A.emit('board:error', { board: name, message: e.message }); }
-        if (alive) timer = setTimeout(tick, document.hidden ? 15000 : Math.max(1500, Number(opts.every) || (how === 'sheets' ? 8000 : 2500)));
+        } catch (e) {
+          // "너무 자주" 는 화면에 알리지 않고 천천히 다시 (빨간 글이 되풀이되던 것). 그 밖의 오류만 알린다
+          if (e && e.offline && /자주|잠시/.test(e.message || '')) slow = Math.min(slow * 2, 8);
+          else if (alive) A.emit('board:error', { board: name, message: e.message });
+        }
+        if (alive) timer = setTimeout(tick, document.hidden ? 15000 : Math.max(1500, Number(opts.every) || (how === 'sheets' ? 8000 : 2500)) * slow);
       };
       w.tick = tick;
       watchers.add(w);

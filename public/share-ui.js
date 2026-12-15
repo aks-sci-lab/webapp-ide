@@ -72,6 +72,26 @@ function render(html) {
 const WHY = `<p class="share-why">📷 카메라·센서·블루투스는 <b>https 주소</b>에서만 켜져요. 파일을 보내 휴대폰에서 열면 이 기능이 막혀요.
   그래서 앱을 인터넷 주소에 올리고, 학생은 QR 을 찍어 바로 열게 해요.</p>`;
 
+// 앱이 쓰는 것에 맞춘 첫 설명 (서버 /api/share 의 uses). 교실 모드 시트·내보내기 창과 같은 말을 한다:
+// 카메라·센서·블루투스 → 주소(https), 선생님 컴퓨터(교실 모드)와 주고받기 → 파일 그대로, USB 선 → 컴퓨터에서만
+// 받침에 따라 은/는 ("AI 질문는"처럼 틀리지 않게. 한글로 끝나지 않으면 '는')
+const topic = (w) => { const c = String(w).trim().slice(-1).charCodeAt(0); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? '은' : '는'; };
+
+export function shareWhy(u) {
+  if (!u) return WHY;
+  const out = [];
+  const sense = [u.camera && '카메라', u.sensor && '휴대폰 센서', u.bluetooth && '블루투스'].filter(Boolean).join('·');
+  if (u.https) out.push(`📷 이 앱이 쓰는 <b>${sense}</b>${topic(sense)} 휴대폰·태블릿에서 <b>https 주소</b>로 열어야 켜져요. 파일을 보내 휴대폰에서 열면 막혀요. 그래서 인터넷 주소에 올리고, 학생은 QR 을 찍어 바로 열게 해요.`);
+  else out.push('이 앱은 카메라·센서를 쓰지 않아서 <b>📦 내보낸 파일 하나</b>를 메신저·USB 로 보내도 휴대폰·노트북에서 그대로 열려요. 주소와 QR 로 주는 것이 편하면 여기서 올리세요.');
+  if (u.ai || u.board) {
+    const what = [u.board && '칠판에 결과 모으기', u.ai && 'AI 질문'].filter(Boolean).join('·');
+    out.push(`🧑‍🏫 <b>선생님 컴퓨터(교실 모드)</b>와 주고받는 ${what}${topic(what)} https 주소로 올린 앱에서는 안 되거나 막힐 수 있어요. 같은 교실 Wi-Fi 에서 쓰면 <b>📦 내보낸 파일을 그대로</b> 나눠 주세요.`);
+    if (u.https) out.push('이 앱은 두 가지를 함께 써서 어느 쪽으로 줘도 하나가 막힐 수 있어요: 노트북·크롬북이면 📦 파일로, 휴대폰의 카메라·센서가 꼭 필요하면 주소로 올리세요.');
+  }
+  if (u.serial) out.push('🔌 <b>USB 선(시리얼)</b> 연결은 컴퓨터(윈도우·크롬북·맥)의 크롬·엣지에서만 돼요. 휴대폰·태블릿은 주소로 올려도 안 돼요 — 노트북이면 📦 내보낸 파일을 그대로 줘도 돼요.');
+  return `<div class="share-why">${out.map((t) => `<p>${t}</p>`).join('')}</div>`;
+}
+
 function showChoose() {
   const { tokens = {}, accounts = {}, slug = 'app' } = st.info;
   const card = (id) => {
@@ -84,7 +104,7 @@ function showChoose() {
         <span class="share-state ${ready ? 'ok' : ''}">${ready ? `✓ 연결됨${accounts[id] ? ` (${esc(accounts[id])})` : ''} · 누르면 바로 올려요` : '열쇠 넣기가 처음 한 번 필요해요'}</span></span>
     </button>`;
   };
-  render(`${WHY}
+  render(`${shareWhy(st.info.uses)}
     <div class="share-cards">
       ${STANDALONE() ? '' : card('netlify')}
       ${STANDALONE() ? '' : card('github')}

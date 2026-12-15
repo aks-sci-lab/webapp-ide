@@ -10,3 +10,5 @@ dist-web/
 Thumbs.db
 .firebase/
 dist-installer/
+training.json
+class-relay.json

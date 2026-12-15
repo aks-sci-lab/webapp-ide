@@ -657,14 +657,15 @@ export function createSecurityChecker(acorn) {
       if (r.risk === 'data') {
         push({
           level: 'high', category: 'xss', line: lineOf(at), snippet: (deep ? around(at) : snip(at)) + via,
-          title: `${how}에 이름·입력값 같은 데이터(${culprit})를 그대로 넣습니다`,
+          // 선생님이 먼저 읽는 말을 앞에, 코드 낱말은 괄호 뒤로 (2026-12-15 앱 5개 시뮬: "innerHTML에 넣는 값(s.highlight(…))" 로 시작해 무슨 말인지 몰랐다)
+          title: `이름·입력값 같은 자료를 화면에 HTML 로 그대로 넣는 곳이 있어요 (코드: ${culprit} → ${how})`,
           detail: `이 값에 < > 같은 글자가 들어 있으면 화면 글자가 아니라 HTML·코드로 실행됩니다. 가져온 명단·백업 파일·입력칸 내용에 <img src=x onerror=…> 같은 글이 섞여 오면 앱 안에서 다른 사람의 코드가 돌아 학생 정보가 새거나 바뀔 수 있습니다.`,
           fix: `값을 esc(…) 처럼 < > & " 를 바꾸는 함수로 감싸 넣거나, 글자는 textContent 로 넣으세요. AI 에게 "innerHTML 에 넣는 ${culprit} 를 이스케이프해 줘" 라고 하면 됩니다.`,
         });
       } else {
         push({
           level: 'medium', category: 'xss', line: lineOf(at), snippet: snip(at) + via,
-          title: `${how}에 넣는 값(${culprit})이 안전한지 코드만 보고는 알 수 없습니다`,
+          title: `화면에 HTML 로 넣는 값이 안전한지 코드만 보고는 알 수 없어요 (코드: ${culprit} → ${how})`,
           detail: '다른 함수가 만든 HTML 을 그대로 넣고 있습니다. 그 안에 이름·입력값이 이스케이프 없이 들어가면 위와 같은 위험이 있습니다.',
           fix: '그 함수가 데이터를 esc(…) 로 감싸는지 확인하세요. 잘 모르겠으면 AI 에게 "이 innerHTML 을 textContent·createElement 로 바꿔 줘" 라고 하세요.',
         });
@@ -962,7 +963,7 @@ export function createSecurityChecker(acorn) {
       const w = ctx.studentStore[0];
       const keys = [...new Set(ctx.studentStore.map((x) => x.key).filter(Boolean))].slice(0, 5);
       findings.push({ level: 'low', category: 'privacy', source: units.find((u) => w.snippet && u.code.includes(w.snippet.slice(0, 30)))?.name || '', region: '', line: 0, snippet: keys.join(', '),
-        title: `사람 정보(${keys.join(', ') || '명단·점수'})를 이 컴퓨터 브라우저에 저장합니다`,
+        title: `학생·사람 정보를 이 기기 브라우저에 저장해요${keys.length ? ` (저장 이름: ${keys.join(', ')})` : ' (명단·점수)'}`,
         detail: '브라우저 저장소는 암호가 없어 같은 컴퓨터·같은 브라우저를 쓰는 사람이 볼 수 있고, 백업 파일에도 그대로 들어갑니다.',
         fix: '여러 사람이 함께 쓰는 PC 에서는 쓰지 않거나 쓴 뒤 브라우저 기록을 지우세요. 백업 파일은 내 PC·개인 USB 등 안전한 곳에만 두세요.' });
     }

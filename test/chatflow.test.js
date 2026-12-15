@@ -257,6 +257,8 @@ test('브라우저: 계획 카드는 실행한 뒤 "✓ 실행했어요"로 바�
     await page.keyboard.press('Escape');
 
     // 한 칸만 고치는 요청 → 묻지 않고 바로, 왜 바로 했는지 + 점검 한 줄 더
+    // (모의 AI 는 늘 같은 코드를 쓴다 — 방금 계획 실행이 쓴 코드 그대로면 "칸이 그대로예요"가 맞으므로, 처음 코드로 되돌려 두고 고친다)
+    await srv.api('PUT', '/api/regions/today-list', card('today-list', '오늘 출결'));
     const checks = await page.locator('#plLiveLog [data-pl-check]').count();
     await page.fill('#previewPromptInput', '오늘 출결 제목을 바꿔줘');
     await page.press('#previewPromptInput', 'Enter');

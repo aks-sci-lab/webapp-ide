@@ -645,6 +645,7 @@ textarea.drop-active { outline: 2px dashed var(--accent); outline-offset: -2px; 
 .quota-pill { font-size: 11.5px; color: var(--muted); }
 .quota-pill.free-on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); background: color-mix(in srgb, var(--ok) 10%, transparent); font-weight: 600; }
 .quota-pill.near-cap { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); background: color-mix(in srgb, var(--danger) 10%, transparent); font-weight: 700; }
+.set-first { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); line-height: 1.5; }
 .free-box { border: 1px solid color-mix(in srgb, var(--ok) 40%, var(--line)); border-radius: 8px; padding: 10px; background: color-mix(in srgb, var(--ok) 6%, var(--panel)); display: grid; gap: 8px; }
 
 /* ── 7단계 가이드 워크플로우 ── */
@@ -850,7 +851,7 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 .pl-opt-btn span { font-size: 11px; color: var(--muted); line-height: 1.35; }
 .pl-item time { font-size: 10.5px; color: var(--muted); margin-right: 5px; font-family: ui-monospace, Consolas, monospace; }
 .preview-prompt-bar {
-  display: flex; align-items: center; gap: 8px; padding: 10px 16px;
+  display: flex; align-items: flex-end; gap: 8px; padding: 10px 16px;
   width: 100%; max-width: 100%; box-sizing: border-box;
   border-top: 2px solid color-mix(in srgb, var(--accent) 55%, var(--line));
   background: color-mix(in srgb, var(--accent) 5%, var(--panel));
@@ -867,14 +868,15 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 }
 .pp-mode:hover { color: var(--text); }
 .pp-mode.on { background: var(--accent); color: #fff; }
-.preview-prompt-bar input {
+.preview-prompt-bar input, .preview-prompt-bar textarea {
   flex: 1; min-width: 0; padding: 11px 14px;
+  font-family: inherit; line-height: 1.45; resize: none; overflow-y: auto; max-height: 150px; height: auto;
   border: 2px solid color-mix(in srgb, var(--accent) 55%, var(--line));
   border-radius: 10px; background: var(--panel); font-size: 14px; color: var(--text);
   box-shadow: inset 0 1px 2px rgba(15, 23, 42, .05);
 }
-.preview-prompt-bar input::placeholder { color: color-mix(in srgb, var(--muted) 90%, var(--text)); }
-.preview-prompt-bar input:focus {
+.preview-prompt-bar input::placeholder, .preview-prompt-bar textarea::placeholder { color: color-mix(in srgb, var(--muted) 90%, var(--text)); }
+.preview-prompt-bar input:focus, .preview-prompt-bar textarea:focus {
   outline: none; border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
 }
@@ -961,7 +963,9 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 
 /* 🧩 스킬 창 */
 .skill-list { display: grid; gap: 8px; margin-top: 8px; }
-.dlg-body label.skill-card { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.dlg-body .skill-card { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.dlg-body .skill-card > input[type="checkbox"], .skill-card label.skill-icon, .skill-card label.skill-name { cursor: pointer; }
+.dlg-body .skill-card label.skill-name, .dlg-body .skill-card label.skill-icon { display: inline; margin: 0; font-weight: inherit; }
 .skill-card.on { border-color: var(--accent); background: var(--accent-soft); }
 .dlg-body .skill-card input[type="checkbox"] { margin: 4px 0 0; padding: 0; flex: none; width: auto; }
 .skill-icon { font-size: 22px; line-height: 1; }
@@ -1074,7 +1078,7 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 .stage[data-view=split] .design-row { display: none !important; }
 .design-chat .preview-live-panel { flex: 1; border-left: 0; }
 .design-chat .preview-prompt-bar { flex-wrap: wrap; padding: 8px 10px; gap: 6px; box-shadow: none; }
-.design-chat .preview-prompt-bar input { flex: 1 1 100%; order: 2; padding: 9px 11px; font-size: 13.5px; }
+.design-chat .preview-prompt-bar input, .design-chat .preview-prompt-bar textarea { flex: 1 1 100%; order: 2; padding: 9px 11px; font-size: 13.5px; }
 .design-chat .pp-mode-seg { order: 1; }
 .design-chat .pp-send-btn { order: 3; flex: 1; padding: 8px 12px !important; }
 .design-chat .pl-hint {

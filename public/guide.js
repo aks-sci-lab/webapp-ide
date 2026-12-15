@@ -5,8 +5,8 @@
 // 대화창 쪽: 막연한 요청("예쁘게", "안 돼")은 AI 에게 보내기 전에 고르기 팝업으로 구체화하고,
 //            AI 답의 어려운 말은 쉬운 말(원래 말)로 바꾼다.
 
-import { LAB_TEMPLATES, labTemplate, detectTemplate, templateItems } from './lab-templates.js';
-import { understood } from './guide-understood.js';
+import { LAB_TEMPLATES, labTemplate, detectTemplate, templateItems, templateShare, TEMPLATE_KEEP } from './lab-templates.js';
+import { understood, SERIAL_SAID } from './guide-understood.js';
 
 export { LAB_TEMPLATES, labTemplate, detectTemplate };
 
@@ -171,7 +171,9 @@ export const KIND_QUESTIONS = {
     ], ['one'], { merge: '답하는 방법: {}' }),
     Q('join', '어떻게 참여하나요?', 'one', [
       { id: 'pass', label: '한 기기를 돌려 가며', icon: '📱', feature: '한 기기에서 차례로 투표(누를 때마다 화면 초기화)', screen: 'vote' },
-      { id: 'qr', label: 'QR 찍고 각자 휴대폰', icon: '🔳', feature: 'QR 코드를 띄우고 각자 휴대폰에서 투표(구글 시트에 모음)', screen: 'make', skills: ['qr', 'sheets'] },
+      // 교실 Wi-Fi 로 선생님 컴퓨터에 모으는 길(📋 칠판에 모으기 + 교실 모드)도 보이게 — 예전에는 구글 시트 길만 있었다 (2026-12-15 앱 5개 시뮬)
+      { id: 'board', label: '각자 기기 → 선생님 컴퓨터', icon: '📋', desc: '교실 Wi-Fi · 수업 코드만 넣으면 돼요', feature: '학생은 각자 기기에서 수업 코드를 넣고 투표, 표는 선생님 컴퓨터(교실 모드)로 바로 모여 칠판 화면에 보이기(가입·인터넷 없이 같은 Wi-Fi 에서)', screen: 'vote', skills: ['classBoard'] },
+      { id: 'qr', label: 'QR 찍고 각자 휴대폰', icon: '🔳', desc: '구글 시트에 모아요 (구글 계정 필요)', feature: 'QR 코드를 띄우고 각자 휴대폰에서 투표(구글 시트에 모음)', screen: 'make', skills: ['qr', 'sheets'] },
     ], ['pass']),
     Q('show', '결과는요?', 'many', [
       { id: 'bar', label: '막대그래프', icon: '📊', feature: '결과 막대그래프', screen: 'result' },
@@ -188,7 +190,7 @@ export const KIND_QUESTIONS = {
       { id: 'seats', label: '자리 바꾸기', icon: '🪑', feature: '자리표 무작위로 바꾸고 인쇄', skills: ['groups', 'print'] },
       { id: 'qr', label: 'QR 띄우기', icon: '🔳', feature: '주소를 넣으면 QR 코드 크게 띄우기', skills: ['qr'] },
     ], ['timer', 'pick', 'groups']),
-    Q('roster', '명단은 어떻게 넣을까요?', 'one', [
+    Q('roster', '명단은 어떻게 넣을까요? (여러 개 골라도 돼요)', 'many', [
       { id: 'file', label: '엑셀·표 파일', icon: '📄', feature: '명단 파일 올리기', screen: 'roster', skills: ['roster'] },
       { id: 'paste', label: '붙여넣기', icon: '📋', feature: '이름 목록 붙여넣기', screen: 'roster', skills: ['roster'] },
       { id: 'number', label: '번호만(1~30번)', icon: '🔢', feature: '이름 대신 번호만 쓰기(인원 수만 입력)', screen: 'roster' },
@@ -229,7 +231,7 @@ export const KIND_QUESTIONS = {
   lab: [
     Q('measure', '측정값은 어떻게 얻나요?', 'many', [
       { id: 'type', label: '보고 직접 적기', icon: '⌨️', desc: '자·저울·온도계', feature: '측정값을 표 칸에 바로 적기(엔터로 다음 칸, 휴대폰은 숫자 자판)', screen: 'measure' },
-      { id: 'sensor', label: '센서 장치(블루투스)', icon: '📶', desc: 'micro:bit·아두이노', feature: '모둠마다 센서 장치를 연결해 값이 자동으로 들어오기(장치 없을 때 연습용 가짜 장치)', screen: 'measure', skills: ['bluetooth'] },
+      { id: 'sensor', label: '센서 장치(블루투스·USB)', icon: '📶', desc: 'micro:bit·아두이노 (무선 또는 USB 선)', feature: '모둠마다 센서 장치를 연결해 값이 자동으로 들어오기(장치 없을 때 연습용 가짜 장치)', screen: 'measure', skills: ['bluetooth'] },
       { id: 'camera', label: '휴대폰 카메라로 맥박', icon: '❤', desc: '손가락을 카메라에', feature: '휴대폰 뒤 카메라·플래시에 손가락을 덮어 맥박 그림과 심박수 재기(카메라 없으면 연습용 맥박·손목 맥박 직접 세기)', screen: 'measure', skills: ['cameraPulse'] },
       { id: 'motion', label: '휴대폰 기울기·흔들림', icon: '📱', desc: '진자·낙하·빗면', feature: '휴대폰 움직임 센서로 기울기·흔들림·가속도 재기(센서 없으면 연습용 값)', screen: 'measure', skills: ['phoneMotion'] },
       { id: 'sound', label: '마이크로 소리', icon: '🎤', desc: '크기 dB·높이 Hz', feature: '마이크로 소리 크기(dB)와 높이(진동수 Hz) 재기(마이크 없으면 연습용 소리)', screen: 'measure', skills: ['micSound'] },
@@ -289,6 +291,7 @@ export const COMMON_QUESTIONS = [
   Q('save', '적은 자료는 어떻게 남길까요?', 'one', [
     { id: 'local', label: '이 기기에 자동 저장', icon: '💾', desc: '추천 · 백업 파일로 옮길 수 있어요', text: '적은 자료는 이 기기에 자동 저장하고, 백업 파일로 내려받기·불러오기', skills: ['backup'] },
     { id: 'sheets', label: '구글 시트에도', icon: '🟩', desc: '여러 기기에서 모아 보기', text: '자료를 구글 시트에도 저장해 여러 기기에서 모아 보기', skills: ['backup', 'sheets'] },
+    { id: 'board', label: '선생님 컴퓨터로 모으기', icon: '📋', desc: '교실 Wi-Fi · 수업 코드만', text: '학생 기기에서 낸 자료를 선생님 컴퓨터(교실 모드)로 모아 큰 화면에 보이기 — 가입·인터넷 없이 같은 Wi-Fi 에서 수업 코드만 넣고. 이 기기에도 자동 저장', skills: ['backup', 'classBoard'] },
     { id: 'none', label: '남기지 않아도 돼요', icon: '🫧', text: '자료는 저장하지 않음(새로고침하면 처음부터)' },
   ], ['local']),
 ];
@@ -444,7 +447,7 @@ export const LAB_RULES = [
   '실험실은 인터넷이 끊길 수 있다: 그래프·계산은 바깥 라이브러리(CDN) 없이, 적는 즉시 이 기기에 자동 저장해 새로고침·꺼짐에도 측정값이 남게. 학생 자료를 바깥(구글 시트 등)으로 보내는 것은 사람이 고른 경우에만',
   '실험 중에는 장갑 낀 손·태블릿으로 누른다: 버튼은 44px 이상, 측정 중 쓰는 버튼(기록·멈춤)은 크게, 지우기·다시 하기는 꼭 확인 팝업과 되돌리기',
   '센서 장치(📶 app.ble)·휴대폰 카메라(❤ app.pulse)·휴대폰 내장 센서(📱 app.motion·🎤 app.sound·💡 app.light)를 쓰면: 장치 없이도 연습용 가짜 장치·가짜 맥박으로 수업 흐름 전체를 시험할 수 있게, 연결이 끊겨도 받은 값은 지우지 말 것, 모둠-장치 짝을 화면에 보이게, 카메라·센서가 안 되면 쉬운 말 안내와 손으로 적는 길을 함께',
-  '수업 흐름은 준비(목표·준비물·안전 점검) → 측정 → 분석 → 정리(결론·오차 원인) 순서. 안전 점검을 모두 체크하기 전에는 측정 입력을 잠그고(app.set(\'lab:safetyOk\')), 항목과 실험 순서는 교사가 고칠 수 있게',
+  '수업 흐름은 준비(목표·준비물·안전 점검) → 측정 → 분석 → 정리(결론·오차 원인) 순서 가운데 요청서에 있는 단계만. 요청서에 안전 점검이 있으면 모두 체크하기 전에는 측정 입력을 잠그고(app.set(\'lab:safetyOk\')), 항목과 실험 순서는 교사가 고칠 수 있게. 사람이 요청서에서 뺀 단계·기능은 이 규칙들 때문에 다시 넣지 말 것',
   '보고서 인쇄(A4): 실험 제목·모둠·날짜 → 목표·가설 → 변인(바꾼 것·잰 것·같게 한 것) → 측정값 표 → 그래프 → 계산값(이론값·오차율) → 결론 → 질문 답·오차 원인 순서. 화면 버튼은 인쇄에 나오지 않게',
   '보고서 칸: 예시는 placeholder(흐린 안내)로만 두고 칸에 진짜 글자를 미리 넣지 않기. 방법·자료 정리 칸을 따로 두고 측정값 표는 보고서에 저절로 넣기. 학생 글 칸에 AI 가 문장을 써 넣는 단추(예: 결론 첫 문장 만들기)는 만들지 말고 힌트는 칸 밖에 따로. 가설 예시에 정답을 쓰지 않기',
   '앱이 매기는 AI 평가는 "연습용 피드백 — 선생님 채점과 다를 수 있어요"로 보이기. 배점·만점은 결정 메모(선생님 채점 기준)가 정한 것만(없으면 점수 대신 의견), 붙여넣기 감점처럼 채점 기준이 정한 규칙은 결정 메모 그대로 따르기',
@@ -479,7 +482,7 @@ export function labAnswersFor(text) {
   // 휴대폰 안에 있는 센서로 되는 실험 → 그 모듈 (여러 개면 함께). 바깥 장치 말이 없으면 '센서' 낱말만으로 블루투스를 고르지 않는다
   const phone = [];
   // 초음파 거리 센서·블루투스 장치처럼 바깥 장치로 재는 실험이면, '가속도'·'음파' 같은 낱말로 휴대폰 센서를 함께 고르지 않는다 (휴대폰을 직접 말했을 때만)
-  const outside = /블루투스|bluetooth|마이크로비트|micro:?bit|아두이노|arduino|esp32|초음파|거리\s*센서/i.test(t);
+  const outside = /블루투스|bluetooth|마이크로비트|micro:?bit|아두이노|arduino|esp32|초음파|거리\s*센서/i.test(t) || SERIAL_SAID.test(t);
   const phoneSaid = /휴대폰|스마트폰|핸드폰|(^|\s)폰|마이크/.test(t);
   if (/심박|심장\s*박동|맥박/.test(t)) phone.push('camera');
   if (/진자|낙하|가속도|자이로|수평계|나침반|방위|경사각|빗면|흔들림|기울기\s*센서|(휴대폰|폰|스마트폰)\S*\s*기울/.test(t)) phone.push('motion');
@@ -528,7 +531,8 @@ export const isLabSpec = (spec) => Boolean(spec) && (spec.kind === 'lab' || dete
 // 휴대폰·태블릿에서 센서·카메라·블루투스를 쓰는 앱은 학생에게 주는 방법이 달라진다. 예전에는 다 만든 뒤 내보내기 창에서야 알았다
 // (센서 수업 5개 시뮬레이션 2026-12-14: 5수업 모두 내보내기 창에서 처음 봄, 모둠 태블릿이 아이패드면 블루투스를 못 씀).
 // 고를 때 바로 알린다. 요청서의 "알아 둘 점"(AI 에게 가는 글)에는 넣지 않는다 — 선생님이 알아 둘 일이라서
-export function deviceNotices(answers = {}) {
+// text: 처음 적은 말 — USB 선(시리얼)로 잇는다고 했으면 그 안내도 (USB 는 휴대폰·태블릿에서 안 됨)
+export function deviceNotices(answers = {}, text = '') {
   const m = new Set(Array.isArray(answers.measure) ? answers.measure : []);
   const use = new Set([...(Array.isArray(answers.use) ? answers.use : []), ...(Array.isArray(answers.device) ? answers.device : [])]);
   const phoneSensor = ['camera', 'motion', 'sound', 'light'].some((x) => m.has(x));
@@ -538,6 +542,7 @@ export function deviceNotices(answers = {}) {
     out.push({ id: 'https', text: '📷 휴대폰·태블릿에서는 카메라·센서·블루투스가 https 주소로 연 앱에서만 켜져요. 앱 파일을 메신저로 보내 휴대폰에서 열면 막혀요. 다 만든 뒤 📲 나눠 주기에서 주소와 QR 을 만들 수 있어요(올릴 곳에 가입이 필요할 수 있어요). 노트북·컴퓨터의 크롬·엣지는 파일 하나로도 돼요.' });
   }
   if (ble) out.push({ id: 'ios', text: '📶 블루투스 장치는 아이폰·아이패드에서는 연결되지 않아요. 안드로이드 휴대폰·태블릿, 윈도우·크롬북·맥의 크롬·엣지에서 써 주세요.' });
+  if (ble && SERIAL_SAID.test(String(text || ''))) out.push({ id: 'usb', text: '🔌 USB 선(시리얼)으로 잇는 장치는 컴퓨터(윈도우·크롬북·맥)의 크롬·엣지에서만 돼요. 휴대폰·태블릿에서는 안 되니, 그 기기로 잰다면 블루투스로 이어 주세요. 컴퓨터에서는 내보낸 파일 하나로도 돼요.' });
   return out;
 }
 
@@ -562,6 +567,20 @@ export const REPORT_SUBMIT_LINE = '📤 보고서 내기: 다 쓴 보고서를 �
 // 실험 틀이 그 실험에 맞는 줄로 바꿔 넣는 것: 질문 보기(안전 점검·단계 안내·추세선)와 종류의 기본 줄
 const TPL_COVERS = new Set(['flow:safety', 'flow:steps', 'graph:fit']);
 const TPL_REPLACES = /^(오늘 실험 목표·준비물 보기|실험·모둠을 골라 측정값 그래프 보기)/;
+
+// 처음 적은 말(oneLiner)을 담는 길이. 코딩에 익숙한 사람은 계획을 길게 적어 오는데 500자에서 잘려 뒤쪽 요청이 사라졌다 (2026-12-15 앱 5개 시뮬)
+export const ONE_LINER_MAX = 4000;
+// 자세히 적은 요청인지 (길이·여러 줄·번호 목록) — 빈 앱 대화칸에 이런 글을 쓰면 길잡이로 바로 넘기지 않고 "적은 그대로 / 골라 가며" 를 묻는다
+export const detailedRequest = (t) => {
+  const s = String(t || '').trim();
+  const lines = s.split(/\n/).filter((l) => l.trim()).length;
+  return s.length >= 160 || lines >= 3 || /(^|\n)\s*(?:\d+[.)]|[-•*·])\s/.test(s);
+};
+// 너무 길면 자르되 잘렸다는 표시를 남긴다 (여러 번 불러도 같은 결과)
+export const clipNote = (v, n = ONE_LINER_MAX) => {
+  const t = String(v ?? '').trim();
+  return t.length > n ? `${t.slice(0, n)} …(뒤 생략)` : t;
+};
 
 // { kind, oneLiner, answers:{qid:[optionId]}, questions?, design, template? } → 요청서
 // screens·purpose 를 주면(AI 가 제안한 화면) 종류의 기본 화면 대신 쓴다.
@@ -609,6 +628,8 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
     }
   }
   if (tpl) skills.add('labGraph');
+  // USB 선(시리얼)으로 잇는다고 적었으면: 📶 기능이 시리얼도 하니 그것을 쓰게 (예전에는 '블루투스'만 보고 AI 가 navigator.serial 을 직접 짰다)
+  if (skills.has('bluetooth') && SERIAL_SAID.test(String(oneLiner || ''))) notes.push('센서 장치는 USB 선(시리얼)으로 잇습니다: 📶 app.ble 의 시리얼 연결(＋ 장치 추가 → 시리얼)을 쓰고, USB 가 안 되는 기기(휴대폰·태블릿·사파리)에는 쉬운 안내와 연습 장치를 함께');
   // 틀 없이 고른 실험(✏️ 다른 실험): 적어 준 실험을 첫 화면 맨 위 줄로 — 예전에는 요청서에 실험 내용이 하나도 없어
   // (약품·부피·센서 없음) 선생님이 카드 12개를 직접 써야 했다 (2026-12-14 중화 반응 시뮬레이션)
   const labLine = k.id === 'lab' && !tpl ? String(oneLiner || '').trim() : '';
@@ -646,6 +667,7 @@ export function normalizeSpec(raw) {
       ...(it?.vote === 'up' || it?.vote === 'down' ? { vote: it.vote } : {}),
       ...(it?.fix ? { fix: String(it.fix).slice(0, 300) } : {}),
       ...(it?.reason ? { reason: String(it.reason).slice(0, 20) } : {}),
+      ...(it?.note ? { note: String(it.note).slice(0, 300) } : {}),
       ...(typeof it?.module === 'string' && /^[a-zA-Z]{2,20}$/.test(it.module) ? { module: it.module } : {}),
     })).filter((it) => it.text),
   })).filter((sc) => sc.items.length || sc.title);
@@ -653,7 +675,7 @@ export function normalizeSpec(raw) {
     kind: String(s.kind || 'custom').slice(0, 30),
     ...(labTemplate(s.template) ? { template: s.template } : {}),
     title: String(s.title || '내 앱').trim().slice(0, 40),
-    oneLiner: String(s.oneLiner || '').trim().slice(0, 500),
+    oneLiner: clipNote(s.oneLiner),
     purpose: String(s.purpose || '').trim().slice(0, 300),
     screens: screens.length ? screens : [{ id: 'main', title: '메인 화면', items: [] }],
     notes: (Array.isArray(s.notes) ? s.notes : []).map((n) => String(n).trim().slice(0, 300)).filter(Boolean).slice(0, 20),
@@ -664,16 +686,57 @@ export function normalizeSpec(raw) {
 }
 
 // 요청서 → AI 에게 갈 앱 요구사항 (기존 ② 레이아웃 추천의 입력)
+// 요청서에서 틀을 얼마나 남겼는지 → { tpl(남겼으면), purpose(틀이 정한 목적을 남은 카드에 맞춘 것), safety(안전 점검 카드가 있나) }
+// 틀이 정한 목적("…중력 가속도도 구해 봐요 — 준비·안전 점검 → …")이 뺀 카드를 되살리던 것을 막는다
+export function specTemplateView(spec) {
+  const s = normalizeSpec(spec);
+  const items = s.screens.flatMap((sc) => sc.items.map((it) => it.text));
+  const safety = items.some((t) => /안전\s*점검/.test(t));
+  const t = labTemplate(s.template);
+  if (!t) return { tpl: null, purpose: s.purpose, safety };
+  const on = templateShare(t.id, items, { sensor: s.skills.includes('bluetooth') }) >= TEMPLATE_KEEP;
+  let purpose = s.purpose;
+  if (purpose.startsWith(t.goal)) {
+    const goalKept = items.some((x) => x.includes(t.goal));
+    if (!on || !goalKept) purpose = '';
+    else if (!safety) purpose = purpose.replace('준비·안전 점검 → ', '준비 → ');
+  }
+  return { tpl: on ? t : null, purpose, safety };
+}
+
+// 요청서의 화면 수를 AI 에게 말하는 줄. 화면 이동을 "한 화면에 모두"로 골랐으면 선생님 화면만 빼고 한 페이지로
+export function oneScreenLine(s) {
+  const n = s.screens.length;
+  if (normalizeDesign(s.design).nav !== 'one' || n < 2) return `화면 ${n}개 (이 순서·이 이름 그대로):`;
+  const teacher = s.screens.filter((sc) => EXTRA_SCREENS[sc.id]?.teacher).length;
+  return teacher && teacher < n
+    ? `화면 2개: 🧑‍🏫 선생님 화면은 따로, 나머지 ${n - teacher}묶음은 한 페이지에 이 차례로 놓고 스크롤로 봄 (탭 없이). 묶음 이름은 칸 머리글로:`
+    : `화면 1개 — 아래 ${n}묶음을 한 페이지에 이 차례로 놓고 스크롤로 봄 (탭·화면 나누기 없이). 묶음 이름은 칸 머리글로:`;
+}
+
+// 처음 적은 말에서 공통 질문(어느 기기)의 답을 미리 고른다 — "전자칠판(1920×1080)"이라고 적었는데 휴대폰·컴퓨터가 골라져 있던 것
+export function commonAnswersFor(text) {
+  const t = String(text || '');
+  const device = [];
+  if (/휴대폰|스마트폰|핸드폰/.test(t)) device.push('phone');
+  if (/태블릿|패드|크롬북/.test(t)) device.push('tablet');
+  if (/노트북|컴퓨터|PC|데스크톱|모니터/i.test(t)) device.push('pc');
+  if (/전자\s*칠판|칠판|TV|티비|프로젝터|큰\s*화면|1920\s*[×x*]\s*1080/i.test(t)) device.push('tv');
+  return device.length ? { device } : {};
+}
+
 export function specToWorkload(spec) {
   const s = normalizeSpec(spec);
   const d = s.design;
+  const tv = specTemplateView(s);
   const lines = [
     `앱 이름: ${s.title}`,
     s.oneLiner ? `만들고 싶은 것(사용자가 직접 쓴 말): ${s.oneLiner}` : '',
-    s.purpose ? `목적: ${s.purpose}` : '',
-    labTemplate(s.template) ? `실험 틀: ${labTemplate(s.template).icon} ${labTemplate(s.template).title} (표 열·그래프 모양·안전 점검 항목은 아래 화면 줄 그대로)` : '',
+    tv.purpose ? `목적: ${tv.purpose}` : '',
+    tv.tpl ? `실험 틀: ${tv.tpl.icon} ${tv.tpl.title} (표 열·그래프 모양${tv.safety ? '·안전 점검 항목' : ''}은 아래 화면 줄 그대로 — 선생님이 요청서에서 뺀 틀 내용은 넣지 말 것)` : '',
     '',
-    `화면 ${s.screens.length}개 (이 순서·이 이름 그대로):`,
+    // "한 화면에 모두"를 골랐으면 화면을 나누지 않게 (예전에는 디자인 규칙 한 줄만 바뀌고 '화면 2개'가 그대로 갔다 — 2026-12-15 앱 5개 시뮬)
+    oneScreenLine(s),
     ...s.screens.map((sc, i) => `${i + 1}. ${sc.title}${EXTRA_SCREENS[sc.id]?.teacher ? ' — 🧑‍🏫 선생님 화면(학생에게는 숨김, 전자칠판에 띄움)' : ''}\n${sc.items.map((it) => `   - ${it.text}`).join('\n') || '   - (자유롭게)'}`),
     '',
     s.notes.length ? `알아 둘 점:\n${s.notes.map((n) => `- ${n}`).join('\n')}` : '',
@@ -693,10 +756,14 @@ export const FIX_REASONS = [
   { id: 'hard', icon: '🤔', label: '쓰기 어려워요', prompt: (t) => `"${t}" 기능을 처음 쓰는 사람이 헷갈립니다. 단계를 줄이고, 무엇을 누르면 되는지 짧은 안내 글을 붙여 주세요.` },
 ];
 
+// 사용자가 적은 말이 있으면 그것을 먼저 (고른 이유의 정해진 지시문이 사용자 말과 어긋나 엉뚱한 곳을 고치던 것 — 2026-12-15 앱 5개 시뮬:
+// "눌러도 반응이 없어요" 를 골랐는데 실제 문제는 적은 말에 있었다). 이유는 참고로 뒤에
 export function fixPromptFor(itemText, reasonId, note = '') {
   const r = FIX_REASONS.find((x) => x.id === reasonId) || FIX_REASONS[0];
-  const extra = String(note || '').trim();
-  return `${r.prompt(String(itemText || '').trim())}${extra ? `\n사용자가 덧붙인 말: ${extra.slice(0, 300)}` : ''}\n다른 기능은 그대로 두세요.`;
+  const extra = String(note || '').trim().slice(0, 300);
+  const item = String(itemText || '').trim();
+  if (extra) return `"${item}" 기능에서 사용자가 말한 문제: ${extra}\n(사용자가 고른 이유: ${r.label} — 적은 말과 다르면 적은 말을 따르세요)\n다른 기능은 그대로 두세요.`;
+  return `${r.prompt(item)}\n다른 기능은 그대로 두세요.`;
 }
 
 // ───────────── 대화창: 막연한 요청 → 고르기 팝업 ─────────────
@@ -823,7 +890,7 @@ function askedBlock(kind) {
 export function buildGuideQuestionPrompt({ oneLiner, kind }) {
   const k = APP_KINDS.find((x) => x.id === kind);
   return `# 사용자가 적은 말
-${String(oneLiner || '').trim().slice(0, 600)}
+${clipNote(oneLiner)}
 ${k && k.id !== 'custom' ? `\n# 고른 앱 종류\n${k.title} (${k.purpose})\n` : ''}${k && k.id !== 'custom' ? askedBlock(k.id) : ''}
 # 출력 형식 (JSON 하나만)
 {
@@ -954,7 +1021,7 @@ export const KIND_MODULES = {
 // 화면에 보이는 모듈은 요청서에 기능 한 줄로도 넣는다 (어느 화면에 둘지 사용자가 옮길 수 있게)
 export const MODULE_FEATURES = {
   aiChat: '💬 AI 에게 물어보는 채팅 창',
-  bluetooth: '📶 블루투스 장치 연결과 받은 값 보기',
+  bluetooth: '📶 센서 장치(블루투스·USB) 연결과 받은 값 보기',
   timer: '⏱ 큰 숫자 타이머',
   qr: '🔳 QR 코드 크게 띄우기',
   groups: '🎲 모둠·자리 나누기',
@@ -971,12 +1038,16 @@ const SENSOR_MODULES = new Set(['bluetooth', 'cameraPulse', 'phoneMotion', 'micS
 
 // kind·답·한 줄 설명(키워드 추천 결과 kw)으로 추천할 것 → id 목록 (known 에 있는 것만)
 export function recommendModules({ kind = 'custom', answers = {}, questions = null, kw = [], known = null } = {}) {
-  const out = new Set(KIND_MODULES[kind] || KIND_MODULES.custom);
   const qs = Array.isArray(questions) && questions.length ? questions : questionsFor(kind);
+  // 보기로 고르는 기능(⏱ 타이머·🔳 QR …)은 그 보기를 골랐을 때만 — 종류의 기본 추천이 고르지 않은 QR 을 넣던 것 (2026-12-15 앱 5개 시뮬)
+  const offered = new Set();
+  const picked = new Set();
   for (const q of qs) {
     const ids = answers[q.id]?.length ? answers[q.id] : q.default || [];
-    for (const id of ids) for (const s of q.options.find((o) => o.id === id)?.skills || []) out.add(s);
+    for (const o of q.options || []) for (const s of o.skills || []) { offered.add(s); if (ids.includes(o.id)) picked.add(s); }
   }
+  const out = new Set((KIND_MODULES[kind] || KIND_MODULES.custom).filter((s) => !offered.has(s) || picked.has(s)));
+  for (const s of picked) out.add(s);
   // 실험 수업에서 '측정값은 어떻게 얻나요?'에 답했으면 그 답이 센서 모듈을 정한다 (한 줄 설명의 '가속도' 같은 낱말로 끈 센서가 다시 켜지지 않게)
   const measured = kind === 'lab' && Array.isArray(answers.measure);
   for (const s of kw) if (!(measured && SENSOR_MODULES.has(s))) out.add(s);
@@ -992,9 +1063,25 @@ function moduleHome(spec, id) {
 }
 
 // 고른 모듈을 요청서에 반영: skills 를 바꾸고, 화면에 보이는 모듈은 기능 줄이 없으면 첫 화면에 더한다
+// 보기가 남기는 "알아 둘 점" 글 → 그 보기가 켜는 기능(백업 빼고). 기능을 빼면 그 글도 빼려고
+// (2026-12-15 앱 5개 시뮬: 🟩 구글 시트를 뺐는데 "구글 시트에도 저장" 알아 둘 점이 남아 AI 가 시트를 다시 넣음)
+let NOTE_SKILLS = null;
+function noteSkills() {
+  if (NOTE_SKILLS) return NOTE_SKILLS;
+  NOTE_SKILLS = new Map();
+  for (const k of [...APP_KINDS.map((x) => x.id), 'lab']) {
+    for (const q of questionsFor(k)) for (const o of q.options || []) {
+      const sk = (o.skills || []).filter((x) => x !== 'backup');
+      if (o.text && sk.length) NOTE_SKILLS.set(o.text, sk);
+    }
+  }
+  return NOTE_SKILLS;
+}
+
 export function applyModulesToSpec(spec, modules = []) {
   const s = spec;
   s.skills = [...new Set(modules)];
+  if (Array.isArray(s.notes)) s.notes = s.notes.filter((n) => { const sk = noteSkills().get(n); return !sk || sk.some((x) => s.skills.includes(x)); });
   const all = () => s.screens.flatMap((sc) => sc.items);
   for (const [id, text] of Object.entries(MODULE_FEATURES)) {
     const has = all().find((it) => it.module === id);

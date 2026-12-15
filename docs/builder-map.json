@@ -215,7 +215,8 @@
         "public/image-attach.js",
         "public/chatflow.js",
         "public/chatflow-ui.js",
-        "public/chatflow.css"
+        "public/chatflow.css",
+        "public/easy-words.js"
       ],
       "routes": [
         "POST /api/chat/ask",

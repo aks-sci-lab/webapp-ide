@@ -5,6 +5,8 @@
 .share-box { display: grid; gap: 10px; }
 .share-box p { margin: 0; }
 .share-why { background: var(--accent-soft); border-radius: 12px; padding: 10px 12px; line-height: 1.5; }
+.share-why p { margin: 0; }
+.share-why p + p { margin-top: 8px; padding-top: 8px; border-top: 1px dashed color-mix(in srgb, currentColor 18%, transparent); }
 .share-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
 .share-card {
   display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 12px 14px; min-height: 72px;

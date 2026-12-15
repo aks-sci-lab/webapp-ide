@@ -90,9 +90,18 @@ export function planWorkCount(plan) {
 }
 
 // 계획 카드 첫 줄: 왜 바로 하지 않고 묻는지
-export function planWhyLine(plan, { autoRun = false } = {}) {
+// 대화 AI 가 "⚡ 바로 할게요"라고 답한 일이 계획으로 왔을 때 다시 묻지 않아도 되는가:
+// 이미 있는 칸 하나만 고치는 계획일 때만 (여러 칸·새 칸·지우기·옮기기·배치는 그대로 계획을 먼저 보여 준다)
+// (2026-12-15 앱 5개 시뮬: 고칠 칸이 하나뿐인데도 "바로 할게요" 10초 뒤에 계획 확인을 또 물었다)
+export function nowRunsPlan(plan) {
+  if (!plan || planAskReason(plan)) return false;
+  return on(plan.steps).length === 1 && planWorkCount(plan) === 1;
+}
+
+export function planWhyLine(plan, { autoRun = false, now = false } = {}) {
   const reason = planAskReason(plan);
-  if (autoRun && reason) return `🙋 ${reason} 실행하기 전에 한 번 여쭤봐요. (지우는 일은 늘 먼저 묻습니다)`;
+  if ((autoRun || now) && reason) return `🙋 ${reason} 실행하기 전에 한 번 여쭤봐요. (지우는 일은 늘 먼저 묻습니다)`;
+  if (now && !autoRun && nowRunsPlan(plan)) return '⚡ 말씀하신 대로 바로 고쳐요 (고칠 칸이 하나라 다시 묻지 않아요).';
   if (autoRun) return '⚡ "묻지 않고 바로 실행"을 켜 두셔서 바로 실행해요. (끄려면 대화칸 위의 "⚡ 바로 실행 켜짐"을 눌러 주세요)';
   if (reason) return `🙋 ${reason} 먼저 계획을 보여 드려요. 한 칸만 고칠 때는 묻지 않고 바로 고칩니다.`;
   if (planWorkCount(plan) <= 1) return '🙋 새로 만들 것이 있거나 어디를 고칠지 정해야 해서 먼저 계획을 보여 드려요. 고칠 칸이 분명할 때는 묻지 않고 바로 고칩니다.';
@@ -134,7 +143,8 @@ export function checkLine(counts, { where = '', quick = false, stale = 0 } = {})
     ? { kind: 'err', text: `⚠ 고친 뒤 점검에서 ${n}가지를 찾았어요${tail}` }
     : { kind: 'ok', text: `✅ 고친 뒤 점검: 문제없어요${tail}` };
 }
-export const isCheckLine = (text) => /^(?:✅ 고친 뒤 점검:|⚠ 고친 뒤 점검에서)/.test(String(text || ''));
+// (이어서 만들기 끝 줄도: 그때 다시 한 자동 점검의 결과를 같은 단추로 본다)
+export const isCheckLine = (text) => /^(?:✅ 고친 뒤 점검:|⚠ 고친 뒤 점검에서|✓ 이어서 만들기 끝:)/.test(String(text || ''));
 
 // 연달아 고칠 때 점검을 한 번만 돌리게 모으는 도우미: 고친 곳을 더하고, 마지막 것만 실행
 export function mergeFocus(a, b) {
