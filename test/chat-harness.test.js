@@ -192,3 +192,13 @@ test('빈 칸 18개를 모두 채우는 execute 는 targets 를 10개로 자르�
   const r = checkChatResponse(JSON.stringify({ replyType: 'execute', answer: '빈 칸을 모두 채울게요.', executeAction: 'edit', executePrompt: '정해 둔 할 일대로 처음부터 만드세요.', targets: ids }), { regionIds: ids, syntaxCheck });
   assert.equal(r.reply.targets.length, 18);
 });
+
+test('대화 답: edit 의 targets 에 켜 둔 모듈을 "module:id" 로 함께 넣으면 영역과 모듈을 한 번에 고친다 (꺼 둔 모듈은 되묻기)', () => {
+  const opts = { regionIds: ['rep-write', 'rep-ai'], modulesOn: ['aiChat'], knownModules: ['aiChat', 'timer'] };
+  const ok = checkChatResponse(JSON.stringify({ replyType: 'execute', answer: '둘 다 고칠게요', executeAction: 'edit', executePrompt: '연결 창 단추 글자를 진하게, 보고서 안내 글을 짧게', targets: ['rep-write', 'module:aiChat'] }), opts);
+  assert.equal(ok.reply.replyType, 'execute');
+  assert.deepEqual(ok.reply.targets, ['rep-write', 'module:aiChat']);
+  const off = checkChatResponse(JSON.stringify({ replyType: 'execute', answer: '고칠게요', executeAction: 'edit', executePrompt: '타이머 숫자 크게', targets: ['rep-write', 'module:timer'] }), opts);
+  assert.equal(off.reply.replyType, 'clarify', '꺼 둔 모듈');
+  assert.match(off.reply.answer, /module:timer/);
+});

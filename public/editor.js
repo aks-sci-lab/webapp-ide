@@ -122,7 +122,8 @@ const state = {
   sessionMode: 'integrated', // 'integrated' | 'region' | 'verify'
   activeSessionKey: '', // 현재 보고 있는 영역 세션 키 (예: region:header 또는 region:header:s1234)
   sessionsMap: {}, // /api/sessions 결과 캐시
-  parallelMode: true, // 통합 세션 계획 실행 시 영역별 세션을 병렬로 동시 실행
+  parallelMode: true, // 통합 세션 계획 실행 시 영역별 세션을 병렬로 동시 실행 (몇 개씩인지는 buildConcurrency)
+  aiProvider: '', aiFree: false, // ⚙ 설정의 AI 제공자·무료 절약 모드 (칸을 몇 개씩 함께 만들지 정할 때)
   verify: { report: null, running: false, healing: false, healLog: '', history: [] },
   drag: null,
 };
@@ -130,6 +131,19 @@ const state = {
 // ───────────── 서버 통신 ─────────────
 
 let saveTimer;
+// 칸을 몇 개씩 함께 만들지: 끄면 하나씩, 무료 절약 모드도 하나씩, 구독 CLI 는 2개씩, API 는 4개까지
+// (시뮬 2026-12-15: CLI 로 칸 22개를 하나씩 만들어 오래 걸렸고, API 는 칸 수만큼 한꺼번에 보내 한도에 걸릴 수 있었음)
+function buildConcurrency() {
+  if (!state.parallelMode || state.aiFree) return 1;
+  return state.aiProvider === 'cli' ? 2 : 4;
+}
+// list 를 limit 개씩 함께 돌린다. stop() 이 참이면 새로 시작하지 않는다 (멈춤·연결 끊김)
+async function runLimited(list, fn, limit, stop = () => false) {
+  let next = 0;
+  const worker = async () => { while (next < list.length && !stop()) await fn(list[next++]); };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit || 1, list.length)) }, worker));
+}
+
 function saveLayout(immediate = false) {
   clearTimeout(saveTimer);
   syncBreakpoint();
@@ -1806,7 +1820,7 @@ function renderProjectPanel(box) {
           </li>`).join('')}</ol>
         <div class="actions">
           <button class="btn primary" id="btnRunPlan" ${enabledCount && !proj.running && !proj.planning ? '' : 'disabled'}>${proj.running ? '▶ 실행 중…' : `▶ 선택한 ${enabledCount}단계 실행`}</button>
-          <label class="muted" title="켜면 독립된 영역 세션들을 동시에 병렬 실행해 속도를 크게 높입니다"><input type="checkbox" id="chkParallelRun" ${state.parallelMode ? 'checked' : ''} ${proj.running ? 'disabled' : ''}> ⚡ 영역 병렬 실행</label>
+          <label class="muted" title="켜면 칸 여러 개를 함께 만들어 빨라집니다 (구독 CLI 는 2개씩, API 는 4개씩, 무료 절약 모드는 하나씩)"><input type="checkbox" id="chkParallelRun" ${state.parallelMode ? 'checked' : ''} ${proj.running ? 'disabled' : ''}> ⚡ 영역 병렬 실행</label>
           <button class="btn ghost" id="btnClearPlan" ${proj.running ? 'disabled' : ''}>계획 지우기</button>
         </div>
       </div>` : ''}
@@ -1972,12 +1986,8 @@ async function runPlan() {
     projLog(res.ok ? `<span class="ok">✓ [영역 세션] ${esc(stepTarget(s))} 완료</span>\n` : `<span class="err">✗ [영역 세션] ${esc(stepTarget(s))}: ${esc(res.error)}</span>\n`);
   };
 
-  if (state.parallelMode && regionSteps.length > 1) {
-    projLog(`\n⚡ 영역별 세션 ${regionSteps.length}개를 병렬로 동시 실행합니다…\n`);
-    await Promise.all(regionSteps.map(runOneRegionStep));
-  } else {
-    for (const item of regionSteps) await runOneRegionStep(item);
-  }
+  if (buildConcurrency() > 1 && regionSteps.length > 1) projLog(`\n⚡ 영역별 세션 ${regionSteps.length}개를 ${buildConcurrency()}개씩 함께 실행합니다…\n`);
+  await runLimited(regionSteps, runOneRegionStep, buildConcurrency());
 
   proj.running = false;
   clientLog('plan-run', {
@@ -2237,8 +2247,7 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
       }
       if (proj.tab === 'workflow' && !state.selected) renderInspector();
     };
-    if (state.parallelMode && list.length > 1) await Promise.all(list.map(runOne));
-    else for (const d of list) { if (proj.wfAborted || lostError) break; await runOne(d); }
+    await runLimited(list, runOne, buildConcurrency(), () => proj.wfAborted || !!lostError);
     if (lostError && !proj.wfAborted) throw new Error(isConnectionError(lostError) ? `AI 와 연결이 끊겨서 멈췄어요. (${lostError})` : `칸을 만들다가 문제가 생겨 멈췄어요. (${lostError})`);
 
     if (!proj.wfAborted) {
@@ -2619,7 +2628,7 @@ inspector.addEventListener('click', async (ev) => {
     proj.wf.step = 5;
     let doneCount = 0;
     startWfProgress('앱 제작 준비 중…', list.length);
-    proj.wfBuildLog = `⚡ ${list.length}개 영역 제작을 시작합니다 (${state.parallelMode ? '병렬' : '순차/CLI 안전 모드'})…\n`;
+    proj.wfBuildLog = `⚡ ${list.length}개 영역 제작을 시작합니다 (${buildConcurrency() > 1 ? `${buildConcurrency()}개씩 함께` : '하나씩 차례로'})…\n`;
     renderInspector();
     const runOne = async (d) => {
       if (proj.wfAborted) return;
@@ -2640,8 +2649,7 @@ inspector.addEventListener('click', async (ev) => {
     };
     try {
       await api('POST', '/api/snapshots', { label: '앱 제작 전 자동 백업', auto: true });
-      if (state.parallelMode && list.length > 1) await Promise.all(list.map(runOne));
-      else for (const d of list) { if (proj.wfAborted) break; await runOne(d); }
+      await runLimited(list, runOne, buildConcurrency(), () => proj.wfAborted);
       await api('PUT', '/api/workflow', { step: 5, checklist: proj.wf.checklist });
       if (!proj.wfAborted) {
         await runTwoRoundVerify({ forceRegenTests: false, onLog: (msg) => { proj.wfBuildLog += msg; } });
@@ -5376,7 +5384,8 @@ $('#btnSettings').addEventListener('click', async () => {
   if ($('#setGeminiKey').value.trim()) body.geminiKey = $('#setGeminiKey').value.trim();
   if ($('#setLocalKey').value.trim()) body.localKey = $('#setLocalKey').value.trim();
   await api('PUT', '/api/settings', body);
-  if (body.freeMode?.enabled || body.provider === 'cli') state.parallelMode = false;
+  state.aiProvider = body.provider || ''; state.aiFree = !!body.freeMode?.enabled;
+  if (state.aiFree) state.parallelMode = false;
   refreshQuotaBadge();
   reloadPreview();
   toast('설정을 저장했습니다');
@@ -6303,6 +6312,13 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
 
   const executeEdit = async (execKind, execText, targets = []) => {
     setLiveState('수정 중…', true);
+    // 대화 답이 영역과 모듈을 함께 고치라고 하면(targets 에 'module:모듈id') 모듈을 먼저 고치고 영역으로 이어 간다
+    const modTargets = execKind === 'feature' ? targets.filter((t) => /^module:/.test(t)).map((t) => t.slice(7)) : [];
+    if (modTargets.length) {
+      targets = targets.filter((t) => !/^module:/.test(t));
+      for (const mid of modTargets) await editModule(mid, execText);
+      if (!targets.length) { await recheckConnected({ modules: modTargets }); return; }
+    }
     if (execKind === 'module') {
       let any = false;
       for (const mid of targets) any = (await editModule(mid, execText)).ok || any;
@@ -6341,7 +6357,8 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       pushLiveActivity('run', '🧭 여러 칸을 함께 고쳐야 해서 어디를 어떻게 고칠지 계획을 세우는 중…', { session: 'integrated' });
       const focus = { regions: targets.filter((t) => region(t)), modules: [] };
       if (focus.regions.length) pushLiveActivity('run', `🗺 기능 지도: ${focus.regions.map((t) => region(t)?.title || t).join(', ')} 와(과) 이어진 곳만 보고 계획합니다`, { session: 'integrated' });
-      proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}) });
+      // 대화가 정한 칸이 둘 이상이면 direct: 모양만 고치는 일은 서버가 계획 AI 를 다시 부르지 않고 칸마다 같은 지시로 나눈다
+      proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}), ...(focus.regions.length >= 2 ? { direct: true } : {}) });
       if (proj.plan) { proj.plan.uid = `p${Date.now().toString(36)}`; proj.plan.request = proj.plan.request || execText; }
       const steps = proj.plan?.steps || [];
       const pl = proj.plan || {};
@@ -6648,7 +6665,8 @@ async function boot() {
   renderProjects().catch((e) => toast(e.message, true));
   refreshQuotaBadge();
   const s = await api('GET', '/api/settings');
-  if (s.freeMode?.enabled || s.provider === 'cli') state.parallelMode = false;
+  state.aiProvider = s.provider || ''; state.aiFree = !!s.freeMode?.enabled;
+  if (state.aiFree) state.parallelMode = false;
   setPreviewBase(s.previewPort);
   state.layout = await api('GET', '/api/layout');
   state.activeScreenId = activeScreenOf(state.layout).id;

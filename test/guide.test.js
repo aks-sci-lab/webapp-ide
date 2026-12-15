@@ -303,6 +303,11 @@ test('서버: 제작기 AI 대화가 모듈을 켜고 끄고, 모듈 자체를 �
     const ex = await srv.api('POST', '/api/chat/ask', { question: 'AI 채팅 창 테두리를 초록색으로 바꿔 줘', allowExecute: true });
     assert.equal(ex.executeAction, 'module');
     assert.deepEqual(ex.targets, ['aiChat']);
+    // 화면이 지난 대화를 보내지 않아도(새로 고침·대화 기록 요약 뒤) 서버가 보관한 최근 대화가 AI 에게 간다
+    const lastChat = ai.prompts.filter((x) => x.kind === 'chat').pop();
+    assert.match(lastChat.user, /최근 대화/);
+    assert.match(lastChat.user, /타이머 넣어 줘/);
+    assert.match(lastChat.user, /블루투스 빼 줘/);
     // 제작기가 모듈을 고친다: 첫 답은 찾을 글이 없어 다시 묻고, 두 번째로 저장
     const ed = await srv.api('POST', '/api/modules/aiChat/edit', { request: ex.executePrompt });
     assert.equal(ed.attempts, 2);
@@ -371,6 +376,13 @@ test('서버: 🗺 기능 지도 — 코드에서 이어짐을 읽고, 대화·�
     const regionPrompt = ai.prompts.filter((p) => p.kind === 'region').at(-1).user;
     assert.match(regionPrompt, /기능 지도: 이 영역과 이어진 곳/);
     assert.match(regionPrompt, /이벤트 "att:changed"/);
+    // 대화가 고칠 칸을 둘 정했고 모양만 고치는 일이면 계획 AI 를 다시 부르지 않고 칸마다 같은 지시 (동작을 바꾸면 계획 AI)
+    const plansBefore = ai.calls.filter((k) => k === 'plan').length;
+    const dp = await srv.api('POST', '/api/project/plan', { request: '버튼 글자가 흐려서 안 보여요. 진하게 해 주세요', focus: { regions: ['check', 'table'] }, direct: true });
+    assert.equal(dp.direct, true);
+    assert.deepEqual(dp.steps.map((st) => st.target), ['check', 'table']);
+    assert.match(dp.steps[1].prompt, /이 칸\(월별 출결표\)에 해당하는 부분만/);
+    assert.equal(ai.calls.filter((k) => k === 'plan').length, plansBefore, '계획 AI 를 부르지 않음');
 
   } finally {
     srv.stop();

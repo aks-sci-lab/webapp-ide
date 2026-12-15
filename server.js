@@ -12,10 +12,10 @@ import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
 import { find, flatten, ancestors, isContainer, getScreens, stackBreakpoint } from './public/tree.js';
 import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, MODELS, SYSTEM, AI_EFFORT, clipText, clipLines, clipCode } from './lib/ai.js';
-import { analyze, isOverlayHtml, lostIds, withFeatureIds, featureIdsIn } from './lib/features.js';
+import { analyze, isOverlayHtml, lostIds, withFeatureIds, featureIdsIn, carryFeatureIds } from './lib/features.js';
 import { featureDeps, planMove } from './lib/feature-deps.js';
 import {
-  PLAN_SYSTEM, buildPlanPrompt, parsePlan, validateLayoutPlan, normalizeLayoutPlan, buildLayoutFixPrompt, parseLayoutJson,
+  PLAN_SYSTEM, buildPlanPrompt, parsePlan, directPlan, validateLayoutPlan, normalizeLayoutPlan, buildLayoutFixPrompt, parseLayoutJson,
   SHARED_CSS_SYSTEM, buildSharedCssPrompt, addsLayoutCss, plannedLayout, fitLayoutTo, layoutFromRows,
 } from './lib/planner.js';
 import * as gemini from './lib/gemini.js';
@@ -1678,20 +1678,26 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     decisions: await project.readDecisions(),
     modules: planModules,
   });
-  let text = '';
-  try {
-    for await (const ev of runProvider(await getSettings(), { prompt, system: PLAN_SYSTEM, images: userImages }, { purpose: 'plan' })) {
-      if (ev.type === 'final') text = ev.text;
+  // 대화가 고칠 칸을 정했고 모양만 고치는 일이면 계획 AI 를 다시 부르지 않고 칸마다 같은 지시 (lib/planner.js directPlan)
+  const direct = req.body.direct && !userImages.length
+    ? directPlan(request, focus.regions.filter((id) => regions[id]), { titles: Object.fromEntries(flatten(layout).map((e) => [e.region.id, e.region.title || e.region.id])) })
+    : null;
+  let text = direct ? JSON.stringify(direct) : '';
+  if (!direct) {
+    try {
+      for await (const ev of runProvider(await getSettings(), { prompt, system: PLAN_SYSTEM, images: userImages }, { purpose: 'plan' })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+    } catch (err) {
+      throw new Error(errorMessage(err));
     }
-  } catch (err) {
-    throw new Error(errorMessage(err));
   }
   const valid = new Set(['shared:css', ...Object.keys(regions), ...planModules.map((m) => `module:${m.id}`)]);
   const topRegions = new Map();
   for (const sc of (layout.screens?.length ? layout.screens : [{ id: '', regions: layout.regions }])) for (const r of sc.regions || []) topRegions.set(r.id, { title: r.title || r.id, screen: sc.id || '' });
   const planDecisions = await project.readDecisions();
   const { rawLayout, ...parsed } = parsePlan(text, valid, { layout, overlays, features, topRegions, request, decisions: planDecisions });
-  const plan = { request, createdAt: new Date().toISOString(), ...parsed };
+  const plan = { request, createdAt: new Date().toISOString(), ...parsed, ...(direct ? { direct: true } : {}) };
   // 배치가 잘못됐으면(영역 빠짐·겹침 등) 오류를 알려 주고 한 번 더 고치게 한다
   // 새 영역·지울 영역을 반영한 최상위 영역으로 배치를 검사한다
   const base = plannedLayout(layout, { newRegions: plan.newRegions, removeRegions: plan.removeRegions.filter((r) => r.valid).map((r) => r.id), deleteRegions: plan.deleteRegions.filter((r) => r.valid).map((r) => r.id) });
@@ -2400,6 +2406,8 @@ app.post('/api/regions/:id/generate', async (req, res) => {
       const names = needSkills.map((sid) => { const k = SKILLS.find((x) => x.id === sid); return k ? `${k.icon} ${k.title}` : sid; });
       send({ type: 'delta', text: `\n🧩 이 칸이 쓰는 기능을 켰어요: ${names.join(', ')}\n` });
     }
+    // 영역 AI 가 지운 기능 표시(data-feature)를 예전 블록에서 되살린다 (기능 메모·기능 지도가 같은 기능을 따라가게)
+    if (typeof result.candidate.html === 'string' && saved.html) result.candidate.html = carryFeatureIds(saved.html, result.candidate.html);
     const changed = ['html', 'css', 'js'].filter((k) => result.candidate[k] !== saved[k]);
     const memoHave = await project.readDecisions();
     const memo = result.memo.filter((l) => !memoHave.includes(l));
@@ -2652,6 +2660,7 @@ async function chatContext(screenId, inspected, focus = null) {
 
 // 질문 하나를 하네스로 돌린다. save=false 면 대화 기록에 남기지 않는다 (하네스 시험용)
 async function runChat({ question, screenId = '', inspected = null, focus = null, allowExecute = true, history = [], save = true, view = '', device = '', onStage = () => {} }) {
+  if (save) history = await chatHistoryFor(history);
   const harness = await readHarness();
   const { ctx, regionIds } = await chatContext(screenId, inspected, focus);
   if (view === 'layout') ctx.view = { name: 'layout', device: ['tablet', 'mobile'].includes(device) ? device : 'desktop' };
@@ -2684,7 +2693,25 @@ async function runChat({ question, screenId = '', inspected = null, focus = null
   return { ...out, traceId, counts };
 }
 
+// 최근 대화(사람 말·AI 답)만 따로 보관한다. 대화 기록(.chat-memory.json)에는 제작 기록(✓ 칸 완료 …)도 섞여
+// 길어지면 요약·보관되면서 바로 앞의 말까지 빠졌다 (시뮬 2026-12-15: "아까 이어서 고친다고 하셨는데"를 AI 가 몰랐음)
+const CHAT_RECENT_FILE = '.sessions/chat-recent.json';
+const CHAT_RECENT_MAX = 16;
+async function rememberChatTurn(question, answer) {
+  const cur = await readProjectJson(CHAT_RECENT_FILE, []);
+  const next = [...(Array.isArray(cur) ? cur : []), { role: 'user', text: String(question || '').slice(0, 1000) }, { role: 'assistant', text: String(answer || '').slice(0, 1000) }].slice(-CHAT_RECENT_MAX);
+  await writeProjectJson(CHAT_RECENT_FILE, next).catch(() => {});
+}
+// 화면이 보낸 대화가 짧으면(새로 고침·기록 요약 뒤) 보관해 둔 최근 대화를 쓴다
+async function chatHistoryFor(sent = []) {
+  const saved = await readProjectJson(CHAT_RECENT_FILE, []);
+  const list = (Array.isArray(saved) ? saved : []).filter((h) => h && typeof h.text === 'string' && h.text).map((h) => ({ role: h.role === 'user' ? 'user' : 'assistant', text: h.text }));
+  // 화면 쪽 목록 끝에는 지금 질문이 들어 있어 하나를 빼고 센다
+  return list.length > Math.max(0, sent.length - 1) ? list : sent;
+}
+
 async function saveChatTurn(question, screenId, r) {
+  await rememberChatTurn(question, r.answer);
   await chatMemory().append({ kind: 'user', session: 'chat', screen: screenId, text: `💬 ${question}` }, { summarizeFn: aiSummarizePr }).catch(() => {});
   return chatMemory().append({
     kind: 'ai',

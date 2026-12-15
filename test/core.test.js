@@ -10,7 +10,7 @@ import { jsSyntaxError, cssBraceError, rootLayoutProblems, checkRegionOutput } f
 import { parseFiles, parseMemo, normalizeFiles, relatedCss, relatedCode } from '../lib/ai.js';
 import { scopeCss, buildApp } from '../lib/build.js';
 import { layoutFromRows, validateLayoutPlan, parsePlan, addsLayoutCss, fitLayoutTo } from '../lib/planner.js';
-import { analyze, withFeatureIds, removeBlock, insertBlock, isOverlayHtml, lostIds } from '../lib/features.js';
+import { analyze, withFeatureIds, removeBlock, insertBlock, isOverlayHtml, lostIds, carryFeatureIds } from '../lib/features.js';
 import { classifyCss, classifyJs, planMove } from '../lib/feature-deps.js';
 import { Project } from '../lib/project.js';
 import { redact, lineDelta } from '../lib/logger.js';
@@ -813,4 +813,15 @@ test('layout-magic: presets, swap, and adjacent splitter drag', () => {
   assert.equal(classifySmartRequest('결과 칸에 총점 표를 보여 줘').kind, 'feature');
   assert.equal(classifySmartRequest('그래프 칸을 오른쪽으로 옮겨 줘').kind, 'layout');
   assert.equal(classifySmartRequest('위쪽 칸을 좀 더 넓게').kind, 'layout');
+});
+
+test('기능 표시: 영역 AI 가 지운 data-feature 를 같은 id·같은 이름표·같은 자리로 되살린다', () => {
+  const old = '<div data-feature="f-aaaaaa" id="x-list"><ul></ul></div>\n<p data-feature="f-bbbbbb">안내</p>\n<button data-feature="f-cccccc" id="x-go">시작</button>';
+  const neu = '<div id="x-list" class="big"><ul></ul></div>\n<p>안내 글을 고침</p>\n<button id="x-go">▶ 시작</button>';
+  const out = carryFeatureIds(old, neu);
+  assert.deepEqual(analyze(out).blocks.filter((b) => b.tag !== '#text').map((b) => b.fid), ['f-aaaaaa', 'f-bbbbbb', 'f-cccccc']);
+  // 이미 붙어 있으면 그대로, 새로 생긴 블록은 비워 둔다(제작기가 새 ID 를 붙임)
+  const kept = '<div data-feature="f-aaaaaa" id="x-list"></div>\n<section id="new-one">새 기능</section>';
+  assert.equal(carryFeatureIds(old, kept).match(/data-feature/g).length, 1);
+  assert.equal(carryFeatureIds('', neu), neu);
 });

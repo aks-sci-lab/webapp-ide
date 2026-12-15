@@ -63,7 +63,8 @@ export function normalizePart(raw, src = 'me') {
     else if (f === 'items' || f === 'actions' || f === 'cols') {
       const list = strList(v);
       if (list.length) p[f] = list;
-      else if (d[f]) p[f] = d[f];
+      // 강조 카드의 단추는 AI 가 고른 뼈대에는 채우지 않고(할 일 없는 '바로가기' 단추가 생겼음 — 시뮬 2026-12-15), 사람이 일부러 비운 것도 그대로 둔다
+      else if (d[f] && !(t === 'hero' && f === 'items' && (p.src === 'ai' || Array.isArray(v)))) p[f] = d[f];
     } else {
       const s = str(v, f === 'text' ? 60 : 40);
       if (s) p[f] = s;
@@ -220,7 +221,7 @@ export function skeletonPromptSection(region, components = []) {
 - 부품 바깥 요소에 적힌 class(cmp-…)를 꼭 붙이고, 안쪽 모양은 디자인 토큰(var(--…))과 공통 모양 클래스(.ui-…)로만 만드세요.
 - 아래 "같은 공통 부품의 기존 코드"가 있으면 그 마크업·class 를 그대로 따라 하고, 글자만 이 영역에 맞게 바꾸세요.\n`
     : '';
-  return `\n## 화면 뼈대 (사용자가 레이아웃에서 그린 모양)\n위에서 아래 순서대로 이 부품들이 화면에 보이게 만드세요. 글자는 예시이므로 요구사항에 맞게 다듬어도 되지만, 부품의 종류·순서·개수는 지켜 주세요. 다만 켜 둔 모듈의 mount(app.timer·app.light·app.pulse·app.motion·app.sound 등)가 시작·멈춤 버튼·큰 숫자 같은 조작부를 이미 그려 주면, 뼈대의 같은 버튼을 따로 만들지 말고 모듈 것을 쓰세요 (모듈이 그리는 부품에는 개수 규칙이 적용되지 않습니다).\n${skeletonSpec(parts, comps)}\n${rule}`;
+  return `\n## 화면 뼈대 (사용자가 레이아웃에서 그린 모양)\n위에서 아래 순서대로 이 부품들이 화면에 보이게 만드세요. 글자는 예시이므로 요구사항에 맞게 다듬어도 되지만, 부품의 종류·순서·개수는 지켜 주세요. 다만 켜 둔 모듈이 이미 그려 주는 것은 뼈대에 있어도 따로 만들지 말고 그 자리에 모듈 mount 를 두세요 (모듈이 그리는 부품에는 개수 규칙이 적용되지 않습니다): 시작·멈춤 버튼·큰 숫자(app.timer·app.light·app.pulse·app.motion·app.sound 등), 장치 찾기·연결 버튼(app.ble.mount 의 ＋ 장치 추가), 수업 코드 넣는 칸·연결 버튼(app.board·app.ai 가 스스로 묻고 연결 — 뼈대에 '수업 코드' 입력칸이 있으면 그 자리에 연결 상태와 app.board.setup()·app.ai.setup() 을 부르는 단추만), 채팅 입력칸·보내기 버튼(app.ai.mount). 뼈대의 단추 가운데 요청·기능 목록에 할 일이 없는 것(예: '바로가기')은 이 앱에 맞는 할 일(다른 화면·칸으로 가기 등)을 붙이고, 붙일 일이 없으면 빼세요 — 눌러도 아무 일이 없는 단추는 만들지 마세요.\n${skeletonSpec(parts, comps)}\n${rule}`;
 }
 
 // ───────────── ⭐ 공통 부품 (피그마의 컴포넌트처럼) ─────────────
@@ -332,7 +333,7 @@ export const SKELETON_KINDS_HELP = Object.entries(PART_KINDS)
 export const SKELETON_SYSTEM = `당신은 UI 와이어프레임 디자이너입니다. 웹앱 영역 하나에 들어갈 화면 부품을 위에서 아래 순서로 고릅니다.
 쓸 수 있는 부품 종류(t)와 값:
 ${SKELETON_KINDS_HELP}
-items·actions·cols 는 짧은 한국어 글자 배열, rows·n·per 는 숫자입니다. 3~7개 부품을 고르고, 글자는 실제 앱에 보일 말로 쓰세요.
+items·actions·cols 는 짧은 한국어 글자 배열, rows·n·per 는 숫자입니다. 3~7개 부품을 고르고, 글자는 실제 앱에 보일 말로 쓰세요. 단추 글은 누르면 실제로 할 일로 쓰고(예: '측정 시작', '칠판으로 보내기'), '바로가기'처럼 할 일을 모르는 말은 쓰지 마세요.
 반드시 JSON 배열만 출력하세요. 예: [{"t":"sec","text":"오늘 출결"},{"t":"stats","items":["출석","결석","지각"]}]`;
 
 export function parsePartsResponse(text) {
