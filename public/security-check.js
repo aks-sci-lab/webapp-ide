@@ -611,6 +611,16 @@ const SURNAMES = new Set([...'김이박최정강조윤장임한오서신권황�
 const looksLikePerson = (v) => KOREAN_NAME.test(v) && SURNAMES.has(v[0]) && !NOT_NAME.has(v);
 const NOT_NAME = new Set(['저장', '삭제', '취소', '확인', '추가', '수정', '시작', '멈춤', '다시', '닫기', '열기', '이름', '번호', '학번', '점수', '합계', '평균', '순위', '등급', '국어', '수학', '영어', '과학', '사회', '역사', '도덕', '음악', '미술', '체육', '기술', '가정', '정보', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일', '오전', '오후', '출석', '결석', '지각', '조퇴', '남자', '여자', '전체', '선택', '없음', '완료', '진행', '대기', '오늘', '내일', '어제', '이번주', '다음', '이전', '처음', '마지막', '불러오기', '내보내기', '설정', '도움말', '모둠', '자리', '타이머', '메모', '학년', '반']);
 
+// 불러온 파일 확인 고치는 법: 이 앱 코드가 실제로 꺼내 쓰는 이름으로 예를 든다 (예전엔 모든 앱에 obj.students 예시)
+export function importFixText(varName, scopeText = '') {
+  const v = String(varName).replace(/\$/g, '\\$');
+  const props = [...new Set([...String(scopeText).matchAll(new RegExp(`${v}\\??\\.(\\w+)`, 'g'))].map((m) => m[1]).filter((p) => !/^(kind|type|app|version|format|magic|length)$/.test(p)))];
+  const ex = props.length
+    ? props.slice(0, 2).map((p) => `${varName}.${p} 가 있어야 할 모양(목록이면 Array.isArray, 숫자면 Number.isFinite, 글이면 typeof … === "string")인지`).join(', ')
+    : `${varName} 안의 값이 있어야 할 모양(목록이면 Array.isArray, 숫자면 Number.isFinite, 글이면 typeof … === "string")인지`;
+  return `불러온 ${varName} 를 쓰기 전에 ${ex} 확인하세요. 맞지 않으면 "이 앱의 파일이 아니에요" 라고 알리고 멈추세요.`;
+}
+
 export function createSecurityChecker(acorn) {
   function parseJs(code, isModule) {
     const opts = { ecmaVersion: 'latest', locations: true, allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true };
@@ -813,12 +823,19 @@ export function createSecurityChecker(acorn) {
       const shallow = new RegExp(`${v}\\??\\.(kind|type|app|version|format|magic)\\b|!\\s*${v}\\b|${v}\\s*(===|!==|==|!=)|${v}\\s+instanceof`);
       const adopts = new RegExp(`Object\\.assign\\([^,]+,\\s*${v}|\\.\\.\\.${v}\\b|=\\s*${v}(\\.\\w+)*\\s*[;,\\n)]|(setItem|\\.set|\\.persist)\\([^,]+,\\s*(JSON\\.stringify\\()?${v}`);
       if (deep.test(scopeText)) return;
+      // 불러온 것을 바로 쓰지 않고 바꾸는 함수(toEntry·cleanData 같은)에 넘긴 뒤 그 결과가 없으면 멈추는 것도 확인으로 본다
+      // (2026-12-15 시뮬레이션: 이미 걸러 쓰는 칸을 🔴 로 잡아, AI 에게 고치게 해도 경고가 남았음)
+      const convNames = [
+        ...[...scopeText.matchAll(new RegExp(`\\b(?:const|let|var)\\s+(\\w+)\\s*=\\s*(?:await\\s+)?[\\w.]+\\(\\s*${v}\\b`, 'g'))].map((m) => m[1]),
+        ...[...scopeText.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=[^;\n]*\b\w*(?:valid|check|sanit|normal|clean|schema)\w*\(/gi)].map((m) => m[1]),
+      ];
+      if (convNames.some((c) => new RegExp(`if\\s*\\(\\s*!\\s*${c}\\b|if\\s*\\(\\s*${c}\\s*(?:===|==)\\s*null`).test(scopeText))) return;
       if (!adopts.test(scopeText) && !/\.(set|setItem|emit)\(/.test(scopeText)) return;
       push({
         level: shallow.test(scopeText) ? 'medium' : 'high', category: 'import', ...where,
         title: shallow.test(scopeText) ? '파일 종류만 확인하고, 안에 든 값은 확인하지 않고 그대로 씁니다' : '불러온 파일 내용을 전혀 확인하지 않고 그대로 씁니다',
         detail: '목록이 있어야 할 자리에 글자가, 숫자 자리에 긴 HTML 이 들어 있는 파일을 불러오면 앱이 멈추거나 저장된 자료가 망가지고, 화면에 그 값을 넣는 곳에서 코드가 실행될 수 있습니다.',
-        fix: `불러온 ${varName} 의 각 값이 기대한 모양인지 확인한 뒤 쓰세요. 예: Array.isArray(${varName}.students) && ${varName}.students.every(s => typeof s.name === "string"). 맞지 않으면 "이 앱의 백업 파일이 아닙니다" 라고 알리고 멈추세요.`,
+        fix: importFixText(varName, scopeText),
       });
     }
     return { storageWrites };

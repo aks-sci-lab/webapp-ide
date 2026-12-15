@@ -2671,7 +2671,8 @@ async function saveChatTurn(question, screenId, r) {
     screen: screenId,
     text: r.answer,
     replyType: r.replyType,
-    options: r.replyType === 'execute' ? [] : r.options,
+    // 바로 하는 답에 붙은 뒷일 선택지(예: "끝나면 ○○도 고칠까요?")도 남긴다 — 예전엔 버려져 화면에 안 나왔음
+    options: r.options,
     harness: { traceId: r.traceId, attempts: r.attempts, checks: r.checks.map(({ id, label, status, note }) => ({ id, label, status, note })) },
   }, { summarizeFn: aiSummarizePr }).catch(() => null);
 }

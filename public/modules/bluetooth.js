@@ -518,7 +518,7 @@ const RUNTIME = String.raw`(() => {
       if (!dragging) {
         list.innerHTML = all.map((r) => {
           const v = view(r);
-          return '<li class="ide-ble-card" data-id="' + esc(r.id) + '" data-status="' + r.status + '" style="--ble-c:' + r.color + '">' +
+          return '<li class="ide-ble-card" data-id="' + esc(r.id) + '" data-status="' + esc(r.status) + '" style="--ble-c:' + esc(r.color) + '">' +
             '<span class="ide-ble-grip" title="끌어서 순서 바꾸기" aria-hidden="true">⠿</span>' +
             '<button type="button" class="ide-ble-main" data-ble="open" aria-label="' + esc(v.label) + ' 자세히">' +
               '<span class="ide-ble-dot"></span><span class="ide-ble-name">' + esc(v.label) + '</span>' +

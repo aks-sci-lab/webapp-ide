@@ -4782,18 +4782,37 @@ $('#btnNewProject').addEventListener('click', async () => {
 
 // 🛡 보안 점검 (도구 메뉴 · 내보내기 · 가져오기)
 import { initSecurityPanel, showSecurityDialog, securitySummaryHtml, bindSummary } from './security-panel.js';
+import { securityFixPrompt } from './security-check.js';
 // 🧪 점검용 예시 자료 (도구 메뉴 · 점검 결과 화면)
 import { initSeedPanel } from './seed-panel.js';
 initSeedPanel();
-initSecurityPanel({
+const securityHooks = {
+  // 🛡 보안 문제 고치기: 창이 닫힌 뒤에도 대화칸에서 진행·결과를 보고, 끝나면 다시 점검해 남은 것을 알려 준다
+  // (예전엔 칸에 보라 테두리만 생기고 끝났는지·고쳐졌는지 알 길이 없었음)
   fixRegion: async (id, request) => {
     if (!region(id)) return toast(`영역 ${id} 을(를) 찾지 못했습니다`, true);
-    try { await select(id); } catch {}
-    await generateRegion(id, request, '🛡 보안 점검 자동 수정', { review: state.reviewMode });
+    const name = regionName(id);
+    setView('preview');
+    setLiveState('보안 문제 고치는 중…', true);
+    pushLiveActivity('run', `🛡 "${name}" 칸의 보안 문제를 AI 가 고치는 중… (1~3분)`, { session: 'integrated' });
+    let res;
+    try { res = await generateRegion(id, request, '🛡 보안 점검 자동 수정', { review: state.reviewMode }); } catch (e) { res = { ok: false, error: e.message }; }
     reloadPreview();
+    if (!res?.ok) {
+      pushLiveActivity('err', `✗ "${name}" 칸의 보안 문제를 고치지 못했어요: ${res?.error || '까닭을 알 수 없어요'}`, { retry: () => securityHooks.fixRegion(id, request) });
+      setLiveState('대기 중', false);
+      return;
+    }
+    const after = await api('GET', '/api/security-check?built=1').catch(() => null);
+    const left = (after?.findings || []).filter((f) => f.region === id && !f.builtin && f.level !== 'low');
+    if (left.length) {
+      pushLiveActivity('err', `⚠ "${name}" 칸을 고쳤지만 보안 점검에 ${left.length}건이 아직 남았어요: ${left[0].title}`, { retry: () => securityHooks.fixRegion(id, securityFixPrompt(left)), retryLabel: '↻ 남은 것 한 번 더 고치기' });
+    } else pushLiveActivity('ok', `✓ "${name}" 칸의 보안 문제를 고쳤어요. 다시 점검해 보니 이 칸에는 남은 문제가 없어요.`, { session: 'integrated' });
+    setLiveState('대기 중', false);
   },
   regionName: (id) => (region(id) ? regionName(id) : id),
-});
+};
+initSecurityPanel(securityHooks);
 
 $('#btnImport').addEventListener('click', () => $('#importFile').click());
 $('#importFile').addEventListener('change', async (ev) => {
@@ -5622,6 +5641,18 @@ function setLiveState(text, active = false) {
   b.style.background = active ? 'var(--accent)' : '';
   b.style.color = active ? '#fff' : '';
 }
+// 할 일이 끝났을 때의 표시: 실행을 기다리는 계획이 있으면 "대기 중" 이 아니라 "계획 확인 기다림"
+// (2026-12-15 시뮬레이션: 계획이 나온 뒤 배지가 "대기 중" 으로 바뀌어 끝난 줄 알고 8분 동안 승인하지 않음)
+function planWaiting() {
+  const pl = proj.plan;
+  if (!pl?.uid || pl.ran) return false;
+  return Boolean((pl.steps || []).length || [...(pl.newRegions || []), ...(pl.deleteRegions || []), ...(pl.removeRegions || []), ...(pl.featureMoves || [])].some((x) => x.enabled) || pl.layout?.enabled);
+}
+function idleLiveState() {
+  const waiting = planWaiting();
+  setLiveState(waiting ? '🙋 계획 확인 기다림' : '대기 중', waiting);
+  $('#plStateBadge')?.classList.toggle('waiting', waiting);
+}
 // 펼쳐 둔 작업 기록 묶음 (다시 그려도 펼친 채로)
 const openWorklogs = new Set();
 document.addEventListener('toggle', (ev) => {
@@ -5816,6 +5847,7 @@ document.addEventListener('click', async (ev) => {
       markPlan(proj.plan?.uid || planUidOf(liveActivities[aiIdx]?.options), 'cancelled');
       proj.plan = null;
       pushLiveActivity('ok', '✕ 계획을 취소했어요. 아무것도 바꾸지 않았습니다.', { session: 'integrated' });
+      idleLiveState();
       return;
     }
     if (opt.action === 'focus-input') {
@@ -5823,6 +5855,8 @@ document.addEventListener('click', async (ev) => {
       if (inp) { inp.value = ''; inp.focus(); inp.placeholder = '💬 수정 계획의 방향을 어떻게 바꿀지 적어 주세요…'; }
       return;
     }
+    // 고치는 중에 다음 선택지를 누르면 두 일이 겹친다 → 끝난 뒤에 누르게
+    if (proj.running || $('#btnPreviewPromptRun')?.disabled) return toast('지금 고치는 중이에요. 끝난 뒤에 눌러 주세요', true);
     // 되묻는 답에서 미뤄 둔 기능 켜기는 이 선택지를 고를 때 함께 한다
     (async () => {
       if (opt.modules?.length) await applyModuleChanges(opt.modules);
@@ -5899,7 +5933,7 @@ function startPlanRun(startText) {
     markPlan(pl.uid, 'ran');
     pushLiveActivity('err', `✗ 계획 실행 오류: ${e.message}`, { retry: () => retryPlanSteps(pl, (pl.steps || []).filter((s) => s.enabled && s.valid).map((s) => ({ s }))) });
     toast(e.message, true);
-  }).finally(() => { setLiveState('대기 중', false); renderLivePanel(); });
+  }).finally(() => { idleLiveState(); renderLivePanel(); });
 }
 // ↻ 계획에서 못 고친 단계만 다시: 새 계획으로 세워 같은 길(실행 → 고친 뒤 점검)로 돌린다
 function retryPlanSteps(pl, failedSteps) {
@@ -6246,6 +6280,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         ] : [],
       });
       if (runNow) await startPlanRun(`⚡ 묻지 않고 바로 실행해요 — ${nWork}가지를 고치는 중…`);
+      else if (nWork) toast('🙋 고칠 계획이 나왔어요. 대화칸의 "이 계획대로 실행"을 눌러야 고치기 시작해요');
       return;
     }
     reloadPreview();
@@ -6293,7 +6328,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
     pushLiveActivity('err', `✗ 오류: ${e.message}`, { retry: () => runPreviewPrompt({ overrideText: text, overrideMode: forceMode }), retryLabel: '↻ 같은 말 다시 보내기' });
     toast(e.message, true);
   }
-  setLiveState('대기 중', false);
+  idleLiveState();
   btn.disabled = false;
 }
 $('#btnPreviewPromptRun')?.addEventListener('click', runPreviewPrompt);
