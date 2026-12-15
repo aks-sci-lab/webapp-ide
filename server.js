@@ -59,7 +59,7 @@ import { ensureSemanticTokens } from './public/tokens.js';
 import { componentRefSection } from './lib/component-ref.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
-  DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist,
+  DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist, distributeBatches, agreedSoFar,
   checkDistributePlan, PLAN_REVIEW_SYSTEM, buildPlanReviewPrompt, parsePlanReview, applyPlanReview,
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
@@ -233,7 +233,8 @@ const DEFAULT_SETTINGS = {
   localUrl: local.PRESETS.lmstudio,
   localModel: '',
   localKey: '',
-  cliPreset: 'codex',
+  cliPreset: '', // 비어 있으면 이 컴퓨터에 깔린 CLI 를 고른다 (getSettings → defaultCliPreset)
+  cliTimeoutMin: cli.CLI_TIMEOUT_MIN.default, // 구독 CLI 답을 기다리는 시간(분)
   cliCommand: '',
   cliArgs: '',
   cliModel: '',
@@ -254,12 +255,19 @@ const DEFAULT_SETTINGS = {
   prices: {}, // 모델별 1백만 토큰당 가격(입력/출력, 달러) — 사용량 화면의 비용 추정용
 };
 
+// CLI 를 아직 고른 적이 없으면 이 컴퓨터에 깔린 것 가운데 하나 (예전엔 늘 codex 라서, 깔리지 않은 Codex 가 "✓ 사용 중" 으로 먼저 골라져 있었음)
+function defaultCliPreset() {
+  return ['claude', 'codex', 'gemini', 'agy'].find((id) => cli.CLI_PRESETS[id] && cli.cliPresent({ preset: id })) || 'claude';
+}
 async function getSettings() {
+  let s;
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(await fs.readFile(SETTINGS_PATH, 'utf8')) };
+    s = { ...DEFAULT_SETTINGS, ...JSON.parse(await fs.readFile(SETTINGS_PATH, 'utf8')) };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    s = { ...DEFAULT_SETTINGS };
   }
+  if (!s.cliPreset) s.cliPreset = defaultCliPreset();
+  return s;
 }
 async function saveSettings(s) {
   await fs.writeFile(SETTINGS_PATH, JSON.stringify(s, null, 2), 'utf8');
@@ -399,7 +407,8 @@ app.get('/api/settings', wrap(async (req, res) => {
     localUrl: s.localUrl,
     localModel: s.localModel,
     localPresets: local.PRESETS,
-    cliPreset: s.cliPreset || 'codex',
+    cliPreset: s.cliPreset,
+    cliTimeoutMin: cli.cliTimeoutMs(s) / 60000,
     cliCommand: s.cliCommand || '',
     cliArgs: s.cliArgs || '',
     cliModel: cli.cleanCliModel(s.cliModel),
@@ -432,6 +441,7 @@ app.put('/api/settings', wrap(async (req, res) => {
   for (const k of ['geminiModel', 'localUrl', 'localModel', 'cliPreset', 'cliCommand', 'cliArgs', 'cliModel']) {
     if (typeof b[k] === 'string') s[k] = b[k].trim();
   }
+  if (b.cliTimeoutMin !== undefined && Number(b.cliTimeoutMin) > 0) s.cliTimeoutMin = cli.cliTimeoutMs({ cliTimeoutMin: b.cliTimeoutMin }) / 60000;
   // CLI 모델 칸에 주소(예: LM Studio http://localhost:1234/v1)가 잘못 들어오면 버림 → CLI 기본 모델
   s.cliModel = cli.cleanCliModel(s.cliModel);
   if (typeof b.apiKey === 'string') s.apiKey = b.apiKey.trim();
@@ -1037,12 +1047,46 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const layout = await project.getLayout();
   const leaves = flatten(layout).filter((e) => !isContainer(e.region)).map((e) => e.region);
   if (!leaves.length) throw new Error('캔버스에 영역이 없습니다. 먼저 영역을 배치하세요');
-  const prompt = buildDistributePrompt({ workload, layout, existingChecklist: wf.checklist || [], decisions: await project.readDecisions(), skillsSection: skillsPromptSection(await project.readSkills().catch(() => null)) });
-  let text = '';
-  for await (const ev of runProvider(await getSettings(), { prompt, system: DISTRIBUTE_PROMPTS_SYSTEM }, { purpose: 'plan' })) {
-    if (ev.type === 'final') text = ev.text;
+  const decisions = await project.readDecisions();
+  const skillsSec = skillsPromptSection(await project.readSkills().catch(() => null));
+  // 칸이 많으면 화면 차례대로 묶어 나눠 묻는다 (한 답이 너무 커서 시간 초과로 멈추지 않게).
+  // 끝난 묶음은 workflow.json 에 적어 두어, 중간에 멈췄다가 "이어서 만들기" 를 누르면 남은 묶음만 묻는다
+  const batches = distributeBatches(layout);
+  const distKey = crypto.createHash('sha1').update(JSON.stringify([workload, decisions, leaves.map((r) => [r.id, r.title || '', r.summary || ''])])).digest('hex').slice(0, 16);
+  const done = batches.length > 1 && wf.distPartial?.key === distKey && Array.isArray(wf.distPartial.done) ? wf.distPartial.done.slice(0, batches.length) : [];
+  for (let bi = 0; bi < batches.length; bi++) {
+    if (done[bi]?.prompts?.length) continue;
+    const batch = batches.length > 1 ? { ids: batches[bi], index: bi, total: batches.length, agreed: agreedSoFar(done.slice(0, bi)) } : null;
+    const prompt = buildDistributePrompt({ workload, layout, existingChecklist: wf.checklist || [], decisions, skillsSection: skillsSec, batch });
+    const stable = batch ? prompt.slice(0, prompt.indexOf('\n# 이번 차례에 쓸 칸')) : undefined;
+    let part = null;
+    let lastErr = null;
+    // JSON 을 못 읽으면 무엇이 틀렸는지 알려 주고 한 번 더 묻는다 (하네스 규칙)
+    for (let attempt = 0; attempt < 2 && !part; attempt++) {
+      let text = '';
+      const ask = attempt ? `${prompt}\n\n# 앞 답의 문제\n${lastErr.message}. 다른 말 없이 위 출력 형식의 JSON 만 다시 써 주세요.` : prompt;
+      for await (const ev of runProvider(await getSettings(), { prompt: ask, system: DISTRIBUTE_PROMPTS_SYSTEM, ...(stable && !attempt ? { stable } : {}) }, { purpose: 'plan' })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+      try {
+        part = parseDistributeResponse(text, batches[bi]);
+        if (!part.prompts.length) throw new Error('이번 차례 칸의 지시(prompts)가 하나도 없습니다');
+      } catch (e) {
+        part = null;
+        lastErr = e;
+      }
+    }
+    if (!part) throw lastErr;
+    stillHere();
+    done[bi] = part;
+    // 여러 묶음일 때만 적어 둔다 (한 번에 묻는 작은 앱은 예전처럼 다시 물음)
+    if (batches.length > 1) await workflowStore().write({ distPartial: { key: distKey, done } });
   }
-  const dist = parseDistributeResponse(text, leaves.map((r) => r.id));
+  const dist = {
+    summary: done.map((d) => d.summary).filter(Boolean).join('\n'),
+    prompts: done.flatMap((d) => d.prompts),
+    checklist: done.flatMap((d) => d.checklist).map((f, i) => ({ ...f, id: `feat-${i + 1}` })),
+  };
   // 계획 점검: 지시 글만 보고 짝 안 맞는 이벤트·빠진 칸을 찾고, 계획을 쓴 모델과 따로 '주 모델'이 한 번 검토해 덧붙인다
   // (설정에서 계획을 가벼운 모델로 보내도 검토는 주 모델이 한다. settings.planReview === false 면 건너뜀)
   const skillsNow = await project.readSkills().catch(() => null);
@@ -1077,6 +1121,7 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const updated = await workflowStore().write({
     step: 4,
     workload,
+    distPartial: null,
     distributed: dist.prompts,
     checklist: dist.checklist.length ? dist.checklist : wf.checklist,
     deployReady: false,
@@ -1839,7 +1884,7 @@ async function* callSingleProvider(settings, ctx, meta) {
   const inner = {
     gemini: () => gemini.generate({ ...safeCtx, apiKey: geminiKey(settings), model: settings.geminiModel, signal }),
     local: () => local.generate({ ...safeCtx, baseUrl: settings.localUrl, apiKey: localKey(settings), model: settings.localModel, signal }),
-    cli: () => cli.generate({ ...safeCtx, preset: settings.cliPreset, command: settings.cliCommand, args: settings.cliArgs, model: settings.cliModel, effort: AI_EFFORT, cwd: project?.root || here, signal }),
+    cli: () => cli.generate({ ...safeCtx, preset: settings.cliPreset, command: settings.cliCommand, args: settings.cliArgs, model: settings.cliModel, effort: AI_EFFORT, cwd: project?.root || here, signal, timeoutMs: cli.cliTimeoutMs(settings) }),
     claude: () => generate({ ...safeCtx, apiKey: settings.apiKey, model: settings.model, signal }),
     training: () => training.relay({ ...safeCtx, purpose: meta.purpose, region: meta.region, project: project ? path.basename(project.root) : '', signal }), // [연수 모드]
   }[settings.provider]();

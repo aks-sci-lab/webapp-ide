@@ -592,6 +592,8 @@ async function startBuild() {
     clearInterval(progTimer);
     G.building = false;
     G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
+    // 진행 목록이 오류 글로 바뀌기만 해서, 다른 곳을 보던 선생님이 한참 뒤에 알던 것: 알림도 함께 띄운다
+    if (e.name !== 'AbortError') toast('😥 만들다가 멈췄어요. 아래 창의 "이어서 만들기"로 계속할 수 있어요', true);
     render();
   }
 }
@@ -657,6 +659,7 @@ export async function guideResume(run) {
     clearInterval(progTimer);
     G.building = false;
     G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
+    if (e.name !== 'AbortError') toast('😥 또 멈췄어요. 아래 창에서 다시 이어서 만들 수 있어요', true);
     render();
   }
 }

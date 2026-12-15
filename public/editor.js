@@ -1866,6 +1866,9 @@ async function runPlan() {
   proj.runLog = '';
   renderInspector();
   let ok = 0;
+  // 못 한 단계: 끝난 뒤 "✓ 계획대로 고쳤어요" 대신 무엇이 빠졌는지 알려 주고 ↻ 다시 하기를 붙인다
+  const failed = [];
+  const failStep = (s, error) => failed.push({ s, title: region(s?.target)?.title || stepTarget(s), error: String(error || '') });
   // 여러 영역을 한꺼번에 바꾸므로 실행 전 프로젝트 전체를 스냅샷으로 남긴다 (🕘 스냅샷에서 통째로 되돌리기)
   try {
     await api('POST', '/api/snapshots', { label: `계획 실행 전: ${projectRequest.slice(0, 60)}`, auto: true });
@@ -1874,7 +1877,7 @@ async function runPlan() {
     projLog(`<span class="err">✗ 스냅샷 저장 실패: ${esc(e.message)} — 실행을 멈춥니다</span>\n`);
     proj.running = false;
     renderInspector();
-    return { ok: 0, verify: null };
+    return { ok: 0, verify: null, total: 1, failed: [{ title: '고치기 전 백업', error: e.message }] };
   }
   // 화면 재구성(새 영역 → 기능 옮기기 → 빈 영역 지우기 → 배치)을 먼저: 이후 영역 작업이 새 구조·칸 크기를 알고 진행한다
   const reorg = {
@@ -1906,6 +1909,7 @@ async function runPlan() {
       fitCanvas();
     } catch (e) {
       proj.status.layout = 'error';
+      failed.push({ title: '화면 짜임 바꾸기', error: e.message });
       projLog(`<span class="err">✗ 화면 재구성: ${esc(e.message)}</span>\n`);
     }
   }
@@ -1918,9 +1922,10 @@ async function runPlan() {
   for (const { s, i } of moduleSteps) {
     proj.status[i] = 'running';
     projLog(`⏳ ${esc(stepTarget(s))} …\n`);
-    const res = await editModule(s.target.slice(7), s.prompt);
+    const res = await editModule(s.target.slice(7), s.prompt, { quietFail: true });
     proj.status[i] = res.ok ? 'done' : 'error';
     if (res.ok) ok++;
+    else failStep(s, res.error);
     projLog(res.ok ? `<span class="ok">✓ ${esc(stepTarget(s))} 완료</span>\n` : `<span class="err">✗ ${esc(stepTarget(s))}: ${esc(res.error)}</span>\n`);
   }
 
@@ -1936,6 +1941,7 @@ async function runPlan() {
     }
     proj.status[i] = res.ok ? 'done' : 'error';
     if (res.ok) ok++;
+    else failStep(s, res.error);
     projLog(res.ok ? `<span class="ok">✓ ${esc(stepTarget(s))} 완료</span>\n` : `<span class="err">✗ ${esc(stepTarget(s))}: ${esc(res.error)}</span>\n`);
   }
 
@@ -1944,6 +1950,7 @@ async function runPlan() {
   let stepNo = 0;
   const runOneRegionStep = async ({ s, i }) => {
     if (!region(s.target)) {
+      failed.push({ title: stepTarget(s), error: '고칠 칸을 찾지 못했어요' });
       projLog(`<span class="err">✗ ${esc(stepTarget(s))}: 영역이 없어 건너뜀</span>\n`);
       return;
     }
@@ -1956,6 +1963,7 @@ async function runPlan() {
     const res = await generateRegion(s.target, s.prompt, projectRequest);
     proj.status[i] = res.ok ? 'done' : 'error';
     if (res.ok) ok++;
+    else failStep(s, res.error);
     projLog(res.ok ? `<span class="ok">✓ [영역 세션] ${esc(stepTarget(s))} 완료</span>\n` : `<span class="err">✗ [영역 세션] ${esc(stepTarget(s))}: ${esc(res.error)}</span>\n`);
   };
 
@@ -1996,7 +2004,7 @@ async function runPlan() {
   setLiveState('대기 중', false);
   reloadPreview();
   renderAll();
-  return { ok, verify: vr };
+  return { ok, verify: vr, failed, total: activeSteps.length + (reorganized ? 1 : 0) };
 }
 
 let wfProgTimer = null;
@@ -5035,14 +5043,17 @@ $('#btnSettings').addEventListener('click', async () => {
     </label>
     <div id="secCli" style="display:grid;gap:10px">
       <div id="cliDetectList" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="muted small-note">설치된 CLI 확인 중…</span></div>
-      <label>CLI 프리셋
+      <label>쓸 AI 프로그램
         <select id="setCliPreset">${(Object.values(s.cliPresets || {}).length ? Object.values(s.cliPresets) : [
           { id: 'codex', label: 'OpenAI Codex CLI (codex)' },
           { id: 'claude', label: 'Claude Code (claude)' },
           { id: 'gemini', label: 'Gemini CLI (gemini)' },
           { id: 'agy', label: 'Antigravity CLI (agy)' },
           { id: 'custom', label: '커스텀 CLI 명령' },
-        ]).map((p) => `<option value="${esc(p.id)}" ${p.id === (s.cliPreset || 'codex') ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>
+        ]).map((p) => `<option value="${esc(p.id)}" ${p.id === s.cliPreset ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>
+      </label>
+      <label>답을 기다리는 시간 <span class="muted">(칸이 많은 큰 앱은 한 번 묻는 데 몇 분 걸릴 수 있어요)</span>
+        <select id="setCliTimeout">${[5, 10, 20, 30].map((m) => `<option value="${m}" ${Number(s.cliTimeoutMin || 10) === m ? 'selected' : ''}>${m}분${m === 10 ? ' (기본)' : ''}</option>`).join('')}</select>
       </label>
       <label>모델 이름 <span class="muted">(선택 — 비우면 해당 CLI 기본 구독 모델 사용)</span>
         <input type="text" id="setCliModel" class="mono" value="${esc(s.cliModel || '')}" placeholder="비워 두면 됩니다 (예: sonnet, gemini-2.5-pro)" autocomplete="off" spellcheck="false">
@@ -5050,11 +5061,11 @@ $('#btnSettings').addEventListener('click', async () => {
       </label>
       <details><summary class="muted small-note" style="cursor:pointer">고급: 실행 명령 · 인자 직접 지정</summary>
         <div style="display:grid;gap:6px;margin-top:6px">
-          <label>명령어 <input type="text" id="setCliCommand" class="mono" autocomplete="off" value="${esc(s.cliCommand || '')}" placeholder="비우면 프리셋 기본 명령 사용"></label>
-          <label>인자 <input type="text" id="setCliArgs" class="mono" autocomplete="off" value="${esc(s.cliArgs || '')}" placeholder="비우면 프리셋 기본 인자 사용 (stdin 파이프)"></label>
+          <label>명령어 <input type="text" id="setCliCommand" class="mono" autocomplete="off" value="${esc(s.cliCommand || '')}" placeholder="비워 두면 됩니다"></label>
+          <label>인자 <input type="text" id="setCliArgs" class="mono" autocomplete="off" value="${esc(s.cliArgs || '')}" placeholder="비워 두면 됩니다"></label>
         </div>
       </details>
-      <p class="muted small-note" style="margin:0">이미 구독 중인 CLI 계정을 사용해 별도 API 비용 없이 로컬에서 바이브 코딩합니다. (병렬 실행은 자동으로 순차 모드로 제한됩니다)</p>
+      <p class="muted small-note" style="margin:0">이 컴퓨터에 설치하고 로그인한 AI 프로그램(구독 계정)으로 앱을 만듭니다. 따로 키나 요금을 넣지 않아요. (여러 칸을 한꺼번에 만들지 않고 차례로 만듭니다)</p>
     </div>
     <div id="secLocal" style="display:grid;gap:12px">
       <label>서버 주소 (OpenAI 호환)
@@ -5103,18 +5114,18 @@ $('#btnSettings').addEventListener('click', async () => {
       <label style="display:flex;gap:8px;align-items:center">
         <input type="checkbox" id="setFreeEnabled" ${s.freeMode?.enabled ? 'checked' : ''}>
         <b>🍃 무료 API 한도 절약 모드</b>
-        <span class="muted small-note">(RPM 쿨다운 · 토큰 다이어트 · 병렬 호출 자동 억제)</span>
+        <span class="muted small-note">(무료 키의 1분·하루 한도에 걸리지 않게 천천히, 짧게, 하나씩 묻기)</span>
       </label>
       <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:12px">
         <label style="display:flex;gap:4px;align-items:center">호출 간격 <input type="number" id="setFreeInterval" min="0" max="60" value="${s.freeMode?.minIntervalSec ?? 4}" style="width:54px">초</label>
         <label style="display:flex;gap:4px;align-items:center">일일 상한 <input type="number" id="setFreeDaily" min="0" max="10000" value="${s.freeMode?.dailyLimit ?? 50}" style="width:68px">회 <span class="muted">(0=무제한)</span></label>
-        <label style="display:flex;gap:4px;align-items:center" title="429(한도 초과) 또는 503(서버 혼잡) 시 키가 등록된 다른 제공자로 자동 전환합니다"><input type="checkbox" id="setFreeFallback" ${s.freeMode?.autoFallback !== false ? 'checked' : ''}> 429/503 시 다른 제공자 자동 전환</label>
+        <label style="display:flex;gap:4px;align-items:center" title="한도에 걸리거나 AI 서버가 붐비면, 키를 넣어 둔 다른 AI 로 저절로 바꿔 묻습니다"><input type="checkbox" id="setFreeFallback" ${s.freeMode?.autoFallback !== false ? 'checked' : ''}> 한도·혼잡이면 다른 AI 로 바꿔 묻기</label>
       </div>
     </div>
-    <details class="light-model" ${Object.values(s.sessionModels || {}).some((m) => m?.model) ? 'open' : ''}><summary><b>🧭🧩🧪 3대 세션별 전용 모델</b> <span class="muted">(통합 · 영역 · 검증 세션마다 모델 다르게 지정)</span></summary>
+    <details class="light-model" ${Object.values(s.sessionModels || {}).some((m) => m?.model) ? 'open' : ''}><summary><b>🧭🧩🧪 일마다 다른 AI 모델 쓰기</b> <span class="muted">(전체 계획 · 칸 만들기 · 점검을 서로 다른 모델로)</span></summary>
       <div class="sess-model-grid">
         <span class="muted small-note">비워 두면 위 주 모델(또는 아래 가벼운 모델)을 사용합니다.</span>
-        ${[['integrated', '🧭 통합 세션'], ['region', '🧩 영역 세션'], ['verify', '🧪 검증 세션']].map(([k, label]) => {
+        ${[['integrated', '🧭 전체 계획·대화'], ['region', '🧩 칸 만들기'], ['verify', '🧪 점검']].map(([k, label]) => {
           const sm = s.sessionModels?.[k] || {};
           return `<div class="sess-model-row">
             <b>${label}</b>
@@ -5154,6 +5165,7 @@ $('#btnSettings').addEventListener('click', async () => {
     // 설치는 관리자 권한 없이 사용자 폴더(.webapp-ide)에, 로그인은 공식 로그인 창 + 브라우저. 줄을 누르면 그 CLI 를 고른다.
     const READY_IDS = ['gemini', 'claude', 'codex'];
     let cliState = null;
+    let cliAutoPicked = false;
     let cliOthers = [];
     let cliBusy = '';
     let cliPoll = null;
@@ -5173,14 +5185,14 @@ $('#btnSettings').addEventListener('click', async () => {
           : `<button type="button" class="btn small" data-cli-do="test" data-cli="${c.id}" ${cliBusy ? 'disabled' : ''}>${cliBusy === 'test:' + c.id ? '시험 중…' : '시험'}</button>`;
         const m = cliMsg[c.id] || (job ? { t: `인터넷에서 내려받는 중입니다 (${c.size}, 1~5분).` } : c.job && c.job.state === 'error' ? { t: c.job.error, err: true }
           : cliWait[c.id] ? { t: '검은 창과 브라우저가 열려요. 브라우저에서 계정으로 로그인하고 [허용] 을 누르세요 (Gemini 는 창에 [Y/n] 이 나오면 Enter). 다 되면 여기가 저절로 바뀝니다.' } : null);
-        return `<div class="cli-ready${pick === c.id ? ' picked' : ''}${step === 3 ? ' ok' : ''}" data-cli-pick="${c.id}" role="radio" aria-checked="${pick === c.id}" title="${pick === c.id ? '지금 이 AI 로 바이브 코딩합니다' : '눌러서 이 AI 로 바꾸기'}">
-          <span class="cli-pick-dot" aria-hidden="true"></span><span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}</span>${pick === c.id ? ' <span class="cli-pick-badge">✓ 사용 중</span>' : ' <span class="cli-pick-hint">눌러서 쓰기</span>'}</span>${btn}
+        return `<div class="cli-ready${pick === c.id ? ' picked' : ''}${step === 3 ? ' ok' : ''}" data-cli-pick="${c.id}" role="radio" aria-checked="${pick === c.id}" title="${pick === c.id ? '지금 이 AI 로 앱을 만듭니다' : '눌러서 이 AI 로 바꾸기'}">
+          <span class="cli-pick-dot" aria-hidden="true"></span><span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}</span>${pick === c.id ? (c.installed ? ' <span class="cli-pick-badge">✓ 사용 중</span>' : ' <span class="cli-pick-hint">골랐어요 — 아직 설치 전이라 쓸 수 없어요</span>') : ' <span class="cli-pick-hint">눌러서 쓰기</span>'}</span>${btn}
           <span class="bridge-steps"><span class="${step > 1 ? 'done' : 'now'}">① 설치${step > 1 ? ' ✓' : ''}</span><span class="${step > 2 ? 'done' : step === 2 ? 'now' : ''}">② 로그인${step > 2 ? ' ✓' : ''}</span><span class="${step === 3 ? 'now' : ''}">③ 시험${cliMsg[c.id]?.ok ? ' ✓' : ''}</span></span>
           ${m ? `<span class="cli-ready-msg ${m.err ? 'err' : m.ok ? 'ok' : ''}">${esc(m.t)}</span>` : ''}</div>`;
       }).join('') + `<div class="cli-ready-more">${cliOthers.filter((c) => !READY_IDS.includes(c.id) && c.id !== 'custom').map((c) =>
         `<button type="button" class="btn small ${c.installed ? '' : 'ghost'}" data-cli-pick="${esc(c.id)}" title="${esc(c.path || c.note)}">${c.installed ? '✅' : '○'} ${esc(c.bin)} ${c.installed ? '(설치됨)' : '(미설치)'}</button>`).join('')}
         <button type="button" class="btn small ghost" id="btnCliRedetect" title="설치·로그인 다시 확인">↻</button>
-        <span class="muted small-note">줄을 누르면 그 CLI 로 바이브 코딩합니다.</span></div>`;
+        <span class="muted small-note">줄을 누르면 그 AI 로 앱을 만듭니다.</span></div>`;
     };
     const pollCli = () => {
       clearTimeout(cliPoll);
@@ -5199,6 +5211,17 @@ $('#btnSettings').addEventListener('click', async () => {
         cliState = bridgeSt.clis || [];
         cliOthers = det.clis || [];
         for (const c of cliState) if (cliWait[c.id] && c.loggedIn) { delete cliWait[c.id]; cliMsg[c.id] = { t: '로그인됐어요 ✓ [시험] 을 눌러 보세요. 열린 검은 창은 닫아도 됩니다.', ok: false }; }
+        // 처음 열 때: 고른 것이 설치되지 않았고 다른 것이 깔려 있으면 깔린 것을 먼저 골라 둔다
+        // (예전엔 깔리지도 않은 Codex 가 "✓ 사용 중" 으로 골라져 있어, 그대로 저장하면 쓸 수 없는 AI 로 연결됨)
+        if (!cliAutoPicked && $('#setCliPreset') && $('#setProvider')?.value !== 'cli') {
+          cliAutoPicked = true;
+          const cur = cliState.find((c) => c.id === $('#setCliPreset').value);
+          const ready = cliState.filter((c) => READY_IDS.includes(c.id) && c.installed);
+          const best = ready.find((c) => c.loggedIn) || ready[0];
+          if ((!cur || !cur.installed) && best) $('#setCliPreset').value = best.id;
+          // 아직 아무 AI 도 연결되지 않았는데 로그인까지 된 프로그램이 있으면 그것을 먼저 보여 준다 (저장해야 바뀜)
+          if (!s.hasKey && best?.loggedIn) { $('#setProvider').value = 'cli'; showSection(); }
+        }
         drawCli();
       } catch (e) {
         if (!$('#cliDetectList')) return;
@@ -5273,7 +5296,8 @@ $('#btnSettings').addEventListener('click', async () => {
     geminiModel: $('#setGeminiModel').value,
     localUrl: $('#setLocalUrl').value,
     localModel: $('#setLocalModel').value,
-    cliPreset: $('#setCliPreset')?.value || 'codex',
+    cliPreset: $('#setCliPreset')?.value || '',
+    cliTimeoutMin: Number($('#setCliTimeout')?.value) || 10,
     cliCommand: $('#setCliCommand')?.value || '',
     cliArgs: $('#setCliArgs')?.value || '',
     cliModel: /:\/\/|\s/.test($('#setCliModel')?.value.trim() || '') ? '' : $('#setCliModel')?.value || '',
@@ -5655,6 +5679,8 @@ function renderLivePanel() {
     if (hand) return `<div class="pl-item ok"><time>${esc(fmtTime(a.ts))}</time>✓ "${esc(region(hand[1])?.title || hand[1])}" 칸을 고쳤어요</div>`;
     // 고친 뒤 점검 한 줄: 자세한 것은 이미 있는 ✅ 점검 창에서
     if (isCheckLine(a.text)) return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-check>결과 보기</button></div>`;
+    // 실패 줄: 같은 일을 한 번 더 하는 단추 (시간 초과·끊김 뒤에 대화로 다시 부탁하지 않아도 되게)
+    if (a.kind === 'err' && typeof a.retry === 'function') return `<div class="pl-item err"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-retry="${idx}">${esc(a.retryLabel || '↻ 다시 하기')}</button></div>`;
     return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)}</div>`;
     })();
     return { idx, work, html };
@@ -5805,6 +5831,16 @@ document.addEventListener('click', async (ev) => {
   }
   // 고친 뒤 점검 줄의 "결과 보기": 이미 있는 ✅ 점검 창을 연다 (지난 점검 결과가 그대로 보임)
   if (ev.target.closest?.('[data-pl-check]')) return $('#btnAiQaBot')?.click();
+  // ↻ 다시 하기: 한 번만 (두 번 눌러 같은 일이 두 번 돌지 않게)
+  const retryBtn = ev.target.closest?.('[data-pl-retry]');
+  if (retryBtn) {
+    const a = liveActivities[Number(retryBtn.dataset.plRetry)];
+    const fn = a?.retry;
+    if (typeof fn !== 'function') return;
+    a.retry = null;
+    renderLivePanel();
+    return fn();
+  }
   const prArcBtn = ev.target.closest?.('[data-pr-archive]');
   if (prArcBtn) {
     const prId = prArcBtn.dataset.prArchive;
@@ -5845,15 +5881,33 @@ function startPlanRun(startText) {
   pushLiveActivity('run', startText, { session: 'integrated' });
   return runPlan().then((out) => {
     markPlan(pl.uid, 'ran');
-    pushLiveActivity('ok', '✓ 계획대로 고쳤어요. 미리보기에서 확인해 보세요.', { session: 'integrated' });
+    const failed = out?.failed || [];
+    if (failed.length) {
+      // 한 곳이라도 못 고쳤으면 "계획대로 고쳤어요" 라고 하지 않는다 (빠진 것을 모르고 지나가지 않게)
+      const steps = failed.filter((f) => f.s);
+      const why = [...new Set(failed.map((f) => f.error).filter(Boolean))][0] || '';
+      pushLiveActivity('err', `⚠ ${out.total}가지 가운데 ${Math.max(0, out.total - failed.length)}가지만 고쳤어요. 못 고친 것: ${failed.map((f) => `"${f.title}"`).join(', ')}${why ? ` — ${why}` : ''}`, {
+        session: 'integrated',
+        retry: steps.length ? () => retryPlanSteps(pl, steps) : null,
+        retryLabel: steps.length ? `↻ 못 고친 ${steps.length}가지 다시 하기` : '',
+      });
+    } else pushLiveActivity('ok', '✓ 계획대로 고쳤어요. 미리보기에서 확인해 보세요.', { session: 'integrated' });
     postCheckLine(out?.verify || null);
     reloadPreview();
     renderAll();
   }).catch((e) => {
     markPlan(pl.uid, 'ran');
-    pushLiveActivity('err', `✗ 계획 실행 오류: ${e.message}`);
+    pushLiveActivity('err', `✗ 계획 실행 오류: ${e.message}`, { retry: () => retryPlanSteps(pl, (pl.steps || []).filter((s) => s.enabled && s.valid).map((s) => ({ s }))) });
     toast(e.message, true);
   }).finally(() => { setLiveState('대기 중', false); renderLivePanel(); });
+}
+// ↻ 계획에서 못 고친 단계만 다시: 새 계획으로 세워 같은 길(실행 → 고친 뒤 점검)로 돌린다
+function retryPlanSteps(pl, failedSteps) {
+  if (proj.running) return toast('지금 다른 고치기가 진행 중이에요. 끝난 뒤 다시 눌러 주세요', true);
+  const steps = failedSteps.map((f) => ({ ...f.s, enabled: true, valid: true }));
+  if (!steps.length) return toast('다시 할 단계가 없어요', true);
+  proj.plan = { ...pl, uid: `${pl.uid || 'plan'}-r${Date.now().toString(36)}`, steps, newRegions: [], featureMoves: [], removeRegions: [], deleteRegions: [], layout: null, ran: false };
+  return startPlanRun(`↻ 못 고친 ${steps.length}가지를 다시 고치는 중…`);
 }
 
 // 🗺 고친 곳과 기능 지도로 이어진 곳만 다시 점검하고 결과를 대화 기록에 한 줄로 남긴다
@@ -5879,7 +5933,7 @@ function renderMapFocus() {
 }
 
 // 🧩 제작기 AI 가 모듈 자체를 이 프로젝트용으로 고친다 (원래 모듈은 그대로, ↩ 로 되돌리기)
-async function editModule(id, request) {
+async function editModule(id, request, { quietFail = false } = {}) {
   const name = SKILLS.find((k) => k.id === id);
   const label = name ? `${name.icon} ${name.title}` : id;
   pushLiveActivity('run', `🧩 넣은 기능 '${label}' 을(를) 고치는 중… (고친 뒤 원래 쓰던 방법이 그대로인지 검사)`, { session: 'integrated' });
@@ -5896,7 +5950,8 @@ async function editModule(id, request) {
     reloadPreview();
     return { ok: true };
   } catch (e) {
-    pushLiveActivity('err', `✗ '${label}' 고치기 실패: ${e.message}`);
+    // 계획 안에서 부른 것이면 계획이 끝날 때 못 고친 것을 모아 알리고 다시 하기를 붙인다 (여기서 따로 알리면 두 번)
+    if (!quietFail) pushLiveActivity('err', `✗ '${label}' 고치기 실패: ${e.message}`, { retry: () => editModule(id, request) });
     return { ok: false, error: e.message };
   }
 }
@@ -6037,7 +6092,7 @@ async function autoLayoutFromRequest(text, { feedback = '' } = {}) {
     fitCanvas();
   } catch (e) {
     if (e.name !== 'AbortError') {
-      pushLiveActivity('err', `✗ 배치를 잡지 못했습니다: ${e.message}`);
+      pushLiveActivity('err', `✗ 배치를 잡지 못했습니다: ${e.message}`, { retry: () => autoLayoutFromRequest(text, { feedback }) });
       toast(e.message, true);
     }
   } finally {
@@ -6058,7 +6113,8 @@ async function buildFromLayout() {
       reloadPreview();
     }
   } catch (e) {
-    pushLiveActivity('err', `✗ 만들기 오류: ${e.message}`);
+    // 다시 하기 = 멈춘 곳부터 이어서 만들기 (이미 만든 칸은 그대로)
+    pushLiveActivity('err', `✗ 만들기 오류: ${e.message}`, { retry: () => resumeBuild(), retryLabel: '▶ 멈춘 곳부터 이어서 만들기' });
   }
   setLiveState('대기 중', false);
 }
@@ -6233,7 +6289,8 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       else await executeEdit(route.kind === 'layout' && /칸.{0,6}(?:지워|지우|삭제)/.test(text) ? 'feature' : route.kind, text, mf?.regions || []);
     }
   } catch (e) {
-    pushLiveActivity('err', `✗ 오류: ${e.message}`);
+    // 시간 초과·끊김이면 같은 말을 다시 적지 않고 한 번 더 보낼 수 있게
+    pushLiveActivity('err', `✗ 오류: ${e.message}`, { retry: () => runPreviewPrompt({ overrideText: text, overrideMode: forceMode }), retryLabel: '↻ 같은 말 다시 보내기' });
     toast(e.message, true);
   }
   setLiveState('대기 중', false);

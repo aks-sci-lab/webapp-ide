@@ -27,7 +27,8 @@ export async function api(method, url, body, signal) {
     await api('POST', '/api/teacher-lock', { pin });
     return api(method, url, body, signal);
   }
-  if (!res.ok) throw new Error(friendlyError(data.error || res.statusText));
+  // code(예: 'timeout')를 함께 넘겨 화면이 "↻ 다시 하기" 같은 길을 붙일 수 있게 한다
+  if (!res.ok) throw Object.assign(new Error(friendlyError(data.error || res.statusText)), data.code ? { code: data.code } : {});
   return data;
 }
 
