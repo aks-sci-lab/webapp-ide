@@ -11,7 +11,7 @@ import { importHtml } from './lib/importer.js';
 import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
 import { find, flatten, ancestors, isContainer, getScreens, stackBreakpoint } from './public/tree.js';
-import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, MODELS, SYSTEM, AI_EFFORT, clipText, clipLines, clipCode } from './lib/ai.js';
+import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, plainNetError, MODELS, SYSTEM, AI_EFFORT, clipText, clipLines, clipCode } from './lib/ai.js';
 import { analyze, isOverlayHtml, lostIds, withFeatureIds, featureIdsIn, carryFeatureIds } from './lib/features.js';
 import { featureDeps, planMove } from './lib/feature-deps.js';
 import {
@@ -672,21 +672,28 @@ app.post('/api/projects/open', wrap(async (req, res) => {
 }));
 
 // 프로젝트 이름 변경
+// title: 앱 맨 위에 보이는 제목(layout.name)도 함께 바꾼다. newName 없이 title 만 주면 폴더는 그대로 두고 제목만
+// (예전에는 폴더 이름만 바뀌어, 이름을 바꿔도 앱 제목은 옛 이름 그대로였다 — 2026-12-15 MCP 전체 검사)
 app.post('/api/projects/rename', wrap(async (req, res) => {
   const newName = String(req.body.newName || '').trim();
+  const title = typeof req.body.title === 'string' ? req.body.title.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
   const oldName = path.basename(project.root);
-  if (!newName || newName === oldName) throw new Error('새 프로젝트 이름을 입력하세요');
-  if ((await listProjects()).includes(newName)) throw new Error('이미 같은 이름의 프로젝트가 있습니다');
-  const dest = projectPath(newName);
-  await fs.rename(project.root, dest);
-  await openProject(newName);
+  const moveFolder = Boolean(newName) && newName !== oldName;
+  if (!moveFolder && !title) throw new Error('새 이름을 적어 주세요');
+  if (moveFolder) {
+    if ((await listProjects()).includes(newName)) throw new Error('이미 같은 이름의 앱이 있어요');
+    const dest = projectPath(newName);
+    await fs.rename(project.root, dest);
+    await openProject(newName);
+  }
   const layout = await project.getLayout();
-  if (layout.name === oldName) {
-    layout.name = newName;
+  const nextTitle = title || (moveFolder && layout.name === oldName ? newName : '');
+  if (nextTitle && layout.name !== nextTitle) {
+    layout.name = nextTitle;
     await project.saveLayout(layout);
   }
-  logger.event('project-rename', { from: oldName, to: newName });
-  res.json({ ok: true, name: newName });
+  logger.event('project-rename', { from: oldName, to: moveFolder ? newName : oldName, title: Boolean(title) });
+  res.json({ ok: true, name: moveFolder ? newName : oldName, title: layout.name });
 }));
 
 // 프로젝트 복제 (.trash/.snapshots/.history 제외)
@@ -1525,16 +1532,22 @@ app.delete('/api/snapshots/:id', wrap(async (req, res) => {
 }));
 
 // ── 분할 / 합치기 / 안쪽 레이아웃 풀기 ──
+// ↩ 되돌리기 이름표에는 칸 ID(s2-side-2) 대신 화면에 보이는 칸 이름을 쓴다 (2026-12-15 MCP 전체 검사: "합치기 전: s2-side, s2-side-2")
+async function regionTitles(ids) {
+  const layout = await project.getLayout().catch(() => null);
+  const names = (ids || []).map((id) => (layout && find(layout, id)?.region?.title) || id);
+  return names.length > 3 ? `${names.slice(0, 3).join(', ')} 외 ${names.length - 3}칸` : names.join(', ');
+}
 app.post('/api/regions/merge', wrap(async (req, res) => {
-  await autoSnapshot(`합치기 전: ${(req.body.ids || []).join(', ')}`);
+  await autoSnapshot(`칸 합치기 전: ${await regionTitles(req.body.ids)}`);
   res.json(await mergeRegions(project, req.body.ids));
 }));
 app.post('/api/regions/:id/split', wrap(async (req, res) => {
-  await autoSnapshot(`나누기 전: ${req.params.id}`);
+  await autoSnapshot(`칸 나누기 전: ${await regionTitles([req.params.id])}`);
   res.json(await splitRegion(project, req.params.id, req.body));
 }));
 app.post('/api/regions/:id/unwrap', wrap(async (req, res) => {
-  await autoSnapshot(`안쪽 레이아웃 풀기 전: ${req.params.id}`);
+  await autoSnapshot(`안쪽 칸 풀기 전: ${await regionTitles([req.params.id])}`);
   res.json(await unwrapRegion(project, req.params.id));
 }));
 
@@ -2005,7 +2018,7 @@ async function* runProvider(settings00, ctx, meta = {}) {
     } catch (err) {
       lastErr = err;
       if (i < chain.length - 1 && isRateOrOverloadError(err)) continue;
-      throw err;
+      throw plainNetError(err);
     }
   }
   throw lastErr || new Error('사용 가능한 AI 제공자가 없습니다');
@@ -3428,6 +3441,8 @@ app.get('/api/watch', (req, res) => {
   const rootDir = project.root;
   let timer = null;
   let lastFile = '';
+  const burst = new Set(); // 250ms 안에 바뀐 파일 모두 (마지막 하나만 보내면 화면이 "앱 코드가 바뀌었는지"를 놓친다)
+  let burstAt = 0; // 그 묶음에서 처음 바뀐 때 (서버 시각 — 점검 보고서의 startedAt 과 견준다)
   let watcher = null;
   // seed.json(점검용 예시 자료)·verify-shots(점검 화면 그림)는 앱 코드가 아니라 미리보기를 새로 그릴 필요가 없다
   // Windows 탐색기·macOS 가 저절로 만드는 파일(desktop.ini, Thumbs.db, .DS_Store …)은 앱 코드가 아니다
@@ -3440,9 +3455,13 @@ app.get('/api/watch', (req, res) => {
       const f = String(filename || '').replace(/\\/g, '/');
       if (ignore(f) || osJunk(f) || (_ev === 'change' && isDirEvent(rootDir, f))) return;
       lastFile = f;
+      if (!burst.size) burstAt = Date.now();
+      if (burst.size < 50) burst.add(f);
       clearTimeout(timer);
       timer = setTimeout(() => {
-        try { res.write(`data: ${JSON.stringify({ type: 'change', file: lastFile, ts: Date.now() })}\n\n`); } catch {}
+        const files = [...burst];
+        burst.clear();
+        try { res.write(`data: ${JSON.stringify({ type: 'change', file: lastFile, files, at: burstAt, ts: Date.now() })}\n\n`); } catch {}
       }, 250);
     });
   } catch {}

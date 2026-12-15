@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 
 import { APP_TEMPLATES, THEME_PRESETS, buildThemeBaseCss } from '../public/templates.js';
 import { buildElementPrompt, upsertElementStyleRule } from '../public/inspect-edit.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 // 1x1 투명 PNG (멀티모달 이미지 첨부 시뮬레이션용)
 const SAMPLE_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -146,7 +147,7 @@ function startMockAiServer() {
 }
 
 async function waitForServer(baseUrl) {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 200; i++) {
     try {
       const r = await fetch(`${baseUrl}/api/settings`);
       if (r.ok) return;
@@ -172,7 +173,7 @@ test('E2E Vibe Coding Simulation: template → OpenAI API → self-healing retry
   const projectsDir = path.join(tmp, 'projects');
   const logsDir = path.join(tmp, 'logs');
   const settingsPath = path.join(tmp, 'settings.json');
-  const port = 5200 + Math.floor(Math.random() * 400);
+  const port = await freePortPair();
   const baseUrl = `http://127.0.0.1:${port}`;
 
   const mockAi = await startMockAiServer();

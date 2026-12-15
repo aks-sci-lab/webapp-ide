@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { RUNTIME } from '../lib/build.js';
 import { skillsRuntime, skillsPromptSection, recommendSkills, SKILLS } from '../public/skills.js';
+import { freePortPair } from './fixtures/free-port.js';
 import {
   APP_KINDS, KIND_QUESTIONS, buildSpec, recommendModules, applyModulesToSpec,
   LAB_RULES, labAnswersFor, upsertLabDecisions, upsertDesignDecisions, detectLab, isLabSpec, suggestDesign,
@@ -131,7 +132,7 @@ test('📈 모듈: 기능 목록·키워드·AI 사용법', () => {
 
 test('서버: 실험 수업 요청서를 적용하면 결정 메모에 [실험 수업] 규칙, 다른 종류로 다시 적용하면 빠짐', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'webapp-ide-lab-'));
-  const port = 6500 + Math.floor(Math.random() * 400);
+  const port = await freePortPair();
   const child = spawn(process.execPath, ['server.js', '--port', String(port)], {
     cwd: ROOT,
     env: { ...process.env, PROJECTS_DIR: path.join(tmp, 'projects'), LOGS_DIR: path.join(tmp, 'logs'), SETTINGS_PATH: path.join(tmp, 'settings.json') },

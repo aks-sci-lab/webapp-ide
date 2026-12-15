@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { apiRequestAllowed } from '../lib/access.js';
 import { isOwnElectronPackage } from '../lib/electron-export.js';
 import { scriptJson } from '../lib/build.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 test('access: /api 는 같은 출처 요청과 브라우저가 아닌 프로그램만 받는다', () => {
   const own = 'http://localhost:5180';
@@ -51,13 +52,13 @@ function request(port, p, { method = 'GET', headers = {}, body } = {}) {
 
 async function startServer(extraArgs = [], extraEnv = {}) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'webapp-ide-sec-'));
-  const port = 6200 + Math.floor(Math.random() * 600) * 2;
+  const port = await freePortPair();
   const child = spawn(process.execPath, ['server.js', '--port', String(port), ...extraArgs], {
     cwd: process.cwd(),
     env: { ...process.env, PROJECTS_DIR: path.join(tmp, 'projects'), LOGS_DIR: path.join(tmp, 'logs'), SETTINGS_PATH: path.join(tmp, 'settings.json'), ...extraEnv },
     stdio: 'pipe',
   });
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 200; i++) {
     try {
       const r = await request(port, '/api/settings');
       if (r.status === 200) break;

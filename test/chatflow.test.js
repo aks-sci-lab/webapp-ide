@@ -13,6 +13,7 @@ import {
 import { buildSpec } from '../public/guide.js';
 import { startGuideMockAi } from './fixtures/guide-mock-ai.js';
 import { findChromium } from './fixtures/browser.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
@@ -131,7 +132,7 @@ test('고친 뒤 점검 한 줄 · 연달아 고친 곳 합치기 · 앱에 탭�
 // ───────────── 실제 브라우저 ─────────────
 async function startServer() {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'webapp-ide-chatflow-'));
-  const port = 7300 + Math.floor(Math.random() * 400);
+  const port = await freePortPair();
   const child = spawn(process.execPath, ['server.js', '--port', String(port)], {
     cwd: ROOT,
     env: { ...process.env, PROJECTS_DIR: path.join(tmp, 'projects'), LOGS_DIR: path.join(tmp, 'logs'), SETTINGS_PATH: path.join(tmp, 'settings.json') },

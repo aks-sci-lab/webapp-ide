@@ -5,6 +5,7 @@ import {
   normalizeComponents, instanceParts, componentUsages, isStale, detachParts, newComponentId, MAX_COMPONENTS, partLossWarning,
 } from './skeleton.js';
 import { flatten, getScreens, isContainer } from './tree.js';
+import { josa } from './easy-words.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let H = null; // editor.js 가 넘겨 주는 연결 고리
@@ -353,17 +354,29 @@ function onDown(ev) {
   if (!part && !tile) return;
   ev.preventDefault();
   ev.stopPropagation();
+  clearTimeout(D?.hold);
   D = part
     ? { kind: 'part', pk: part.dataset.pk, rid: part.dataset.prid, x0: ev.clientX, y0: ev.clientY }
     : tile.dataset.skcomp
       ? { kind: 'comp', cid: tile.dataset.skcomp, x0: ev.clientX, y0: ev.clientY }
       : { kind: 'tile', t: tile.dataset.skkind, x0: ev.clientX, y0: ev.clientY };
+  // 휴대폰·태블릿: 칸 안의 부품을 움직이지 않고 꾹 누르면(0.5초) 그 칸을 여러 칸 고르기에 넣는다 (editor.js 의 칸 꾹 누르기와 같음).
+  // 휴대폰 캔버스에서는 칸 대부분이 부품으로 덮여 있어 칸만 꾹 누르기가 어려웠다 (2026-12-15 MCP 전체 검사)
+  if (part && ev.pointerType && ev.pointerType !== 'mouse' && H.longPressRegion) {
+    const d = D;
+    d.hold = setTimeout(() => {
+      if (D !== d || d.started) return;
+      D = null;
+      H.longPressRegion(d.rid);
+    }, 500);
+  }
 }
 function onMove(ev) {
   if (!D) return;
   if (!D.started) {
     if (Math.hypot(ev.clientX - D.x0, ev.clientY - D.y0) < 6) return;
     D.started = true;
+    clearTimeout(D.hold);
     document.body.classList.add('sk-dragging');
     D.g = document.createElement('div');
     D.g.className = 'sk-ghost';
@@ -395,6 +408,7 @@ function onUp() {
   if (!D) return;
   const d = D;
   D = null;
+  clearTimeout(d.hold);
   d.g?.remove();
   clearMarks();
   document.body.classList.remove('sk-dragging');
@@ -413,7 +427,7 @@ function onUp() {
     selectedKey = p.k;
     H.select(to.id);
     commit();
-    H.toast(`"${to.title || to.id}"에 ⭐ ${c.name}을(를) 넣었어요 · 원본을 고치면 여기도 같이 바뀌어요`);
+    H.toast(`"${to.title || to.id}"에 ⭐ ${josa(c.name, '을/를')} 넣었어요 · 원본을 고치면 여기도 같이 바뀌어요`);
     warnIfCramped(to.id);
     return;
   }
@@ -425,7 +439,7 @@ function onUp() {
     selectedKey = p.k;
     H.select(to.id);
     commit();
-    H.toast(`"${to.title || to.id}"에 ${PART_KINDS[d.t].name}을(를) 넣었어요 · 누르면 글자를 고칠 수 있어요`);
+    H.toast(`"${to.title || to.id}"에 ${josa(PART_KINDS[d.t].name, '을/를')} 넣었어요 · 누르면 글자를 고칠 수 있어요`);
     warnIfCramped(to.id);
     return;
   }
@@ -443,7 +457,7 @@ function onUp() {
   if (p.src === 'code') p.src = 'me';
   selectedKey = p.k;
   commit();
-  if (from !== to) H.toast(`${partName(p)}을(를) "${to.title || to.id}"(으)로 옮겼어요 · 영역을 다시 만들 때 반영돼요`);
+  if (from !== to) H.toast(`${josa(partName(p), '을/를')} ${josa(`"${to.title || to.id}"`, '으로/로')} 옮겼어요 · 영역을 다시 만들 때 반영돼요`);
 }
 function tap(d) {
   if (d.kind === 'comp') return openComponentSheet(d.cid);
@@ -658,7 +672,7 @@ function askComponentName(r, p) {
     closeSheet();
     openDrawer();
     commit();
-    H.toast(`⭐ "${name}"을(를) 만들었어요 · 부품 서랍 맨 위에서 다른 영역·화면으로 끌어 놓으세요`);
+    H.toast(`⭐ ${josa(`"${name}"`, '을/를')} 만들었어요 · 부품 서랍 맨 위에서 다른 영역·화면으로 끌어 놓으세요`);
   };
 }
 
@@ -894,7 +908,7 @@ function spreadComponent(c) {
   }
   commit();
   openComponentSheet(c.id);
-  H.toast(`⭐ "${c.name}"을(를) 화면 ${targets.length}곳에 넣었어요${empty ? ` · 영역이 없는 화면 ${empty}개는 건너뜀` : ''} · Ctrl+Z 로 되돌리기`);
+  H.toast(`⭐ ${josa(`"${c.name}"`, '을/를')} 화면 ${targets.length}곳에 넣었어요${empty ? ` · 영역이 없는 화면 ${empty}개는 건너뜀` : ''} · Ctrl+Z 로 되돌리기`);
 }
 
 async function removeComponent(c) {
@@ -909,13 +923,13 @@ async function removeComponent(c) {
   list.splice(list.indexOf(c), 1);
   closeSheet();
   commit();
-  H.toast(`"${c.name}"을(를) 지웠어요 · Ctrl+Z 로 되돌리기`);
+  H.toast(`${josa(`"${c.name}"`, '을/를')} 지웠어요 · Ctrl+Z 로 되돌리기`);
 }
 
 // 원본을 고친 뒤: 이미 코드가 있는 영역을 AI 가 새 모양으로 (이 부품 부분만) 고친다
 async function syncComponent(c, list) {
   if (!list.length || !H.regenerate) return;
-  if (!(await H.confirm(`⭐ "${c.name}"을(를) 쓰는 영역 ${list.length}곳을 AI 가 새 원본 모양으로 고칠게요.\n이 부품 부분만 바꾸고 나머지 기능·자료는 그대로 둡니다. (이전 코드는 자동 백업 · ↩ 되돌리기 가능)`, '🔄 반영하기'))) return;
+  if (!(await H.confirm(`⭐ ${josa(`"${c.name}"`, '을/를')} 쓰는 영역 ${list.length}곳을 AI 가 새 원본 모양으로 고칠게요.\n이 부품 부분만 바꾸고 나머지 기능·자료는 그대로 둡니다. (이전 코드는 자동 백업 · ↩ 되돌리기 가능)`, '🔄 반영하기'))) return;
   closeSheet();
   let ok = 0;
   for (let i = 0; i < list.length; i++) {

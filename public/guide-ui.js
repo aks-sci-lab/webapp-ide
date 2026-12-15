@@ -687,7 +687,8 @@ async function startPolish() {
 }
 
 // ▶ 멈춘 곳부터 이어서 만들기: 같은 "만드는 중" 화면에서 남은 칸만 만들고 점검까지 (run 은 editor.js 가 줌)
-export async function guideResume(run) {
+// opts: { stage: 만드는 동안 보일 글, done: 다 만든 뒤 알림 } (＋ 새 앱의 칸 모양 그대로 채우기도 이 창을 씁니다)
+export async function guideResume(run, opts = {}) {
   if (G.building) return;
   ensureSheet();
   if (!G.spec) {
@@ -699,7 +700,7 @@ export async function guideResume(run) {
   G.polishing = false;
   G.buildErr = '';
   G.stageAt = 3;
-  G.stage = '멈춘 곳부터 이어서 만드는 중…';
+  G.stage = opts.stage || '멈춘 곳부터 이어서 만드는 중…';
   if (sheet.hidden) openSheet(); else render();
   clearInterval(progTimer);
   progTimer = setInterval(() => G.step === 'build' && !G.buildErr && render(), 800);
@@ -707,7 +708,7 @@ export async function guideResume(run) {
     await run();
     G.building = false;
     clearInterval(progTimer);
-    if (!G.spec) { closeSheet(); return toast('✨ 남은 칸을 다 만들었어요! 미리보기에서 눌러 보세요'); }
+    if (!G.spec) { closeSheet(); return toast(opts.done || '✨ 남은 칸을 다 만들었어요! 미리보기에서 눌러 보세요'); }
     G.step = 'check';
     await refreshQuality();
     render();
@@ -1085,12 +1086,39 @@ export function updateStartCard() {
   const col = document.querySelector('.preview-main') || document.querySelector('.preview-iframe-col');
   if (!col) return;
   let card = col.querySelector('.gd-start');
-  const show = !hooks.hasRegions?.() && !(sheet && !sheet.hidden);
+  const sheetOpen = Boolean(sheet && !sheet.hidden);
+  // 칸 모양만 있고 아직 하나도 만들지 않은 앱(＋ 새 앱에서 처음 화면 모양을 고른 것): 빈 미리보기만 보여 다음에 할 일을 몰랐다 (2026-12-15 MCP 전체 검사)
+  const shapeOnly = !sheetOpen && !window.__WEB_STANDALONE__ && hooks.hasRegions?.() && hooks.hasAnyCode && !hooks.hasAnyCode()
+    && !G.building && !hooks.interrupted?.() && !hooks.busy?.();
+  const show = (!hooks.hasRegions?.() && !sheetOpen) || shapeOnly;
   if (!show) { if (card) card.hidden = true; return; }
+  if (card && card.dataset.variant !== (shapeOnly ? 'shape' : 'blank')) { card.remove(); card = null; }
+  if (!card && shapeOnly) {
+    card = document.createElement('div');
+    card.className = 'gd-start gd-start-shape';
+    card.dataset.variant = 'shape';
+    card.innerHTML = `<div class="gd-start-in">
+        <div class="gd-start-ic">🧩</div>
+        <h2>칸 모양은 준비됐어요</h2>
+        <p>아직 칸 안이 비어 있어요. 어떻게 채울지 골라 주세요.</p>
+        <div class="gd-kinds gd-start-two">
+          <button type="button" class="gd-kind" data-start-fill><span class="gd-kind-ic">▶</span><b>이 칸 모양 그대로 채우기</b><small>칸마다 적힌 할 일대로 AI 가 채워요</small></button>
+          <button type="button" class="gd-kind" data-start-new><span class="gd-kind-ic">🧭</span><b>눌러서 고르며 새로 만들기</b><small>어떤 앱인지 고르면 화면 모양도 AI 가 새로 잡아요</small></button>
+        </div>
+        <p class="gd-start-tip">💬 아래 대화칸에 만들고 싶은 앱을 한 줄로 적어도 돼요. 📐 레이아웃에서 칸을 먼저 옮기거나 나눠도 돼요.</p>
+      </div>`;
+    card.addEventListener('click', (ev) => {
+      if (ev.target.closest('[data-start-fill]')) { card.hidden = true; return hooks.fillShape?.(); }
+      if (ev.target.closest('[data-start-new]')) return openGuide();
+    });
+    col.style.position = 'relative';
+    col.appendChild(card);
+  }
   if (!card) {
     ensureSheet();
     card = document.createElement('div');
     card.className = 'gd-start';
+    card.dataset.variant = 'blank';
     card.innerHTML = `<div class="gd-start-in">
         <div class="gd-start-ic">🧭</div>
         <h2>어떤 앱을 만들까요?</h2>

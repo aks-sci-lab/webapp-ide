@@ -37,6 +37,30 @@ export const MORE_GROUPS = [
   },
 ];
 
+// 휴대폰처럼 좁은 화면에서는 위 막대가 옆으로 밀려 꼭 쓰는 버튼(📐·👁·🎨·✅·💾·AI 상태)이 화면 밖에 숨는다.
+// 그때만 시트 맨 위에 "위 막대에서 안 보이는 것"으로 모은다 (2026-12-15 MCP 전체 검사: 412px 휴대폰 화면)
+export const BAR_ITEMS = [
+  { target: '#viewSeg [data-view="design"]', icon: '📐', title: '레이아웃', desc: '칸 배치를 보고 옮기거나 나눠요' },
+  { target: '#viewSeg [data-view="preview"]', icon: '👁', title: '미리보기', desc: '만든 앱을 눌러 보며 고쳐요' },
+  { target: '#btnDesign', icon: '🎨', title: '디자인', desc: '색·글씨·모서리 분위기를 골라요' },
+  { target: '#btnAiQaBot', icon: '✅', title: '점검', desc: 'AI 가 앱을 직접 눌러 보고 문제를 찾아 고쳐요' },
+  { target: '#btnExport', icon: '💾', title: '저장·내보내기', desc: '앱을 파일 하나로 저장해요' },
+  { target: '#quotaBadge', icon: '🤖', title: 'AI 연결 상태', desc: '눌러서 어떤 AI 를 쓰는지 보고 바꿔요' },
+];
+export const BAR_GROUP_TITLE = '위 막대에서 안 보이는 것';
+
+// el 이 위 막대 안에서 옆으로 밀려 보이지 않는지 (숨김·지금 보고 있는 화면 단추는 빼고)
+function clippedInBar(el, moreBtn) {
+  const bar = el?.closest('.topbar');
+  if (!bar || el.classList.contains('on') || el.hidden) return false;
+  const r = el.getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  const b = bar.getBoundingClientRect();
+  const m = moreBtn?.getBoundingClientRect();
+  const right = m && m.width ? Math.min(b.right, m.left) : b.right;
+  return r.left < b.left - 1 || r.right > right + 1;
+}
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 export function moreSheetHtml(groups = MORE_GROUPS, has = () => true) {
@@ -59,7 +83,9 @@ function init() {
   const body = root.querySelector('.more-body');
   const close = () => root.classList.remove('on');
   const open = () => {
-    body.innerHTML = moreSheetHtml(MORE_GROUPS, (sel) => Boolean(document.querySelector(sel)));
+    const hiddenBar = BAR_ITEMS.filter((it) => clippedInBar(document.querySelector(it.target), btn))
+      .map((it) => (it.target === '#quotaBadge' ? { ...it, desc: document.querySelector(it.target).textContent.trim() || it.desc } : it));
+    body.innerHTML = moreSheetHtml([{ title: BAR_GROUP_TITLE, items: hiddenBar }, ...MORE_GROUPS], (sel) => Boolean(document.querySelector(sel)));
     root.classList.add('on');
   };
   btn.addEventListener('click', () => (root.classList.contains('on') ? close() : open()));

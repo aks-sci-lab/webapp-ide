@@ -13,6 +13,7 @@ import { LAB_TEMPLATES, detectTemplate, templateFor, templateItems, templateDeci
 import { SKILLS, recommendSkills } from '../public/skills.js';
 import { startGuideMockAi } from './fixtures/guide-mock-ai.js';
 import { findChromium } from './fixtures/browser.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 // 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
@@ -131,7 +132,7 @@ test('실험 틀 9개: 센서 장치로 잴 때의 준비물·안전 점검, 그
 
 async function startServer() {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'webapp-ide-understood-'));
-  const port = 6600 + Math.floor(Math.random() * 300);
+  const port = await freePortPair();
   const child = spawn(process.execPath, ['server.js', '--port', String(port)], {
     cwd: ROOT,
     env: { ...process.env, PROJECTS_DIR: path.join(tmp, 'projects'), LOGS_DIR: path.join(tmp, 'logs'), SETTINGS_PATH: path.join(tmp, 'settings.json') },

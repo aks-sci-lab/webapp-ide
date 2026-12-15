@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Project } from '../lib/project.js';
 import { runAgentTask, buildAgentPrompt, agentInvocation, agentReady, allowedFiles } from '../lib/agent-mode.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-agent-cli.js');
 
@@ -123,7 +124,7 @@ test('서버: /api/agent/ready 는 구독 CLI 가 아니면 쉬운 말로 거절
   await fs.writeFile(path.join(app, 'layout.json'), JSON.stringify({ name: '앱', grid: { cols: 12, rows: 12 }, regions: [{ id: 'good', title: '출석', x: 0, y: 0, w: 6, h: 12 }, { id: 'broken', title: '안내', x: 6, y: 0, w: 6, h: 12 }] }));
   const settingsPath = path.join(tmp, 'settings.json');
   await fs.writeFile(settingsPath, JSON.stringify({ provider: 'claude', currentProject: 'app1' }));
-  const port = 5900 + Math.floor(Math.random() * 300);
+  const port = await freePortPair();
   const base = `http://127.0.0.1:${port}`;
   const root = path.resolve(path.dirname(FAKE), '..', '..');
   const child = spawn(process.execPath, ['server.js', '--port', String(port)], {
@@ -132,7 +133,7 @@ test('서버: /api/agent/ready 는 구독 CLI 가 아니면 쉬운 말로 거절
     stdio: 'pipe',
   });
   try {
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 200; i++) {
       try { if ((await fetch(`${base}/api/settings`)).ok) break; } catch {}
       await new Promise((r) => setTimeout(r, 150));
     }

@@ -92,6 +92,23 @@ export function shareWhy(u) {
   return `<div class="share-why">${out.map((t) => `<p>${t}</p>`).join('')}</div>`;
 }
 
+// 💾 내보내기 창 맨 위 "학생 휴대폰에 나눠 주기" 카드의 한두 줄 (shareWhy 의 짧은 판).
+// 예전에는 앱과 상관없이 늘 "카메라·센서·블루투스…아이폰에서는 연결되지 않아요"를 보여 줘, 그런 것을 안 쓰는 앱에서도 겁을 줬다 (2026-12-15 MCP 전체 검사)
+export function shareLine(u) {
+  if (!u) return '';
+  const sense = [u.camera && '카메라', u.sensor && '휴대폰 센서', u.bluetooth && '블루투스'].filter(Boolean).join('·');
+  const out = [];
+  if (u.https) {
+    out.push(`이 앱이 쓰는 <b>${sense}</b>${topic(sense)} 휴대폰에서 <b>https 주소</b>로 열어야 켜져요. 여기서 주소와 QR 을 만들어요. 노트북·컴퓨터(크롬·엣지)는 아래 파일 하나로도 됩니다.`);
+    if (u.bluetooth) out.push('블루투스 장치는 아이폰·아이패드에서는 어떤 방법으로도 연결되지 않아요(안드로이드·윈도우·크롬북·맥의 크롬·엣지만).');
+  } else {
+    out.push('이 앱은 카메라·센서를 쓰지 않아 아래 <b>파일 하나</b>를 메신저·USB 로 보내도 휴대폰·노트북에서 열려요. 주소와 QR 로 주는 것이 편하면 여기서 올려요.');
+  }
+  if (u.ai || u.board) out.push('🧑‍🏫 교실 모드로 선생님 컴퓨터와 주고받는 앱은 주소로 올리면 막힐 수 있어요 — 같은 교실 Wi-Fi 에서 파일을 그대로 나눠 주세요.');
+  if (u.serial) out.push('🔌 USB 선(시리얼) 연결은 컴퓨터의 크롬·엣지에서만 돼요.');
+  return out.join('<br>');
+}
+
 function showChoose() {
   const { tokens = {}, accounts = {}, slug = 'app' } = st.info;
   const card = (id) => {

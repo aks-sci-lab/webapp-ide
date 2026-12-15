@@ -8,6 +8,7 @@ import { makeCode, codeToIp, showCode, normCode, lanAddresses, checkAsk, redact,
 import { RUNTIME } from '../lib/build.js';
 import { skillsRuntime, skillsCss, skillsPromptSection } from '../public/skills.js';
 import { findChromium } from './fixtures/browser.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 // 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
 const chromium = await findChromium();
@@ -198,7 +199,7 @@ test('제작기 서버: 교실 모드를 켜면 학생 질문을 이 컴퓨터�
   const os = await import('node:os');
   const path = await import('node:path');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'class-relay-'));
-  const port = 5700 + Math.floor(Math.random() * 250);
+  const port = await freePortPair();
   const base = `http://127.0.0.1:${port}`;
   const ai = await mockAi();
   const child = spawn(process.execPath, ['server.js', '--port', String(port)], { cwd: process.cwd(), stdio: 'pipe', env: { ...process.env, PROJECTS_DIR: path.join(tmp, 'projects'), LOGS_DIR: path.join(tmp, 'logs'), SETTINGS_PATH: path.join(tmp, 'settings.json') } });
@@ -207,7 +208,7 @@ test('제작기 서버: 교실 모드를 켜면 학생 질문을 이 컴퓨터�
     return { status: r.status, data: await r.json() };
   };
   try {
-    for (let i = 0; i < 80; i++) { try { if ((await fetch(base + '/api/settings')).ok) break; } catch {} await new Promise((r) => setTimeout(r, 150)); }
+    for (let i = 0; i < 200; i++) { try { if ((await fetch(base + '/api/settings')).ok) break; } catch {} await new Promise((r) => setTimeout(r, 150)); }
     await api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'teacher-secret-key', localModel: 'sim' });
     const off = (await api('GET', '/api/class-relay')).data;
     assert.equal(off.running, false);

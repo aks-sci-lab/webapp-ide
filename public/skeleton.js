@@ -3,6 +3,7 @@
 // - 레이아웃 캔버스에 회색 뼈대로 그리고 (editor.js)
 // - 영역을 만들 때 AI 에게 설계도로 넘긴다 (lib/ai.js buildPrompt)
 // 서버(Node)와 브라우저가 함께 쓰는 순수 모듈이라 DOM 을 쓰지 않는다.
+import { josa } from './easy-words.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -362,5 +363,5 @@ export function partLossWarning(parts, p) {
   const left = (parts || []).filter((x) => x !== p && role.kinds.includes(kindOf(x)));
   if (left.length) return '';
   const name = PART_KINDS[p.t]?.name || '부품';
-  return `이 영역에 하나뿐인 "${name}"을(를) 빼면 ${role.loss}.\n코드에 반영하면 그 기능도 함께 빠질 수 있어요. 그래도 뺄까요?`;
+  return `이 영역에 하나뿐인 ${josa(`"${name}"`, '을/를')} 빼면 ${role.loss}.\n코드에 반영하면 그 기능도 함께 빠질 수 있어요. 그래도 뺄까요?`;
 }
