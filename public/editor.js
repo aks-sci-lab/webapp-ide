@@ -21,6 +21,7 @@ import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromCha
 import { qualityBrief, qualityPolish, DEFAULT_ROUNDS } from './quality-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { initShare, openShare } from './share-ui.js';
+import { initClassMode, refreshClassChip } from './class-relay-ui.js';
 import { initAgent } from './agent-ui.js';
 import { appHasOwnTabs, planWhyLine, planAskReason, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError } from './chatflow.js';
 import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo } from './chatflow-ui.js';
@@ -6106,6 +6107,7 @@ async function applyModuleChanges(changes = []) {
     const name = (id) => { const k = (next.catalog || next.skills || []).find?.((x) => x.id === id); return k ? `${k.icon} ${k.title}` : id; };
     pushLiveActivity('ok', `🧩 넣은 기능 ${changes.map((c) => `${c.on ? '켬' : '끔'}: ${name(c.id)}`).join(', ')}`);
     reloadPreview();
+    refreshClassChip();
   } catch (e) {
     toast(e.message, true);
   }
@@ -6209,7 +6211,7 @@ async function autoLayoutFromRequest(text, { feedback = '' } = {}) {
       `📐 ${proj.wf.proposed?.summary || '화면과 칸 배치를 잡았습니다.'}`,
       ...screens.map((sc) => `• ${sc.title || sc.id}: ${sorted(sc.regions || []).map((x) => x.title || x.id).join(' · ')}`),
       '📱 휴대폰에서는 칸이 위→아래 한 줄로 쌓입니다 (위 🖥/태블릿/모바일 단추로 확인·끌어서 바꾸기).',
-      turnedOn.length ? `🧩 요청에 맞는 기능을 켰습니다: ${turnedOn.join(', ')} (🧩 스킬에서 끌 수 있어요)` : '',
+      turnedOn.length ? `🧩 요청에 맞는 기능을 켰습니다: ${turnedOn.join(', ')} (⋯ 더 보기 → 🧩 기능 넣고 빼기에서 끌 수 있어요)` : '',
       '칸은 끌어서 옮기고, 가장자리를 끌어 크기를 바꾸고, 눌러서 이름·내용을 고칠 수 있어요.',
     ].filter(Boolean);
     pushLiveActivity('ai', lines.join('\n'), {
@@ -6517,6 +6519,7 @@ async function guideBuild(workload, onStage, opts = {}) {
     proj.wfBusy = false;
   }
   renderAll();
+  refreshClassChip(); // 요청서가 💬 AI 채팅·📋 칠판에 모으기를 켰으면 위쪽 막대에 🧑‍🏫 교실 모드 입구
   // 화면을 놓는 동안 멈춤을 눌렀으면 자동 제작을 시작하지 않는다 (시작하면 멈춤 표시가 지워진다)
   if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
   const built = await runWfAutopilot({ skipDistribute: false });
@@ -6601,6 +6604,8 @@ async function boot() {
   });
   $('#btnFeatureMap')?.addEventListener('click', () => openFeatureMap());
   initShare();
+  // 🧑‍🏫 교실 모드: 앱이 💬 AI 채팅·📋 칠판에 모으기를 쓰면 위쪽 막대에 입구, 켜면 초록 표시 (class-relay-ui.js)
+  initClassMode();
   // 🧠 큰 AI 에게 통째로 맡기기: 끝나면 바뀐 칸(되돌리면 모든 칸)을 다시 읽고 미리보기를 새로 그림
   initAgent({
     refresh: async (ids) => {

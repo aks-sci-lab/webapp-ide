@@ -210,3 +210,73 @@ test('앱(진짜 브라우저): 수업 코드가 없고 구글 시트가 연결�
     assert.deepEqual(errors, []);
   } finally { await browser.close(); web.close(); sheet.close(); }
 });
+
+// 센서 실험 수업 시뮬레이션(2026-12-15): 칠판에서 코드를 넣고 [연결] 해도 창만 닫혀 됐는지 몰랐고, AI 연결에 같은 코드를 또 넣어야 했고,
+// AI 를 연결해도 "⚙ AI 연결하기" 단추가 남았고, 답이 오면 보고서 칸에 쓰던 자리가 AI 질문 칸으로 넘어갔다
+test('앱(진짜 브라우저): 칠판에 코드를 넣으면 "연결됐어요"·코드 크게 보기, 같은 코드로 AI 도 연결, 답이 와도 쓰던 칸을 빼앗지 않음', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
+  let release = null;
+  let hold = true; // 첫 질문(채팅)만 붙잡아 두었다가 답한다 (그사이 보고서 칸에 쓰기)
+  const r = await start({ ask: async ({ messages }) => { if (!hold) return '{"score": 8}'; await new Promise((ok) => { release = ok; }); return '답: ' + messages.at(-1).content.slice(-6); } });
+  const skills = { enabled: ['classBoard', 'aiChat'] };
+  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>모둠 앱</title><style>${skillsCss(skills)} #chat{height:420px}</style></head><body><textarea id="report"></textarea><div id="chat"></div><script>${RUNTIME}\n${skillsRuntime(skills)}</script></body></html>`;
+  const web = http.createServer((q0, res) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(html); });
+  await new Promise((ok) => web.listen(0, '127.0.0.1', ok));
+  const browser = await chromium.launch(process.env.IDE_BROWSER ? { executablePath: process.env.IDE_BROWSER } : {});
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`http://127.0.0.1:${web.address().port}/`);
+    await page.evaluate(() => {
+      window.events = [];
+      for (const n of ['ai:ready', 'board:ready']) app.on(n, () => window.events.push(n));
+      app.ai.mount('#chat', { title: '도우미' });
+    });
+    assert.equal(await page.evaluate(() => app.ai.configured), false);
+    assert.equal(await page.locator('#chat .ide-ai-setup').count(), 1, '연결 전에는 ⚙ AI 연결하기 단추');
+    assert.match(await page.textContent('#chat .ide-ai-privacy'), /개인적인 것은 적지 마세요/);
+    assert.equal(await page.evaluate(() => app.board.code), '');
+    // 칠판 화면처럼 결과를 계속 보는 중에 코드를 넣는다 (시험에서는 선생님 컴퓨터가 이 컴퓨터라 같은 주소의 포트를 적어 둠)
+    // (주소를 따로 적어 두는 것은 코드가 같을 때만 남으므로, 코드도 함께 적어 두고 창을 연다 — 창에는 그 코드가 미리 들어 있다)
+    await page.evaluate(({ code, url }) => { localStorage.setItem('__ideBoard:모둠 앱', JSON.stringify({ code, url })); app.board.watch('results', () => {}); app.board.setup(); }, { code: r.code, url: `http://127.0.0.1:${r.port}` });
+    await page.waitForSelector('dialog.ide-board-dlg[open] input');
+    assert.equal(await page.inputValue('dialog.ide-board-dlg input'), r.code.replace(/(.{4})(.{4})(.{0,5})/, '$1-$2-$3'));
+    await page.click('dialog.ide-board-dlg button.primary');
+    await page.waitForFunction(() => /연결됐어요/.test(document.querySelector('dialog.ide-board-dlg .ide-board-msg')?.textContent || ''));
+    await page.waitForFunction(() => !document.querySelector('dialog.ide-board-dlg'), null, { timeout: 5000 });
+    assert.equal(r.stats().boardScreens, 1, '칠판 화면으로 셈');
+    assert.match(await page.evaluate(() => app.board.code), /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{5}$/);
+    // 같은 코드로 💬 AI 도 연결된다 (두 번 넣지 않음), 앱은 ai:ready 를 받고 채팅 창의 ⚙ 단추는 사라진다
+    assert.equal(await page.evaluate(() => app.ai.configured), true);
+    await page.waitForFunction(() => window.events.includes('ai:ready') && window.events.includes('board:ready'));
+    await page.waitForFunction(() => !document.querySelector('#chat .ide-ai-setup'));
+    assert.match(await page.textContent('#chat .ide-ai-list'), /연결되었습니다/);
+    // 수업 코드 크게 보기
+    await page.evaluate(() => app.board.showCode());
+    await page.waitForSelector('dialog.ide-board-big[open]');
+    assert.equal((await page.textContent('dialog.ide-board-big .ide-board-big-code')).trim(), await page.evaluate(() => app.board.code));
+    await page.click('dialog.ide-board-big button');
+    // 채팅으로 묻고, 기다리는 동안 보고서 칸에 쓴다 → 답이 와도 보고서 칸에 그대로 (학생이 친 질문은 'chat' 으로 선생님 판에)
+    await page.fill('#chat textarea', '주기는 왜 바뀌어요?');
+    await page.click('#chat .ide-ai-send');
+    await page.waitForFunction(() => document.querySelector('#chat .ide-ai-msg.typing'));
+    await page.click('#report');
+    await page.keyboard.type('결론: ');
+    for (let i = 0; i < 50 && !release; i++) await new Promise((ok) => setTimeout(ok, 50));
+    release();
+    await page.waitForFunction(() => !document.querySelector('#chat .ide-ai-msg.typing'));
+    await page.keyboard.type('길이가 길수록');
+    assert.equal(await page.inputValue('#report'), '결론: 길이가 길수록');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'report');
+    assert.equal(r.log().at(-1).kind, 'chat');
+    assert.match(r.log().at(-1).answer, /^답: /);
+    // 화면 없이 묻는 평가 요청은 'app', 긴 학생 글은 끝이 아니라 가운데를 줄여 닫는 표시가 남는다
+    hold = false;
+    const inputCheck = await page.evaluate(() => app.ai.ask('<자료>\n' + '학생 글 '.repeat(2500) + '\n</자료>\n위 보고서를 평가하세요', { json: { score: 'number' } }).then((x) => x.checks.find((c) => c.id === 'input')));
+    assert.equal(inputCheck.status, 'fixed');
+    const last = r.log().at(-1);
+    assert.equal(last.kind, 'app');
+    assert.equal(last.ask, '위 보고서를 평가하세요');
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); web.close(); r.close(); }
+});

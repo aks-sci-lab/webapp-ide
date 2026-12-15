@@ -1,84 +1,265 @@
-// 🧑‍🏫 교실 모드 (🧩 스킬 → 💬 AI 채팅 카드 안): 학생 기기의 AI 질문을 이 컴퓨터가 대신 AI 에게 물어 답을 돌려준다.
+// 🧑‍🏫 교실 모드: 학생 기기의 💬 AI 질문을 이 컴퓨터가 대신 AI 에게 물어 답을 돌려주고, 모둠이 📋 칠판에 낸 결과를 받아 전자칠판 화면에 돌려준다.
 // 학생 기기에는 AI 키가 가지 않는다. 학생은 여기 보이는 수업 코드만 넣는다. 서버 쪽은 lib/class-relay.js
+//
+// 입구는 하나의 시트(아래에서 올라옴)로 모은다 (센서 실험 수업 시뮬레이션 2026-12-15: ⋯ → 기능 넣고 빼기 → 카드 안 단추 → [켜기] 까지 4~5번,
+// 켠 뒤에는 제작기 어디에도 켜짐이 안 보임, 질문 목록이 몇 초마다 접힘·잘림, 끄면 기록이 확인 없이 사라짐, 선생님이 낸 보고서를 볼 길 없음):
+//  - 위쪽 막대 [🧑‍🏫 교실 모드] : 앱이 💬 AI 채팅이나 📋 칠판에 모으기를 쓰거나, 켜져 있을 때 보인다. 켜지면 초록 표시와 끌 시각.
+//  - ⋯ 더 보기의 카드, 🧩 기능 넣고 빼기의 카드 단추도 같은 시트를 연다 (카드 단추는 바로 켠다).
 import { $, api, esc, toast } from './ui-core.js';
+import { dataLines, classRecordText } from './class-record.js';
 
-let open = false;
-let st = null;
+let st = null; // 마지막으로 읽은 상태
 let busy = false;
-let poll = null;
+let poll = 0;
+let root = null; // 시트
+let uses = false; // 이 앱이 교실 기능을 쓰는가 (💬 AI 채팅 · 📋 칠판에 모으기)
+let lastKey = '';
+// 다시 그려도 사람이 펼친 곳·보던 칠판은 그대로 (5초마다 다시 그리면서 접히던 문제)
+const view = { chat: true, app: false, board: '', items: null, itemsKey: '', confirmOff: false, answers: new Set() };
 
 const hhmm = (t) => new Date(t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+const isOpen = () => Boolean(root?.classList.contains('on'));
+const CLASS_SKILLS = ['aiChat', 'classBoard'];
+
+function download(text) {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const name = `교실모드_기록_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.txt`;
+  const url = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/plain;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return name;
+}
+
+async function saveRecord() {
+  const full = await api('GET', '/api/class-relay?all=1');
+  const name = download(classRecordText(full));
+  toast(`기록을 내려받았어요: ${name}`);
+  return true;
+}
+
+// ── 위쪽 막대 단추 ──
+function paintChip() {
+  const b = $('#btnClassMode');
+  if (!b) return;
+  const on = Boolean(st?.running);
+  b.hidden = !(on || uses);
+  b.classList.toggle('on', on);
+  // 위쪽 막대가 두 줄로 밀리지 않게 짧게 (끌 시각·코드·기기 수는 단추 설명과 시트에)
+  b.textContent = on ? '🟢 교실 모드' : '🧑‍🏫 교실 모드';
+  b.title = on ? `켜짐 · ${hhmm(st.until)}에 저절로 꺼짐 · 수업 코드 ${st.code} · 연결된 기기 ${st.stats?.devices || 0}대 — 눌러서 학생 질문·낸 결과 보기, 끄기` : '수업 중 학생 기기의 AI 질문을 이 컴퓨터가 대신 묻고, 모둠 결과를 칠판에 모아요';
+}
+
+// 이 앱이 교실 기능을 쓰는지·켜져 있는지 다시 읽기 (처음, 🧩 기능 창을 닫은 뒤, 창으로 돌아왔을 때)
+export async function refreshClassChip() {
+  try {
+    const sk = await api('GET', '/api/skills');
+    uses = CLASS_SKILLS.some((id) => sk.enabled?.includes(id));
+  } catch { /* 웹 판 등 */ }
+  try { st = await api('GET', '/api/class-relay'); } catch { st = st?.running ? st : null; }
+  paintChip();
+  if (isOpen()) draw();
+  tick();
+}
+
+// ── 시트 ──
+function ensureSheet() {
+  if (root) return root;
+  root = document.createElement('div');
+  root.id = 'classSheet';
+  root.className = 'class-root';
+  root.innerHTML = `<div class="class-scrim"></div><div class="class-sheet" role="dialog" aria-label="교실 모드">
+    <div class="class-grab"></div>
+    <div class="class-head"><b>🧑‍🏫 교실 모드</b><span class="class-pill"></span><button type="button" class="btn tiny ghost" data-class-close>닫기</button></div>
+    <div class="class-body" id="classPanel"></div></div>`;
+  document.body.append(root);
+  root.addEventListener('click', onClick);
+  root.addEventListener('toggle', (ev) => {
+    const d = ev.target;
+    if (d.dataset?.sec === 'chat') view.chat = d.open;
+    else if (d.dataset?.sec === 'app') view.app = d.open;
+    else if (d.dataset?.ans) { if (d.open) view.answers.add(d.dataset.ans); else view.answers.delete(d.dataset.ans); }
+  }, true);
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && isOpen() && !document.querySelector('dialog[open]')) closeSheet(); });
+  let y0 = null;
+  root.querySelector('.class-grab').addEventListener('pointerdown', (ev) => { y0 = ev.clientY; });
+  window.addEventListener('pointerup', (ev) => { if (y0 !== null && ev.clientY - y0 > 50) closeSheet(); y0 = null; });
+  return root;
+}
+function closeSheet() { root?.classList.remove('on'); view.confirmOff = false; tick(); }
+
+// start: true 면 열면서 바로 켠다 (AI 연결·교실 Wi-Fi 가 준비됐을 때)
+export async function openClassMode({ start = false } = {}) {
+  ensureSheet();
+  root.classList.add('on');
+  lastKey = '';
+  draw();
+  try { st = await api('GET', '/api/class-relay'); } catch { st = { unavailable: true }; }
+  if (start && st && !st.unavailable && !st.running && st.aiReady && st.addresses?.length === 1) await call({ action: 'start' });
+  else { lastKey = ''; draw(); }
+  paintChip();
+  tick();
+}
+// 예전 이름 (🧩 기능 창 카드 단추)
+export const toggleClassPanel = () => (isOpen() ? closeSheet() : openClassMode());
+export const redrawClassPanel = () => { if (isOpen()) draw(); };
+
+function statusKey() {
+  return JSON.stringify([st, busy, view.confirmOff, view.board, view.itemsKey]);
+}
+
+function logItem(l, i, prefix) {
+  const id = `${prefix}${l.at}-${i}`;
+  const ans = l.ok === false ? `<b class="class-no">답 못 함${l.error ? ': ' + esc(l.error) : ''}</b>`
+    : l.ok === null ? '<i class="muted">답하는 중…</i>'
+    : `<details data-ans="${esc(id)}" ${view.answers.has(id) ? 'open' : ''}><summary>AI 답 보기</summary><div class="class-ans">${esc(l.answer || '')}</div></details>`;
+  return `<li><div class="class-li-head"><span class="muted">${hhmm(l.at)}</span> <b>${esc(l.who || '기기 ' + l.device)}</b></div><div class="class-ask">${esc(l.ask)}</div>${ans}</li>`;
+}
 
 function draw() {
   const box = $('#classPanel');
   if (!box) return;
-  if (!st) { box.innerHTML = '<div class="bridge-panel"><p class="muted">교실 모드 상태를 읽는 중…</p></div>'; return; }
-  if (st.unavailable) { box.innerHTML = '<div class="bridge-panel"><b>🧑‍🏫 교실 모드</b><p class="muted">이 웹 버전 제작기에서는 켤 수 없습니다. 컴퓨터에 설치한 제작기에서 켜 주세요.</p></div>'; return; }
-  const many = st.addresses.length > 1;
+  const key = statusKey();
+  if (key === lastKey) return;
+  lastKey = key;
+  const pill = root?.querySelector('.class-pill');
+  if (pill) { pill.textContent = st?.running ? '● 켜짐' : st && !st.unavailable ? '○ 꺼짐' : ''; pill.classList.toggle('on', Boolean(st?.running)); }
+  if (!st) { box.innerHTML = '<p class="muted">교실 모드 상태를 읽는 중…</p>'; return; }
+  if (st.unavailable) { box.innerHTML = '<p class="muted">이 웹 버전 제작기에서는 켤 수 없습니다. 컴퓨터에 설치한 제작기에서 켜 주세요.</p>'; return; }
+  const scrollEl = root.querySelector('.class-sheet');
+  const keepScroll = scrollEl ? scrollEl.scrollTop : 0;
   const none = !st.addresses.length;
-  box.innerHTML = `<div class="bridge-panel class-panel">
-    <div class="bridge-head"><b>🧑‍🏫 교실 모드 — 학생 AI 질문과 칠판에 낸 결과를 이 컴퓨터가 받아요</b>
-      <span class="bridge-state ${st.running ? 'on' : ''}">${st.running ? '● 켜짐' : '○ 꺼짐'}</span>
-      <button type="button" class="btn small ${st.running ? '' : 'primary'}" data-class="${st.running ? 'stop' : 'start'}" ${busy || (!st.running && none) ? 'disabled' : ''}>${st.running ? '끄기' : '켜기'}</button></div>
-    <p class="muted small-note">학생 기기의 앱은 AI 를 직접 부르지 않고 <b>질문 글만</b> 이 컴퓨터로 보냅니다. 이 컴퓨터가 ⚙ AI 연결에 넣어 둔 AI 로 물어보고 답만 돌려줍니다. AI 키·로그인은 이 컴퓨터 밖으로 나가지 않습니다.</p>
-    ${!st.aiReady ? '<p class="bridge-test no">먼저 제작기의 ⚙ 설정에서 AI 를 연결해 주세요. 연결이 없으면 학생 질문에 답하지 못합니다.</p>' : ''}
-    ${none ? '<p class="bridge-test no">이 컴퓨터가 교실 Wi-Fi(또는 랜)에 연결되어 있지 않습니다. 연결한 뒤 이 창을 다시 열어 주세요.</p>' : ''}
-    ${st.running ? `
-      <div class="bridge-code class-code"><code>${esc(st.code)}</code>
-        <button type="button" class="btn small" data-class-big>📺 크게 보기</button></div>
-      <p class="muted small-note">학생은 앱의 <b>⚙ AI 연결 → 🧑‍🏫 선생님 컴퓨터</b> 에 이 <b>수업 코드</b>만 넣습니다. 학생 기기와 이 컴퓨터가 같은 교실 Wi-Fi 에 있어야 하고, 앱은 파일로 받아서 열어야 합니다. ${hhmm(st.until)} 에 저절로 꺼지고, 다시 켜면 코드가 바뀝니다.</p>
-      <p class="muted small-note">지금까지 기기 ${st.stats.devices}대 · 질문 ${st.stats.asked}번${st.stats.results ? ` · 칠판에 낸 결과 ${st.stats.results}개` : ''}${st.stats.failed ? ` · 답 못 함 ${st.stats.failed}번` : ''}${st.stats.waiting ? ` · 기다리는 질문 ${st.stats.waiting}개` : ''}</p>
-      ${st.log.length ? `<details class="bridge-more"><summary>학생이 물어본 것 보기 (최근 ${st.log.length}개, 끄면 지워져요)</summary>
-        <ul class="class-log">${st.log.map((l) => `<li class="${l.ok === false ? 'no' : ''}"><span class="muted">${hhmm(l.at)} · ${esc(l.who || '기기 ' + l.device)}</span> ${esc(l.ask)}${l.ok === false ? ` <b>→ 답 못 함${l.error ? ': ' + esc(l.error) : ''}</b>` : l.ok === null ? ' <i>(답하는 중…)</i>' : ''}</li>`).join('')}</ul></details>` : ''}`
-    : `${many ? `<label class="skill-opt">교실 Wi-Fi 주소 고르기 <select data-class-address>${st.addresses.map((a) => `<option value="${esc(a.address)}">${esc(a.address)} (${esc(a.name)})</option>`).join('')}</select></label>` : ''}
-      <p class="muted small-note">켜면 화면에 <b>수업 코드</b>가 나옵니다. 3시간 뒤 저절로 꺼집니다. 처음 켤 때 컴퓨터가 "네트워크 접근을 허용할까요?" 하고 물으면 <b>허용</b>을 눌러 주세요.</p>`}
-  </div>`;
+  const many = st.addresses.length > 1;
+  if (!st.running) {
+    box.innerHTML = `
+      <p class="class-lead">켜면 학생 기기의 <b>💬 AI 질문</b>을 이 컴퓨터가 대신 물어 답을 돌려주고, 모둠이 <b>📋 칠판에 낸 결과</b>를 모아 전자칠판 화면에 보여 줘요. AI 키·로그인은 이 컴퓨터 밖으로 나가지 않습니다.</p>
+      ${!st.aiReady ? '<p class="class-warn">먼저 AI 를 연결해 주세요. 연결이 없으면 학생 질문에 답하지 못합니다. <button type="button" class="btn small" data-class-settings>⚙ AI 연결하러 가기</button></p>' : ''}
+      ${none ? '<p class="class-warn">이 컴퓨터가 교실 Wi-Fi(또는 랜)에 연결되어 있지 않습니다. 연결한 뒤 다시 열어 주세요.</p>' : ''}
+      ${many ? `<label class="class-addr">교실 Wi-Fi 주소 고르기 <select data-class-address>${st.addresses.map((a) => `<option value="${esc(a.address)}">${esc(a.address)} (${esc(a.name)})</option>`).join('')}</select></label>` : ''}
+      <button type="button" class="btn primary class-big-btn" data-class="start" ${busy || none ? 'disabled' : ''}>${busy ? '켜는 중…' : '🧑‍🏫 교실 모드 켜기'}</button>
+      <p class="muted small-note">켜면 <b>수업 코드</b>가 나옵니다. 3시간 뒤 저절로 꺼지고, 다시 켜면 코드가 바뀝니다. 처음 켤 때 컴퓨터가 "네트워크 접근을 허용할까요?" 하고 물으면 <b>허용</b>을 눌러 주세요.</p>`;
+    return;
+  }
+  const s = st.stats || {};
+  const chat = st.log.filter((l) => l.kind !== 'app');
+  const appAsk = st.log.filter((l) => l.kind === 'app');
+  const boards = st.boards || [];
+  const offNote = (s.asked || 0) + (s.results || 0) > 0;
+  box.innerHTML = `
+    <div class="class-code-row"><code class="class-code">${esc(st.code)}</code>
+      <button type="button" class="btn small" data-class-big>📺 크게 보기</button>
+      <button type="button" class="btn small" data-class-copy>복사</button></div>
+    <p class="muted small-note">학생 앱의 <b>⚙ AI 연결</b>이나 <b>🔗 수업 코드 넣기</b>에 이 코드를 한 번만 넣으면 AI 질문과 칠판 내기가 함께 연결돼요. 학생 기기와 이 컴퓨터가 같은 교실 Wi-Fi 여야 하고, 앱은 파일로 받아서 열어야 합니다. <b>${hhmm(st.until)}</b>에 저절로 꺼집니다.</p>
+    <div class="class-stats">
+      <span>📱 연결된 기기 <b>${s.devices || 0}</b>대</span>
+      <span>📺 칠판 화면 <b>${s.boardScreens || 0}</b>대 보는 중</span>
+      <span>💬 학생 질문 <b>${s.chat || 0}</b>번</span>
+      ${s.app ? `<span>🧮 앱 평가 요청 <b>${s.app}</b>번</span>` : ''}
+      <span>📋 낸 결과 <b>${s.results || 0}</b>개</span>
+      ${s.failed ? `<span class="class-no">⚠ 답 못 함 <b>${s.failed}</b>번</span>` : ''}
+      ${s.waiting ? `<span>⏳ 기다리는 질문 <b>${s.waiting}</b>개</span>` : ''}
+    </div>
+    ${(s.devices || 0) === 0 ? '<p class="muted small-note">아직 연결된 기기가 없어요. 학생·칠판 기기에서 수업 코드를 넣고 [연결] 을 누르면 여기 숫자가 올라가요.</p>' : ''}
+    <details class="class-sec" data-sec="chat" ${view.chat ? 'open' : ''}><summary>💬 학생이 물어본 것 (${chat.length}개)</summary>
+      ${chat.length ? `<ul class="class-log">${chat.map((l, i) => logItem(l, i, 'c')).join('')}</ul>` : '<p class="muted small-note">아직 없어요.</p>'}</details>
+    ${appAsk.length ? `<details class="class-sec" data-sec="app" ${view.app ? 'open' : ''}><summary>🧮 앱이 보낸 평가·디펜스 요청 (${appAsk.length}개) — 학생이 친 질문이 아니에요</summary>
+      <ul class="class-log">${appAsk.map((l, i) => logItem(l, i, 'a')).join('')}</ul></details>` : ''}
+    <div class="class-sec class-boards"><b>📋 칠판에 낸 결과</b>
+      ${boards.length ? `<div class="class-board-chips">${boards.map((b) => `<button type="button" class="btn small ${view.board === b.name ? 'primary' : ''}" data-class-board="${esc(b.name)}">${esc(b.name)} · ${b.count}개</button>`).join('')}</div>` : '<p class="muted small-note">아직 낸 결과가 없어요. 모둠이 앱에서 "칠판에 내기"·"보고서 내기"를 누르면 여기와 칠판 화면에 모여요.</p>'}
+      ${view.board && view.items ? `<ul class="class-items">${view.items.length ? view.items.map((it) => `<li><div class="class-li-head"><span class="muted">${hhmm(it.at)}</span> <b>${esc(it.who || '이름 없음')}</b></div><pre class="class-data">${esc(dataLines(it.data).join('\n'))}</pre></li>`).join('') : '<li class="muted">비어 있어요.</li>'}</ul>` : ''}
+    </div>
+    ${view.confirmOff ? `<div class="class-confirm"><p><b>교실 모드를 끌까요?</b><br>${offNote ? `끄면 학생 질문 기록 ${s.asked || 0}개와 칠판에 낸 결과 ${s.results || 0}개가 이 컴퓨터에서 지워져요. 채점에 쓰려면 먼저 파일로 받아 두세요.` : '학생 기기의 AI 질문과 칠판 내기가 멈춰요.'}</p>
+      <div class="class-actions">${offNote ? '<button type="button" class="btn primary" data-class-off="save">📄 기록 받고 끄기</button>' : ''}<button type="button" class="btn danger" data-class-off="now">${offNote ? '그냥 끄기' : '끄기'}</button><button type="button" class="btn" data-class-off="cancel">취소</button></div></div>`
+    : `<div class="class-actions"><button type="button" class="btn" data-class-save ${offNote ? '' : 'disabled'}>📄 기록 파일로 받기</button><span class="spacer"></span><button type="button" class="btn danger" data-class-off="ask" ${busy ? 'disabled' : ''}>끄기</button></div>`}`;
+  if (scrollEl) scrollEl.scrollTop = keepScroll;
 }
 
 const tick = () => {
   clearTimeout(poll);
-  if (!open || !st || !st.running || !$('#classPanel')) return;
-  poll = setTimeout(async () => { try { st = await api('GET', '/api/class-relay'); draw(); } catch {} tick(); }, 5000);
+  if (!st || !st.running) return;
+  // 시트가 열려 있으면 5초, 닫혀 있으면 위쪽 단추만 20초마다
+  poll = setTimeout(async () => {
+    try {
+      st = await api('GET', `/api/class-relay${view.board && isOpen() ? `?board=${encodeURIComponent(view.board)}` : ''}`);
+      if (view.board && st.items) { const k = JSON.stringify(st.items); if (k !== view.itemsKey) { view.items = st.items; view.itemsKey = k; } }
+      paintChip();
+      if (isOpen()) draw();
+    } catch {}
+    tick();
+  }, isOpen() ? 5000 : 20000);
 };
 
 async function call(body) {
   busy = true; draw();
-  try { st = await api('POST', '/api/class-relay', body); }
-  catch (e) { toast(e.message, true); }
-  finally { busy = false; draw(); tick(); }
+  try {
+    st = await api('POST', '/api/class-relay', body);
+    if (body.action === 'start' && st.running) toast(`교실 모드를 켰어요. 수업 코드 ${st.code}`);
+    if (body.action === 'stop') { view.board = ''; view.items = null; view.itemsKey = ''; view.answers.clear(); }
+  } catch (e) { toast(e.message, true); }
+  finally { busy = false; view.confirmOff = false; lastKey = ''; draw(); paintChip(); tick(); }
+}
+
+async function showBoard(name) {
+  if (view.board === name) { view.board = ''; view.items = null; view.itemsKey = ''; lastKey = ''; draw(); return; }
+  view.board = name; view.items = null; view.itemsKey = '';
+  try {
+    const r = await api('GET', `/api/class-relay?board=${encodeURIComponent(name)}`);
+    st = r; view.items = r.items || []; view.itemsKey = JSON.stringify(view.items);
+  } catch (e) { toast(e.message, true); view.board = ''; }
+  lastKey = ''; draw();
 }
 
 // 전자칠판에 띄워 학생이 따라 적게: 코드만 아주 크게
 function showBig() {
   const d = document.createElement('dialog');
   d.className = 'class-big';
-  d.innerHTML = `<p>⚙ AI 연결 → 🧑‍🏫 선생님 컴퓨터 에 넣을 <b>수업 코드</b></p><div class="class-big-code">${esc(st.code)}</div><form method="dialog"><button class="btn primary">닫기</button></form>`;
+  d.innerHTML = `<p>앱의 ⚙ AI 연결 · 🔗 수업 코드 넣기 에 넣을 <b>수업 코드</b></p><div class="class-big-code">${esc(st.code)}</div><form method="dialog"><button class="btn primary">닫기</button></form>`;
   document.body.appendChild(d);
   d.addEventListener('close', () => d.remove());
   d.showModal();
 }
 
-export async function toggleClassPanel() {
-  open = !open;
-  const box = $('#classPanel');
-  if (!open) { if (box) box.innerHTML = ''; clearTimeout(poll); return; }
-  draw();
-  try { st = await api('GET', '/api/class-relay'); } catch { st = { unavailable: true }; }
-  draw(); tick();
-  box?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+async function onClick(ev) {
+  const t = ev.target;
+  if (t.closest('.class-scrim, [data-class-close]')) return closeSheet();
+  const b = t.closest('[data-class]');
+  if (b) return call({ action: b.dataset.class, address: root.querySelector('[data-class-address]')?.value || '' });
+  if (t.closest('[data-class-big]')) return showBig();
+  if (t.closest('[data-class-copy]')) {
+    try { await navigator.clipboard.writeText(st.code); toast('수업 코드를 복사했어요'); } catch { toast('복사하지 못했어요. 코드를 직접 불러 주세요', true); }
+    return;
+  }
+  if (t.closest('[data-class-settings]')) { closeSheet(); $('#btnSettings')?.click(); return; }
+  const bd = t.closest('[data-class-board]');
+  if (bd) return showBoard(bd.dataset.classBoard);
+  if (t.closest('[data-class-save]')) { try { await saveRecord(); } catch (e) { toast(e.message, true); } return; }
+  const off = t.closest('[data-class-off]');
+  if (off) {
+    const how = off.dataset.classOff;
+    if (how === 'ask') { view.confirmOff = true; lastKey = ''; draw(); return; }
+    if (how === 'cancel') { view.confirmOff = false; lastKey = ''; draw(); return; }
+    if (how === 'save') { try { await saveRecord(); } catch (e) { toast(`기록을 받지 못해 끄지 않았어요: ${e.message}`, true); return; } }
+    return call({ action: 'stop' });
+  }
 }
-export const redrawClassPanel = () => { if (open) draw(); };
 
-// 🧩 스킬 창 본문의 누르기를 받아 처리. 처리했으면 true
+// 🧩 기능 넣고 빼기 창의 카드 단추: 창을 닫고 교실 모드 시트를 열어 바로 켠다. 처리했으면 true
 export function handleClassClick(ev) {
   const t = ev.target;
-  if (t.closest('[data-class-open]')) { ev.preventDefault(); toggleClassPanel(); return true; }
-  const b = t.closest('[data-class]');
-  if (b) {
+  if (t.closest('[data-class-open]')) {
     ev.preventDefault();
-    call({ action: b.dataset.class, address: $('#classPanel [data-class-address]')?.value || '' });
+    const dlg = $('#dlg');
+    if (dlg?.open) dlg.close();
+    openClassMode({ start: true });
     return true;
   }
-  if (t.closest('[data-class-big]')) { ev.preventDefault(); showBig(); return true; }
   return false;
+}
+
+export function initClassMode() {
+  $('#btnClassMode')?.addEventListener('click', () => (isOpen() ? closeSheet() : openClassMode()));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshClassChip(); });
+  refreshClassChip();
 }

@@ -956,7 +956,7 @@ export function createSecurityChecker(acorn) {
       findings.push({ level: 'medium', category: 'privacy', source: l.source, region: unit?.region || '', builtin: Boolean(unit?.builtin), line: l.line + (unit?.lineOffset || 0), snippet: l.sample.join(', ') + ' …',
         title: `사람 이름으로 보이는 목록(${l.count}명)이 코드 안에 그대로 들어 있습니다`,
         detail: '이 HTML 파일을 받거나 열어 본 사람은 누구나 명단을 볼 수 있습니다. 앱을 다른 사람(다른 반·다른 가게·다른 모임)과 나누면 명단도 함께 나갑니다.',
-        fix: '명단은 코드에서 빼고 앱 화면에서 불러오게 하세요 (🧩 스킬 "명단 업로드" 를 켜면 엑셀·붙여넣기로 받을 수 있습니다). 예시가 필요하면 "회원1, 회원2" 처럼 가짜 이름을 쓰세요.' });
+        fix: '명단은 코드에서 빼고 앱 화면에서 불러오게 하세요 (🧩 기능 넣고 빼기의 "명단 업로드" 를 켜면 엑셀·붙여넣기로 받을 수 있습니다). 예시가 필요하면 "회원1, 회원2" 처럼 가짜 이름을 쓰세요.' });
     }
     if (ctx.studentStore.length) {
       const w = ctx.studentStore[0];

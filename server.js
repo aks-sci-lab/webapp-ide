@@ -1294,20 +1294,27 @@ async function classAsk({ system, messages }) {
     return text;
   });
 }
-const classStatus = async () => {
+// 선생님 판: 켜짐·코드·기기 수·학생 질문(새것 먼저)·칠판 목록. ?board=이름 이면 그 칠판에 낸 결과도, ?all=1 이면 기록 전부와 모든 칠판 결과(끄기 전에 파일로 받기)
+const classStatus = async (q = {}) => {
   const s = training.applySettings(await getSettings(), 'class-relay'); // [연수 모드]
+  const on = Boolean(classRoom && !classRoom.closed);
+  const all = q.all === '1';
+  const board = typeof q.board === 'string' ? q.board : '';
   return {
-    running: Boolean(classRoom && !classRoom.closed),
-    code: classRoom && !classRoom.closed ? classRelay.showCode(classRoom.code) : '',
+    running: on,
+    code: on ? classRelay.showCode(classRoom.code) : '',
     address: classRoom?.address || '',
     until: classRoom?.until || 0,
     addresses: classRelay.lanAddresses(),
     aiReady: Boolean(PROVIDER_READY[s.provider]?.(s)),
-    stats: classRoom && !classRoom.closed ? classRoom.stats() : null,
-    log: classRoom && !classRoom.closed ? classRoom.log().slice(-30).reverse() : [],
+    stats: on ? classRoom.stats() : null,
+    log: on ? classRoom.log().slice(all ? 0 : -80).reverse() : [],
+    boards: on ? classRoom.boards() : [],
+    ...(on && board ? { board, items: classRoom.boardItems(board) } : {}),
+    ...(on && all ? { results: classRoom.boards().map((b) => ({ ...b, items: classRoom.boardItems(b.name) })) } : {}),
   };
 };
-app.get('/api/class-relay', wrap(async (req, res) => res.json(await classStatus())));
+app.get('/api/class-relay', wrap(async (req, res) => res.json(await classStatus(req.query || {}))));
 app.post('/api/class-relay', wrap(async (req, res) => {
   const action = String(req.body?.action || '');
   if (action === 'start') {

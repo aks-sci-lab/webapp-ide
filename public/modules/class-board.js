@@ -93,11 +93,29 @@ const RUNTIME = String.raw`(() => {
 
   const hiddenKey = (name) => KEY + ':hidden:' + name;
   const watchers = new Set();
+  // 💬 AI 채팅의 ⚙ 연결에 수업 코드를 넣어 연결되면 칠판에 내기도 함께 된다 → 앱이 "연결됨" 을 그리게 board:ready 를 알림
+  let lastVia = via();
+  if (A.on) A.on('ai:ready', () => { const v = via(); if (v && v !== lastVia) { lastVia = v; A.emit('board:ready', { via: v }); B.refresh(); } });
+  const showCodeText = (c) => c.replace(/(.{4})(.{4})(.{0,5})/, '$1-$2-$3');
 
   const B = {
     // 지금 어느 길로 가는지: 'teacher'(선생님 컴퓨터) · 'sheets'(구글 시트) · ''(아직 없음)
     via,
     get ready() { return !!via(); },
+    // 넣어 둔 수업 코드 (보여 주기용 'ABCD-EFGH-JKMNP', 없으면 ''). 칠판 화면 위쪽에 크게 보여 주면 학생이 따라 넣는다
+    get code() { const c = conf().code; return c ? showCodeText(c) : ''; },
+    // 수업 코드를 화면 가득 크게 (전자칠판에서 학생이 보고 따라 넣게). 아직 코드가 없으면 코드 넣는 창부터
+    async showCode() {
+      if (!conf().code) { await B.setup(); if (!conf().code) return false; }
+      const old = document.querySelector('dialog.ide-board-big'); if (old) old.remove();
+      const d = document.createElement('dialog');
+      d.className = 'ide-board-big';
+      d.innerHTML = '<p>앱의 🔗 수업 코드 넣기 · ⚙ AI 연결 에 넣을 <b>수업 코드</b></p><div class="ide-board-big-code">' + esc(B.code) + '</div><form method="dialog"><button class="primary">닫기</button></form>';
+      document.body.appendChild(d);
+      d.addEventListener('close', () => d.remove());
+      if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+      return true;
+    },
     // 내기. data 는 숫자·글·목록·객체(작게, 요약한 값). 같은 기기가 같은 칠판에 다시 내면 앞의 것이 바뀐다.
     // → { sent: true, via } 또는 { sent: false, queued: true } (연결이 끊겨 이 기기에 보관, 연결되면 저절로 보냄)
     async send(name, data, opts = {}) {
@@ -124,7 +142,7 @@ const RUNTIME = String.raw`(() => {
       let items = [];
       if (how === 'teacher') {
         const c = conf();
-        const r = await call('/class/board?code=' + encodeURIComponent(c.code) + '&board=' + encodeURIComponent(name));
+        const r = await call('/class/board?code=' + encodeURIComponent(c.code) + '&board=' + encodeURIComponent(name) + '&device=' + encodeURIComponent(deviceId()));
         items = Array.isArray(r.items) ? r.items : [];
       } else if (how === 'sheets') {
         const out = await A.sheets.read(undefined, { quiet: true });
@@ -200,7 +218,7 @@ const RUNTIME = String.raw`(() => {
         document.body.appendChild(d);
         const input = d.querySelector('input');
         const msg = d.querySelector('.ide-board-msg');
-        const done = () => { if (d.open) d.close(); d.remove(); B.refresh(); A.emit('board:ready', { via: via() }); resolve(via()); };
+        const done = () => { if (d.open) d.close(); d.remove(); B.refresh(); lastVia = via(); A.emit('board:ready', { via: lastVia }); resolve(lastVia); };
         d.addEventListener('cancel', (e) => { e.preventDefault(); done(); });
         d.querySelector('[data-b=cancel]').onclick = done;
         const sb = d.querySelector('[data-b=sheets]');
@@ -213,7 +231,14 @@ const RUNTIME = String.raw`(() => {
           const before = readJson(KEY, {});
           writeJson(KEY, { code, url: c.code === code ? c.url : '' });
           msg.textContent = '선생님 컴퓨터를 찾는 중…';
-          try { await call('/class/hello?code=' + encodeURIComponent(code)); done(); }
+          msg.classList.remove('ok');
+          try {
+            await call('/class/hello?code=' + encodeURIComponent(code) + '&device=' + encodeURIComponent(deviceId()) + (watchers.size ? '&role=board' : ''));
+            msg.classList.add('ok');
+            msg.textContent = '✓ 선생님 컴퓨터와 연결됐어요' + (watchers.size ? '. 모둠이 낸 결과가 여기에 모여요.' : '. 이제 칠판에 낼 수 있어요.');
+            d.querySelector('[type=submit]').disabled = true;
+            setTimeout(done, 1300);
+          }
           catch (err) { writeJson(KEY, before); msg.textContent = err.message; }
         });
         if (d.showModal) d.showModal(); else d.setAttribute('open', '');
@@ -235,7 +260,14 @@ dialog.ide-board-dlg .ide-board-msg { min-height: 1.5em; color: #b42318; }
 dialog.ide-board-dlg .ide-board-alt button { border: 0; background: none; padding: 0; color: #1a5fb4; text-decoration: underline; font-size: 13px; cursor: pointer; }
 dialog.ide-board-dlg menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 12px 0 0; }
 dialog.ide-board-dlg menu button { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid #b8c0d0; background: #fff; color: #1f2330; font-size: 15px; }
-dialog.ide-board-dlg menu button.primary { background: #1a5fb4; border-color: #1a5fb4; color: #fff; }`;
+dialog.ide-board-dlg menu button.primary { background: #1a5fb4; border-color: #1a5fb4; color: #fff; }
+dialog.ide-board-dlg menu button:disabled { opacity: .5; }
+dialog.ide-board-dlg .ide-board-msg.ok { color: #1a7f37; font-weight: 600; }
+dialog.ide-board-big { color-scheme: light; background: #fff; color: #1f2330; border: 0; border-radius: 24px; padding: 32px 40px; text-align: center; max-width: 94vw; }
+dialog.ide-board-big::backdrop { background: rgba(0,0,0,.6); }
+dialog.ide-board-big p { font-size: clamp(18px, 2.6vw, 32px); margin: 0 0 12px; }
+dialog.ide-board-big .ide-board-big-code { font: 800 clamp(40px, 10vw, 140px) ui-monospace, monospace; letter-spacing: .06em; margin: 0 0 20px; user-select: all; }
+dialog.ide-board-big button { min-height: 48px; padding: 0 28px; border-radius: 12px; border: 0; background: #1a5fb4; color: #fff; font-size: 18px; }`;
 
 export default {
   id: 'classBoard',
@@ -250,6 +282,8 @@ export default {
   guide: "- 📋 칠판에 모으기: 모둠 결과를 전자칠판에 모을 때 fetch·서버 주소·수업 코드 칸을 직접 만들지 말고 app.board 를 쓰세요. 칠판 이름은 앱 안에서 정한 영어 소문자 이름 하나(예: 'results')를 내는 칸과 보는 칸이 똑같이 씁니다. "
     + "학생 쪽(내는 칸): 버튼을 누르면 const r = await app.board.send('results', { 모둠: 이름, 평균: 값, … }, { who: 모둠이름 }) — 자료는 요약한 작은 객체(측정값 전체가 아니라 평균·기울기 같은 값, 24KB 이하). 수업 코드를 아직 안 넣었으면 저절로 코드 창이 뜹니다. r.sent 면 '칠판에 냈어요', r.queued 면 '연결되면 저절로 보내요' 라고 보여 주고, 오류(catch)는 e.message 를 그대로 보여 주세요. 같은 기기가 다시 내면 앞의 것이 바뀝니다(고쳐 내기). "
     + "선생님 쪽(전자칠판 화면의 보는 칸): const stop = app.board.watch('results', (items) => { 표·그래프 다시 그리기 }) — items 는 [{ id, who, at, data }] (낸 차례대로). 몇 초마다 저절로 다시 읽으니 setInterval 을 따로 만들지 마세요. 아직 연결 전이면 '🔗 수업 코드 넣기' 버튼으로 app.board.setup() 을 부르고, app.on('board:ready') 는 따로 들을 필요 없습니다(watch 가 이어서 읽음). "
+    + "칠판 화면 위쪽에는 연결 상태와 수업 코드를 보여 주세요: app.board.code 가 있으면 '🟢 연결됨 · 수업 코드 ABCD-…' 와 '📺 코드 크게' 버튼(app.board.showCode() — 학생이 보고 따라 넣음), 없으면 '🔗 수업 코드 넣기' 버튼. 연결되면 'board:ready' 가 오니 app.on('board:ready', 다시 그리기) 로 바꾸세요(직접 '연결 전' 글을 고정해 두지 말 것). "
+    + "학생 보고서를 선생님이 받아야 하면(보고서 화면이 있을 때): 보고서 화면의 '📤 보고서 내기' 버튼이 app.board.send('reports', { 모둠, 가설, 방법, 결과, 결론, 검토, 붙여넣은 글자 수, AI 질문 수 … }, { who: 모둠 }) 로 보고서 글을 자르지 않고 통째로 냅니다(24KB 안). 선생님은 제작기 🧑‍🏫 교실 모드에서 모둠 보고서를 읽고, 칠판 화면은 app.board.watch('reports', …) 로 낸 모둠에 '보고서 ✔' 만 보여 주세요. 진행판의 '측정 ✔·보고서 ✔' 는 선생님이 누르지 않아도 낸 결과로 저절로 켜지게 하고, 손으로 고치는 길은 덤으로. "
     + "잘못 낸 모둠 지우기는 app.board.remove('results', item.id), 새 반 시작은 '정말 비울까요?' 를 물은 뒤 app.board.clear('results'). 불러오기 오류는 app.on('board:error', ({ message }) => 안내 줄에 표시). "
     + "who·data 의 글은 다른 기기에서 온 것이니 화면에 넣을 때 textContent 로(innerHTML 금지). 파일로 주고받는 길(결과 파일 내보내기·불러오기)이 이미 있으면 지우지 말고 함께 두세요(Wi-Fi 가 막힌 교실용).",
 };

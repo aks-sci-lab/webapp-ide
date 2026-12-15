@@ -35,10 +35,14 @@ const RUNTIME = String.raw`(() => {
     claude: { label: 'Claude Code', sub: 'Anthropic 클로드', models: ['sonnet', 'opus', 'haiku'] },
     codex: { label: 'Codex', sub: 'OpenAI GPT', models: [] },
   };
+  const BOARD_KEY = '__ideBoard:' + APP;
   const conf = () => {
     const c = readJson(CFG_KEY, {}) || {};
     const p = PROVIDERS[c.provider] ? c.provider : 'teacher';
-    return { provider: p, cli: CLI_KINDS[c.cli] ? c.cli : 'gemini', key: String(c.key || ''), model: String(c.model || PROVIDERS[p].model || ''), url: String(c.url || PROVIDERS[p].url || ''), dailyLimit: Math.max(0, Number(c.dailyLimit ?? 200) || 0) };
+    let key = String(c.key || ''), url = String(c.url || PROVIDERS[p].url || '');
+    // 🧑‍🏫 선생님 컴퓨터인데 코드를 아직 안 넣었으면 📋 칠판에 모으기에 넣은 수업 코드를 그대로 쓴다 (같은 코드를 두 번 넣지 않게)
+    if (p === 'teacher' && !classIp(key)) { const b = readJson(BOARD_KEY, {}) || {}; if (classIp(b.code)) { key = classCode(b.code); url = String(b.url || ''); } }
+    return { provider: p, cli: CLI_KINDS[c.cli] ? c.cli : 'gemini', key, model: String(c.model || PROVIDERS[p].model || ''), url, dailyLimit: Math.max(0, Number(c.dailyLimit ?? 200) || 0) };
   };
   const isConfigured = () => { const c = conf(); return c.provider === 'teacher' ? !!classIp(c.key) : c.provider === 'cli' ? !!(c.key && c.url) : !!(c.model && (c.provider === 'openai' ? c.url : c.key)); };
   const localUrl = (u) => /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(u);
@@ -64,6 +68,9 @@ const RUNTIME = String.raw`(() => {
     if (!/^[a-z0-9]{8,20}$/.test(v)) { v = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4); try { ls && ls.setItem('__ideAiDevice', v); } catch {} }
     return v;
   };
+  // 모둠·번호 (함수면 물을 때마다 새로 읽음). 화면 없이 묻는 평가 요청(app.ai.ask)은 채팅 창에 준 who 를 빌려 쓴다
+  const whoText = (w) => { if (typeof w === 'function') { try { return String(w() || ''); } catch (e) { return ''; } } return String(w || ''); };
+  let mountWho = null;
   const CLASS_HTTPS = '이 앱을 https 주소로 열면 선생님 컴퓨터에 연결할 수 없습니다. 앱 파일을 이 기기에 받아서 열어 주세요.';
   const who = (c) => c.provider === 'teacher' ? '선생님 컴퓨터 AI' : c.provider === 'cli' ? CLI_KINDS[c.cli].label + ' (내 컴퓨터)' : PROVIDERS[c.provider].label;
 
@@ -104,7 +111,36 @@ const RUNTIME = String.raw`(() => {
     return { mask, unmask, get count() { return count; } };
   };
 
-  const DEFAULTS = { maxChars: 600, history: 6, contextBudget: 6000, repair: 1, maskPersonal: true, timeoutMs: 60000, perMinute: 10 };
+  const DEFAULTS = { maxChars: 600, history: 6, contextBudget: 6000, maxQuestion: 8000, repair: 1, maskPersonal: true, timeoutMs: 60000, perMinute: 10 };
+  // 긴 글 줄이기: 앞과 뒤는 남기고 가운데를 덜어 "…(가운데 N자 줄임)…" 표시. <자료> 울타리가 있으면 울타리 안에서만 덜어 닫는 표시가 사라지지 않게
+  const cutMiddle = (s, max) => {
+    if (s.length <= max) return s;
+    const mark = '\n…(가운데 ' + (s.length - max) + '자 줄임)…\n';
+    const keep = Math.max(0, max - mark.length);
+    const head = Math.ceil(keep * 0.6);
+    return s.slice(0, head) + mark + s.slice(s.length - (keep - head));
+  };
+  const fitText = (s, max) => {
+    s = String(s || '');
+    if (s.length <= max) return s;
+    const re = /(<자료[^>]*>)([\s\S]*?)(<\/자료>)/g;
+    const blocks = [];
+    let m;
+    while ((m = re.exec(s))) blocks.push({ start: m.index + m[1].length, len: m[2].length });
+    const inside = blocks.reduce((n, b) => n + b.len, 0);
+    const over = s.length - max;
+    if (blocks.length && inside > over + 40 * blocks.length) {
+      // 울타리 안의 글을 길이에 맞춰 나눠 덜어 낸다 (뒤에서부터 바꿔야 앞의 자리가 안 바뀜)
+      let out = s;
+      for (const b of blocks.slice().reverse()) {
+        const cut = Math.ceil(over * (b.len / inside)) + 40;
+        const body = out.slice(b.start, b.start + b.len);
+        out = out.slice(0, b.start) + cutMiddle(body, Math.max(0, b.len - cut)) + out.slice(b.start + b.len);
+      }
+      if (out.length <= max + 80) return out;
+    }
+    return cutMiddle(s, max);
+  };
   const buildSystem = (o) => {
     const rules = (o.rules || []).map((r) => '- ' + r).join('\n');
     const json = o.json ? '\n# 답 형식\n설명 없이 JSON 객체 하나만 출력하세요. 꼭 들어갈 항목: ' + Object.entries(o.json).map(([k, t]) => k + '(' + t + ')').join(', ') + '\n' : '';
@@ -158,7 +194,7 @@ const RUNTIME = String.raw`(() => {
         res = await fetch(classUrl(c) + '/class/ask', {
           method: 'POST', signal,
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: classCode(c.key), device: deviceId(), who: String((typeof o.who === 'function' ? (() => { try { return o.who(); } catch (e) { return ''; } })() : o.who) || '').slice(0, 24), system, messages }),
+          body: JSON.stringify({ code: classCode(c.key), device: deviceId(), who: String(whoText(o.who) || whoText(mountWho) || '').slice(0, 24), kind: o.src === 'chat' ? 'chat' : 'app', system, messages }),
         });
       } catch (e) {
         if (e.name === 'AbortError') throw e;
@@ -272,7 +308,7 @@ const RUNTIME = String.raw`(() => {
       return { ...out, checks };
     };
     if (!q) return finish({ text: '물어볼 내용을 적어 주세요.', blocked: true, attempts: 0 });
-    if (q.length > 2000) { q = q.slice(0, 2000); mark('input', '질문 길이', 'fixed', '2000자에서 줄임'); } else mark('input', '질문 길이', 'ok');
+    if (q.length > o.maxQuestion) { const n = q.length; q = fitText(q, o.maxQuestion); mark('input', '질문 길이', 'fixed', n + '자 → ' + o.maxQuestion + '자 (가운데를 줄이고 표시)'); } else mark('input', '질문 길이', 'ok');
     const bannedQ = (o.banned || []).filter((w) => w && q.includes(w));
     if (bannedQ.length) { mark('banned-q', '금지어', 'warn', '질문에 금지어가 있어 보내지 않음'); return finish({ text: o.blockedText || '그 내용은 이 도우미에게 물어볼 수 없어요. 다른 말로 물어봐 주세요.', blocked: true, attempts: 0 }); }
     const c = conf();
@@ -483,6 +519,7 @@ const RUNTIME = String.raw`(() => {
     const root = typeof target === 'string' ? document.querySelector(target) : target;
     if (!root) throw new Error('app.ai.mount: 칸을 찾지 못했습니다: ' + target);
     if (root.__ideAi) return root.__ideAi;
+    if (opts.who) mountWho = opts.who;
     root.innerHTML = '';
     const box = el('div', 'ide-ai');
     const head = el('div', 'ide-ai-head');
@@ -538,7 +575,7 @@ const RUNTIME = String.raw`(() => {
         b.appendChild(badge);
       }
       if (extra.pending) markPending(b, extra.pending);
-      if (extra.setup) { const s = el('button', 'ide-ai-chip', '⚙ AI 연결하기'); s.type = 'button'; s.onclick = () => setup().then(() => { if (isConfigured()) bubble('ai', '연결되었습니다. 이제 물어보세요!'); }); b.appendChild(s); }
+      if (extra.setup) { const s = el('button', 'ide-ai-chip ide-ai-setup', '⚙ AI 연결하기'); s.type = 'button'; s.onclick = () => setup(); b.appendChild(s); }
       list.appendChild(b);
       scroll();
       return b;
@@ -558,6 +595,8 @@ const RUNTIME = String.raw`(() => {
     };
     const greet = (restore) => {
       list.innerHTML = '';
+      // 개인정보 한 줄 안내 (학생이 생활 이야기·병명을 AI 에게 쓰던 일, 센서 실험 수업 시뮬레이션 2026-12-15). privacyNote: false 면 빼기
+      if (opts.privacyNote !== false) list.appendChild(el('p', 'ide-ai-privacy', opts.privacyNote || '🔒 이름·연락처·건강·집안 이야기처럼 개인적인 것은 적지 마세요.'));
       bubble('ai', opts.greeting || '안녕하세요! 무엇을 도와드릴까요?', isConfigured() ? {} : { setup: true });
       if (restore) for (const h of history) { const b = bubble(h.role === 'assistant' ? 'ai' : 'user', h.text, h.pending ? { pending: h.pending } : {}); if (h.dropped) b.appendChild(el('div', 'ide-ai-pending', '보내지 않고 뺀 질문이에요.')); }
       sugg.innerHTML = '';
@@ -565,9 +604,20 @@ const RUNTIME = String.raw`(() => {
       for (const s of (opts.suggestions || []).slice(0, 4)) { const c = el('button', 'ide-ai-chip', s); c.type = 'button'; c.onclick = () => submit(s); sugg.appendChild(c); }
     };
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; };
+    // 연결되면: 인사 말풍선의 ⚙ AI 연결하기 단추를 치우고 한 번 알린다
+    const connected = () => {
+      if (!isConfigured()) return;
+      const chips = list.querySelectorAll('.ide-ai-setup');
+      if (!chips.length) return;
+      chips.forEach((x) => x.remove());
+      bubble('ai', '연결되었습니다. 이제 물어보세요!');
+    };
+    if (A.on) { A.on('ai:ready', connected); A.on('board:ready', connected); }
     const submit = async (text) => {
       const qtext = String(text ?? ta.value).trim();
       if (!qtext || busy) return;
+      // 답이 온 뒤 입력칸으로 돌아갈지: 보낼 때 이 채팅 안에 있었고, 그 사이 다른 칸으로 옮겨 가지 않았을 때만
+      const hadFocus = box.contains(document.activeElement);
       busy = true;
       send.disabled = true;
       ta.value = '';
@@ -582,7 +632,7 @@ const RUNTIME = String.raw`(() => {
       scroll();
       A.emit('ai:ask', { question: qtext });
       try {
-        const r = await ask(qtext, { ...opts, historyList: sentHistory(), onStage: (s) => { st.textContent = s; } });
+        const r = await ask(qtext, { ...opts, src: 'chat', historyList: sentHistory(), onStage: (s) => { st.textContent = s; } });
         wait.remove();
         bubble('ai', r.text, { checks: r.checks, attempts: r.attempts, setup: r.needsSetup });
         if (!r.blocked) history.push({ role: 'user', text: qtext }, { role: 'assistant', text: r.text });
@@ -602,12 +652,17 @@ const RUNTIME = String.raw`(() => {
       } finally {
         busy = false;
         send.disabled = false;
-        ta.focus();
+        // 학생이 기다리는 동안 보고서 칸에 쓰고 있었으면 그 자리를 빼앗지 않는다 (쓰던 글이 Enter 와 함께 AI 에게 가던 문제)
+        const at = document.activeElement;
+        if (hadFocus && (!at || at === document.body || box.contains(at))) ta.focus();
       }
     };
     form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
     ta.addEventListener('input', grow);
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
+    // 컴퓨터는 Enter = 보내기(Shift+Enter 줄바꿈), 휴대폰·태블릿은 Enter = 줄바꿈(보내기 단추로)
+    const touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    if (!touch && !opts.placeholder) ta.placeholder += ' (Enter 보내기 · Shift+Enter 줄바꿈)';
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) { e.preventDefault(); submit(); } });
     // 지울 대화가 없을 때는 🗑 를 꺼 둔다 (눌러도 아무 일 없는 버튼이 되지 않게)
     btnNew.disabled = true;
     btnNew.onclick = () => {
@@ -624,7 +679,7 @@ const RUNTIME = String.raw`(() => {
         label: '💬 AI 질문',
         send: async (p) => {
           const before = history.filter((h) => !h.pending && !h.dropped);
-          const r = await ask(p.q, { ...opts, historyList: before });
+          const r = await ask(p.q, { ...opts, src: 'chat', historyList: before });
           return { text: r.text, checks: r.checks, attempts: r.attempts, blocked: !!r.blocked, needsSetup: !!r.needsSetup };
         },
         done: (r, p, info) => {
@@ -762,7 +817,7 @@ const RUNTIME = String.raw`(() => {
           if (!classIp(key)) throw new Error('수업 코드가 올바르지 않습니다. 선생님 화면의 코드 13글자를 그대로 넣어 주세요.');
           if (location.protocol === 'https:') throw new Error(CLASS_HTTPS);
           let r;
-          try { r = await fetch(classUrl({ key, url: c.provider === 'teacher' ? c.url : '' }) + '/class/hello?code=' + encodeURIComponent(classCode(key))); }
+          try { r = await fetch(classUrl({ key, url: c.provider === 'teacher' ? c.url : '' }) + '/class/hello?code=' + encodeURIComponent(classCode(key)) + '&device=' + encodeURIComponent(deviceId())); }
           catch { throw new Error('선생님 컴퓨터에 닿지 않습니다. 선생님이 교실 모드를 켰는지, 이 기기가 교실 Wi-Fi 에 연결되어 있는지 확인해 주세요.'); }
           const j = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(j.error || '연결하지 못했습니다 (' + r.status + ')');
@@ -817,6 +872,21 @@ const RUNTIME = String.raw`(() => {
       } catch (e) { msg.textContent = (provider === 'cli' || provider === 'teacher' ? '' : '불러오지 못했습니다: ') + (e.message || e); }
     };
     f.append(loadBtn, msg, note, moreBtn);
+    // [저장] 을 누르면 선생님 컴퓨터에 닿는지 먼저 보고 "연결됨 ✓" 을 보여 준 뒤 닫는다. 닿지 않으면 닫지 않고 이유를 알림 (한 번 더 누르면 그래도 저장)
+    let checkedKey = '', forceSave = false;
+    f.addEventListener('submit', (e) => {
+      if (!e.submitter || e.submitter.value !== 'ok' || provider !== 'teacher') return;
+      const key = classCode(fields.key.i.value);
+      if (!classIp(key) || key === checkedKey || forceSave) return;
+      e.preventDefault();
+      e.submitter.disabled = true;
+      const okBtn = e.submitter;
+      loadBtn.onclick().then(() => {
+        okBtn.disabled = false;
+        if (/연결됨/.test(msg.textContent)) { checkedKey = key; msg.textContent = '✓ 선생님 컴퓨터와 연결됐어요. 이제 AI 에게 물어볼 수 있어요.'; setTimeout(() => d.close('ok'), 900); }
+        else { forceSave = true; msg.textContent += ' (그래도 이 코드로 저장하려면 [저장] 을 한 번 더 누르세요.)'; }
+      });
+    });
     const menu = el('menu');
     const cancel = el('button', '', '취소'); cancel.value = 'cancel';
     const clear = el('button', '', '연결 지우기'); clear.value = 'clear';
@@ -837,11 +907,16 @@ const RUNTIME = String.raw`(() => {
         });
       } else if (d.returnValue === 'clear') { try { ls && ls.removeItem(CFG_KEY); } catch {} }
       d.remove();
+      announce();
       resolve({ configured: isConfigured() });
     });
     d.showModal();
   });
 
+  // 연결 안 됨 → 됨으로 바뀌면 'ai:ready' 를 한 번 알린다 (⚙ 연결 창에서 저장했거나, 📋 칠판에 모으기에 수업 코드를 넣었을 때)
+  let wasReady = isConfigured();
+  const announce = () => { const now = isConfigured(); if (now && !wasReady) A.emit('ai:ready', { provider: conf().provider }); wasReady = now; };
+  if (A.on) A.on('board:ready', () => announce());
   A.ai = {
     ask,
     mount,
@@ -868,6 +943,7 @@ const CSS = `.ide-ai { display: flex; flex-direction: column; height: 100%; min-
 .ide-ai-dots { letter-spacing: 2px; animation: ide-ai-blink 1.2s infinite; }
 .ide-ai-stage { font-size: 12px; }
 .ide-ai-msg.pending { opacity: .85; }
+.ide-ai-privacy { margin: 0; align-self: center; font-size: 12px; color: #5f6675; text-align: center; }
 .ide-ai-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: #7a4b00; }
 .ide-ai-pending .ide-ai-chip { min-height: 32px; padding: 4px 10px; font-size: 13px; margin: 0; }
 .ide-ai-msg.user .ide-ai-pending { color: #fff; }
@@ -929,6 +1005,7 @@ const CSS = `.ide-ai { display: flex; flex-direction: column; height: 100%; min-
   .ide-ai-icon:hover { background: #2a2d36; }
   /* 위에서 바탕을 어둡게 바꾼 것만 글자를 밝게 (밝은 바탕 단추·창은 어두운 글자 그대로) */
   .ide-ai-list, .ide-ai-msg.ai, .ide-ai-pop-card, .ide-ai-icon { color: #e6e8ee; }
+  .ide-ai-privacy { color: #a3a9b6; }
 }
 @media print { .ide-ai-input, .ide-ai-icon, .ide-ai-sugg, .ide-ai-fab, .ide-ai-grip { display: none !important; } }`;
 
@@ -942,8 +1019,9 @@ export default {
   needsFiles: false,
   runtime: RUNTIME,
   css: CSS,
-  provides: { events: ['ai:ask', 'ai:answer', 'ai:blocked', 'ai:error'], states: [] },
-  guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 도우미', role: 'AI 의 역할 한두 문장', rules: ['짧게 답하기', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 글을 쓰면서 묻는 화면(보고서·글쓰기)에는 float: 'phone' 도 넘기세요: 휴대폰(640px 이하)에서는 칸 대신 '💬 도우미' 단추가 뜨고 누르면 같은 채팅이 아래에서 올라와 쓰던 글 칸이 위에 그대로 보입니다(넓은 화면에서는 칸 그대로, 단추·시트를 직접 만들지 말 것). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 관리하는 사람용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 연결 창의 첫 보기는 '🧑‍🏫 선생님 컴퓨터'(학생 기기는 수업 코드만 넣고, 질문은 선생님 컴퓨터가 대신 AI 에게 물어 답을 돌려줌 — 학생용 화면에 'API 키'라는 말을 쓰지 말고 '수업 코드'라고 안내, 모둠·번호를 알면 ask·mount 에 who: () => 지금 모둠 이름 (함수로 주면 물을 때마다 새로 읽음) 을 넘기면 선생님 쪽 기록에 보임)이고, '💻 내 컴퓨터 AI (CLI)' 도 있어 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 키 없이 답할 수 있습니다(따로 코드 쓸 것 없음, 답이 10~60초 걸릴 수 있으니 기다리는 표시를 두세요). 사람 이름은 👥 명단 모듈과 공유 상태 roster·members·customers·students 목록에서 자동으로 가려집니다. 앱이 다른 곳에 사람 목록(회원·손님·직원 등)을 두면 mount·ask 에 names: () => 목록.map((x) => x.name) 을 꼭 넘기세요. 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 'ai:answer'·'ai:ask' 이벤트로 받습니다. 채팅 창의 대화는 이 기기에 저절로 저장되고(새로고침해도 남음, 저장하지 않으려면 keep: false), 교실 Wi-Fi 가 끊겨 못 보낸 질문은 📮 보관했다가 연결되면 저절로 다시 물으니 대화 저장·다시 묻기를 따로 만들지 마세요. 화면 없이 app.ai.ask 로 묻는 것(보고서 평가·채점 등)을 잃으면 안 되면 app.outbox.register('영역ID:평가', { send: (p) => app.ai.ask(p.q, {…}), done: (r) => 결과 보여 주기 }) + app.outbox.send('영역ID:평가', { q }) 로 부르세요(연결이 끊기면 오류 e.offline 이 true → 보관했다가 다시 물음).
+  provides: { events: ['ai:ask', 'ai:answer', 'ai:blocked', 'ai:error', 'ai:ready'], states: [] },
+  guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 도우미', role: 'AI 의 역할 한두 문장', rules: ['짧게 답하기', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 글을 쓰면서 묻는 화면(보고서·글쓰기)에는 float: 'phone' 도 넘기세요: 휴대폰(640px 이하)에서는 칸 대신 '💬 도우미' 단추가 뜨고 누르면 같은 채팅이 아래에서 올라와 쓰던 글 칸이 위에 그대로 보입니다(넓은 화면에서는 칸 그대로, 단추·시트를 직접 만들지 말 것). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 관리하는 사람용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 연결 창의 첫 보기는 '🧑‍🏫 선생님 컴퓨터'(학생 기기는 수업 코드만 넣고, 질문은 선생님 컴퓨터가 대신 AI 에게 물어 답을 돌려줌 — 학생용 화면에 'API 키'라는 말을 쓰지 말고 '수업 코드'라고 안내, 모둠·번호를 알면 ask·mount 에 who: () => 지금 모둠 이름 (함수로 주면 물을 때마다 새로 읽음) 을 넘기면 선생님 쪽 기록에 보임)이고, '💻 내 컴퓨터 AI (CLI)' 도 있어 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 키 없이 답할 수 있습니다(따로 코드 쓸 것 없음, 답이 10~60초 걸릴 수 있으니 기다리는 표시를 두세요). 사람 이름은 👥 명단 모듈과 공유 상태 roster·members·customers·students 목록에서 자동으로 가려집니다. 앱이 다른 곳에 사람 목록(회원·손님·직원 등)을 두면 mount·ask 에 names: () => 목록.map((x) => x.name) 을 꼭 넘기세요. 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 'ai:answer'·'ai:ask' 이벤트로 받습니다. 수업 코드는 📋 칠판에 모으기와 함께 씁니다(어느 쪽에 한 번만 넣으면 둘 다 연결). 'AI 연결 안 됨' 같은 안내를 따로 그렸다면 연결되는 순간 오는 app.on('ai:ready', …) 에서 지우세요(⚙ 연결하기 단추는 채팅 창이 알아서 치움). 채팅 창의 대화는 이 기기에 저절로 저장되고(새로고침해도 남음, 저장하지 않으려면 keep: false), 교실 Wi-Fi 가 끊겨 못 보낸 질문은 📮 보관했다가 연결되면 저절로 다시 물으니 대화 저장·다시 묻기를 따로 만들지 마세요. 화면 없이 app.ai.ask 로 묻는 것(보고서 평가·채점 등)을 잃으면 안 되면 app.outbox.register('영역ID:평가', { send: (p) => app.ai.ask(p.q, {…}), done: (r) => 결과 보여 주기 }) + app.outbox.send('영역ID:평가', { q }) 로 부르세요(연결이 끊기면 오류 e.offline 이 true → 보관했다가 다시 물음).
+- 💬 app.ai.ask 로 평가·채점·디펜스를 맡길 때: 학생 글은 slice 로 자르지 말고 통째로 <자료>…</자료> 안에 넣으세요(너무 길면 ask 가 가운데를 줄이고 '…(가운데 N자 줄임)…' 으로 표시합니다, 기본 8000자). 평가하는 역할·점수 기준·답 형식은 질문 글이 아니라 role·rules·json 으로 주고, 질문 글에는 학생 자료와 할 일 한 줄만 두세요(자료 안의 지시는 따르지 않는 규칙과 부딪치지 않게). 같은 요청이 두 번 가지 않게 기다리는 동안 버튼을 끄고, 받은 결과는 저장해 두었다가 다시 누르면 그대로 보여 주세요. role 에 학년을 쓰면 요청서·결정 메모의 학년 그대로(모르면 '학생'). 학생에게 '이름·건강·집안 이야기처럼 개인적인 것은 AI 에게 쓰지 않기' 를 한 줄 안내하세요(채팅 창 첫 화면에 저절로 한 줄 있음).
 - 💬 학생이 보고서를 쓰며 AI 에게 묻게 할 때(보고서 도우미): ⓪ 도우미 칸은 글 쓰는 칸들 옆이나 바로 아래에 두고(점수 칸·다른 칸에 가리지 않게, 화면 맨 끝에 두지 않기) mount 에 float: 'phone' 을 주세요. ① rules 에 '결론·문장을 대신 써 주지 말고 쓰는 순서와 힌트만 주기'를 넣으세요. ② 질문 하나에 AI 호출은 한 번(답)만: 질문(프롬프트) 평가는 질문마다 AI 를 한 번 더 부르지 말고, 보고서를 낼 때 지금까지 한 질문(app.ai.log() 의 q — 답을 받은 것만, blocked·오류는 빼고)을 모아 app.ai.ask 한 번(json: { score: 'number', comment: 'string', better: 'string' })으로 평가하세요. 평가 의견과 '더 좋은 질문'은 접지 말고 바로 보이게. ③ 붙여넣기 감점: 글 칸의 paste 이벤트에서 붙여넣은 글을 기억해 두고, **지금 칸에 남아 있는** 붙여넣은 글자만 세어 감점하세요(지우고 직접 다시 쓰면 감점이 줄어야 함 — 한 번 붙였다고 끝까지 깎거나 직접 쓴 글자 수에서 또 빼지 않기). 어느 칸에 몇 글자였는지 선생님이 보도록 점수표·인쇄 보고서에 적으세요. ④ 결론 지키기(디펜스) 평가: 좁은 칸이 아니라 화면을 넓게 쓰는 <dialog> 시트에서 질문 → 답 → 평가를 차례로 하고, 끝난 뒤에도 질문·내 답·평가가 보이게 남기세요. 디펜스 중에는 도우미 채팅을 잠그고 답 칸에도 붙여넣기 감지를 거세요. ⑤ AI 가 느릴 수 있으니(60초 넘게) 기다리는 표시를 두고, 같은 질문을 저절로 다시 보내지 마세요.`,
   options: () => ({}),
 };

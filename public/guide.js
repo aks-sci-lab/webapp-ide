@@ -546,11 +546,15 @@ const fid = () => `f${Date.now().toString(36)}${(seq++).toString(36)}`;
 export const EXTRA_SCREENS = {
   board: {
     id: 'board', title: '수업 화면(칠판)', teacher: true, items: [
-      '전자칠판에 띄울 선생님 화면: 오늘 실험 목표·실험 순서(지금 단계 강조)·남은 시간 타이머를 멀리서도 보이게 아주 큰 글씨로 (⛶ 전체 화면 버튼)',
-      '모둠별 진행(측정 완료·보고서 제출)을 선생님이 눌러 표시하기 — 다른 기기 값은 저절로 오지 않으니, 모둠 백업 파일을 불러오면 함께 채우기',
+      '전자칠판에 띄울 선생님 화면: 오늘 실험 목표·실험 순서(지금 단계 강조)·남은 시간 타이머를 멀리서도 보이게 아주 큰 글씨로 (⛶ 전체 화면 버튼). 위쪽에 칠판 연결 상태와 수업 코드(학생이 보고 따라 넣게 크게 보여 주는 버튼)',
+      // 예전에는 "선생님이 눌러 표시하기 — 다른 기기 값은 저절로 오지 않으니" 였다. 📋 칠판에 모으기가 생긴 뒤에도 그대로라 보고서 제출을 선생님이 손으로 눌렀다 (센서 실험 수업 시뮬레이션 2026-12-15)
+      '모둠별 진행판: 모둠이 결과와 보고서를 내면 저절로 모여 "측정 ✔·보고서 ✔" 로 켜지기 (칠판이 연결되지 않은 교실을 위해 선생님이 눌러 고치기·모둠 결과 파일 불러오기도 함께)',
     ],
   },
 };
+
+// 선생님 큰 화면(칠판)과 보고서 화면이 함께 있으면: 보고서도 선생님 컴퓨터로 내게 (선생님은 제작기 교실 모드에서 읽고, 칠판에는 낸 모둠만 ✔)
+export const REPORT_SUBMIT_LINE = '📤 보고서 내기: 다 쓴 보고서를 글 그대로(자르지 않고) 선생님 컴퓨터로 내기 — 선생님은 제작기 교실 모드에서 모둠 보고서를 읽고, 칠판 화면에는 낸 모둠에 "보고서 ✔" 만';
 
 // 실험 틀이 그 실험에 맞는 줄로 바꿔 넣는 것: 질문 보기(안전 점검·단계 안내·추세선)와 종류의 기본 줄
 const TPL_COVERS = new Set(['flow:safety', 'flow:steps', 'graph:fit']);
@@ -609,6 +613,11 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
     screens[0].items.unshift({ id: fid(), text: `실험: ${labLine} — 준비물·안전 점검·실험 순서·측정값 표 열(바꾸는 것·재는 것과 단위)을 이 실험에 맞게` });
   }
   const labTitle = labLine && labLine.length <= 24 && !/[,.:·—]/.test(labLine) ? (/실험$/.test(labLine) ? labLine : `${labLine} 실험`) : '';
+  // 선생님 큰 화면(칠판)과 보고서 화면이 함께면 보고서도 선생님 컴퓨터로 내게 (센서 실험 수업 시뮬레이션: 보고서 제출이 앱마다 달라 선생님이 손으로 표시)
+  const repScreen = screens.find((x) => x.id === 'report');
+  if (k.id === 'lab' && repScreen && screens.some((x) => x.id === 'board') && !repScreen.items.some((it) => it.text === REPORT_SUBMIT_LINE)) {
+    repScreen.items.push({ id: fid(), text: REPORT_SUBMIT_LINE });
+  }
   return {
     kind: k.id,
     ...(tpl ? { template: tpl.id } : {}),
