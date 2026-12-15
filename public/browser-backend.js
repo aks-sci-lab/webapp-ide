@@ -285,6 +285,7 @@ function testRunnerScript(test, index) {
     const vis = (el) => !!el && (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : !!(el.offsetWidth || el.offsetHeight));
     const run = async (s) => {
       const v = s.value ?? '';
+      if (s.action === 'role') { const t = window.__ideApp && window.__ideApp.teacher; if (t && t.as) t.as(v === 'teacher' ? 'teacher' : 'student'); await sleep(100); return '역할'; }
       if (s.action === 'click') { (await find(s.selector)).click(); await sleep(100); return '클릭'; }
       if (s.action === 'type') { const el = await find(s.selector); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); return '입력'; }
       if (s.action === 'wait') { await sleep(Number(v) || 200); return '대기'; }

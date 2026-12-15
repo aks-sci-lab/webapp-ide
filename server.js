@@ -11,7 +11,7 @@ import { importHtml } from './lib/importer.js';
 import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
 import { find, flatten, ancestors, isContainer, getScreens, stackBreakpoint } from './public/tree.js';
-import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, MODELS, SYSTEM, AI_EFFORT, clipText, clipCode } from './lib/ai.js';
+import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, MODELS, SYSTEM, AI_EFFORT, clipText, clipLines, clipCode } from './lib/ai.js';
 import { analyze, isOverlayHtml, lostIds, withFeatureIds, featureIdsIn } from './lib/features.js';
 import { featureDeps, planMove } from './lib/feature-deps.js';
 import {
@@ -1142,6 +1142,7 @@ app.post('/api/workflow/verify-features', wrap(async (req, res) => {
   }
   const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false });
   await attachFieldErrors(report);
+  await rememberTestProblems(report);
   const layout = await project.getLayout();
   const regionFiles = {};
   for (const { region: r } of flatten(layout)) {
@@ -2533,7 +2534,8 @@ app.post('/api/analysis/appjs/move', wrap(async (req, res) => {
 // ── AI PR 요약기 (상한선 초과 시 오래된 대화·세션 전달 기록을 PR 카드로 압축) ──
 const chatMemory = () => new ChatMemoryStore(project);
 async function aiSummarizePr(prNumber, older) {
-  const transcript = older.map((it) => `[${it.session || 'chat'}${it.region ? '/' + it.region : ''}] (${it.kind}) ${String(it.text || '').slice(0, 220)}`).join('\n').slice(0, 8000);
+  // 줄마다 문장 경계에서 줄이고, 전체도 줄 단위로 자른다 (문장·줄 가운데서 끊긴 기록이 요약을 엉뚱하게 만들었음, 2026-12-15)
+  const transcript = clipLines(older.map((it) => `[${it.session || 'chat'}${it.region ? '/' + it.region : ''}] (${it.kind}) ${clipText(String(it.text || '').replace(/\s+/g, ' '), 300)}`).join('\n'), 8000);
   const prompt = `다음은 웹앱 개발 중 사용자·AI 대화 및 통합/영역/검증 세션 간 주고받은 작업 로그입니다.
 나중에 개발을 이어갈 때 참고할 수 있도록 GitHub PR 요약 형식으로 압축하세요.
 제목과 changes 는 코딩을 모르는 선생님이 "지난 대화 묶음"으로 읽는 글입니다: 칸 ID·함수·코드 낱말(app.…, data-…, 영어 변수 이름, 파일 이름) 대신
@@ -2810,6 +2812,7 @@ app.post('/api/modules/:id/edit', wrap(async (req, res) => {
     const e = new Error(`모듈을 고치지 못했습니다 (검사 통과 못 함: ${out.checks.filter((c) => c.status === 'fail').map((c) => `${c.label} — ${c.note || ''}`).join(' / ')})`);
     throw e;
   }
+  if (out.unchanged) { res.json({ ok: true, unchanged: true, module: id, title: `${info.icon} ${info.title}`, summary: out.summary, checks: out.checks, attempts: out.attempts }); return; }
   await project.writeModuleOverride(id, { js: out.js, css: out.css }, request);
   res.json({ ok: true, module: id, title: `${info.icon} ${info.title}`, summary: out.summary, checks: out.checks, attempts: out.attempts });
 }));
@@ -3107,7 +3110,19 @@ app.post('/api/chat/harness/test', async (req, res) => {
 });
 
 // ── 동작 테스트 및 앱 통합 검증 ──
-const TEST_ACTIONS = ['navigate', 'click', 'type', 'wait', 'expectText', 'expectValue', 'expectVisible', 'expectCount'];
+const TEST_ACTIONS = ['navigate', 'role', 'click', 'type', 'wait', 'expectText', 'expectValue', 'expectVisible', 'expectCount'];
+// 지난 점검에서 "점검 순서가 틀렸던 것"(앱 코드에 없는 선택자를 찾음 등)을 기억해 두었다가 다음에 순서를 새로 만들 때 알려 준다.
+// 같은 질문을 같은 글로 다시 보내 같은 실수가 되풀이되던 것 (센서 실험 수업 시뮬레이션 2026-12-15)
+const TEST_PROBLEMS_FILE = '.sessions/test-problems.json';
+async function rememberTestProblems(report) {
+  const tr = report?.browser?.testResults;
+  if (!Array.isArray(tr) || !tr.length) return;
+  const items = tr.filter((t) => !t.ok && t.suspect && !t.staleExpect).slice(0, 8).map((t) => {
+    const st = (t.steps || []).find((x) => !x.ok) || {};
+    return { name: String(t.name || '').slice(0, 80), selector: String(st.selector || '').slice(0, 160), why: String(t.suspect || '').slice(0, 200) };
+  });
+  await writeProjectJson(TEST_PROBLEMS_FILE, { at: new Date().toISOString(), items }).catch(() => {});
+}
 const sanitizeTests = (raw) =>
   (Array.isArray(raw) ? raw : []).map((t) => ({
     name: String(t?.name || '테스트').slice(0, 80),
@@ -3151,18 +3166,31 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
     ? `\n# 앱 요구사항 요약\n${clipText(baseWorkload, 2400)}\n`
     : '') + mustHaveTestGuide(brief);
   const regions = [];
+  // 칸이 많으면 칸마다 줄여 넣는다: 전체 약 45,000자 안에서 HTML(선택자)을 먼저 (예전엔 8만 자 넘게 갔음, 2026-12-15)
+  const leafCount = screens.reduce((n, sc) => n + flatten(sc).filter(({ region }) => !region.regions?.length).length, 0) || 1;
+  const perRegion = Math.max(1600, Math.min(5500, Math.floor(45000 / leafCount)));
+  const htmlMax = Math.round(perRegion * 0.6), jsMax = perRegion - htmlMax;
   for (const sc of screens) {
     for (const { region } of flatten(sc)) {
       if (region.regions?.length) continue;
       const f = await project.readRegion(region.id);
       if (!f.html.trim()) continue;
-      const scrTag = multiScreen ? ` [화면: ${sc.id} / ${sc.title || sc.id}]` : '';
-      regions.push(`## 영역 ${region.id} (${region.title || ''})${scrTag}\n\`\`\`html\n${clipCode(f.html, 3000, 'html')}\n\`\`\`\n\`\`\`js\n${clipCode(f.js, 2500)}\n\`\`\``);
+      const scrTag = multiScreen ? ` [화면: ${sc.id} / ${sc.title || sc.id}${sc.audience === 'teacher' ? ' · 🧑‍🏫 선생님 화면' : ''}]` : '';
+      regions.push(`## 영역 ${region.id} (${region.title || ''})${scrTag}\n\`\`\`html\n${clipCode(f.html, htmlMax, 'html')}\n\`\`\`\n\`\`\`js\n${clipCode(f.js, jsMax)}\n\`\`\``);
     }
   }
   if (!regions.length) throw new Error('아직 구현된 영역 마크업이 없습니다');
   const screenGuide = multiScreen
     ? `\n다중 화면 앱입니다. 화면 목록: ${screens.map((s) => `${s.id}(${s.title || s.id})`).join(', ')}. 기본 시작 화면은 "${screens[0].id}"입니다.\n다른 화면의 요소를 검증할 때는 반드시 먼저 {"action": "navigate", "selector": "", "value": "화면ID"} 단계를 넣으세요.`
+    : '';
+  // 🧑‍🏫 선생님 화면이 있는 앱: 점검 브라우저는 선생님 모드로 연다는 것을 알려 준다 (학생 입력이 선생님에게 숨겨져 시나리오가 막히던 것)
+  const hasTeacher = screens.some((sc) => sc.audience === 'teacher');
+  const roleGuide = hasTeacher
+    ? `\n- 점검 브라우저는 앱을 🧑‍🏫 선생님 모드로 엽니다(선생님 화면도 모두 열림, html 에 data-role="teacher"). 학생이 하는 흐름(학생 화면의 입력·보고서 쓰기 등, 선생님에게 숨기는 data-student-only 요소)은 테스트 첫 단계에 {"action": "role", "selector": "", "value": "student"} 를 넣고, 선생님 화면을 시험할 때는 그대로 두세요.`
+    : '';
+  const probs = (await readProjectJson(TEST_PROBLEMS_FILE, null))?.items || [];
+  const pastProblems = probs.length
+    ? `\n- 지난번에 만든 점검 순서에서 틀렸던 것입니다. 같은 선택자·같은 실수를 되풀이하지 마세요:\n${probs.map((p) => `  · "${p.name}" ${p.selector ? `(${p.selector}) ` : ''}— ${p.why}`).join('\n')}`
     : '';
   const mustN = brief?.mustHave?.length || 0;
   const targetCount = mustN
@@ -3181,10 +3209,12 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
 중요 규칙:
 - HTML 에 \`hidden\` 속성이나 \`display:none\` 으로 처음부터 숨겨진 요소(닫힌 모달, 조건부 타이머, 오류 배너 등)에는 사전 동작(클릭·입력) 없이 \`expectVisible\` 을 걸지 마세요.
 - 화면에 즉시 표시되는 요소이거나, 앞선 \`click\`/\`type\` 동작으로 표시되는 요소만 \`expectVisible\` 로 검증하세요.
-- 테스트는 하나씩 따로, 저장된 자료가 하나도 없는 처음 연 앱에서 시작합니다(앞 테스트가 넣은 자료는 남지 않음). 자료가 필요하면 그 테스트 안에서 먼저 넣으세요.${screenGuide}${depthGuide}
+- 테스트는 하나씩 따로, 저장된 자료가 하나도 없는 처음 연 앱에서 시작합니다(앞 테스트가 넣은 자료는 남지 않음). 자료가 필요하면 그 테스트 안에서 먼저 넣으세요.
+- 스크립트가 나중에 만드는 요소(표의 줄·목록 칸처럼 위 HTML 에 없는 #…-0 같은 id)는 그 요소를 만드는 단계(예시 자료 넣기·추가 버튼) 뒤에만 쓰고, 되도록 위 HTML 에 있는 부모 id 와 구조 선택자로 찾으세요.${roleGuide}${pastProblems}${screenGuide}${depthGuide}
 
 사용 가능한 action:
-- "navigate": 다중 화면 앱에서 value 에 적힌 화면 ID 로 이동 (selector: "", value: "화면ID")
+- "navigate": 다중 화면 앱에서 value 에 적힌 화면 ID 로 이동 (selector: "", value: "화면ID")${hasTeacher ? `
+- "role": 학생·선생님으로 바꿔 보기 (selector: "", value: "student" 또는 "teacher")` : ''}
 - "click": selector 클릭 (value: "")
 - "type": selector 입력칸에 value 입력
 - "wait": value 밀리초 대기 (예: "200")
@@ -3222,6 +3252,7 @@ app.post('/api/verify', wrap(async (req, res) => {
   }
   const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, ...(focus ? { focus: focus.regions, viewports: false, changed: focus.changed } : {}) });
   if (focus) report.focus = focus;
+  await rememberTestProblems(report);
   // 바꾼 칸의 옛 값을 기다리던 점검 순서는 빼 둔다 (다음 ✅ 점검 시작 때 새로 짬). 그대로 두면 고칠 때마다 헛실패
   const stale = (report.browser?.testResults || []).filter((t) => t.staleExpect).map((t) => t.name);
   if (stale.length) {

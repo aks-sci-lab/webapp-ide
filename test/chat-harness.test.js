@@ -45,6 +45,23 @@ test('프롬프트: 끈 맥락은 빠지고, 글자 예산을 넘으면 낮은 �
   assert.ok(b.parts.find((p) => p.key === 'basic').chars > 0);
 });
 
+test('프롬프트: 줄일 때도 결정 메모는 줄 단위·모듈은 모두 이름과 사용법 일부·최근 대화는 지킨다 (2026-12-15 잘림)', () => {
+  const memo = Array.from({ length: 150 }, (_, i) => `- 규칙 ${i + 1}: 측정은 4분까지 하고 그래프 축 이름에 단위를 적는다`).join('\n');
+  const guide = (n) => `${n} 사용법: ` + '이 모듈은 이렇게 씁니다. '.repeat(60);
+  const modules = ['aiChat', 'bluetooth', 'labGraph', 'timer', 'classBoard'].map((id) => ({ id, title: id, on: true, usedIn: ['a'], guide: guide(id) }));
+  const history = [{ role: 'user', text: '아까 말한 칠판 표를 이어서 고쳐 줘' }, { role: 'assistant', text: '네, 칠판 표의 글씨를 키우겠습니다.' }];
+  const b = buildChatPrompt({ question: '이어서 해 줘', harness: { contextBudget: 6000 }, ctx: { ...ctx, decisions: memo, modules }, history });
+  const block = (name) => (b.prompt.match(new RegExp(`<자료 이름="${name}">\\n([\\s\\S]*?)\\n</자료>`)) || [])[1] || '';
+  const m = block('결정 메모');
+  assert.match(m, /…\(뒤 \d+줄 생략\)$/, '줄 단위로 자르고 몇 줄 뺐는지');
+  for (const line of m.split('\n').slice(0, -1)) assert.match(line, /단위를 적는다$/, `끊긴 줄: ${line}`);
+  for (const mod of modules) assert.ok(b.prompt.includes(`(id: ${mod.id})`), `${mod.id} 가 빠짐`);
+  assert.ok((b.prompt.match(/사용법:/g) || []).length >= 5, '모든 켜 둔 모듈에 사용법 일부');
+  assert.match(block('최근 대화'), /아까 말한 칠판 표/);
+  const kept = b.parts.filter((p) => !['system', 'question'].includes(p.key)).reduce((n, p) => n + p.chars, 0);
+  assert.ok(kept <= 6000 + 80, `맥락 ${kept}자`);
+});
+
 test('JSON 꺼내기: 울타리·앞뒤 글·끝 쉼표', () => {
   assert.deepEqual(extractJson('```json\n{"a":1}\n```').value, { a: 1 });
   assert.equal(extractJson('설명입니다 {"a":1,} 끝').value.a, 1);

@@ -253,6 +253,11 @@ test('모듈 고치기 하네스: 찾을 글이 없으면 다시 묻고, 사용�
   const out = await runModuleEdit({ id: 'timer', title: '⏱', request: '2로', js, css: '', guide, syntaxCheck, call: async () => (++n === 1 ? '그냥 글' : JSON.stringify({ edits: [{ file: 'js', find: 'const make = () => 1;', replace: 'const make = () => 2;' }] })) });
   assert.equal(out.ok, true);
   assert.equal(out.attempts, 2);
+  // 고칠 곳이 없다는 답(unchanged + 까닭)은 통과, 까닭 없이 빈 목록이면 다시 묻기 (2026-12-15)
+  const same = checkModuleEdit(JSON.stringify({ summary: '숫자 크기는 이미 큰 글씨예요. 칸 쪽에서 고칠 일이에요', edits: [], unchanged: true }), { id: 'timer', js, css: '', guide, syntaxCheck });
+  assert.equal(same.ok, true); assert.equal(same.unchanged, true); assert.equal(same.js, js);
+  const empty = checkModuleEdit(JSON.stringify({ summary: '', edits: [] }), { id: 'timer', js, css: '', guide, syntaxCheck });
+  assert.equal(empty.ok, false); assert.match(empty.repair.join(' '), /unchanged/);
 });
 
 test('채팅 하네스: 모듈 켜기는 바로, 끄기는 확인, 모르는 모듈은 빼고, 모듈 고치기 실행은 켠 모듈만', () => {

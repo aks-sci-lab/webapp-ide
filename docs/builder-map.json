@@ -1210,7 +1210,8 @@
         "public/editor.css",
         "public/simple-bar.js",
         "public/simple-bar.css",
-        "public/preview-size.js"
+        "public/preview-size.js",
+        "public/clip-text.js"
       ],
       "routes": [
         "GET /api/watch",

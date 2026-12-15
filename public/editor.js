@@ -4179,6 +4179,7 @@ $('#btnQuality').addEventListener('click', async () => {
 // ───────────── 동작 테스트 ─────────────
 const TEST_ACTIONS = {
   navigate: '화면 이동',
+  role: '학생·선생님으로 보기',
   click: '클릭',
   type: '입력',
   wait: '기다리기(ms)',
@@ -4249,7 +4250,7 @@ $('#btnTests').addEventListener('click', async () => {
           ${t.steps.map((s, k) => `<div class="test-step">
               <select data-t="${i}" data-s="${k}" data-f="action">${Object.entries(TEST_ACTIONS).map(([a, l]) => `<option value="${a}" ${a === s.action ? 'selected' : ''}>${l}</option>`).join('')}</select>
               <input class="mono" data-t="${i}" data-s="${k}" data-f="selector" value="${esc(s.selector)}" placeholder="${s.action === 'wait' || s.action === 'navigate' ? '(필요 없음)' : '#id 또는 .class'}">
-              <input data-t="${i}" data-s="${k}" data-f="value" value="${esc(s.value)}" placeholder="${{ navigate: '화면 ID', type: '입력할 글자', expectText: '포함돼야 할 글자', expectValue: '값', expectCount: '개수', wait: '300' }[s.action] || ''}">
+              <input data-t="${i}" data-s="${k}" data-f="value" value="${esc(s.value)}" placeholder="${{ navigate: '화면 ID', role: 'student 또는 teacher', type: '입력할 글자', expectText: '포함돼야 할 글자', expectValue: '값', expectCount: '개수', wait: '300' }[s.action] || ''}">
               <span class="step-res">${results[i]?.results[k] ? (results[i].results[k].ok ? `<span class="ok">✓ ${esc(results[i].results[k].msg)}</span>` : `<span class="err">✗ ${esc(results[i].results[k].msg)}</span>`) : ''}</span>
               <button type="button" class="btn small ghost" data-sdel="${i}:${k}">✕</button>
             </div>`).join('')}
@@ -6073,6 +6074,10 @@ async function editModule(id, request, { quietFail = false } = {}) {
   pushLiveActivity('run', `🧩 넣은 기능 '${label}' 을(를) 고치는 중… (고친 뒤 원래 쓰던 방법이 그대로인지 검사)`, { session: 'integrated' });
   try {
     const r = await api('POST', `/api/modules/${encodeURIComponent(id)}/edit`, { request });
+    if (r.unchanged) {
+      pushLiveActivity('ai', `✓ '${r.title || label}' 은(는) 고칠 곳이 없었어요${r.summary ? `: ${easyLine(r.summary)}` : ''}`, { session: 'integrated' });
+      return { ok: true, unchanged: true };
+    }
     // 아래 두 단추는 고르지 않아도 된다는 것을 함께 알린다 (고칠 때마다 단추 한 쌍이 남아 무엇을 눌러야 하는지 헷갈렸다, 2026-12-14 시뮬레이션)
     pushLiveActivity('ai', `✓ '${r.title || label}' 을(를) 이 앱에 맞게 고쳤어요${r.summary ? `: ${easyLine(r.summary)}` : ''}${r.attempts > 1 ? ` (검사에서 문제가 있어 ${r.attempts - 1}번 다시 물었어요)` : ''}\n미리보기에서 눌러 보고, 마음에 들지 않을 때만 "↩ 원래대로"를 눌러 주세요. 아무것도 누르지 않으면 고친 그대로 써요.`, {
       session: 'integrated',
