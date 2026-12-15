@@ -1613,13 +1613,21 @@ app.put('/api/project', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// drop: 지울 줄(계획이 "이번 요청과 부딪쳐 더는 맞지 않는다"고 한 메모 줄 — 사용자가 계획을 실행했을 때만 옴)
 app.post('/api/project/decisions/add', wrap(async (req, res) => {
-  const lines = (Array.isArray(req.body.lines) ? req.body.lines : []).map((l) => String(l).trim()).filter(Boolean);
-  const before = await project.readDecisions();
-  const have = new Set(before.split('\n').map((l) => l.replace(/^\s*[-*•]\s*/, '').trim()));
+  const clean = (l) => String(l).replace(/^\s*[-*•]\s*/, '').replace(/\s+/g, ' ').trim();
+  const lines = (Array.isArray(req.body.lines) ? req.body.lines : []).map(clean).filter((l) => l && l.length <= 300);
+  const drop = new Set((Array.isArray(req.body.drop) ? req.body.drop : []).map(clean).filter(Boolean));
+  let before = await project.readDecisions();
+  let dropped = 0;
+  if (drop.size) {
+    const kept = before.split('\n').filter((l) => { const hit = drop.has(clean(l)); if (hit) dropped++; return !hit; });
+    if (dropped) before = kept.join('\n');
+  }
+  const have = new Set(before.split('\n').map(clean));
   const add = lines.filter((l) => !have.has(l));
-  if (add.length) await project.writeDecisions(`${before.trimEnd()}${before.trim() ? '\n' : ''}${add.map((l) => `- ${l}`).join('\n')}\n`);
-  res.json({ decisions: await project.readDecisions(), added: add.length });
+  if (add.length || dropped) await project.writeDecisions(`${before.trimEnd()}${before.trim() && add.length ? '\n' : ''}${add.map((l) => `- ${l}`).join('\n')}\n`);
+  res.json({ decisions: await project.readDecisions(), added: add.length, dropped });
 }));
 
 // 프로젝트 요청 → 영역별 작업 계획 (실행은 편집기가 단계마다 영역 생성 API 를 호출)
@@ -1673,7 +1681,8 @@ app.post('/api/project/plan', wrap(async (req, res) => {
   const valid = new Set(['shared:css', ...Object.keys(regions), ...planModules.map((m) => `module:${m.id}`)]);
   const topRegions = new Map();
   for (const sc of (layout.screens?.length ? layout.screens : [{ id: '', regions: layout.regions }])) for (const r of sc.regions || []) topRegions.set(r.id, { title: r.title || r.id, screen: sc.id || '' });
-  const { rawLayout, ...parsed } = parsePlan(text, valid, { layout, overlays, features, topRegions, request });
+  const planDecisions = await project.readDecisions();
+  const { rawLayout, ...parsed } = parsePlan(text, valid, { layout, overlays, features, topRegions, request, decisions: planDecisions });
   const plan = { request, createdAt: new Date().toISOString(), ...parsed };
   // 배치가 잘못됐으면(영역 빠짐·겹침 등) 오류를 알려 주고 한 번 더 고치게 한다
   // 새 영역·지울 영역을 반영한 최상위 영역으로 배치를 검사한다
@@ -1700,6 +1709,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     featureMoves: plan.featureMoves,
     removeRegions: plan.removeRegions,
     deleteRegions: plan.deleteRegions,
+    memo: plan.memo,
   });
   stillHere();
   await project.writeProjectPrompt({ request, plan });
@@ -2519,6 +2529,8 @@ async function aiSummarizePr(prNumber, older) {
   const transcript = older.map((it) => `[${it.session || 'chat'}${it.region ? '/' + it.region : ''}] (${it.kind}) ${String(it.text || '').slice(0, 220)}`).join('\n').slice(0, 8000);
   const prompt = `다음은 웹앱 개발 중 사용자·AI 대화 및 통합/영역/검증 세션 간 주고받은 작업 로그입니다.
 나중에 개발을 이어갈 때 참고할 수 있도록 GitHub PR 요약 형식으로 압축하세요.
+제목과 changes 는 코딩을 모르는 선생님이 "지난 대화 묶음"으로 읽는 글입니다: 칸 ID·함수·코드 낱말(app.…, data-…, 영어 변수 이름, 파일 이름) 대신
+화면 이름·칸 이름·기능 이름과 쉬운 말로, 무엇을 바꾸고 무엇을 정했는지만 쓰세요.
 다른 설명 없이 아래 JSON만 출력하세요:
 {"title": "PR #${prNumber} · 핵심 변경/결정 한 줄 제목 (35자 이내)", "changes": ["세션 간 전달·변경·결정 핵심 1", "핵심 2", "핵심 3"]}
 
@@ -2895,7 +2907,8 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
   // 상태 색(--ok·--warn·--danger)·계열 색(--c1~--c6)도 채워 둔다: '색은 토큰만' 규칙과 '모둠마다 다른 색' 이 부딪치지 않게
   await project.writeShared('css', ensureSemanticTokens(upsertDesignCss(await project.readShared('css'), spec.design)));
   // 🧪 실험 수업 앱이면 실험 수업 가이드라인 줄도 (아니게 바뀌면 뺀다). 센서 장치(📶 블루투스)로 재면 틀의 안전 점검도 센서에 맞는 글로
-  const decisions = upsertTemplateDecisions(upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec)), spec.kind === 'lab' ? spec.template : '', { sensor: spec.skills.includes('bluetooth') });
+  // 틀 줄은 선생님이 고친 요청서와 맞춰서 (고친 줄은 메모에서도 "요청서대로")
+  const decisions = upsertTemplateDecisions(upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec)), spec.kind === 'lab' ? spec.template : '', { sensor: spec.skills.includes('bluetooth'), items: spec.screens.flatMap((sc) => sc.items.map((it) => it.text)) });
   await project.writeDecisions(decisions);
   let workload = '';
   let skills = null;

@@ -54,7 +54,7 @@ export function addMissingToSpec(spec, items, stamp = Date.now()) {
     }
     sc = sc || spec.screens.at(-1);
     if (!sc) continue;
-    sc.items.push({ id: `f${stamp.toString(36)}${k++}`, text: String(m.text).slice(0, 200) });
+    sc.items.push({ id: `f${stamp.toString(36)}${k++}`, text: String(m.text).slice(0, 400) });
   }
   return spec;
 }

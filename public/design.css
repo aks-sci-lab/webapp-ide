@@ -41,6 +41,7 @@
 .ds-s-card { margin: var(--space); padding: var(--space); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: calc(var(--space) * .6); }
 .ds-s-title { font-weight: 800; font-size: 1.15em; }
 .ds-s-muted { color: var(--muted); font-size: .85em; }
+.ds-s-note { margin: 6px 0 0; font-size: 11px; color: #868e96; text-align: right; }
 .ds-s-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .ds-s-chip { padding: .1em .7em; border-radius: 999px; background: color-mix(in srgb, var(--primary) 12%, var(--surface)); color: var(--primary); font-size: .85em; }
 .ds-s-input { border: 1px solid var(--border); border-radius: var(--radius); padding: .35em .7em; color: var(--muted); background: var(--surface); font-size: .9em; }

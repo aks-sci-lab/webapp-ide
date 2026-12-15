@@ -123,7 +123,8 @@ test('실험 틀 9개: 센서 장치로 잴 때의 준비물·안전 점검, 그
   assert.match(templateItems('cooling', { sensor: true }).prep[3], /센서가 저절로 재는 값/);
   assert.equal(graphCaption('cooling').label, '식는 곡선');
   assert.equal(graphCaption('heart').label, '회복 곡선');
-  assert.match(templateItems('cooling').analysis[0], /^식는 곡선 그래프:.*추세선 'exp'/);
+  assert.match(templateItems('cooling').analysis[0], /^식는 곡선 그래프:.*추세선은 .*방 온도로 가는 곡선/);
+  assert.doesNotMatch(templateItems('cooling').analysis.join('\n'), /'exp'|app\.lab|fit /, '요청서 카드에는 코드 낱말 없이');
   assert.match(templateDecisionLines('cooling').join('\n'), /fit 'exp' \(식는 곡선\)/);
   assert.doesNotMatch(templateDecisionLines('cooling').join('\n') + templateItems('cooling').analysis.join('\n'), /회복 곡선/);
 });

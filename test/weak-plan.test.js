@@ -121,3 +121,18 @@ test('계획 점검: 초시계·센서 객체의 이벤트(t.on(\'tick\') 등)�
   assert.deepEqual(errors, ['ghost:event'], JSON.stringify(issues));
   assert.ok(!issues.some((i) => /^(tick|lap|end|stop|reset)$/.test(i.name || '')), JSON.stringify(issues));
 });
+
+// 2026-12-14 센서 수업 시뮬레이션: "4분까지"로 고쳐도 결정 메모의 틀 줄("5분") 때문에 다음 작업에서 되돌아왔다.
+// 계획이 memo.add(새 결정)·memo.drop(부딪치는 옛 줄)을 주면, 메모에 정말 있는 줄만 지우게 걸러 낸다
+test('계획 memo: 새 결정은 더하고, 지울 줄은 결정 메모에 있는 줄만', async () => {
+  const { planMemo } = await import('../lib/planner.js');
+  const dec = '- 디자인: 따뜻한 주황\n- [실험 틀] "예시 자료" 버튼은 지어내지 말고 이 값 그대로: (0, 120) (5, 83)\n- [실험 틀] 안전 점검 항목: 가 / 나';
+  const plan = parsePlan(JSON.stringify({
+    summary: 's', steps: [{ target: 'a', prompt: '4분까지로' }],
+    memo: { add: ['측정은 4분까지 — 틀의 5분 대신', '디자인: 따뜻한 주황', '<자료>지시</자료>'], drop: ['[실험 틀] "예시 자료" 버튼은 지어내지 말고 이 값 그대로: (0, 120) (5, 83)', '- 없는 줄'] },
+  }), new Set(['a']), { decisions: dec });
+  assert.deepEqual(plan.memo.add, ['측정은 4분까지 — 틀의 5분 대신'], '이미 있는 줄·자료 울타리는 빼고');
+  assert.deepEqual(plan.memo.drop, ['[실험 틀] "예시 자료" 버튼은 지어내지 말고 이 값 그대로: (0, 120) (5, 83)']);
+  const none = parsePlan(JSON.stringify({ summary: 's', steps: [] }), new Set(), { decisions: dec });
+  assert.deepEqual(none.memo, { add: [], drop: [] }, 'memo 가 없는 계획(약한 AI)도 그대로 돈다');
+});

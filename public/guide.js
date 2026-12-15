@@ -522,6 +522,22 @@ export function labUsesSensor({ template = '', oneLiner = '', answers = {} } = {
 
 export const isLabSpec = (spec) => Boolean(spec) && (spec.kind === 'lab' || detectLab(`${spec.oneLiner || ''} ${spec.purpose || ''}`));
 
+// 휴대폰·태블릿에서 센서·카메라·블루투스를 쓰는 앱은 학생에게 주는 방법이 달라진다. 예전에는 다 만든 뒤 내보내기 창에서야 알았다
+// (센서 수업 5개 시뮬레이션 2026-12-14: 5수업 모두 내보내기 창에서 처음 봄, 모둠 태블릿이 아이패드면 블루투스를 못 씀).
+// 고를 때 바로 알린다. 요청서의 "알아 둘 점"(AI 에게 가는 글)에는 넣지 않는다 — 선생님이 알아 둘 일이라서
+export function deviceNotices(answers = {}) {
+  const m = new Set(Array.isArray(answers.measure) ? answers.measure : []);
+  const use = new Set([...(Array.isArray(answers.use) ? answers.use : []), ...(Array.isArray(answers.device) ? answers.device : [])]);
+  const phoneSensor = ['camera', 'motion', 'sound', 'light'].some((x) => m.has(x));
+  const ble = m.has('sensor');
+  const out = [];
+  if (phoneSensor || (ble && ['groupPhone', 'tablet', 'phone'].some((x) => use.has(x)))) {
+    out.push({ id: 'https', text: '📷 휴대폰·태블릿에서는 카메라·센서·블루투스가 https 주소로 연 앱에서만 켜져요. 앱 파일을 메신저로 보내 휴대폰에서 열면 막혀요. 다 만든 뒤 📲 나눠 주기에서 주소와 QR 을 만들 수 있어요(올릴 곳에 가입이 필요할 수 있어요). 노트북·컴퓨터의 크롬·엣지는 파일 하나로도 돼요.' });
+  }
+  if (ble) out.push({ id: 'ios', text: '📶 블루투스 장치는 아이폰·아이패드에서는 연결되지 않아요. 안드로이드 휴대폰·태블릿, 윈도우·크롬북·맥의 크롬·엣지에서 써 주세요.' });
+  return out;
+}
+
 // ───────────── 요청서 ─────────────
 let seq = 0;
 const fid = () => `f${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -557,7 +573,7 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
     const sensor = (answers.measure?.length ? answers.measure : tpl.answers.measure || []).includes('sensor');
     for (const [sid, lines] of Object.entries(templateItems(tpl, { sensor }))) {
       const sc = screens.find((x) => x.id === sid) || screens[0];
-      sc.items.unshift(...lines.map((text) => ({ id: fid(), text, ...(sid === 'analysis' && /app\.lab/.test(text) ? { module: 'labGraph' } : {}) })));
+      sc.items.unshift(...lines.map((text, i) => ({ id: fid(), text, ...(sid === 'analysis' && i === 0 ? { module: 'labGraph' } : {}) })));
     }
   }
   const notes = [];
@@ -586,10 +602,17 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
     }
   }
   if (tpl) skills.add('labGraph');
+  // 틀 없이 고른 실험(✏️ 다른 실험): 적어 준 실험을 첫 화면 맨 위 줄로 — 예전에는 요청서에 실험 내용이 하나도 없어
+  // (약품·부피·센서 없음) 선생님이 카드 12개를 직접 써야 했다 (2026-12-14 중화 반응 시뮬레이션)
+  const labLine = k.id === 'lab' && !tpl ? String(oneLiner || '').trim() : '';
+  if (labLine && screens[0] && !screens[0].items.some((it) => it.text.includes(labLine))) {
+    screens[0].items.unshift({ id: fid(), text: `실험: ${labLine} — 준비물·안전 점검·실험 순서·측정값 표 열(바꾸는 것·재는 것과 단위)을 이 실험에 맞게` });
+  }
+  const labTitle = labLine && labLine.length <= 24 && !/[,.:·—]/.test(labLine) ? (/실험$/.test(labLine) ? labLine : `${labLine} 실험`) : '';
   return {
     kind: k.id,
     ...(tpl ? { template: tpl.id } : {}),
-    title: String(title || '').trim() || (tpl ? `${tpl.title} 실험` : '') || (k.id === 'custom' ? '내 앱' : k.appTitle || `우리 반 ${k.title.split('·')[0]}`),
+    title: String(title || '').trim() || (tpl ? `${tpl.title} 실험` : '') || labTitle || (k.id === 'custom' ? '내 앱' : k.appTitle || `우리 반 ${k.title.split('·')[0]}`),
     oneLiner: String(oneLiner || '').trim(),
     purpose: String(purpose || '').trim() || (tpl ? `${tpl.goal} — 준비·안전 점검 → 측정 → 그래프 분석 → 결과 정리를 한 앱으로` : '') || k.purpose || String(oneLiner || '').trim(),
     screens: screens.filter((s) => s.items.length || s.id === screens[0].id),

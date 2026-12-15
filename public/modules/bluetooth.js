@@ -51,7 +51,10 @@ const RUNTIME = String.raw`(() => {
     else out.serial = true;
     return out;
   };
-  const reasonText = (code) => REASON[code] || '';
+  // 제작기 미리보기처럼 다른 화면 안에 끼워 열렸으면, 새 창에서는 될 수 있다고 함께 알린다
+  // (미리보기 칸에서 "지원하지 않아요"를 보고 우리 컴퓨터에서 센서가 안 되는 줄 알았다, 2026-12-14 시뮬레이션)
+  const inFrame = (() => { try { return window.top !== window.self; } catch { return true; } })();
+  const reasonText = (code) => (REASON[code] ? REASON[code] + (inFrame && (code === 'browser' || code === 'serialBrowser') ? ' (지금은 다른 화면 안에 끼워 열려 있어요. 앱을 새 창으로 열면 될 수도 있어요)' : '') : '');
 
   // ── 오류를 쉬운 말로 ──
   const friendly = (e, r) => {

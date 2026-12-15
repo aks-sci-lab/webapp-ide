@@ -1192,7 +1192,7 @@
       "group": "core",
       "icon": "⚙",
       "title": "바탕: 서버·저장소·미리보기·빌드",
-      "what": "Express 서버, 접근 검사, 프로젝트 저장소, 단일 HTML 빌드, 미리보기(다른 출처), 파일 감시, 브라우저 단독판(Firebase). 멈춤 알림(POST /api/stop): 화면이 멈춤을 눌렀을 때만 그 요청의 AI 작업을 멈추고, 연결이 끊긴 것만으로는 멈추지 않는다.",
+      "what": "Express 서버, 접근 검사, 프로젝트 저장소, 단일 HTML 빌드, 미리보기(다른 출처, 미리보기 위 크기 단추: 맞춤·휴대폰·태블릿·전자칠판), 파일 감시, 브라우저 단독판(Firebase). 멈춤 알림(POST /api/stop): 화면이 멈춤을 눌렀을 때만 그 요청의 AI 작업을 멈추고, 연결이 끊긴 것만으로는 멈추지 않는다.",
       "ui": [
         "위쪽 막대(쉬운 모드: 앱 고르기·＋ 새 앱·📐/👁·🎨·✅·💾·⋯ 더 보기)",
         "미리보기 iframe",
@@ -1206,7 +1206,8 @@
         "public/index.html",
         "public/editor.css",
         "public/simple-bar.js",
-        "public/simple-bar.css"
+        "public/simple-bar.css",
+        "public/preview-size.js"
       ],
       "routes": [
         "GET /api/watch",
