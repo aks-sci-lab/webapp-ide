@@ -34,3 +34,7 @@
   .cf-resume h2 { font-size: 21px; }
   .cf-resume-btns { display: grid; width: 100%; }
 }
+/* 실행을 기다리는 계획이 있을 때: 배지가 "대기 중" 처럼 끝난 것으로 보이지 않게 살짝 깜빡인다 */
+#plStateBadge.waiting { animation: cf-wait-pulse 1.6s ease-in-out infinite; }
+@keyframes cf-wait-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent); } }
+@media (prefers-reduced-motion: reduce) { #plStateBadge.waiting { animation: none; } }

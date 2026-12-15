@@ -121,3 +121,34 @@ test('계획 점검: 초시계·센서 객체의 이벤트(t.on(\'tick\') 등)�
   assert.deepEqual(errors, ['ghost:event'], JSON.stringify(issues));
   assert.ok(!issues.some((i) => /^(tick|lap|end|stop|reset)$/.test(i.name || '')), JSON.stringify(issues));
 });
+
+test('계획 점검: 모듈 함수(app.board.send·app.outbox.send·app.store.set)는 칸끼리의 이벤트·공유 값으로 세지 않는다 (2026-12-15 헛경보)', () => {
+  const pad = ' 자세한 지시를 적어 둡니다.'.repeat(3);
+  const issues = checkDistributePlan({
+    leaves: ['meas', 'board', 'rep'],
+    prompts: [
+      { region: 'meas', prompt: "📋 칠판에 내기: const r = await app.board.send('pendulum', data, { who: group }); app.store.set('meas:last', data). app.emit('meas:done', data)." + pad },
+      { region: 'board', prompt: "app.board.watch('pendulum', items => 그리기). app.board.remove('pendulum', id). app.on('meas:done', …)." + pad },
+      { region: 'rep', prompt: "app.outbox.register('rep-ai:eval', { send: p => app.ai.ask(p.q) }); 누르면 app.outbox.send('rep-ai:eval', { q }). app.get('meas:last') 를 읽음." + pad },
+    ],
+  });
+  const names = issues.map((i) => `${i.kind}:${i.name}`);
+  assert.ok(!names.some((n) => /pendulum|rep-ai:eval/.test(n)), JSON.stringify(issues));
+  assert.ok(names.includes('get-no-set:meas:last'), 'app.store 에 넣은 것은 app.get 으로 읽을 수 없음 — 잡아야 함');
+  assert.ok(!names.some((n) => n.includes('meas:done')));
+});
+
+// 2026-12-14 센서 수업 시뮬레이션: "4분까지"로 고쳐도 결정 메모의 틀 줄("5분") 때문에 다음 작업에서 되돌아왔다.
+// 계획이 memo.add(새 결정)·memo.drop(부딪치는 옛 줄)을 주면, 메모에 정말 있는 줄만 지우게 걸러 낸다
+test('계획 memo: 새 결정은 더하고, 지울 줄은 결정 메모에 있는 줄만', async () => {
+  const { planMemo } = await import('../lib/planner.js');
+  const dec = '- 디자인: 따뜻한 주황\n- [실험 틀] "예시 자료" 버튼은 지어내지 말고 이 값 그대로: (0, 120) (5, 83)\n- [실험 틀] 안전 점검 항목: 가 / 나';
+  const plan = parsePlan(JSON.stringify({
+    summary: 's', steps: [{ target: 'a', prompt: '4분까지로' }],
+    memo: { add: ['측정은 4분까지 — 틀의 5분 대신', '디자인: 따뜻한 주황', '<자료>지시</자료>'], drop: ['[실험 틀] "예시 자료" 버튼은 지어내지 말고 이 값 그대로: (0, 120) (5, 83)', '- 없는 줄'] },
+  }), new Set(['a']), { decisions: dec });
+  assert.deepEqual(plan.memo.add, ['측정은 4분까지 — 틀의 5분 대신'], '이미 있는 줄·자료 울타리는 빼고');
+  assert.deepEqual(plan.memo.drop, ['[실험 틀] "예시 자료" 버튼은 지어내지 말고 이 값 그대로: (0, 120) (5, 83)']);
+  const none = parsePlan(JSON.stringify({ summary: 's', steps: [] }), new Set(), { decisions: dec });
+  assert.deepEqual(none.memo, { add: [], drop: [] }, 'memo 가 없는 계획(약한 AI)도 그대로 돈다');
+});

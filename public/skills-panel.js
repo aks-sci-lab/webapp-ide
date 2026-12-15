@@ -1,7 +1,7 @@
 // 🧩 스킬 창: 앱에 끼워 넣을 재사용 기능을 켜고 끄며, 학교 양식 파일을 미리 분석해 앱 설명에 넣는다.
 import { $, api, esc, toast, dialog } from './ui-core.js';
 import { SHEETS_SCRIPT, validSheetsOption } from './skills.js';
-import { handleClassClick, redrawClassPanel } from './class-relay-ui.js';
+import { handleClassClick, refreshClassChip } from './class-relay-ui.js';
 
 let deps = { reloadPreview: () => {}, appendAppPrompt: () => {}, moduleUsedIn: null, offerModuleOff: () => {}, offerModuleOn: () => {} };
 
@@ -32,11 +32,11 @@ const TYPE_LABEL = { number: '숫자', date: '날짜', name: '이름', text: '�
 
 async function openSkills() {
   let st = await api('GET', '/api/skills');
-  const pending = dialog('🧩 스킬 — 앱에 끼워 넣는 기능', '<div id="skillsBody"></div>', '닫기');
+  const pending = dialog('🧩 기능 넣고 빼기 — 앱에 끼워 넣는 기능', '<div id="skillsBody"></div>', '닫기');
   $('#dlg').classList.add('wide');
   const draw = () => {
     $('#skillsBody').innerHTML = `
-      <p class="muted small-note">켜 둔 스킬은 만든 앱(미리보기·내보내기)에 들어가고, 영역을 만드는 AI 에게 사용법이 함께 전달됩니다. 요구사항에 맞는 스킬에는 <b>추천</b> 표시가 붙습니다.</p>
+      <p class="muted small-note">켜 둔 기능은 만든 앱(미리보기·내보내기)에 들어가고, 칸을 만드는 AI 에게 사용법이 함께 전달됩니다. 요구사항에 맞는 기능에는 <b>추천</b> 표시가 붙습니다.</p>
       <div class="skill-list">${st.catalog.map((k) => `
         <label class="skill-card${st.enabled.includes(k.id) ? ' on' : ''}">
           <input type="checkbox" data-skill="${k.id}" ${st.enabled.includes(k.id) ? 'checked' : ''}>
@@ -44,8 +44,8 @@ async function openSkills() {
           <span class="skill-text"><b>${esc(k.title)}</b>${st.recommended.includes(k.id) && !st.enabled.includes(k.id) ? ' <span class="badge-soft">추천</span>' : ''}<br><span class="muted">${esc(k.desc)}</span>
           ${k.id === 'backup' ? `<br><span class="skill-opt"><input type="checkbox" data-opt="backupButton" ${st.options.backupButton ? 'checked' : ''}> 화면 오른쪽 아래에 💾 백업 버튼 보이기</span>` : ''}
           ${k.id === 'formScan' ? '<br><button type="button" class="btn small" data-form-analyze>📋 양식 파일 미리 분석하기</button>' : ''}
-          ${k.id === 'aiChat' ? '<br><button type="button" class="btn small primary" data-class-open>🧑‍🏫 교실 모드 (학생 AI 는 이 컴퓨터가 대신)</button> <button type="button" class="btn small" data-bridge-open>💻 내 컴퓨터 AI (CLI) 연결 다리</button>' : ''}
-          ${k.id === 'classBoard' ? '<br><button type="button" class="btn small primary" data-class-open>🧑‍🏫 교실 모드 켜기 (수업 코드 보기)</button> <span class="muted">제작기가 없는 선생님은 🟩 구글 시트 연동을 함께 켜 주세요.</span>' : ''}
+          ${k.id === 'aiChat' ? '<br><button type="button" class="btn small primary" data-class-open>🧑‍🏫 교실 모드 켜기 (학생 AI 는 이 컴퓨터가 대신)</button> <button type="button" class="btn small" data-bridge-open>💻 내 컴퓨터 AI (CLI) 연결 다리</button>' : ''}
+          ${k.id === 'classBoard' ? '<br><button type="button" class="btn small primary" data-class-open>🧑‍🏫 교실 모드 켜기 (수업 코드 보기)</button> <span class="muted">켠 뒤에는 위쪽 막대의 🟢 교실 모드에서 보고 끌 수 있어요. 제작기가 없는 선생님은 🟩 구글 시트 연동을 함께 켜 주세요.</span>' : ''}
           ${k.id === 'sheets' ? `<span class="skill-opt skill-opt-col">
             <span>불러올 시트 주소 (공유: 링크가 있는 모든 사용자 → 뷰어)</span>
             <input type="url" data-opt-text="sheetsUrl" placeholder="https://docs.google.com/spreadsheets/d/…" value="${esc(st.options.sheetsUrl || '')}">
@@ -55,11 +55,9 @@ async function openSkills() {
             <button type="button" class="btn small" data-copy-script>📋 Apps Script 코드 복사</button></span>` : ''}
           </span>
         </label>`).join('')}</div>
-      <div id="classPanel"></div>
       <div id="bridgePanel"></div>
       <div id="formResult"></div>`;
     if (bridgeOpen) drawBridge();
-    redrawClassPanel();
   };
   // 💻 AI 연결 다리: 만든 앱이 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 답하게 하는 작은 서버
   let bridgeOpen = false;
@@ -162,7 +160,7 @@ async function openSkills() {
       st = await api('PUT', '/api/skills', patch);
       draw();
       deps.reloadPreview();
-      toast('스킬 설정을 저장했습니다');
+      toast('기능 설정을 저장했습니다');
     } catch (e) {
       toast(e.message, true);
     }
@@ -263,6 +261,8 @@ async function openSkills() {
   draw();
   await pending;
   $('#dlg').classList.remove('wide');
+  // 💬 AI 채팅·📋 칠판에 모으기를 켜거나 끄면 위쪽 막대의 🧑‍🏫 교실 모드 단추도 따라 보이거나 숨는다
+  refreshClassChip();
 }
 
 export function initSkillsPanel(options = {}) {

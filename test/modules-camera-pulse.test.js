@@ -89,6 +89,23 @@ test('❤ 정해진 시간 재기(measure): 연습용 맥박으로 결과·멈�
   assert.equal(app.pulse.state().running, false);
 });
 
+test('❤ 손가락이 안 잡히면 재기가 멈춘 까닭을 알려 주고, 오래 못 잡으면 저절로 멈추며 손목 맥박 안내', async () => {
+  const app = makeApp();
+  await app.pulse.start({ practice: true, manual: true }); // 값을 넣지 않음 = 손가락이 카메라에 없음
+  const prog = [];
+  const t0 = Date.now();
+  const res = await app.pulse.measure(15, (p) => prog.push(p), { giveUp: 3 });
+  assert.ok(Date.now() - t0 < 6000, '정해 둔 때에 멈춤');
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, 'nofinger');
+  assert.match(res.message, /손가락/); assert.match(res.message, /손목 맥박/);
+  const w = prog.find((p) => p.waiting);
+  assert.ok(w, '기다리는 중 표시');
+  assert.equal(w.left, 15, '시간은 줄지 않음');
+  assert.match(w.message, /손가락/); assert.match(w.message, /시간이 줄어요/);
+  app.pulse.stop();
+});
+
 test('❤ 카메라가 안 될 때: https 아님·권한 막힘·카메라 없음·사용 중 → 쉬운 말 안내, 아이폰은 플래시 안내', async () => {
   let app = makeApp({ secure: false });
   let r = await app.pulse.start();

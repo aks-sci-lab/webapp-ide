@@ -345,6 +345,10 @@ export const TIMER_RUNTIME = String.raw`(() => {
       },
       // t.on((종류, 정보) => …) 모두 받기 · t.on('stop', 정보 => …) 그 종류만
       on(type, fn) { if (typeof type === 'function') listeners.push({ fn: type }); else if (typeof fn === 'function') listeners.push({ type: String(type), fn }); return t; },
+      // 듣기 그만: t.off(fn) (on 에 준 그 함수)
+      off(fn) { for (let k = listeners.length - 1; k >= 0; k--) if (listeners[k].fn === fn) listeners.splice(k, 1); return t; },
+      // 조용히 치우기: 알림 없이 멈추고, 듣는 함수와 app.timer 목록에서 뺀다
+      destroy() { if (handle) clearTimeout(handle); handle = null; if (running) accMs = ms(); running = false; listeners.length = 0; if (timers[id] === t) delete timers[id]; },
       get ended() { return ended; },
     };
     timers[id] = t;
@@ -355,13 +359,19 @@ export const TIMER_RUNTIME = String.raw`(() => {
   const mount = (el, opts = {}) => {
     if (typeof el === 'string') el = document.querySelector(el);
     if (!el) return null;
-    const t = create(opts);
+    // 같은 칸에 다시 그릴 때: id 가 같은 시계면 그 시계를 그대로 이어 쓰고(돌던 시간 그대로), 아니면 앞 시계는 조용히 치운다
+    // (예전에는 앞 시계의 단추 처리가 남아 '시작' 한 번에 보이지 않는 시계까지 함께 돌았음)
+    const prev = el.__ideTimer;
+    const keep = !!(prev && opts.id && prev.t.id === opts.id && timers[opts.id] === prev.t);
+    if (prev) prev.off(keep);
+    const t = keep ? prev.t : create(opts);
     const presets = opts.presets || (t.mode === 'countdown' ? [60, 180, 300, 600] : []);
     const lapBtn = !!opts.laps;
     el.innerHTML = '<div class="ide-timer' + (t.mode === 'countdown' ? '' : ' ide-stopwatch') + '"><div class="ide-timer-face" aria-live="polite"></div>' +
       (lapBtn ? '<div class="ide-timer-count"></div>' : '') +
       '<div class="ide-timer-btns"><button type="button" data-t="toggle">시작</button>' + (lapBtn ? '<button type="button" data-t="lap">한 번 세기</button>' : '') + '<button type="button" data-t="reset">처음으로</button>' +
-      presets.map((s) => '<button type="button" data-t="preset" data-s="' + s + '">' + (s % 60 ? s + '초' : s / 60 + '분') + '</button>').join('') + '</div></div>';
+      // 숫자만 (보안 점검이 '글을 그대로 넣는다' 로 잡지 않게, 앱이 글자를 넘겨도 단추가 깨지지 않게)
+      presets.map((x) => Math.round(Number(x))).filter((n) => n > 0).map((n) => '<button type="button" data-t="preset" data-s="' + String(n) + '">' + (n % 60 ? String(n) + '초' : String(n / 60) + '분') + '</button>').join('') + '</div></div>';
     const face = el.querySelector('.ide-timer-face'), box = el.querySelector('.ide-timer'), tog = el.querySelector('[data-t="toggle"]');
     const cnt = el.querySelector('.ide-timer-count'), lapB = el.querySelector('[data-t="lap"]');
     const goal = Math.floor(Number(opts.laps) || 0);
@@ -374,14 +384,16 @@ export const TIMER_RUNTIME = String.raw`(() => {
       box.classList.toggle('ide-timer-end', t.ended);
     };
     t.on(draw);
-    el.addEventListener('click', (ev) => {
+    const onClick = (ev) => {
       const b = ev.target.closest('[data-t]');
       if (!b) return;
       if (b.dataset.t === 'toggle') t.toggle();
       else if (b.dataset.t === 'lap') t.lap();
       else if (b.dataset.t === 'reset') t.reset();
       else if (b.dataset.t === 'preset') { t.reset(Number(b.dataset.s)); }
-    });
+    };
+    el.addEventListener('click', onClick);
+    el.__ideTimer = { t, off(keepTimer) { el.removeEventListener('click', onClick); t.off(draw); if (!keepTimer) t.destroy(); if (el.__ideTimer === this) el.__ideTimer = null; } };
     draw();
     return t;
   };
@@ -395,7 +407,7 @@ export const TIMER_CSS = `.ide-timer { display: flex; flex-direction: column; al
 .ide-timer-warn .ide-timer-face { color: #d9480f; }
 .ide-timer-end .ide-timer-face { color: #c92a2a; animation: ide-timer-blink 1s steps(2) infinite; }
 @keyframes ide-timer-blink { 50% { opacity: .25; } }
-.ide-timer-count { font-size: 18px; font-weight: 600; color: #495057; }
+.ide-timer-count { font-size: 18px; font-weight: 600; opacity: .75; }
 .ide-timer-btns button[data-t="lap"] { font-weight: 700; }`;
 
 // ── 🟩 구글 시트 연동: app.sheets ──

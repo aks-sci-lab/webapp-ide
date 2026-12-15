@@ -29,6 +29,10 @@ const RUNTIME = String.raw`(() => {
     settling: '좋아요! 움직이지 말고 그대로… 맥박을 찾고 있어요.',
     ok: '맥박을 재고 있어요. 손가락과 몸을 움직이지 마세요.',
     dark: '너무 어두워요. 플래시를 켜거나 밝은 곳으로 가 주세요.',
+    // 정해진 시간 재기가 손가락을 못 잡아 오래 멈춰 있을 때 (센서 실험 수업 시뮬레이션 2026-12-15: "남은 15초"에서 20초 넘게 아무 말 없이 멈춤)
+    hold: '손가락이 잡혀야 시간이 줄어요.',
+    gaveUpFinger: '30초 동안 손가락이 카메라에 잡히지 않아 재기를 멈췄어요. 손가락 끝으로 뒤 카메라를 가볍게 덮고 다시 재거나, 손목 맥박을 15초 동안 세어 4를 곱해 적어 주세요.',
+    gaveUpBeat: '30초 동안 맥박을 찾지 못해 재기를 멈췄어요. 손가락을 꾹 누르지 말고 가볍게 덮은 채 움직이지 말고 다시 재거나, 손목 맥박을 15초 동안 세어 4를 곱해 적어 주세요.',
   };
 
   function supported() {
@@ -283,13 +287,16 @@ const RUNTIME = String.raw`(() => {
     mounts.forEach((m) => { m.status({ running: false, phase: 'stopped', message: '꺼짐' }); m.preview(null); });
   }
 
-  // seconds 동안 손가락이 덮인 시간만 세어 심박수 구하기. 손가락을 떼면 그만큼 기다림. onProgress({left, bpm, quality, beats})
-  function measure(seconds = 15, onProgress) {
+  // seconds 동안 손가락이 덮인 시간만 세어 심박수 구하기. 손가락을 떼면 그만큼 기다림.
+  // onProgress({ left, done, bpm, quality, beats, finger, phase, waiting, message }) — waiting 이면 시간이 멈춘 까닭이 message 에.
+  // o.giveUp 초(기본 30, 0 이면 끝없이) 동안 한 번도 못 세면 멈추고 { ok: false, reason: 'nofinger'|'nobeat', message } 로 끝낸다.
+  function measure(seconds = 15, onProgress, o = {}) {
     return new Promise((resolve) => {
       if (!st) { resolve({ ok: false, message: '먼저 측정을 켜 주세요.' }); return; }
       if (measureCancel) cancelMeasure();
       const need = Math.max(5, +seconds || 15);
-      const vals = [], quals = []; let beats = 0, counted = 0, last = null, done = false;
+      const giveUp = o && o.giveUp === 0 ? 0 : Math.max(3, +(o && o.giveUp) || 30);
+      const vals = [], quals = []; let beats = 0, counted = 0, last = null, done = false, idleFrom = performance.now() / 1000, sawFinger = false;
       const offBeat = A.on('pulse:beat', () => { if (st && st.finger && st.phase === 'ok') beats++; });
       const tick = setInterval(() => {
         if (done) return;
@@ -298,16 +305,21 @@ const RUNTIME = String.raw`(() => {
         const on = st.finger && st.phase === 'ok' && st.bpm;
         if (last != null && on) { counted += now - last; vals.push(st.bpm); quals.push(st.quality); }
         last = now;
-        if (onProgress) try { onProgress({ left: Math.max(0, need - counted), done: Math.min(1, counted / need), bpm: st.bpm, quality: st.quality, beats, finger: st.finger, phase: st.phase }); } catch (e) {}
+        if (on) idleFrom = now;
+        if (st.finger) sawFinger = true;
+        const waiting = !on && counted < need;
+        const why = !waiting ? '' : (st.finger ? MSG.settling : (MSG[st.phase] || MSG.nofinger)) + ' ' + MSG.hold;
+        if (onProgress) try { onProgress({ left: Math.max(0, need - counted), done: Math.min(1, counted / need), bpm: st.bpm, quality: st.quality, beats, finger: st.finger, phase: st.phase, waiting, message: why }); } catch (e) {}
         if (counted >= need) finish(true);
+        else if (giveUp && now - idleFrom > giveUp) finish(false, sawFinger ? MSG.gaveUpBeat : MSG.gaveUpFinger, sawFinger ? 'nobeat' : 'nofinger');
       }, 200);
-      function finish(ok, message) {
+      function finish(ok, message, reason) {
         done = true; clearInterval(tick); offBeat(); measureCancel = null;
         const bpm = median(vals);
         const quality = quals.length ? quals.reduce((a, b) => a + b, 0) / quals.length : 0;
         const res = { ok: ok && bpm != null && vals.length >= 5, bpm, quality, beats, seconds: Math.round(counted) };
         if (ok && !res.ok) res.message = '맥박을 충분히 찾지 못했어요. 손가락을 가볍게 덮고 움직이지 말고 다시 재 주세요.';
-        else if (!ok) { res.ok = false; res.message = message; }
+        else if (!ok) { res.ok = false; res.message = message; if (reason) res.reason = reason; }
         if (res.ok && quality < 0.35) res.warn = '맥박 그림이 고르지 않았어요. 한 번 더 재서 비교해 보세요.';
         A.emit('pulse:measured', res);
         resolve(res);
@@ -322,6 +334,8 @@ const RUNTIME = String.raw`(() => {
   function mount(sel, o = {}) {
     const root = typeof sel === 'string' ? document.querySelector(sel) : sel;
     if (!root) return null;
+    // 같은 칸에 다시 그리면 앞 그림(그리기 고리)을 먼저 치운다
+    if (root.__idePulseMount) root.__idePulseMount.destroy();
     root.classList.add('ide-pulse');
     root.setAttribute('data-ide-live', 'pulse'); // 제작기 자동 점검: 카메라 상태 글은 저장 자료가 아님
     root.innerHTML = '<div class="ide-pulse-top"><div class="ide-pulse-cam" aria-hidden="true"></div><div class="ide-pulse-num"><b>--</b><small>회/분</small></div><div class="ide-pulse-heart" aria-hidden="true">❤</div></div>' +
@@ -355,7 +369,9 @@ const RUNTIME = String.raw`(() => {
     mounts.add(m);
     if (st) { m.status({ ...pub(), message: MSG[st.phase] || '' }); if (video && video.srcObject) m.preview(video); }
     else m.status({ running: false, phase: 'stopped', message: o.idle || '시작을 누르고 손가락 끝으로 뒤 카메라를 덮어요.' });
-    return { destroy() { cancelAnimationFrame(raf); mounts.delete(m); root.innerHTML = ''; root.classList.remove('ide-pulse'); } };
+    const handle = { destroy() { cancelAnimationFrame(raf); mounts.delete(m); root.innerHTML = ''; root.classList.remove('ide-pulse'); if (root.__idePulseMount === handle) root.__idePulseMount = null; } };
+    root.__idePulseMount = handle;
+    return handle;
   }
 
   A.pulse = {
@@ -397,5 +413,5 @@ export default {
   runtime: RUNTIME,
   css: CSS,
   provides: { events: ['pulse:status', 'pulse:sample', 'pulse:beat', 'pulse:bpm', 'pulse:finger', 'pulse:torch', 'pulse:error', 'pulse:measured'], states: ['pulse'] },
-  guide: "- ❤ 카메라 맥박: getUserMedia·플래시(torch)·밝기 계산·박동 찾기를 직접 짜지 말고 app.pulse 를 쓰세요. 카메라는 사람이 버튼을 누른 순간에만 켜집니다: 버튼 click 에서 const r = await app.pulse.start() (r.ok 가 false 면 r.message 를 그대로 보여 주고 '연습용 맥박' 버튼 app.pulse.start({ practice: true, bpm: 72 }) 과 '손목 맥박 직접 세기' 입력을 대신 내밀기; r.torch 가 false 면 r.torchMessage(아이폰 등 플래시 안 됨 안내)를 보이기). 화면: app.pulse.mount('#칸') 한 줄이면 작은 카메라 동그라미·큰 심박수·뛰는 하트·맥박 그림·쉬운 안내 글이 나옵니다. 측정: const res = await app.pulse.measure(15, p => 남은 초 p.left·지금 p.bpm 보이기) → { ok, bpm, quality(0~1), beats, seconds, message, warn } — ok 일 때만 표에 기록하고 원래 bpm 값 그대로 저장(보일 때만 반올림), 멈춤 버튼은 app.pulse.cancelMeasure(), 끄기 app.pulse.stop(). 이벤트: pulse:status { phase: 'nofinger'|'settling'|'ok'|'dark'|'stopped', message }, pulse:bpm { bpm, quality }, pulse:beat, pulse:sample { t, v }(그래프용), pulse:torch { on, supported, message }. 주소가 https 이거나 이 컴퓨터에서 연 파일이어야 카메라가 켜지고(app.pulse.supported()), 영상은 저장·전송하지 말 것.",
+  guide: "- ❤ 카메라 맥박: getUserMedia·플래시(torch)·밝기 계산·박동 찾기를 직접 짜지 말고 app.pulse 를 쓰세요. 카메라는 사람이 버튼을 누른 순간에만 켜집니다: 버튼 click 에서 const r = await app.pulse.start() (r.ok 가 false 면 r.message 를 그대로 보여 주고 '연습용 맥박' 버튼 app.pulse.start({ practice: true, bpm: 72 }) 과 '손목 맥박 직접 세기' 입력을 대신 내밀기; r.torch 가 false 면 r.torchMessage(아이폰 등 플래시 안 됨 안내)를 보이기). 화면: app.pulse.mount('#칸') 한 줄이면 작은 카메라 동그라미·큰 심박수·뛰는 하트·맥박 그림·쉬운 안내 글이 나옵니다. 측정: const res = await app.pulse.measure(15, p => 남은 초 p.left·지금 p.bpm 보이기, p.waiting 이면 남은 초 옆에 p.message(손가락이 안 잡혀 시간이 멈춘 까닭)도 보이기) → { ok, bpm, quality(0~1), beats, seconds, message, warn } — 30초 동안 손가락·맥박을 못 잡으면 저절로 멈추고 ok:false·reason('nofinger'|'nobeat')·message(손목 맥박 직접 세기 안내)로 끝나므로 그 글을 보이고 직접 적는 칸을 내밀기. ok 일 때만 표에 기록하고 원래 bpm 값 그대로 저장(보일 때만 반올림), 멈춤 버튼은 app.pulse.cancelMeasure(), 끄기 app.pulse.stop(). 이벤트: pulse:status { phase: 'nofinger'|'settling'|'ok'|'dark'|'stopped', message }, pulse:bpm { bpm, quality }, pulse:beat, pulse:sample { t, v }(그래프용), pulse:torch { on, supported, message }. 주소가 https 이거나 이 컴퓨터에서 연 파일이어야 카메라가 켜지고(app.pulse.supported()), 영상은 저장·전송하지 말 것.",
 };

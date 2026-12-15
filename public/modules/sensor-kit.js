@@ -4,7 +4,8 @@
 //
 // sensorKit(cfg) → K
 //   cfg: { ns: 'motion', name: '움직임 센서', icon: '📱', views: { 이름: { key, unit, label, color, fmt(s), sub(s), range, draw(c, w, h, K) } }, view: '기본 보기',
-//          start(opts) → Promise<{ok, reason, message}>, stop(), practice(K) → 멈추는 함수, messages: {...} }
+//          start(opts) → Promise<{ok, reason, message}>, stop(), practice(K) → 멈추는 함수, messages: {...},
+//          measured(res) (있으면) → 정해진 시간 재기 결과에 주의할 점 res.warning 을 붙임 }
 //   K.push(sample)  : 센서 값 하나({ t: 초, ... })를 넣으면 모아 두고 이벤트(ns:data)·화면·측정에 나눠 준다
 //   K.api           : app.<ns> 에 붙일 공통 함수 (start, stop, state, mount, measure, cancelMeasure, pipe, samples, latest)
 
@@ -94,6 +95,8 @@ export const SENSOR_KIT = String.raw`
           const res = { ok: ok && samples.length > 0, seconds: Math.round((now() - t0) * 10) / 10, samples, stats };
           if (!ok) res.message = message || '측정을 멈췄어요.';
           else if (!samples.length) res.message = '값이 하나도 들어오지 않았어요. 센서가 켜졌는지 확인해 주세요.';
+          // 모듈이 결과를 보고 주의할 점(res.warning)을 붙일 수 있게 (예: 카메라 밝기가 거의 안 바뀜)
+          if (cfg.measured) try { cfg.measured(res); } catch (e) {}
           A.emit(ns + ':measured', res);
           resolve(res);
         }
@@ -119,6 +122,8 @@ export const SENSOR_KIT = String.raw`
     function mount(sel, o = {}) {
       const root = typeof sel === 'string' ? document.querySelector(sel) : sel;
       if (!root) return null;
+      // 같은 칸에 다시 그리면 앞 그림(그리기 고리·단추 처리)을 먼저 치운다 — 안 그러면 보이지 않는 그림이 계속 돈다
+      if (root.__ideSensorMount) root.__ideSensorMount.destroy();
       let viewName = o.show && cfg.views[o.show] ? o.show : cfg.view;
       root.classList.add('ide-sensor');
       root.setAttribute('data-ide-live', ns); // 제작기 자동 점검: 센서 상태 글은 저장 자료가 아님
@@ -149,13 +154,14 @@ export const SENSOR_KIT = String.raw`
       const tabs = root.querySelector('.ide-sensor-tabs');
       const markTab = () => { if (tabs) tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', b.dataset.v === viewName ? 'true' : 'false')); unit.textContent = cfg.views[viewName].unit || ''; };
       markTab();
-      root.addEventListener('click', async (ev) => {
+      const onClick = async (ev) => {
         const b = ev.target.closest && ev.target.closest('button');
         if (!b || !root.contains(b)) return;
         if (b.dataset.v) { viewName = b.dataset.v; markTab(); return; }
         if (b === go) { if (st) stop(); else { lastErr = ''; go.disabled = true; await start(o.startOptions || {}); go.disabled = false; } return; }
         if (b === prac) { lastErr = ''; await start({ ...(o.startOptions || {}), practice: true }); }
-      });
+      };
+      root.addEventListener('click', onClick);
       function draw() {
         raf = requestAnimationFrame(draw);
         const v = cfg.views[viewName], last = buf[buf.length - 1];
@@ -189,10 +195,12 @@ export const SENSOR_KIT = String.raw`
       draw();
       mounts.add(m);
       m.status();
-      return {
+      const handle = {
         show(name) { if (cfg.views[name]) { viewName = name; markTab(); } },
-        destroy() { cancelAnimationFrame(raf); mounts.delete(m); root.innerHTML = ''; root.classList.remove('ide-sensor'); root.removeAttribute('data-ide-live'); },
+        destroy() { cancelAnimationFrame(raf); mounts.delete(m); root.removeEventListener('click', onClick); root.innerHTML = ''; root.classList.remove('ide-sensor'); root.removeAttribute('data-ide-live'); if (root.__ideSensorMount === handle) root.__ideSensorMount = null; },
       };
+      root.__ideSensorMount = handle;
+      return handle;
     }
 
     const K = {
@@ -212,18 +220,18 @@ export const SENSOR_CSS = String.raw`.ide-sensor { display: block; min-width: 0;
 .ide-sensor-num b { font-size: 2.8em; line-height: 1; font-variant-numeric: tabular-nums; }
 .ide-sensor-unit { color: var(--muted, #666); font-size: 1em; }
 .ide-sensor-sub { flex-basis: 100%; color: var(--muted, #666); font-size: .92em; }
-.ide-sensor-src { font-size: .8em; padding: 2px 8px; border-radius: 999px; background: var(--bg, #f1f3f5); color: var(--muted, #555); white-space: nowrap; }
+.ide-sensor-src { font-size: .8em; padding: 2px 8px; border-radius: 999px; background: var(--bg, color-mix(in srgb, CanvasText 7%, Canvas)); color: var(--muted, color-mix(in srgb, CanvasText 70%, Canvas)); white-space: nowrap; }
 .ide-sensor-src:empty { display: none; }
 .ide-sensor-tabs { display: flex; gap: 6px; margin-top: 10px; overflow-x: auto; }
-.ide-sensor-tabs button { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border, #dde1e6); background: var(--surface, #fff); color: inherit; font: inherit; font-size: .92em; cursor: pointer; white-space: nowrap; }
+.ide-sensor-tabs button { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border, #dde1e6); background: var(--surface, Canvas); color: inherit; font: inherit; font-size: .92em; cursor: pointer; white-space: nowrap; }
 .ide-sensor-tabs button[aria-selected="true"] { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }
-.ide-sensor-graph { display: block; width: 100%; height: 120px; margin-top: 10px; border-radius: var(--radius, 10px); background: var(--bg, #f6f7fb); }
+.ide-sensor-graph { display: block; width: 100%; height: 120px; margin-top: 10px; border-radius: var(--radius, 10px); background: var(--bg, color-mix(in srgb, CanvasText 4%, Canvas)); }
 .ide-sensor-msg { margin: 8px 0 0; min-height: 1.4em; font-size: .96em; }
-.ide-sensor[data-phase="error"] .ide-sensor-msg, .ide-sensor[data-phase="waiting"] .ide-sensor-msg { color: #c2410c; font-weight: 600; }
+.ide-sensor[data-phase="error"] .ide-sensor-msg, .ide-sensor[data-phase="waiting"] .ide-sensor-msg, .ide-sensor[data-phase="warn"] .ide-sensor-msg { color: #c2410c; font-weight: 600; }
 .ide-sensor-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.ide-sensor-btns button { min-height: 44px; padding: 8px 16px; border-radius: var(--radius, 10px); border: 1px solid var(--border, #ced4da); background: var(--surface, #fff); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.ide-sensor-btns button { min-height: 44px; padding: 8px 16px; border-radius: var(--radius, 10px); border: 1px solid var(--border, #ced4da); background: var(--surface, Canvas); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 .ide-sensor-btns .ide-sensor-go { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }
-.ide-sensor-btns .ide-sensor-go.on { background: var(--surface, #fff); color: inherit; border-color: var(--border, #ced4da); }
+.ide-sensor-btns .ide-sensor-go.on { background: var(--surface, Canvas); color: inherit; border-color: var(--border, #ced4da); }
 .ide-sensor-btns button:disabled { opacity: .6; }`;
 
 // 휴대폰에서 파일로 열었을 때·https 가 아닐 때 공통 안내 (모듈마다 장치 이름만 바꿔 씀)

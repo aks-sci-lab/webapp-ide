@@ -13,17 +13,23 @@ let S = null; // { css, original, kind, values, set, extra, hasDark, saving }
 
 const SWATCHES = ['#3b5bdb', '#1971c2', '#0c8599', '#0f9d6b', '#2f9e44', '#f08c00', '#e8590c', '#e03131', '#e64980', '#9c36b5', '#6741d9', '#222222'];
 
+// 예시 그림은 이 앱의 이름·화면 이름으로 (예전에는 어느 앱에서나 "3월 12일 출석"이라 남의 앱 같았다, 2026-12-14 시뮬레이션)
 function sampleHtml(v) {
   const vars = TOKEN_DEFS.map((d) => `${d.name}:${v[d.name]}`).join(';') + `;--on-primary:${onColor(v['--primary'])}`;
+  const info = H?.appInfo?.() || {};
+  const tabs = (info.screens || []).filter(Boolean).slice(0, 2);
+  const [t1, t2] = tabs.length ? [tabs[0], tabs[1] || ''] : ['오늘', '기록'];
+  const card = info.card || t1;
   return `<div class="ds-sample" style="${esc(vars)}">
-    <div class="ds-s-bar"><b>우리 반 앱</b><span class="ds-s-tab on">오늘</span><span class="ds-s-tab">기록</span></div>
+    <div class="ds-s-bar"><b>${esc(info.name || '우리 반 앱')}</b><span class="ds-s-tab on">${esc(t1)}</span>${t2 ? `<span class="ds-s-tab">${esc(t2)}</span>` : ''}</div>
     <div class="ds-s-card">
-      <div class="ds-s-title">3월 12일 출석</div>
-      <div class="ds-s-muted">모르는 칸은 비워 두세요</div>
-      <div class="ds-s-row"><span class="ds-s-chip">출석 24</span><span class="ds-s-chip">지각 1</span></div>
-      <div class="ds-s-input">이름 찾기</div>
+      <div class="ds-s-title">${esc(card)}</div>
+      <div class="ds-s-muted">작은 안내 글은 이런 색이에요</div>
+      <div class="ds-s-row"><span class="ds-s-chip">표시 1</span><span class="ds-s-chip">표시 2</span></div>
+      <div class="ds-s-input">입력 칸</div>
       <div class="ds-s-row"><span class="ds-s-btn p">저장</span><span class="ds-s-btn">취소</span><span class="ds-s-btn d">지우기</span></div>
     </div>
+    <p class="ds-s-note">이 앱의 색·글씨로 그린 예시 그림이에요</p>
   </div>`;
 }
 

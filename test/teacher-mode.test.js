@@ -13,6 +13,7 @@ import { parsePlan } from '../lib/planner.js';
 import { buildPromptParts } from '../lib/ai.js';
 import { buildSpec, specToWorkload } from '../public/guide.js';
 import { findChromium } from './fixtures/browser.js';
+import { verifyProject } from '../lib/app-verify.js';
 
 // 브라우저를 실제로 띄울 수 있을 때만 화면 시험을 한다 (꾸러미만 있고 브라우저가 없으면 건너뜀)
 const chromium = await findChromium();
@@ -132,6 +133,7 @@ test('학생은 선생님 화면을 못 보고, 숫자를 정한 뒤 맞게 눌�
 
     // (a) 학생: 선생님 화면 탭이 안 보이고, 가려고 하면 화면은 그대로이고 시트가 열린다
     assert.equal(await page.evaluate(() => [window.app.role, window.app.isTeacher(), document.documentElement.dataset.role].join()), 'student,false,student');
+    assert.equal(await page.evaluate(() => typeof window.app.teacher.as), 'undefined', '내보낸 앱에는 점검용 역할 바꾸기가 없다');
     assert.equal(await shown(page), 'stu');
     assert.equal(await page.isVisible('[data-region="stu-tabs"] [data-go="board"]'), false, '선생님 화면 탭은 학생에게 숨김');
     assert.equal(await page.isVisible('[data-region="stu-tabs"] [data-go="stu"]'), true);
@@ -216,6 +218,24 @@ test('학생은 선생님 화면을 못 보고, 숫자를 정한 뒤 맞게 눌�
     assert.equal(await page3.$('#__ideTeacherFab'), null);
   } finally {
     await browser?.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('자동 점검: 선생님 모드로 열고, 점검 순서의 "role" 단계로 학생 눈으로 볼 수 있다 (2026-12-15)', { skip: !chromium && '띄울 수 있는 브라우저 없음', timeout: 120000 }, async () => {
+  const { p, dir } = await project();
+  try {
+    await p.writeTests([
+      { name: '선생님 모드 그대로: 학생 안내는 안 보임', steps: [{ action: 'expectVisible', selector: '.s-only', value: '' }] },
+      { name: '학생으로 바꾸면 학생 안내가 보이고 선생님 단추는 숨음', steps: [{ action: 'role', selector: '', value: 'student' }, { action: 'expectVisible', selector: '.s-only', value: '' }, { action: 'expectCount', selector: '.t-only:not([hidden])', value: '1' }] },
+      { name: '다시 선생님으로', steps: [{ action: 'role', selector: '', value: 'student' }, { action: 'role', selector: '', value: 'teacher' }, { action: 'expectVisible', selector: '.t-only', value: '' }] },
+    ]);
+    const r = await verifyProject(p, { runBrowser: true, explore: false, viewports: false });
+    const res = Object.fromEntries((r.browser?.testResults || []).map((t) => [t.name, t.ok]));
+    assert.equal(res['선생님 모드 그대로: 학생 안내는 안 보임'], false, JSON.stringify(r.browser?.testResults));
+    assert.equal(res['학생으로 바꾸면 학생 안내가 보이고 선생님 단추는 숨음'], true, JSON.stringify(r.browser?.testResults));
+    assert.equal(res['다시 선생님으로'], true, JSON.stringify(r.browser?.testResults));
+  } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });

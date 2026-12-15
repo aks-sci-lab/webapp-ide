@@ -63,7 +63,8 @@ test('짧은 길잡이: 틀을 고르면 3개, 아니면 4개만 묻고 나머�
   assert.equal(normalizeSpec(JSON.parse(JSON.stringify(spec))).template, 'heart');
   assert.match(specToWorkload(spec), /실험 틀: ❤ 운동과 심장 박동/);
   const bar = buildSpec({ kind: 'lab', template: 'dissolve', answers: templateAnswers('dissolve') });
-  assert.match(bar.screens.flatMap((s) => s.items.map((i) => i.text)).join('\n'), /app\.lab\.bars/);
+  assert.match(bar.screens.flatMap((s) => s.items.map((i) => i.text)).join('\n'), /조건별 막대 비교 그래프/);
+  assert.doesNotMatch(bar.screens.flatMap((s) => s.items.map((i) => i.text)).join('\n'), /app\.lab/, '요청서 카드에는 코드 낱말 없이');
 });
 
 test('실험 틀: 결정 메모 [실험 틀] 줄 넣기·바꾸기·빼기', () => {
@@ -74,7 +75,8 @@ test('실험 틀: 결정 메모 [실험 틀] 줄 넣기·바꾸기·빼기', () 
   const b = upsertTemplateDecisions(a, 'dissolve');
   assert.ok(!/진자/.test(b) && /app\.lab\.bars/.test(b));
   assert.equal(upsertTemplateDecisions(b, ''), '- 다른 결정\n');
-  assert.ok(templateItems('light').analysis[0].includes("'invsq'"));
+  assert.ok(templateItems('light').analysis[0].includes('거리 제곱에 반비례하는 곡선'));
+  assert.match(upsertTemplateDecisions('', 'light'), /fit 'invsq'/, 'AI 가 읽는 메모에는 그래프 이름 그대로');
   assert.match(upsertTemplateDecisions('', 'heart'), /꼭 base: 쉴 때 심박수/);
   assert.match(upsertTemplateDecisions('', 'cooling'), /꼭 base: 방 온도/);
 });
@@ -165,7 +167,8 @@ test('수레 운동 틀: 예시 값이 식(d = ½·a·t²)과 맞고, 표에는 
   assert.match(txt, /가속도 약 46\.0 cm\/s², 오차율 약 6\.1%/);
   const items = templateItems('cart');
   assert.match(items.measure[0], /시간\(s\) · 이동 거리\(cm\) · 시간²\(s²\) · 구간 속력\(cm\/s\)/);
-  assert.ok(items.analysis[0].includes("'prop'") && /기울기 = a\/2/.test(items.analysis[0]));
+  assert.ok(items.analysis[0].includes('원점을 지나는 곧은 선(비례)') && /기울기 = a\/2/.test(items.analysis[0]));
+  assert.ok(!items.analysis[0].includes("'prop'"), '요청서 카드에는 코드 낱말 없이');
   assert.match(items.analysis.join('\n'), /980 × 한쪽 높이 ÷ 빗면 길이/);
   // 요청서(사람이 읽음)에는 쉬운 말만, 결정 메모(AI 가 읽음)에 연습 장치 종류
   const sensorLine = items.measure.find((l) => /^센서 장치로 잴 때/.test(l));
@@ -202,7 +205,7 @@ test('LED 플랑크 상수 틀: 예시 값의 일차 추세선 기울기 × 16.0
   const txt = sampleText(t);
   assert.match(txt, /파장\(nm\) → 문턱 전압\(V\): 630 → 1\.73, 590 → 1\.84, 525 → 2\.12, 470 → 2\.38, 405 → 2\.82/, txt);
   const items = templateItems('led');
-  assert.ok(items.analysis[0].includes("'linear'") && /절편/.test(items.analysis[0]));
+  assert.ok(items.analysis[0].includes('곧은 선(일차)') && /절편/.test(items.analysis[0]));
   assert.match(items.analysis.join('\n'), /기울기 × 16\.02/);
   assert.match(items.prep.join('\n'), /저항\(220 Ω 이상\)/);
   const memo = upsertTemplateDecisions('', 'led');
@@ -223,4 +226,44 @@ test('실험 틀의 연습 장치 종류는 📶 블루투스 모듈에 있는 �
     assert.ok(t.sensor.how.includes(`app.ble.practice('${t.sensor.kind}')`));
     assert.ok(!/app\.|practice|fit/.test(t.sensor.easy), '요청서 줄은 쉬운 말로');
   }
+});
+
+// 2026-12-14 센서 수업 시뮬레이션: 틀의 처음 값이 "그대로 쓸 것"으로 결정 메모에 남아, 선생님이 고친 요청서와 계속 부딪쳤다
+test('실험 틀: 선생님이 요청서에서 고친 틀 줄은 결정 메모에서도 "요청서대로"로', async () => {
+  const { templateDecisionLines } = await import('../public/lab-templates.js');
+  const items = Object.values(templateItems('heart')).flat();
+  const same = templateDecisionLines('heart', { items });
+  assert.match(same[0], /요청서·선생님 말을 따르세요/, '맨 앞에 무엇이 먼저인지');
+  assert.ok(same.some((l) => /안전 점검 항목:/.test(l)));
+  assert.ok(same.some((l) => /예시 자료" 버튼은 지어내지 말고 이 값 그대로/.test(l)));
+  const edited = items
+    .map((l) => (l.startsWith('안전 점검(') ? '안전 점검: 몸이 아픈 학생은 쉬기' : l))
+    .map((l) => (l.startsWith('"예시 자료"') ? '"예시 자료" 버튼: (0, 120) (4, 85)' : l))
+    .map((l) => (l.startsWith('측정값 표 열') ? '측정값 표 열: 지난 시간(분:초) · 심박수(회/분)' : l));
+  const memo = templateDecisionLines('heart', { items: edited }).join('\n');
+  assert.doesNotMatch(memo, /안전 점검 항목:/, '고친 안전 점검 줄은 메모에서 뺀다');
+  assert.match(memo, /안전 잠금/, '안전 점검 자체는 남았으니 잠금은 그대로');
+  assert.match(memo, /고친 요청서의 예시 자료 줄 값 그대로/);
+  assert.match(memo, /표 열·단위는 선생님이 고친 요청서대로/);
+  assert.doesNotMatch(memo, /\(5, /, '틀의 예시 값(5분)이 메모에 남지 않는다');
+  // 안전 점검 줄을 아예 뺐으면 잠금 줄도 뺀다
+  const noSafety = templateDecisionLines('heart', { items: items.filter((l) => !l.startsWith('안전 점검(')) }).join('\n');
+  assert.doesNotMatch(noSafety, /안전 잠금/);
+  // 결론 문장을 대신 넣어 주는 단추는 만들지 않는다
+  assert.doesNotMatch(items.join('\n'), /결론 첫 문장을 만들어 주는 버튼/);
+  assert.match(memo, /결론 칸에 문장을 대신 써 넣는 단추는 만들지 말고/);
+});
+
+// 2026-12-14 중화 반응 시뮬레이션: 틀이 없는 "✏️ 다른 실험"은 요청서에 실험 내용이 하나도 없었다
+test('틀 없는 실험: 적어 준 실험이 요청서 첫 화면 맨 위 줄로, 짧으면 앱 이름으로도', () => {
+  const long = buildSpec({ kind: 'lab', oneLiner: '중화 반응: 묽은 염산 20 mL 에 수산화 나트륨 수용액을 2 mL 씩 넣으며 온도 재기' });
+  assert.match(long.screens[0].items[0].text, /^실험: 중화 반응: 묽은 염산 20 mL/);
+  assert.match(long.screens[0].items[0].text, /측정값 표 열/);
+  assert.equal(long.title, '실험 수업 도우미', '긴 글은 이름으로 쓰지 않는다');
+  assert.equal(buildSpec({ kind: 'lab', oneLiner: '중화 반응' }).title, '중화 반응 실험');
+  assert.equal(buildSpec({ kind: 'lab', oneLiner: '산과 염기의 중화 실험' }).title, '산과 염기의 중화 실험');
+  // 틀을 고르면 틀 줄이 대신한다
+  const withTpl = buildSpec({ kind: 'lab', template: 'heart', oneLiner: '심장 박동', answers: templateAnswers('heart') });
+  assert.ok(!withTpl.screens.flatMap((s) => s.items).some((it) => /^실험: /.test(it.text)));
+  assert.ok(!buildSpec({ kind: 'lab' }).screens.flatMap((s) => s.items).some((it) => /^실험: /.test(it.text)), '적은 말이 없으면 줄도 없음');
 });

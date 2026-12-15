@@ -123,7 +123,8 @@ test('실험 틀 9개: 센서 장치로 잴 때의 준비물·안전 점검, 그
   assert.match(templateItems('cooling', { sensor: true }).prep[3], /센서가 저절로 재는 값/);
   assert.equal(graphCaption('cooling').label, '식는 곡선');
   assert.equal(graphCaption('heart').label, '회복 곡선');
-  assert.match(templateItems('cooling').analysis[0], /^식는 곡선 그래프:.*추세선 'exp'/);
+  assert.match(templateItems('cooling').analysis[0], /^식는 곡선 그래프:.*추세선은 .*방 온도로 가는 곡선/);
+  assert.doesNotMatch(templateItems('cooling').analysis.join('\n'), /'exp'|app\.lab|fit /, '요청서 카드에는 코드 낱말 없이');
   assert.match(templateDecisionLines('cooling').join('\n'), /fit 'exp' \(식는 곡선\)/);
   assert.doesNotMatch(templateDecisionLines('cooling').join('\n') + templateItems('cooling').analysis.join('\n'), /회복 곡선/);
 });
@@ -137,9 +138,11 @@ async function startServer() {
     stdio: 'ignore',
   });
   const base = `http://127.0.0.1:${port}`;
+  // 전체 시험(여러 파일이 함께 돎)에서는 서버가 12초 안에 안 뜰 때가 있었다 → 30초까지 기다리고,
+  // 끝내 안 뜨면 띄운 서버를 끄고 실패한다 (안 끄면 이 파일이 끝나지 않아 `npm test` 전체가 멈췄음)
   for (let i = 0; ; i++) {
     try { if ((await fetch(base + '/api/settings')).ok) break; } catch {}
-    if (i > 80) throw new Error('서버가 켜지지 않았습니다');
+    if (i > 200) { child.kill(); throw new Error('서버가 켜지지 않았습니다'); }
     await new Promise((r) => setTimeout(r, 150));
   }
   return { base, tmp, stop: () => child.kill() };
@@ -149,7 +152,7 @@ async function startServer() {
 test('브라우저: 긴 요청을 입력창에 적으면 미리보기가 시트 안 단계로(팝업 위 팝업 없음), 알아들은 것 칩 → 질문 미리 고름 → 요청서', { timeout: 180000 }, async (t) => {
   if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
   const ai = await startGuideMockAi({ jargonFirst: false });
-  const srv = await startServer();
+  const srv = await startServer().catch((e) => { ai.server.close(); throw e; });
   const shots = process.env.GUIDE_SHOTS || '';
   let browser;
   try {

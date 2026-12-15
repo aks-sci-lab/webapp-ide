@@ -59,7 +59,7 @@ export function qualitySummaryHtml(q) {
   const missing = (last?.missing || []).map((id) => q.brief?.mustHave?.find((m) => m.id === id)?.what).filter(Boolean);
   return `<div class="gd-quality-card">
     <b>✨ 꼼꼼하게 만들기</b>
-    <span>${total ? `설계서 ${total}개 중 <b>${met}개</b> 됨` : ''}${trend !== '' ? ` · 검토 점수 <b>${esc(trend)}</b>/10` : ''}${reviews.length ? ` · 다듬기 ${reviews.length}번` : ''}</span>
+    <span>${total ? (reviews.length ? `꼭 갖출 것 ${total}가지 가운데 <b>${met}가지</b>를 AI 가 앱에서 확인했어요` : `설계서에 꼭 갖출 것 ${total}가지를 적었어요 · 다 만든 뒤 AI 가 하나씩 확인해요`) : ''}${trend !== '' ? ` · 검토 점수 <b>${esc(trend)}</b>/10` : ''}${reviews.length ? ` · 다듬기 ${reviews.length}번` : ''}</span>
     ${missing.length ? `<small>아직: ${missing.slice(0, 3).map(esc).join(' / ')}</small>` : ''}
   </div>`;
 }

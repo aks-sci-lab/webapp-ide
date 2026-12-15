@@ -446,6 +446,9 @@ export const LAB_RULES = [
   '센서 장치(📶 app.ble)·휴대폰 카메라(❤ app.pulse)·휴대폰 내장 센서(📱 app.motion·🎤 app.sound·💡 app.light)를 쓰면: 장치 없이도 연습용 가짜 장치·가짜 맥박으로 수업 흐름 전체를 시험할 수 있게, 연결이 끊겨도 받은 값은 지우지 말 것, 모둠-장치 짝을 화면에 보이게, 카메라·센서가 안 되면 쉬운 말 안내와 손으로 적는 길을 함께',
   '수업 흐름은 준비(목표·준비물·안전 점검) → 측정 → 분석 → 정리(결론·오차 원인) 순서. 안전 점검을 모두 체크하기 전에는 측정 입력을 잠그고(app.set(\'lab:safetyOk\')), 항목과 실험 순서는 교사가 고칠 수 있게',
   '보고서 인쇄(A4): 실험 제목·모둠·날짜 → 목표·가설 → 변인(바꾼 것·잰 것·같게 한 것) → 측정값 표 → 그래프 → 계산값(이론값·오차율) → 결론 → 질문 답·오차 원인 순서. 화면 버튼은 인쇄에 나오지 않게',
+  '보고서 칸: 예시는 placeholder(흐린 안내)로만 두고 칸에 진짜 글자를 미리 넣지 않기. 방법·자료 정리 칸을 따로 두고 측정값 표는 보고서에 저절로 넣기. 학생 글 칸에 AI 가 문장을 써 넣는 단추(예: 결론 첫 문장 만들기)는 만들지 말고 힌트는 칸 밖에 따로. 가설 예시에 정답을 쓰지 않기',
+  '앱이 매기는 AI 평가는 "연습용 피드백 — 선생님 채점과 다를 수 있어요"로 보이기. 배점·만점은 결정 메모(선생님 채점 기준)가 정한 것만(없으면 점수 대신 의견), 붙여넣기 감점처럼 채점 기준이 정한 규칙은 결정 메모 그대로 따르기',
+  '칠판(선생님) 화면: 스크롤 없이 모둠 8개까지 한눈에(표 줄·글씨를 칸 높이에 맞춰), 그래프 세로축은 값 둘레로(zero: \'x\'), 값마다 어느 방법(센서·초시계 등)으로 구했는지 이름표, 학생 화면과 같은 값. 수업 단계 타이머는 단계를 넘기면 그 단계 시간으로 바로 시작, 단계 시간은 요청서대로(선생님이 ± 로 바꾸게)',
 ];
 
 export function labDecisionLines() {
@@ -522,6 +525,22 @@ export function labUsesSensor({ template = '', oneLiner = '', answers = {} } = {
 
 export const isLabSpec = (spec) => Boolean(spec) && (spec.kind === 'lab' || detectLab(`${spec.oneLiner || ''} ${spec.purpose || ''}`));
 
+// 휴대폰·태블릿에서 센서·카메라·블루투스를 쓰는 앱은 학생에게 주는 방법이 달라진다. 예전에는 다 만든 뒤 내보내기 창에서야 알았다
+// (센서 수업 5개 시뮬레이션 2026-12-14: 5수업 모두 내보내기 창에서 처음 봄, 모둠 태블릿이 아이패드면 블루투스를 못 씀).
+// 고를 때 바로 알린다. 요청서의 "알아 둘 점"(AI 에게 가는 글)에는 넣지 않는다 — 선생님이 알아 둘 일이라서
+export function deviceNotices(answers = {}) {
+  const m = new Set(Array.isArray(answers.measure) ? answers.measure : []);
+  const use = new Set([...(Array.isArray(answers.use) ? answers.use : []), ...(Array.isArray(answers.device) ? answers.device : [])]);
+  const phoneSensor = ['camera', 'motion', 'sound', 'light'].some((x) => m.has(x));
+  const ble = m.has('sensor');
+  const out = [];
+  if (phoneSensor || (ble && ['groupPhone', 'tablet', 'phone'].some((x) => use.has(x)))) {
+    out.push({ id: 'https', text: '📷 휴대폰·태블릿에서는 카메라·센서·블루투스가 https 주소로 연 앱에서만 켜져요. 앱 파일을 메신저로 보내 휴대폰에서 열면 막혀요. 다 만든 뒤 📲 나눠 주기에서 주소와 QR 을 만들 수 있어요(올릴 곳에 가입이 필요할 수 있어요). 노트북·컴퓨터의 크롬·엣지는 파일 하나로도 돼요.' });
+  }
+  if (ble) out.push({ id: 'ios', text: '📶 블루투스 장치는 아이폰·아이패드에서는 연결되지 않아요. 안드로이드 휴대폰·태블릿, 윈도우·크롬북·맥의 크롬·엣지에서 써 주세요.' });
+  return out;
+}
+
 // ───────────── 요청서 ─────────────
 let seq = 0;
 const fid = () => `f${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -530,11 +549,15 @@ const fid = () => `f${Date.now().toString(36)}${(seq++).toString(36)}`;
 export const EXTRA_SCREENS = {
   board: {
     id: 'board', title: '수업 화면(칠판)', teacher: true, items: [
-      '전자칠판에 띄울 선생님 화면: 오늘 실험 목표·실험 순서(지금 단계 강조)·남은 시간 타이머를 멀리서도 보이게 아주 큰 글씨로 (⛶ 전체 화면 버튼)',
-      '모둠별 진행(측정 완료·보고서 제출)을 선생님이 눌러 표시하기 — 다른 기기 값은 저절로 오지 않으니, 모둠 백업 파일을 불러오면 함께 채우기',
+      '전자칠판에 띄울 선생님 화면: 오늘 실험 목표·실험 순서(지금 단계 강조)·남은 시간 타이머를 멀리서도 보이게 아주 큰 글씨로 (⛶ 전체 화면 버튼). 위쪽에 칠판 연결 상태와 수업 코드(학생이 보고 따라 넣게 크게 보여 주는 버튼)',
+      // 예전에는 "선생님이 눌러 표시하기 — 다른 기기 값은 저절로 오지 않으니" 였다. 📋 칠판에 모으기가 생긴 뒤에도 그대로라 보고서 제출을 선생님이 손으로 눌렀다 (센서 실험 수업 시뮬레이션 2026-12-15)
+      '모둠별 진행판: 모둠이 결과와 보고서를 내면 저절로 모여 "측정 ✔·보고서 ✔" 로 켜지기 (칠판이 연결되지 않은 교실을 위해 선생님이 눌러 고치기·모둠 결과 파일 불러오기도 함께)',
     ],
   },
 };
+
+// 선생님 큰 화면(칠판)과 보고서 화면이 함께 있으면: 보고서도 선생님 컴퓨터로 내게 (선생님은 제작기 교실 모드에서 읽고, 칠판에는 낸 모둠만 ✔)
+export const REPORT_SUBMIT_LINE = '📤 보고서 내기: 다 쓴 보고서를 글 그대로(자르지 않고) 선생님 컴퓨터로 내기 — 선생님은 제작기 교실 모드에서 모둠 보고서를 읽고, 칠판 화면에는 낸 모둠에 "보고서 ✔" 만';
 
 // 실험 틀이 그 실험에 맞는 줄로 바꿔 넣는 것: 질문 보기(안전 점검·단계 안내·추세선)와 종류의 기본 줄
 const TPL_COVERS = new Set(['flow:safety', 'flow:steps', 'graph:fit']);
@@ -557,7 +580,7 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
     const sensor = (answers.measure?.length ? answers.measure : tpl.answers.measure || []).includes('sensor');
     for (const [sid, lines] of Object.entries(templateItems(tpl, { sensor }))) {
       const sc = screens.find((x) => x.id === sid) || screens[0];
-      sc.items.unshift(...lines.map((text) => ({ id: fid(), text, ...(sid === 'analysis' && /app\.lab/.test(text) ? { module: 'labGraph' } : {}) })));
+      sc.items.unshift(...lines.map((text, i) => ({ id: fid(), text, ...(sid === 'analysis' && i === 0 ? { module: 'labGraph' } : {}) })));
     }
   }
   const notes = [];
@@ -586,10 +609,22 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
     }
   }
   if (tpl) skills.add('labGraph');
+  // 틀 없이 고른 실험(✏️ 다른 실험): 적어 준 실험을 첫 화면 맨 위 줄로 — 예전에는 요청서에 실험 내용이 하나도 없어
+  // (약품·부피·센서 없음) 선생님이 카드 12개를 직접 써야 했다 (2026-12-14 중화 반응 시뮬레이션)
+  const labLine = k.id === 'lab' && !tpl ? String(oneLiner || '').trim() : '';
+  if (labLine && screens[0] && !screens[0].items.some((it) => it.text.includes(labLine))) {
+    screens[0].items.unshift({ id: fid(), text: `실험: ${labLine} — 준비물·안전 점검·실험 순서·측정값 표 열(바꾸는 것·재는 것과 단위)을 이 실험에 맞게` });
+  }
+  const labTitle = labLine && labLine.length <= 24 && !/[,.:·—]/.test(labLine) ? (/실험$/.test(labLine) ? labLine : `${labLine} 실험`) : '';
+  // 선생님 큰 화면(칠판)과 보고서 화면이 함께면 보고서도 선생님 컴퓨터로 내게 (센서 실험 수업 시뮬레이션: 보고서 제출이 앱마다 달라 선생님이 손으로 표시)
+  const repScreen = screens.find((x) => x.id === 'report');
+  if (k.id === 'lab' && repScreen && screens.some((x) => x.id === 'board') && !repScreen.items.some((it) => it.text === REPORT_SUBMIT_LINE)) {
+    repScreen.items.push({ id: fid(), text: REPORT_SUBMIT_LINE });
+  }
   return {
     kind: k.id,
     ...(tpl ? { template: tpl.id } : {}),
-    title: String(title || '').trim() || (tpl ? `${tpl.title} 실험` : '') || (k.id === 'custom' ? '내 앱' : k.appTitle || `우리 반 ${k.title.split('·')[0]}`),
+    title: String(title || '').trim() || (tpl ? `${tpl.title} 실험` : '') || labTitle || (k.id === 'custom' ? '내 앱' : k.appTitle || `우리 반 ${k.title.split('·')[0]}`),
     oneLiner: String(oneLiner || '').trim(),
     purpose: String(purpose || '').trim() || (tpl ? `${tpl.goal} — 준비·안전 점검 → 측정 → 그래프 분석 → 결과 정리를 한 앱으로` : '') || k.purpose || String(oneLiner || '').trim(),
     screens: screens.filter((s) => s.items.length || s.id === screens[0].id),
@@ -900,6 +935,7 @@ export const SKILL_API = {
   phoneMotion: /\bapp\.motion\b/,
   micSound: /\bapp\.sound\.(?:start|mount|measure|stop|pipe|spectrum|calibrate|supported)\b/,
   lightMeter: /\bapp\.light\.(?:start|mount|measure|stop|pipe|supported)\b/,
+  classBoard: /\bapp\.board\b/,
 };
 
 // 앱 종류마다 먼저 추천하는 것

@@ -51,7 +51,10 @@ const RUNTIME = String.raw`(() => {
     else out.serial = true;
     return out;
   };
-  const reasonText = (code) => REASON[code] || '';
+  // 제작기 미리보기처럼 다른 화면 안에 끼워 열렸으면, 새 창에서는 될 수 있다고 함께 알린다
+  // (미리보기 칸에서 "지원하지 않아요"를 보고 우리 컴퓨터에서 센서가 안 되는 줄 알았다, 2026-12-14 시뮬레이션)
+  const inFrame = (() => { try { return window.top !== window.self; } catch { return true; } })();
+  const reasonText = (code) => (REASON[code] ? REASON[code] + (inFrame && (code === 'browser' || code === 'serialBrowser') ? ' (지금은 다른 화면 안에 끼워 열려 있어요. 앱을 새 창으로 열면 될 수도 있어요)' : '') : '');
 
   // ── 오류를 쉬운 말로 ──
   const friendly = (e, r) => {
@@ -59,7 +62,8 @@ const RUNTIME = String.raw`(() => {
     const n = (e && e.name) || 'Error';
     const m = String((e && e.message) || e || '');
     let text = m, cancelled = false;
-    if (n === 'NotFoundError' && /cancel|select|취소/i.test(m)) { cancelled = true; text = '장치 고르기를 취소했어요'; }
+    // 장치가 안 보여서 고르기 창을 닫은 것도 브라우저는 "취소"로 알린다 → 그냥 닫히지 않게 무엇을 해 볼지 알려 준다 (센서 실험 수업 시뮬레이션 2026-12-15)
+    if (n === 'NotFoundError' && /cancel|select|취소/i.test(m)) { cancelled = true; text = '장치를 고르지 않았어요. 목록에 장치가 안 보였다면: 장치 전원을 켜고 가까이 두기 · 다른 휴대폰·태블릿에 이미 연결돼 있으면 끊기 · 그래도 안 되면 🧪 연습용 장치로 먼저 해 보기'; }
     else if (n === 'NotFoundError') text = '근처에서 장치를 찾지 못했어요. 장치 전원을 켜고 가까이 두세요';
     else if (n === 'SecurityError' || n === 'NotAllowedError') text = '이 화면에서는 장치 연결이 막혀 있어요. ' + REASON.frame;
     else if (n === 'NetworkError') text = (r && r.via === 'serial')
@@ -503,7 +507,7 @@ const RUNTIME = String.raw`(() => {
     el.querySelector('.ide-ble-title').textContent = '📶 ' + title;
     const toastEl = el.querySelector('.ide-ble-toast');
     let toastT = null;
-    const toast = (msg, bad) => { toastEl.textContent = msg; toastEl.classList.toggle('bad', !!bad); toastEl.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { toastEl.hidden = true; }, 4000); };
+    const toast = (msg, bad) => { toastEl.textContent = msg; toastEl.classList.toggle('bad', !!bad); toastEl.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { toastEl.hidden = true; }, Math.max(4000, String(msg).length * 70)); };
     let dragging = null, devSheet = null;
     const draw = () => {
       if (!root.isConnected) return;
@@ -518,7 +522,7 @@ const RUNTIME = String.raw`(() => {
       if (!dragging) {
         list.innerHTML = all.map((r) => {
           const v = view(r);
-          return '<li class="ide-ble-card" data-id="' + esc(r.id) + '" data-status="' + r.status + '" style="--ble-c:' + r.color + '">' +
+          return '<li class="ide-ble-card" data-id="' + esc(r.id) + '" data-status="' + esc(r.status) + '" style="--ble-c:' + esc(r.color) + '">' +
             '<span class="ide-ble-grip" title="끌어서 순서 바꾸기" aria-hidden="true">⠿</span>' +
             '<button type="button" class="ide-ble-main" data-ble="open" aria-label="' + esc(v.label) + ' 자세히">' +
               '<span class="ide-ble-dot"></span><span class="ide-ble-name">' + esc(v.label) + '</span>' +
@@ -537,7 +541,8 @@ const RUNTIME = String.raw`(() => {
       w.hidden = !msg; w.textContent = msg ? '⚠ ' + msg : '';
       if (st.ble) B.availability().then((ok) => { if (!ok && root.isConnected) { w.hidden = false; w.textContent = '⚠ ' + REASON.off; } });
     };
-    const tryAdd = (o) => B.add(o).then((h) => { if (h) toast(h.label + ' 연결됨'); }).catch((e) => { if (!e.cancelled) toast(e.message, true); });
+    // 취소(장치를 고르지 않음)도 조용히 닫지 않고 해 볼 것을 알려 준다 (빨간 오류가 아니라 안내로)
+    const tryAdd = (o) => B.add(o).then((h) => { if (h) toast(h.label + ' 연결됨'); }).catch((e) => { toast(e.message, !e.cancelled); });
     const openAdd = () => {
       if (full()) { toast('한 번에 ' + opts.max + '개까지 연결할 수 있어요', true); return; }
       const st = support();
@@ -680,7 +685,7 @@ const CSS = `.ide-ble { position: relative; display: flex; flex-direction: colum
 .ide-ble-warn { margin: 0; padding: 10px 12px; border-radius: 10px; background: #fff9db; color: #7c5e00; font-size: 14px; line-height: 1.5; }
 .ide-ble-empty { margin: 0; padding: 22px 14px; border: 2px dashed #ced4da; border-radius: 14px; color: #666; text-align: center; line-height: 1.6; }
 .ide-ble-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
-.ide-ble-card { position: relative; display: flex; align-items: stretch; border-radius: 14px; background: #fff; border: 1px solid #e3e6ea; border-left: 6px solid var(--ble-c, #1c7ed6); box-shadow: 0 1px 3px rgba(0,0,0,.06); overflow: hidden; }
+.ide-ble-card { position: relative; display: flex; align-items: stretch; border-radius: 14px; background: #fff; border: 1px solid #e3e6ea; border-left: 6px solid var(--ble-c, #1c7ed6); box-shadow: 0 1px 3px rgba(0,0,0,.06); overflow: hidden; color: #1f2330; }
 .ide-ble-card.dragging { opacity: .85; box-shadow: 0 8px 24px rgba(0,0,0,.2); transform: scale(1.02); z-index: 2; }
 .ide-ble-grip { display: flex; align-items: center; padding: 0 6px; color: #adb5bd; cursor: grab; touch-action: none; user-select: none; font-size: 18px; }
 .ide-ble-main { flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr; column-gap: 8px; row-gap: 2px; align-items: center; text-align: left; padding: 10px 10px 8px 2px; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; min-height: 64px; }
@@ -703,7 +708,7 @@ const CSS = `.ide-ble { position: relative; display: flex; flex-direction: colum
 .ide-ble-sheet::backdrop { background: rgba(0,0,0,.35); }
 .ide-ble-sheet h3 { margin: 0 0 12px; font-size: 18px; }
 .ide-ble-sheet menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 14px 0 0; }
-.ide-ble-sheet menu button, .ide-ble-btns button, .ide-ble-send button { min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid #ced4da; background: #f1f3f5; font: inherit; cursor: pointer; }
+.ide-ble-sheet menu button, .ide-ble-btns button, .ide-ble-send button { min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid #ced4da; background: #f1f3f5; font: inherit; cursor: pointer; color: #1f2330; }
 .ide-ble-choice { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; padding: 12px; margin: 0 0 8px; border: 1px solid #dee2e6; border-radius: 14px; background: #fff; font: inherit; color: inherit; cursor: pointer; }
 .ide-ble-choice:hover:not(:disabled) { border-color: #1c7ed6; background: #e7f5ff; }
 .ide-ble-choice:disabled { opacity: .6; cursor: not-allowed; }
@@ -718,7 +723,7 @@ const CSS = `.ide-ble { position: relative; display: flex; flex-direction: colum
 .ide-ble-err { color: #c92a2a; font-size: 13px; margin: 4px 0; }
 .ide-ble-btns { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .ide-ble-btns .danger { color: #c92a2a; }
-.ide-ble-log { background: #f8f9fa; border-radius: 10px; padding: 8px 10px; height: 180px; overflow: auto; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; margin: 8px 0; white-space: pre-wrap; }
+.ide-ble-log { background: #f8f9fa; border-radius: 10px; padding: 8px 10px; height: 180px; overflow: auto; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; margin: 8px 0; white-space: pre-wrap; color: #1f2330; }
 .ide-ble-send { display: flex; gap: 6px; }
 .ide-ble-send input { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid #ced4da; border-radius: 10px; font: inherit; }
 @media (max-width: 600px) {
@@ -739,5 +744,5 @@ export default {
   runtime: RUNTIME,
   css: CSS,
   provides: { events: ['ble:change', 'ble:connected', 'ble:disconnected', 'ble:data', 'ble:error'], states: ['ble'] },
-  guide: "- 📶 블루투스 장치: navigator.bluetooth·navigator.serial 을 직접 쓰지 말고 app.ble 을 쓰세요. 장치 목록 화면은 app.ble.mount('#칸') 한 줄이면 됩니다(＋ 장치 추가 → 블루투스 BLE·시리얼(HC-06·USB)·연습용 가짜 장치 고르기, 여러 대 동시에(최대 7), 이름 바꾸기, 끌어서 순서 바꾸기, 끊기면 자동 다시 연결, 안 되는 브라우저 안내까지 들어 있음). 장치가 보내는 줄은 app.on('ble:data', d => …) 로 받습니다: d = { id, label(장치 이름), color, line(받은 글 한 줄), values('temp:23.5,hum:40' → { temp: 23.5, hum: 40 }, '1,2,3' → [1, 2, 3], 숫자가 아니면 null), value(첫 숫자), at(ms) }. 장치 목록: app.ble.list() 또는 공유 상태 'ble' (app.on('state:ble', list => …)) — 각 항목 { id, label, status('connected'|'connecting'|'reconnecting'|'lost'|'off'), statusText, color, last, count }. 장치마다 다른 color 를 그래프 선·표 색으로 쓰세요. 그래프용 숫자: app.ble.series(id, 'temp') → [{ t, v }]. 장치로 보내기: app.ble.sendLine(id, 'LED ON') (줄바꿈 붙임) / app.ble.send(id, 글) / app.ble.sendAll(글, { line: true }). 장치 연결은 사용자가 버튼을 누른 순간에만 열 수 있으므로(브라우저 규칙) 앱이 시작할 때 app.ble.add() 를 부르지 말고, 따로 버튼을 만들 때는 그 click 처리 안에서 곧바로 await app.ble.add() 하세요. app.ble.mount 를 쓰는 화면에는 따로 '장치 찾기·연결' 버튼을 또 만들지 마세요(목록 안 ＋ 장치 추가와 겹쳐 사용자가 헷갈립니다). 장치 없이 시험: 연습 장치가 **이 실험이 재는 값**을 보내게 꼭 맞추세요 — 앱 시작 때 app.ble.practice('종류') 한 줄(목록의 🧪 연습용 가짜 장치가 그 값을 보냄). 종류: 'basic'(temp:23.5,light:410 — 기본) · 'cooling'(temp, 뜨거운 물이 식음) · 'distance'(dist cm, 빗면 수레가 빨라지며 멀어짐) · 'voltage'(v 전압·i 전류 mA·nm LED 빛깔, 전압을 올리며 켜지는 순간) · 'light'(dist cm·light, 멀수록 어두움) · 'force'(force N·len cm, 용수철). 맞는 종류가 없으면 app.ble.practice((t) => 'ph:' + (7 - t / 30).toFixed(2)) 처럼 t(초)를 받아 진짜 장치와 같은 모양의 한 줄을 돌려주는 함수를 주세요. 코드에서 바로 띄우기: app.ble.simulate(3) 또는 app.ble.simulate(1, { kind: 'distance' }). 받은 값의 키 이름(temp·dist·v …)은 진짜 장치가 보낼 이름과 같게 쓰고, 다른 값으로 대신 계산하지 마세요. 오류는 try/catch 로 받아 e.message(쉬운 말)를 보여 주고, e.cancelled 이면 조용히 넘기세요.",
+  guide: "- 📶 블루투스 장치: navigator.bluetooth·navigator.serial 을 직접 쓰지 말고 app.ble 을 쓰세요. 장치 목록 화면은 app.ble.mount('#칸') 한 줄이면 됩니다(＋ 장치 추가 → 블루투스 BLE·시리얼(HC-06·USB)·연습용 가짜 장치 고르기, 여러 대 동시에(최대 7), 이름 바꾸기, 끌어서 순서 바꾸기, 끊기면 자동 다시 연결, 안 되는 브라우저 안내까지 들어 있음). 장치가 보내는 줄은 app.on('ble:data', d => …) 로 받습니다: d = { id, label(장치 이름), color, line(받은 글 한 줄), values('temp:23.5,hum:40' → { temp: 23.5, hum: 40 }, '1,2,3' → [1, 2, 3], 숫자가 아니면 null), value(첫 숫자), at(ms) }. 장치 목록: app.ble.list() 또는 공유 상태 'ble' (app.on('state:ble', list => …)) — 각 항목 { id, label, status('connected'|'connecting'|'reconnecting'|'lost'|'off'), statusText, color, last, count }. 장치마다 다른 color 를 그래프 선·표 색으로 쓰세요. 그래프용 숫자: app.ble.series(id, 'temp') → [{ t, v }]. 장치로 보내기: app.ble.sendLine(id, 'LED ON') (줄바꿈 붙임) / app.ble.send(id, 글) / app.ble.sendAll(글, { line: true }). 장치 연결은 사용자가 버튼을 누른 순간에만 열 수 있으므로(브라우저 규칙) 앱이 시작할 때 app.ble.add() 를 부르지 말고, 따로 버튼을 만들 때는 그 click 처리 안에서 곧바로 await app.ble.add() 하세요. app.ble.mount 를 쓰는 화면에는 따로 '장치 찾기·연결' 버튼을 또 만들지 마세요(목록 안 ＋ 장치 추가와 겹쳐 사용자가 헷갈립니다). 장치 없이 시험: 연습 장치가 **이 실험이 재는 값**을 보내게 꼭 맞추세요 — 앱 시작 때 app.ble.practice('종류') 한 줄(목록의 🧪 연습용 가짜 장치가 그 값을 보냄). 종류: 'basic'(temp:23.5,light:410 — 기본) · 'cooling'(temp, 뜨거운 물이 식음) · 'distance'(dist cm, 빗면 수레가 빨라지며 멀어짐) · 'voltage'(v 전압·i 전류 mA·nm LED 빛깔, 전압을 올리며 켜지는 순간) · 'light'(dist cm·light, 멀수록 어두움) · 'force'(force N·len cm, 용수철). 맞는 종류가 없으면 app.ble.practice((t) => 'ph:' + (7 - t / 30).toFixed(2)) 처럼 t(초)를 받아 진짜 장치와 같은 모양의 한 줄을 돌려주는 함수를 주세요. 코드에서 바로 띄우기: app.ble.simulate(3) 또는 app.ble.simulate(1, { kind: 'distance' }). 받은 값의 키 이름(temp·dist·v …)은 진짜 장치가 보낼 이름과 같게 쓰고, 다른 값으로 대신 계산하지 마세요. 오류는 try/catch 로 받아 e.message(쉬운 말)를 보여 주세요. e.cancelled(장치를 고르지 않고 창을 닫음 — 장치가 목록에 안 보였을 때도 이렇게 옴)이면 빨간 오류 대신 e.message 의 '해 볼 것' 안내를 가볍게 보여 주세요(아무 말 없이 넘기지 말 것).",
 };

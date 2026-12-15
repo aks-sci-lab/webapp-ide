@@ -146,7 +146,7 @@ async function startServer(env) {
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; ; i++) {
     try { if ((await fetch(base + '/api/settings')).ok) break; } catch {}
-    if (i > 80) throw new Error('서버가 켜지지 않았습니다');
+    if (i > 200) { child.kill(); throw new Error('서버가 켜지지 않았습니다'); } // 끝내 안 뜨면 끄고 실패 (안 끄면 전체 시험이 멈춤)
     await new Promise((r) => setTimeout(r, 150));
   }
   const api = async (method, p, body) => {
@@ -160,7 +160,7 @@ async function startServer(env) {
 
 test('서버: AI 없으면 질문 모음, AI 질문은 하네스로 검사·다시 묻기, 요청서 적용은 요구사항·디자인·스킬을 넣는다', async () => {
   const ai = await startGuideMockAi();
-  const srv = await startServer();
+  const srv = await startServer().catch((e) => { ai.server.close(); throw e; });
   try {
     const st0 = await srv.api('GET', '/api/guide');
     assert.equal(st0.aiReady, false);
@@ -253,6 +253,11 @@ test('모듈 고치기 하네스: 찾을 글이 없으면 다시 묻고, 사용�
   const out = await runModuleEdit({ id: 'timer', title: '⏱', request: '2로', js, css: '', guide, syntaxCheck, call: async () => (++n === 1 ? '그냥 글' : JSON.stringify({ edits: [{ file: 'js', find: 'const make = () => 1;', replace: 'const make = () => 2;' }] })) });
   assert.equal(out.ok, true);
   assert.equal(out.attempts, 2);
+  // 고칠 곳이 없다는 답(unchanged + 까닭)은 통과, 까닭 없이 빈 목록이면 다시 묻기 (2026-12-15)
+  const same = checkModuleEdit(JSON.stringify({ summary: '숫자 크기는 이미 큰 글씨예요. 칸 쪽에서 고칠 일이에요', edits: [], unchanged: true }), { id: 'timer', js, css: '', guide, syntaxCheck });
+  assert.equal(same.ok, true); assert.equal(same.unchanged, true); assert.equal(same.js, js);
+  const empty = checkModuleEdit(JSON.stringify({ summary: '', edits: [] }), { id: 'timer', js, css: '', guide, syntaxCheck });
+  assert.equal(empty.ok, false); assert.match(empty.repair.join(' '), /unchanged/);
 });
 
 test('채팅 하네스: 모듈 켜기는 바로, 끄기는 확인, 모르는 모듈은 빼고, 모듈 고치기 실행은 켠 모듈만', () => {
@@ -284,7 +289,7 @@ test('채팅 하네스: 모듈 켜기는 바로, 끄기는 확인, 모르는 모
 
 test('서버: 제작기 AI 대화가 모듈을 켜고 끄고, 모듈 자체를 이 프로젝트용으로 고치고(미리보기에 반영), 되돌린다', async () => {
   const ai = await startGuideMockAi();
-  const srv = await startServer();
+  const srv = await startServer().catch((e) => { ai.server.close(); throw e; });
   try {
     await srv.api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'sim', localModel: 'sim-guide' });
     await srv.api('PUT', '/api/skills', { enabled: ['aiChat', 'bluetooth'] });
@@ -298,6 +303,11 @@ test('서버: 제작기 AI 대화가 모듈을 켜고 끄고, 모듈 자체를 �
     const ex = await srv.api('POST', '/api/chat/ask', { question: 'AI 채팅 창 테두리를 초록색으로 바꿔 줘', allowExecute: true });
     assert.equal(ex.executeAction, 'module');
     assert.deepEqual(ex.targets, ['aiChat']);
+    // 화면이 지난 대화를 보내지 않아도(새로 고침·대화 기록 요약 뒤) 서버가 보관한 최근 대화가 AI 에게 간다
+    const lastChat = ai.prompts.filter((x) => x.kind === 'chat').pop();
+    assert.match(lastChat.user, /최근 대화/);
+    assert.match(lastChat.user, /타이머 넣어 줘/);
+    assert.match(lastChat.user, /블루투스 빼 줘/);
     // 제작기가 모듈을 고친다: 첫 답은 찾을 글이 없어 다시 묻고, 두 번째로 저장
     const ed = await srv.api('POST', '/api/modules/aiChat/edit', { request: ex.executePrompt });
     assert.equal(ed.attempts, 2);
@@ -319,7 +329,7 @@ test('서버: 제작기 AI 대화가 모듈을 켜고 끄고, 모듈 자체를 �
 
 test('서버: 🗺 기능 지도 — 코드에서 이어짐을 읽고, 대화·영역 AI 에게 주고, 고친 곳과 이어진 곳만 다시 점검', async () => {
   const ai = await startGuideMockAi();
-  const srv = await startServer();
+  const srv = await startServer().catch((e) => { ai.server.close(); throw e; });
   try {
     await srv.api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'sim', localModel: 'sim-guide' });
     const cur = await srv.api('GET', '/api/layout');
@@ -366,7 +376,54 @@ test('서버: 🗺 기능 지도 — 코드에서 이어짐을 읽고, 대화·�
     const regionPrompt = ai.prompts.filter((p) => p.kind === 'region').at(-1).user;
     assert.match(regionPrompt, /기능 지도: 이 영역과 이어진 곳/);
     assert.match(regionPrompt, /이벤트 "att:changed"/);
+    // 대화가 고칠 칸을 둘 정했고 모양만 고치는 일이면 계획 AI 를 다시 부르지 않고 칸마다 같은 지시 (동작을 바꾸면 계획 AI)
+    const plansBefore = ai.calls.filter((k) => k === 'plan').length;
+    const dp = await srv.api('POST', '/api/project/plan', { request: '버튼 글자가 흐려서 안 보여요. 진하게 해 주세요', focus: { regions: ['check', 'table'] }, direct: true });
+    assert.equal(dp.direct, true);
+    assert.deepEqual(dp.steps.map((st) => st.target), ['check', 'table']);
+    assert.match(dp.steps[1].prompt, /이 칸\(월별 출결표\)에 해당하는 부분만/);
+    assert.equal(ai.calls.filter((k) => k === 'plan').length, plansBefore, '계획 AI 를 부르지 않음');
 
+  } finally {
+    srv.stop();
+    ai.server.close();
+  }
+});
+
+test('서버: 영역 요청 기록 — 저장되지 않은 요청(연결 끊김)은 다음 요청에 "이미 반영됨"으로 가지 않는다', async () => {
+  let dropping = true; // 처음 요청은 AI 연결이 끊겨 저장되지 않게
+  const ai = await startGuideMockAi({ hook: (kind) => (kind === 'region' && dropping ? 'drop' : null) });
+  const srv = await startServer().catch((e) => { ai.server.close(); throw e; });
+  try {
+    await srv.api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'sim', localModel: 'sim-guide' });
+    const cur = await srv.api('GET', '/api/layout');
+    await srv.api('PUT', '/api/layout', { ...cur, screens: undefined, regions: [{ id: 'table', title: '월별 출결표', x: 0, y: 0, w: 12, h: 12 }] });
+    await srv.api('PUT', '/api/regions/table', { html: '<section class="card"><h2>월별 출결표</h2></section>', js: '' });
+    const gen = async (request) => (await fetch(`${srv.base}/api/regions/table/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request }) })).text();
+    const lastRegionPrompt = () => ai.prompts.filter((p) => p.kind === 'region').at(-1).user;
+
+    assert.match(await gen('첫 요청: 머리줄을 파랗게'), /"type":"error"/);
+    dropping = false;
+    assert.match(await gen('둘째 요청: 글씨를 크게'), /"type":"done"/);
+    assert.doesNotMatch(lastRegionPrompt(), /첫 요청/, '저장되지 않은 요청은 반영된 요청 목록에 없음');
+    await gen('셋째 요청: 줄무늬를 넣어');
+    const p3 = lastRegionPrompt();
+    assert.match(p3, /이 영역에 대한 최근 요청[^\n]*\n- \[[^\]]+\] 둘째 요청/);
+    assert.doesNotMatch(p3, /첫 요청/);
+
+    // 검토 대기로 만든 요청은 적용할 때에야 기록된다 (버리면 기록 안 됨)
+    await gen2('넷째 요청: 버리기', true);
+    await srv.api('POST', '/api/regions/table/pending/discard', {});
+    await gen2('다섯째 요청: 적용하기', true);
+    await srv.api('POST', '/api/regions/table/pending/apply', {});
+    await gen('여섯째 요청: 마무리');
+    const p6 = lastRegionPrompt();
+    assert.doesNotMatch(p6, /넷째 요청/);
+    assert.match(p6, /다섯째 요청/);
+
+    async function gen2(request, review) {
+      return (await fetch(`${srv.base}/api/regions/table/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request, review }) })).text();
+    }
   } finally {
     srv.stop();
     ai.server.close();

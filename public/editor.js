@@ -21,6 +21,7 @@ import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromCha
 import { qualityBrief, qualityPolish, DEFAULT_ROUNDS } from './quality-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { initShare, openShare } from './share-ui.js';
+import { initClassMode, refreshClassChip } from './class-relay-ui.js';
 import { initAgent } from './agent-ui.js';
 import { appHasOwnTabs, planWhyLine, planAskReason, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError } from './chatflow.js';
 import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo } from './chatflow-ui.js';
@@ -29,6 +30,7 @@ import { screenIcon, audienceButtonHtml, toggleAudience, setTeacherPin, pinButto
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 import { installProjectGuard } from './project-guard.js';
+import { initPreviewSize, previewSizeActive, reapplyPreviewSize } from './preview-size.js';
 
 // 🪟 창 지킴이: 다른 창에서 다른 프로젝트를 열었을 때 이 창의 저장이 그 프로젝트를 덮어쓰지 않게 (물어보고 이어 감)
 installProjectGuard();
@@ -120,7 +122,8 @@ const state = {
   sessionMode: 'integrated', // 'integrated' | 'region' | 'verify'
   activeSessionKey: '', // 현재 보고 있는 영역 세션 키 (예: region:header 또는 region:header:s1234)
   sessionsMap: {}, // /api/sessions 결과 캐시
-  parallelMode: true, // 통합 세션 계획 실행 시 영역별 세션을 병렬로 동시 실행
+  parallelMode: true, // 통합 세션 계획 실행 시 영역별 세션을 병렬로 동시 실행 (몇 개씩인지는 buildConcurrency)
+  aiProvider: '', aiFree: false, // ⚙ 설정의 AI 제공자·무료 절약 모드 (칸을 몇 개씩 함께 만들지 정할 때)
   verify: { report: null, running: false, healing: false, healLog: '', history: [] },
   drag: null,
 };
@@ -128,6 +131,19 @@ const state = {
 // ───────────── 서버 통신 ─────────────
 
 let saveTimer;
+// 칸을 몇 개씩 함께 만들지: 끄면 하나씩, 무료 절약 모드도 하나씩, 구독 CLI 는 2개씩, API 는 4개까지
+// (시뮬 2026-12-15: CLI 로 칸 22개를 하나씩 만들어 오래 걸렸고, API 는 칸 수만큼 한꺼번에 보내 한도에 걸릴 수 있었음)
+function buildConcurrency() {
+  if (!state.parallelMode || state.aiFree) return 1;
+  return state.aiProvider === 'cli' ? 2 : 4;
+}
+// list 를 limit 개씩 함께 돌린다. stop() 이 참이면 새로 시작하지 않는다 (멈춤·연결 끊김)
+async function runLimited(list, fn, limit, stop = () => false) {
+  let next = 0;
+  const worker = async () => { while (next < list.length && !stop()) await fn(list[next++]); };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit || 1, list.length)) }, worker));
+}
+
 function saveLayout(immediate = false) {
   clearTimeout(saveTimer);
   syncBreakpoint();
@@ -653,11 +669,14 @@ function renderDeviceSeg() {
       return `<button data-device="${k}" class="${state.device === k ? 'on' : ''}" title="${d.title}${k === 'desktop' ? '' : has ? ' — 따로 정한 배치 있음' : ' — 아직 따로 정하지 않음'}">${d.label}${has ? ' •' : ''}</button>`;
     })
     .join('');
-  // 미리보기도 그 기기 폭으로
+  // 미리보기도 그 기기 폭으로 (미리보기 줄의 📱/📺 크기를 골랐으면 그것이 먼저)
+  if (previewSizeActive()) return reapplyPreviewSize();
   const frame = DEVICES[state.device].frame;
   $('#preview').style.width = frame ? `${frame}px` : '';
   $('#preview').style.margin = frame ? '0 auto' : '';
 }
+// 📱 미리보기 크기 단추 (휴대폰·태블릿·전자칠판) — 미리보기 줄에
+initPreviewSize({ bar: document.querySelector('.preview-bar'), frame: $('#preview'), col: document.querySelector('.preview-iframe-col'), before: $('#previewError'), onChange: (id) => { if (id === 'fit' && state.layout) renderDeviceSeg(); } });
 
 $('#deviceSeg').addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-device]');
@@ -1801,7 +1820,7 @@ function renderProjectPanel(box) {
           </li>`).join('')}</ol>
         <div class="actions">
           <button class="btn primary" id="btnRunPlan" ${enabledCount && !proj.running && !proj.planning ? '' : 'disabled'}>${proj.running ? '▶ 실행 중…' : `▶ 선택한 ${enabledCount}단계 실행`}</button>
-          <label class="muted" title="켜면 독립된 영역 세션들을 동시에 병렬 실행해 속도를 크게 높입니다"><input type="checkbox" id="chkParallelRun" ${state.parallelMode ? 'checked' : ''} ${proj.running ? 'disabled' : ''}> ⚡ 영역 병렬 실행</label>
+          <label class="muted" title="켜면 칸 여러 개를 함께 만들어 빨라집니다 (구독 CLI 는 2개씩, API 는 4개씩, 무료 절약 모드는 하나씩)"><input type="checkbox" id="chkParallelRun" ${state.parallelMode ? 'checked' : ''} ${proj.running ? 'disabled' : ''}> ⚡ 영역 병렬 실행</label>
           <button class="btn ghost" id="btnClearPlan" ${proj.running ? 'disabled' : ''}>계획 지우기</button>
         </div>
       </div>` : ''}
@@ -1866,6 +1885,9 @@ async function runPlan() {
   proj.runLog = '';
   renderInspector();
   let ok = 0;
+  // 못 한 단계: 끝난 뒤 "✓ 계획대로 고쳤어요" 대신 무엇이 빠졌는지 알려 주고 ↻ 다시 하기를 붙인다
+  const failed = [];
+  const failStep = (s, error) => failed.push({ s, title: region(s?.target)?.title || stepTarget(s), error: String(error || '') });
   // 여러 영역을 한꺼번에 바꾸므로 실행 전 프로젝트 전체를 스냅샷으로 남긴다 (🕘 스냅샷에서 통째로 되돌리기)
   try {
     await api('POST', '/api/snapshots', { label: `계획 실행 전: ${projectRequest.slice(0, 60)}`, auto: true });
@@ -1874,7 +1896,7 @@ async function runPlan() {
     projLog(`<span class="err">✗ 스냅샷 저장 실패: ${esc(e.message)} — 실행을 멈춥니다</span>\n`);
     proj.running = false;
     renderInspector();
-    return { ok: 0, verify: null };
+    return { ok: 0, verify: null, total: 1, failed: [{ title: '고치기 전 백업', error: e.message }] };
   }
   // 화면 재구성(새 영역 → 기능 옮기기 → 빈 영역 지우기 → 배치)을 먼저: 이후 영역 작업이 새 구조·칸 크기를 알고 진행한다
   const reorg = {
@@ -1906,6 +1928,7 @@ async function runPlan() {
       fitCanvas();
     } catch (e) {
       proj.status.layout = 'error';
+      failed.push({ title: '화면 짜임 바꾸기', error: e.message });
       projLog(`<span class="err">✗ 화면 재구성: ${esc(e.message)}</span>\n`);
     }
   }
@@ -1918,9 +1941,10 @@ async function runPlan() {
   for (const { s, i } of moduleSteps) {
     proj.status[i] = 'running';
     projLog(`⏳ ${esc(stepTarget(s))} …\n`);
-    const res = await editModule(s.target.slice(7), s.prompt);
+    const res = await editModule(s.target.slice(7), s.prompt, { quietFail: true });
     proj.status[i] = res.ok ? 'done' : 'error';
     if (res.ok) ok++;
+    else failStep(s, res.error);
     projLog(res.ok ? `<span class="ok">✓ ${esc(stepTarget(s))} 완료</span>\n` : `<span class="err">✗ ${esc(stepTarget(s))}: ${esc(res.error)}</span>\n`);
   }
 
@@ -1936,6 +1960,7 @@ async function runPlan() {
     }
     proj.status[i] = res.ok ? 'done' : 'error';
     if (res.ok) ok++;
+    else failStep(s, res.error);
     projLog(res.ok ? `<span class="ok">✓ ${esc(stepTarget(s))} 완료</span>\n` : `<span class="err">✗ ${esc(stepTarget(s))}: ${esc(res.error)}</span>\n`);
   }
 
@@ -1944,6 +1969,7 @@ async function runPlan() {
   let stepNo = 0;
   const runOneRegionStep = async ({ s, i }) => {
     if (!region(s.target)) {
+      failed.push({ title: stepTarget(s), error: '고칠 칸을 찾지 못했어요' });
       projLog(`<span class="err">✗ ${esc(stepTarget(s))}: 영역이 없어 건너뜀</span>\n`);
       return;
     }
@@ -1956,15 +1982,12 @@ async function runPlan() {
     const res = await generateRegion(s.target, s.prompt, projectRequest);
     proj.status[i] = res.ok ? 'done' : 'error';
     if (res.ok) ok++;
+    else failStep(s, res.error);
     projLog(res.ok ? `<span class="ok">✓ [영역 세션] ${esc(stepTarget(s))} 완료</span>\n` : `<span class="err">✗ [영역 세션] ${esc(stepTarget(s))}: ${esc(res.error)}</span>\n`);
   };
 
-  if (state.parallelMode && regionSteps.length > 1) {
-    projLog(`\n⚡ 영역별 세션 ${regionSteps.length}개를 병렬로 동시 실행합니다…\n`);
-    await Promise.all(regionSteps.map(runOneRegionStep));
-  } else {
-    for (const item of regionSteps) await runOneRegionStep(item);
-  }
+  if (buildConcurrency() > 1 && regionSteps.length > 1) projLog(`\n⚡ 영역별 세션 ${regionSteps.length}개를 ${buildConcurrency()}개씩 함께 실행합니다…\n`);
+  await runLimited(regionSteps, runOneRegionStep, buildConcurrency());
 
   proj.running = false;
   clientLog('plan-run', {
@@ -1996,7 +2019,7 @@ async function runPlan() {
   setLiveState('대기 중', false);
   reloadPreview();
   renderAll();
-  return { ok, verify: vr };
+  return { ok, verify: vr, failed, total: activeSteps.length + (reorganized ? 1 : 0) };
 }
 
 let wfProgTimer = null;
@@ -2224,8 +2247,7 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
       }
       if (proj.tab === 'workflow' && !state.selected) renderInspector();
     };
-    if (state.parallelMode && list.length > 1) await Promise.all(list.map(runOne));
-    else for (const d of list) { if (proj.wfAborted || lostError) break; await runOne(d); }
+    await runLimited(list, runOne, buildConcurrency(), () => proj.wfAborted || !!lostError);
     if (lostError && !proj.wfAborted) throw new Error(isConnectionError(lostError) ? `AI 와 연결이 끊겨서 멈췄어요. (${lostError})` : `칸을 만들다가 문제가 생겨 멈췄어요. (${lostError})`);
 
     if (!proj.wfAborted) {
@@ -2606,7 +2628,7 @@ inspector.addEventListener('click', async (ev) => {
     proj.wf.step = 5;
     let doneCount = 0;
     startWfProgress('앱 제작 준비 중…', list.length);
-    proj.wfBuildLog = `⚡ ${list.length}개 영역 제작을 시작합니다 (${state.parallelMode ? '병렬' : '순차/CLI 안전 모드'})…\n`;
+    proj.wfBuildLog = `⚡ ${list.length}개 영역 제작을 시작합니다 (${buildConcurrency() > 1 ? `${buildConcurrency()}개씩 함께` : '하나씩 차례로'})…\n`;
     renderInspector();
     const runOne = async (d) => {
       if (proj.wfAborted) return;
@@ -2627,8 +2649,7 @@ inspector.addEventListener('click', async (ev) => {
     };
     try {
       await api('POST', '/api/snapshots', { label: '앱 제작 전 자동 백업', auto: true });
-      if (state.parallelMode && list.length > 1) await Promise.all(list.map(runOne));
-      else for (const d of list) { if (proj.wfAborted) break; await runOne(d); }
+      await runLimited(list, runOne, buildConcurrency(), () => proj.wfAborted);
       await api('PUT', '/api/workflow', { step: 5, checklist: proj.wf.checklist });
       if (!proj.wfAborted) {
         await runTwoRoundVerify({ forceRegenTests: false, onLog: (msg) => { proj.wfBuildLog += msg; } });
@@ -3531,6 +3552,11 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
           if (ev.memo?.length) {
             state.memoSuggest[id] = ev.memo;
             appendLog(`\n<div class="memo-suggest">📌 AI 가 결정 메모에 넣을 규칙을 제안했습니다:<ul>${ev.memo.map((m) => `<li>${esc(m)}</li>`).join('')}</ul><button class="btn tiny" data-add-memo="${esc(id)}">결정 메모에 추가</button></div>`);
+            // 대화칸에도: 선생님이 정한 새 규칙이 다음 작업에서 잊히지 않게 (예전에는 숨은 기록에만 있었다)
+            pushLiveActivity('ai', `📌 앞으로도 지킬 규칙으로 기억해 둘까요?\n${ev.memo.map((m) => `- ${m}`).join('\n')}`, {
+              session: `region:${id}`,
+              options: [{ action: 'add-memo', title: '기억해 두기', desc: '다음에 고칠 때도 이 규칙을 지켜요', lines: ev.memo }, { action: 'noop', title: '이번만', done: '👍 이번에만 그렇게 했어요' }],
+            });
           }
           const tokens = ev.usage ? ` · 입력 ${ev.usage.input_tokens}${ev.usage.cache_read_input_tokens ? ` (+재사용 ${ev.usage.cache_read_input_tokens})` : ''} / 출력 ${ev.usage.output_tokens} 토큰` : '';
           const tries = ev.attempt > 1 ? ` · 자동 검사 후 ${ev.attempt}번째 시도에 통과` : '';
@@ -4161,6 +4187,7 @@ $('#btnQuality').addEventListener('click', async () => {
 // ───────────── 동작 테스트 ─────────────
 const TEST_ACTIONS = {
   navigate: '화면 이동',
+  role: '학생·선생님으로 보기',
   click: '클릭',
   type: '입력',
   wait: '기다리기(ms)',
@@ -4231,7 +4258,7 @@ $('#btnTests').addEventListener('click', async () => {
           ${t.steps.map((s, k) => `<div class="test-step">
               <select data-t="${i}" data-s="${k}" data-f="action">${Object.entries(TEST_ACTIONS).map(([a, l]) => `<option value="${a}" ${a === s.action ? 'selected' : ''}>${l}</option>`).join('')}</select>
               <input class="mono" data-t="${i}" data-s="${k}" data-f="selector" value="${esc(s.selector)}" placeholder="${s.action === 'wait' || s.action === 'navigate' ? '(필요 없음)' : '#id 또는 .class'}">
-              <input data-t="${i}" data-s="${k}" data-f="value" value="${esc(s.value)}" placeholder="${{ navigate: '화면 ID', type: '입력할 글자', expectText: '포함돼야 할 글자', expectValue: '값', expectCount: '개수', wait: '300' }[s.action] || ''}">
+              <input data-t="${i}" data-s="${k}" data-f="value" value="${esc(s.value)}" placeholder="${{ navigate: '화면 ID', role: 'student 또는 teacher', type: '입력할 글자', expectText: '포함돼야 할 글자', expectValue: '값', expectCount: '개수', wait: '300' }[s.action] || ''}">
               <span class="step-res">${results[i]?.results[k] ? (results[i].results[k].ok ? `<span class="ok">✓ ${esc(results[i].results[k].msg)}</span>` : `<span class="err">✗ ${esc(results[i].results[k].msg)}</span>`) : ''}</span>
               <button type="button" class="btn small ghost" data-sdel="${i}:${k}">✕</button>
             </div>`).join('')}
@@ -4774,18 +4801,37 @@ $('#btnNewProject').addEventListener('click', async () => {
 
 // 🛡 보안 점검 (도구 메뉴 · 내보내기 · 가져오기)
 import { initSecurityPanel, showSecurityDialog, securitySummaryHtml, bindSummary } from './security-panel.js';
+import { securityFixPrompt } from './security-check.js';
 // 🧪 점검용 예시 자료 (도구 메뉴 · 점검 결과 화면)
 import { initSeedPanel } from './seed-panel.js';
 initSeedPanel();
-initSecurityPanel({
+const securityHooks = {
+  // 🛡 보안 문제 고치기: 창이 닫힌 뒤에도 대화칸에서 진행·결과를 보고, 끝나면 다시 점검해 남은 것을 알려 준다
+  // (예전엔 칸에 보라 테두리만 생기고 끝났는지·고쳐졌는지 알 길이 없었음)
   fixRegion: async (id, request) => {
     if (!region(id)) return toast(`영역 ${id} 을(를) 찾지 못했습니다`, true);
-    try { await select(id); } catch {}
-    await generateRegion(id, request, '🛡 보안 점검 자동 수정', { review: state.reviewMode });
+    const name = regionName(id);
+    setView('preview');
+    setLiveState('보안 문제 고치는 중…', true);
+    pushLiveActivity('run', `🛡 "${name}" 칸의 보안 문제를 AI 가 고치는 중… (1~3분)`, { session: 'integrated' });
+    let res;
+    try { res = await generateRegion(id, request, '🛡 보안 점검 자동 수정', { review: state.reviewMode }); } catch (e) { res = { ok: false, error: e.message }; }
     reloadPreview();
+    if (!res?.ok) {
+      pushLiveActivity('err', `✗ "${name}" 칸의 보안 문제를 고치지 못했어요: ${res?.error || '까닭을 알 수 없어요'}`, { retry: () => securityHooks.fixRegion(id, request) });
+      setLiveState('대기 중', false);
+      return;
+    }
+    const after = await api('GET', '/api/security-check?built=1').catch(() => null);
+    const left = (after?.findings || []).filter((f) => f.region === id && !f.builtin && f.level !== 'low');
+    if (left.length) {
+      pushLiveActivity('err', `⚠ "${name}" 칸을 고쳤지만 보안 점검에 ${left.length}건이 아직 남았어요: ${left[0].title}`, { retry: () => securityHooks.fixRegion(id, securityFixPrompt(left)), retryLabel: '↻ 남은 것 한 번 더 고치기' });
+    } else pushLiveActivity('ok', `✓ "${name}" 칸의 보안 문제를 고쳤어요. 다시 점검해 보니 이 칸에는 남은 문제가 없어요.`, { session: 'integrated' });
+    setLiveState('대기 중', false);
   },
   regionName: (id) => (region(id) ? regionName(id) : id),
-});
+};
+initSecurityPanel(securityHooks);
 
 $('#btnImport').addEventListener('click', () => $('#importFile').click());
 $('#importFile').addEventListener('change', async (ev) => {
@@ -4811,10 +4857,16 @@ $('#importFile').addEventListener('change', async (ev) => {
 $('#btnExport').addEventListener('click', async () => {
   let savedDir = '';
   let savedName = '';
+  // 마지막에 고른 내보내기 방식을 기억한다. 처음에는 "💼 웹 파일 1개(인터넷 없이도)" — 예전에는 열 때마다 .exe 가 골라져 있어
+  // 매번 다시 골라야 했고, 모르고 눌러 프로그램 폴더가 만들어지기도 했다 (2026-12-14 센서 수업 시뮬레이션)
+  let savedMode = 'offline';
   try {
     savedDir = localStorage.getItem('ide-export-dir') || '';
     savedName = localStorage.getItem('ide-export-filename') || '';
+    savedMode = ['offline', 'online', 'electron'].includes(localStorage.getItem('ide-export-mode')) ? localStorage.getItem('ide-export-mode') : 'offline';
   } catch {}
+  const autoRun = Boolean(state.exportAutoRun);
+  state.exportAutoRun = false;
   const defaultName = savedName || state.layout?.name || $('#projectSel')?.value || 'webapp';
   const pending = dialog('📦 앱을 파일로 저장하기', `
     <button type="button" class="share-card best" id="expToShare" style="width:100%;margin-bottom:8px">
@@ -4822,12 +4874,13 @@ $('#btnExport').addEventListener('click', async () => {
       <span class="share-card-tx"><b>학생 휴대폰에 나눠 주기 (https 주소 · QR)</b><br>
         <span class="muted">카메라·센서·블루투스를 쓰는 앱은 파일로 보내면 <b>휴대폰</b>에서 안 켜져요. 여기서 주소와 QR 을 만들어요.<br>노트북·컴퓨터(크롬·엣지)는 아래 파일 하나로도 됩니다. 블루투스 장치는 아이폰·아이패드에서는 어떤 방법으로도 연결되지 않아요(안드로이드·윈도우·크롬북·맥의 크롬·엣지만).</span></span>
     </button>
+    <div id="expPinNote" hidden></div>
     <div id="expLocalBox" class="wf-fold" style="margin-bottom:8px">
       <span class="muted small-note">🔍 이 앱을 파일 하나로 열 수 있는지 살펴보는 중…</span>
     </div>
     <div style="display:grid;gap:8px;margin-bottom:10px">
       <label style="display:grid;gap:4px">
-        <span><b>📂 저장 폴더</b> <span class="muted small-note">(비워 두면 이 앱의 기본 폴더에 저장돼요)</span></span>
+        <span><b>📂 저장 폴더</b> <span class="muted small-note">(비워 두면 제작기 안에 저장하고, 웹 파일은 이 기기의 내려받기 폴더에도 받아요)</span></span>
         <span style="display:flex;gap:6px">
           <input type="text" id="expOutputDir" class="mono" style="flex:1" value="${esc(savedDir)}" placeholder="예: C:\\Users\\user\\Desktop\\my-webapp (비워 두면 기본 폴더)">
           <button type="button" class="btn small" id="btnExpPickDir">📁 폴더 찾아보기</button>
@@ -4839,14 +4892,14 @@ $('#btnExport').addEventListener('click', async () => {
         <input type="text" id="expFileName" value="${esc(defaultName)}" placeholder="예: 수행평가-관리프로그램">
       </label>
     </div>
-    <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="electron" checked>
-      <span><b>🖥️ 컴퓨터 프로그램으로</b> <span class="muted small-note">(윈도우에서 두 번 눌러 여는 앱 · .exe)</span><br><span class="muted small-note">인터넷 없이도 열리고 적은 내용이 잘 남아요. 파일이 큰 편이에요.</span>
+    <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="offline" ${savedMode === 'offline' ? 'checked' : ''}>
+      <span><b>💼 웹 파일 1개 (인터넷 없이도)</b> <span class="muted small-note">(.html · 추천)</span><br><span class="muted small-note">필요한 것을 모두 파일 하나에 넣어요. 인터넷 없는 교실 PC 에서도 열리고, 메신저·USB 로 파일 하나만 주면 돼요. 파일이 조금 커져요(만든 뒤 크기를 알려 드려요).</span></span></label>
+    <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="online" ${savedMode === 'online' ? 'checked' : ''}>
+      <span><b>🌐 웹 파일 1개 (가볍게)</b> <span class="muted small-note">(.html)</span><br><span class="muted small-note">파일이 작아 메일·메신저로 보내기 좋아요. 휴대폰·컴퓨터 브라우저에서 열리고, 열 때 인터넷이 있어야 해요.</span></span></label>
+    <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="electron" ${savedMode === 'electron' ? 'checked' : ''}>
+      <span><b>🖥️ 윈도우 프로그램으로</b> <span class="muted small-note">(.exe · 폴더째 만들어요)</span><br><span class="muted small-note">두 번 눌러 여는 프로그램 폴더를 만들어요. 크고 만드는 데 오래 걸려요. 보통은 위의 웹 파일이면 충분해요.</span>
         <label style="display:flex;gap:6px;align-items:center;margin-top:4px;font-size:12px"><input type="checkbox" id="expElectronOffline" checked> 글꼴 등도 함께 넣기 (인터넷 없는 교실 PC용)</label>
       </span></label>
-    <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="online">
-      <span><b>🌐 웹 파일 1개 (가볍게)</b> <span class="muted small-note">(.html)</span><br><span class="muted small-note">파일이 작아 메일·메신저로 보내기 좋아요. 휴대폰·컴퓨터 브라우저에서 열리고, 열 때 인터넷이 있어야 해요.</span></span></label>
-    <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="offline">
-      <span><b>💼 웹 파일 1개 (인터넷 없이도)</b> <span class="muted small-note">(.html)</span><br><span class="muted small-note">필요한 것을 모두 파일 하나에 넣어요. 인터넷 없는 교실 PC 에서도 열려요. 파일이 몇 MB 로 커져요.</span></span></label>
     <div class="actions" style="margin-top:8px;flex-wrap:wrap">
       <button type="button" class="btn primary" id="btnExportNow">📦 지금 파일 만들기</button>
       <button type="button" class="btn small" id="btnExportVerify">✅ 만들기 전에 앱 점검하기</button>
@@ -4866,29 +4919,29 @@ $('#btnExport').addEventListener('click', async () => {
       box.style.borderColor = `color-mix(in srgb, ${border} 55%, var(--line))`;
       box.innerHTML = `
         <div class="actions" style="justify-content:space-between;flex-wrap:wrap">
-          <b>${icon} 로컬 실행 판정: ${esc(lc.label)}</b>
-          ${!lc.canRunLocally ? `<button type="button" class="btn small primary" id="btnExpFixLocal">🩺 로컬 저장소(localStorage)로 AI 자동 전환</button>` : ''}
+          <b>${icon} 파일 하나로 열 수 있나요: ${esc(lc.label)}</b>
+          ${!lc.canRunLocally ? `<button type="button" class="btn small primary" id="btnExpFixLocal">🩺 파일 하나로 열리게 AI 에게 고치기</button>` : ''}
         </div>
         ${lc.issues?.length ? `<ul class="reorg-list" style="max-height:150px;overflow:auto;margin-top:6px">${lc.issues.map((i) => `
-          <li><span class="badge-soft" style="color:${i.level === 'error' ? 'var(--danger)' : 'inherit'}">${i.level === 'error' ? '로컬 불가' : '인터넷 필요'}</span>
-            <span class="mono">${esc(i.region)}</span> — <b>${esc(i.detail)}</b> <span class="muted">(${esc(i.fix)})</span></li>`).join('')}</ul>`
-          : '<p class="muted small-note" style="margin:4px 0 0">서버 API(/api/...)나 file:// CORS 차단 코드가 없습니다. 내보낸 HTML 파일을 더블클릭해 바로 실행할 수 있습니다.</p>'}`;
+          <li><span class="badge-soft" style="color:${i.level === 'error' ? 'var(--danger)' : 'inherit'}">${i.level === 'error' ? '파일로는 안 열림' : '인터넷 필요'}</span>
+            <b>${esc(region(i.region)?.title || i.region)}</b> — ${esc(i.detail)} <span class="muted">(${esc(i.fix)})</span></li>`).join('')}</ul>`
+          : '<p class="muted small-note" style="margin:4px 0 0">인터넷이나 서버 없이 파일 하나로 열 수 있어요. 내보낸 파일을 두 번 눌러 바로 열면 돼요.</p>'}`;
       $('#btnExpFixLocal')?.addEventListener('click', async (ev) => {
         const b = ev.currentTarget;
         const targets = [...new Set(lc.issues.filter((i) => i.level === 'error' && region(i.region)).map((i) => i.region))];
         if (!targets.length) return toast('자동 수정 가능한 영역이 없습니다', true);
         b.disabled = true;
-        b.textContent = `🩺 ${targets.length}개 영역 로컬 전환 중…`;
+        b.textContent = `🩺 ${targets.length}칸을 고치는 중…`;
         for (const rid of targets) {
           const myIssues = lc.issues.filter((i) => i.level === 'error' && i.region === rid);
           const req = `이 앱은 서버 없이 로컬 HTML 파일 1개로 단독 실행되어야 합니다. 다음 서버/CORS 의존 코드를 모두 제거하고 브라우저 localStorage 또는 IndexedDB로 동작하도록 수정하세요:\n${myIssues.map((x) => `- ${x.detail}: ${x.fix}`).join('\n')}`;
           await generateRegion(rid, req, '로컬 단독 실행 호환성 자동 전환', { review: false });
         }
-        toast('로컬 저장소 전환 수정을 완료했습니다. 호환성을 다시 점검합니다.');
+        toast('고쳤어요. 파일 하나로 열 수 있는지 다시 살펴볼게요');
         await renderLocalCheck();
       });
     } catch (e) {
-      box.innerHTML = `<span class="err small-note">로컬 호환성 점검 실패: ${esc(e.message)}</span>`;
+      box.innerHTML = `<span class="err small-note">파일 하나로 열 수 있는지 살펴보지 못했어요: ${esc(e.message)}</span>`;
     }
   };
   renderLocalCheck();
@@ -4896,12 +4949,12 @@ $('#btnExport').addEventListener('click', async () => {
   $('#btnExportVerify')?.addEventListener('click', async (ev) => {
     const b = ev.currentTarget;
     b.disabled = true;
-    $('#expResult').textContent = '검증 중…';
+    $('#expResult').textContent = '점검 중…';
     try {
       const vr = await api('POST', '/api/verify', { runBrowser: true });
       const vc = countVerifyIssues(vr);
       $('#expResult').innerHTML = vc.totalErrors === 0
-        ? `<span class="ok">✅ 문법·연결·로컬호환·런타임 오류 0건, 테스트 ${vc.testPass}/${vc.testsTotal} 통과</span>`
+        ? `<span class="ok">✅ 찾은 문제 없음 · 눌러 보는 점검 ${vc.testPass}/${vc.testsTotal} 통과</span>`
         : `<span class="err">⚠ 문제 ${vc.totalErrors}건 발견 (위쪽 "✅ 점검"에서 저절로 고칠 수 있어요)</span>`;
     } catch (e) {
       $('#expResult').innerHTML = `<span class="err">${esc(e.message)}</span>`;
@@ -4938,16 +4991,17 @@ $('#btnExport').addEventListener('click', async () => {
 
   $('#btnExportNow')?.addEventListener('click', async (ev) => {
     const b = ev.currentTarget;
-    const mode = document.querySelector('input[name="expMode"]:checked')?.value || 'electron';
+    const mode = document.querySelector('input[name="expMode"]:checked')?.value || 'offline';
     const offline = mode === 'offline' || (mode === 'electron' && Boolean($('#expElectronOffline')?.checked));
     const outputDir = ($('#expOutputDir')?.value || '').trim();
     const fileName = ($('#expFileName')?.value || '').trim();
     try {
       localStorage.setItem('ide-export-dir', outputDir);
       localStorage.setItem('ide-export-filename', fileName);
+      localStorage.setItem('ide-export-mode', mode);
     } catch {}
     b.disabled = true;
-    b.textContent = mode === 'electron' ? '⏳ 일렉트론 앱 생성 중…' : offline ? '⏳ 오프라인 번들 생성 중…' : '⏳ HTML 생성 중…';
+    b.textContent = mode === 'electron' ? '⏳ 윈도우 프로그램 폴더 만드는 중…' : offline ? '⏳ 파일 하나로 묶는 중…' : '⏳ 파일 만드는 중…';
     try {
       const r = await api('POST', '/api/export', { mode, offline, outputDir, fileName });
       const sizeText = r.bytes >= 1024 * 1024 ? `${(r.bytes / 1024 / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(r.bytes / 1024))} KB`;
@@ -4956,11 +5010,11 @@ $('#btnExport').addEventListener('click', async () => {
       if (doneBox) {
         if (r.mode === 'electron') {
           doneBox.innerHTML = `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))">
-            <b class="ok">✅ 일렉트론 데스크톱 앱 패키지 생성 완료 (앱 크기 ${sizeText}${r.report ? `, 오프라인 리소스 ${r.report.downloaded.length}개` : ''}${failed})</b>
+            <b class="ok">✅ 윈도우 프로그램 폴더를 만들었어요 (앱 크기 ${sizeText}${r.report ? `, 함께 넣은 글꼴·부품 ${r.report.downloaded.length}개` : ''}${failed})</b>
             <div class="mono muted small-note" style="margin:4px 0 6px;word-break:break-all">${esc(r.path)}</div>
-            <p class="muted small-note" style="margin:0 0 8px">폴더 안의 <b>실행하기.bat</b>으로 바로 실행하거나, 아래 버튼으로 <b>Windows 단일 .exe</b>를 바로 빌드할 수 있습니다.</p>
+            <p class="muted small-note" style="margin:0 0 8px">폴더 안의 <b>실행하기.bat</b> 을 두 번 누르면 열려요. 파일 하나(.exe)로 만들려면 아래 단추를 눌러 주세요.</p>
             <div class="actions" style="flex-wrap:wrap">
-              <button type="button" class="btn small primary" id="btnExpBuildExe">🔨 Windows 단일 .exe 지금 빌드</button>
+              <button type="button" class="btn small primary" id="btnExpBuildExe">🔨 .exe 파일 하나로 만들기</button>
               <button type="button" class="btn small" id="btnExpOpenElectron">📂 저장 폴더 열기</button>
             </div>
             <div id="expExeResult" class="small-note" style="margin-top:8px"></div>
@@ -4971,13 +5025,13 @@ $('#btnExport').addEventListener('click', async () => {
             const eb = ev2.currentTarget;
             const resBox = $('#expExeResult');
             eb.disabled = true;
-            eb.textContent = '⏳ Electron 설치 및 .exe 빌드 중… (최초 1~3분 소요)';
-            if (resBox) resBox.innerHTML = '<span class="muted">npm install 및 electron-builder 실행 중입니다. 창을 닫지 말고 잠시만 기다려 주세요…</span>';
+            eb.textContent = '⏳ .exe 만드는 중… (처음에는 1~3분)';
+            if (resBox) resBox.innerHTML = '<span class="muted">필요한 프로그램을 받아 .exe 를 만드는 중이에요. 창을 닫지 말고 잠시만 기다려 주세요…</span>';
             try {
               const built = await api('POST', '/api/export/electron/build-exe', { outputDir: r.outputDir || outputDir });
               const exeMb = (built.bytes / 1024 / 1024).toFixed(1);
               if (resBox) {
-                resBox.innerHTML = `<b class="ok">✅ Windows .exe 빌드 완료: ${esc(built.exeName)} (${exeMb} MB)</b>
+                resBox.innerHTML = `<b class="ok">✅ .exe 파일을 만들었어요: ${esc(built.exeName)} (${exeMb} MB)</b>
                   <div class="mono muted small-note" style="margin:4px 0;word-break:break-all">${esc(built.exePath)}</div>
                   <div class="actions" style="margin-top:6px;flex-wrap:wrap">
                     <a class="btn small primary" href="${esc(built.downloadUrl)}" download>⬇ .exe 파일 바로 다운로드</a>
@@ -4985,35 +5039,54 @@ $('#btnExport').addEventListener('click', async () => {
                   </div>`;
                 $('#btnExpOpenExeDir')?.addEventListener('click', () => api('POST', '/api/open-folder', { target: 'electron-dist', dir: built.outDir }).catch((e) => toast(e.message, true)));
               }
-              toast(`Windows .exe 빌드 완료: ${built.exeName}`);
+              toast(`.exe 파일을 만들었어요: ${built.exeName}`);
             } catch (e) {
-              if (resBox) resBox.innerHTML = `<span class="err">✗ .exe 빌드 실패: ${esc(e.message)}</span>`;
+              if (resBox) resBox.innerHTML = `<span class="err">✗ .exe 를 만들지 못했어요: ${esc(e.message)}</span>`;
               toast(e.message, true);
             }
             eb.disabled = false;
-            eb.textContent = '🔨 Windows 단일 .exe 다시 빌드';
+            eb.textContent = '🔨 .exe 다시 만들기';
           });
         } else {
           doneBox.innerHTML = `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))">
-            <b class="ok">✅ 내보내기 완료 (${sizeText}${r.report ? `, 포함 리소스 ${r.report.downloaded.length}개` : ''}${failed})</b>
+            <b class="ok">✅ 파일을 만들었어요 (${sizeText}${r.report ? `, 함께 넣은 글꼴·부품 ${r.report.downloaded.length}개` : ''}${failed})</b>
             <div class="mono muted small-note" style="margin:4px 0 8px;word-break:break-all">${esc(r.path)}</div>
+            ${outputDir ? '' : '<p class="muted small-note" style="margin:0 0 6px">⬇ 이 기기의 <b>내려받기 폴더</b>에도 받아 두었어요.</p>'}
             <div class="actions" style="flex-wrap:wrap">
-              <a class="btn small primary" href="${esc(r.downloadUrl || '/api/export/download?file=index.html')}" download>⬇ HTML 파일 바로 다운로드</a>
+              <a class="btn small primary" id="btnExpDownload" href="${esc(r.downloadUrl || '/api/export/download?file=index.html')}" download>⬇ ${outputDir ? '' : '한 번 더 '}내려받기</a>
               <button type="button" class="btn small" id="btnExpOpenFolder">📂 저장 폴더 열기</button>
               <a class="btn small" href="/preview" target="_blank" rel="noopener">🌐 새 탭에서 실행</a>
             </div>
           </div>${securitySummaryHtml(r.security)}`;
           bindSummary(doneBox, r.security);
           $('#btnExpOpenFolder')?.addEventListener('click', () => api('POST', '/api/open-folder', { target: 'dist', dir: r.outputDir }).catch((e) => toast(e.message, true)));
+          // 저장 폴더를 정하지 않았으면 내려받기 폴더에도 바로 받는다 (예전에는 제작기 폴더에만 있어 "다운로드"를 따로 눌러야 했다)
+          const dl = $('#btnExpDownload');
+          if (!outputDir && dl) dl.click();
+          // 누른 단추에 초점이 남으면 Enter 한 번에 또 받아진다 → 초점은 닫기 단추로
+          dl?.addEventListener('click', () => setTimeout(() => $('#dlgOk')?.focus(), 0));
         }
       }
-      toast(`내보내기 완료 (${sizeText}): ${r.file}`);
+      setTimeout(() => $('#dlgOk')?.focus(), 0);
+      toast(`파일을 만들었어요 (${sizeText}): ${r.file}`);
     } catch (e) {
       toast(e.message, true);
     }
     b.disabled = false;
     b.textContent = '📦 지금 파일 만들기';
   });
+
+  // 🔑 선생님 화면이 있는 앱은 처음 내보낼 때 잠금 숫자를 정한다 — 미리 알려 둔다 (예전에는 예고 없이 숫자 창이 떴다)
+  api('GET', '/api/teacher-lock').then((st) => {
+    const box = $('#expPinNote');
+    if (!box || !st?.needed || st.set) return;
+    box.hidden = false;
+    box.className = 'wf-fold';
+    box.style.marginBottom = '8px';
+    box.innerHTML = '<span class="small-note">🔑 이 앱에는 <b>선생님 화면</b>이 있어서, 파일을 만들 때 선생님 화면을 여는 <b>숫자 4개</b>를 정해요. 학생은 이 숫자 없이 선생님 화면을 열 수 없어요.</span>';
+  }).catch(() => {});
+  // 점검 창의 "📦 지금 바로 내보내기"로 열었으면 고른 방식 그대로 바로 만든다
+  if (autoRun) setTimeout(() => $('#btnExportNow')?.click(), 60);
 
   await pending;
   $('#dlg').classList.remove('wide');
@@ -5035,14 +5108,17 @@ $('#btnSettings').addEventListener('click', async () => {
     </label>
     <div id="secCli" style="display:grid;gap:10px">
       <div id="cliDetectList" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><span class="muted small-note">설치된 CLI 확인 중…</span></div>
-      <label>CLI 프리셋
+      <label>쓸 AI 프로그램
         <select id="setCliPreset">${(Object.values(s.cliPresets || {}).length ? Object.values(s.cliPresets) : [
           { id: 'codex', label: 'OpenAI Codex CLI (codex)' },
           { id: 'claude', label: 'Claude Code (claude)' },
           { id: 'gemini', label: 'Gemini CLI (gemini)' },
           { id: 'agy', label: 'Antigravity CLI (agy)' },
           { id: 'custom', label: '커스텀 CLI 명령' },
-        ]).map((p) => `<option value="${esc(p.id)}" ${p.id === (s.cliPreset || 'codex') ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>
+        ]).map((p) => `<option value="${esc(p.id)}" ${p.id === s.cliPreset ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>
+      </label>
+      <label>답을 기다리는 시간 <span class="muted">(칸이 많은 큰 앱은 한 번 묻는 데 몇 분 걸릴 수 있어요)</span>
+        <select id="setCliTimeout">${[5, 10, 20, 30].map((m) => `<option value="${m}" ${Number(s.cliTimeoutMin || 10) === m ? 'selected' : ''}>${m}분${m === 10 ? ' (기본)' : ''}</option>`).join('')}</select>
       </label>
       <label>모델 이름 <span class="muted">(선택 — 비우면 해당 CLI 기본 구독 모델 사용)</span>
         <input type="text" id="setCliModel" class="mono" value="${esc(s.cliModel || '')}" placeholder="비워 두면 됩니다 (예: sonnet, gemini-2.5-pro)" autocomplete="off" spellcheck="false">
@@ -5050,11 +5126,11 @@ $('#btnSettings').addEventListener('click', async () => {
       </label>
       <details><summary class="muted small-note" style="cursor:pointer">고급: 실행 명령 · 인자 직접 지정</summary>
         <div style="display:grid;gap:6px;margin-top:6px">
-          <label>명령어 <input type="text" id="setCliCommand" class="mono" autocomplete="off" value="${esc(s.cliCommand || '')}" placeholder="비우면 프리셋 기본 명령 사용"></label>
-          <label>인자 <input type="text" id="setCliArgs" class="mono" autocomplete="off" value="${esc(s.cliArgs || '')}" placeholder="비우면 프리셋 기본 인자 사용 (stdin 파이프)"></label>
+          <label>명령어 <input type="text" id="setCliCommand" class="mono" autocomplete="off" value="${esc(s.cliCommand || '')}" placeholder="비워 두면 됩니다"></label>
+          <label>인자 <input type="text" id="setCliArgs" class="mono" autocomplete="off" value="${esc(s.cliArgs || '')}" placeholder="비워 두면 됩니다"></label>
         </div>
       </details>
-      <p class="muted small-note" style="margin:0">이미 구독 중인 CLI 계정을 사용해 별도 API 비용 없이 로컬에서 바이브 코딩합니다. (병렬 실행은 자동으로 순차 모드로 제한됩니다)</p>
+      <p class="muted small-note" style="margin:0">이 컴퓨터에 설치하고 로그인한 AI 프로그램(구독 계정)으로 앱을 만듭니다. 따로 키나 요금을 넣지 않아요. (여러 칸을 한꺼번에 만들지 않고 차례로 만듭니다)</p>
     </div>
     <div id="secLocal" style="display:grid;gap:12px">
       <label>서버 주소 (OpenAI 호환)
@@ -5103,18 +5179,18 @@ $('#btnSettings').addEventListener('click', async () => {
       <label style="display:flex;gap:8px;align-items:center">
         <input type="checkbox" id="setFreeEnabled" ${s.freeMode?.enabled ? 'checked' : ''}>
         <b>🍃 무료 API 한도 절약 모드</b>
-        <span class="muted small-note">(RPM 쿨다운 · 토큰 다이어트 · 병렬 호출 자동 억제)</span>
+        <span class="muted small-note">(무료 키의 1분·하루 한도에 걸리지 않게 천천히, 짧게, 하나씩 묻기)</span>
       </label>
       <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:12px">
         <label style="display:flex;gap:4px;align-items:center">호출 간격 <input type="number" id="setFreeInterval" min="0" max="60" value="${s.freeMode?.minIntervalSec ?? 4}" style="width:54px">초</label>
         <label style="display:flex;gap:4px;align-items:center">일일 상한 <input type="number" id="setFreeDaily" min="0" max="10000" value="${s.freeMode?.dailyLimit ?? 50}" style="width:68px">회 <span class="muted">(0=무제한)</span></label>
-        <label style="display:flex;gap:4px;align-items:center" title="429(한도 초과) 또는 503(서버 혼잡) 시 키가 등록된 다른 제공자로 자동 전환합니다"><input type="checkbox" id="setFreeFallback" ${s.freeMode?.autoFallback !== false ? 'checked' : ''}> 429/503 시 다른 제공자 자동 전환</label>
+        <label style="display:flex;gap:4px;align-items:center" title="한도에 걸리거나 AI 서버가 붐비면, 키를 넣어 둔 다른 AI 로 저절로 바꿔 묻습니다"><input type="checkbox" id="setFreeFallback" ${s.freeMode?.autoFallback !== false ? 'checked' : ''}> 한도·혼잡이면 다른 AI 로 바꿔 묻기</label>
       </div>
     </div>
-    <details class="light-model" ${Object.values(s.sessionModels || {}).some((m) => m?.model) ? 'open' : ''}><summary><b>🧭🧩🧪 3대 세션별 전용 모델</b> <span class="muted">(통합 · 영역 · 검증 세션마다 모델 다르게 지정)</span></summary>
+    <details class="light-model" ${Object.values(s.sessionModels || {}).some((m) => m?.model) ? 'open' : ''}><summary><b>🧭🧩🧪 일마다 다른 AI 모델 쓰기</b> <span class="muted">(전체 계획 · 칸 만들기 · 점검을 서로 다른 모델로)</span></summary>
       <div class="sess-model-grid">
         <span class="muted small-note">비워 두면 위 주 모델(또는 아래 가벼운 모델)을 사용합니다.</span>
-        ${[['integrated', '🧭 통합 세션'], ['region', '🧩 영역 세션'], ['verify', '🧪 검증 세션']].map(([k, label]) => {
+        ${[['integrated', '🧭 전체 계획·대화'], ['region', '🧩 칸 만들기'], ['verify', '🧪 점검']].map(([k, label]) => {
           const sm = s.sessionModels?.[k] || {};
           return `<div class="sess-model-row">
             <b>${label}</b>
@@ -5154,6 +5230,7 @@ $('#btnSettings').addEventListener('click', async () => {
     // 설치는 관리자 권한 없이 사용자 폴더(.webapp-ide)에, 로그인은 공식 로그인 창 + 브라우저. 줄을 누르면 그 CLI 를 고른다.
     const READY_IDS = ['gemini', 'claude', 'codex'];
     let cliState = null;
+    let cliAutoPicked = false;
     let cliOthers = [];
     let cliBusy = '';
     let cliPoll = null;
@@ -5173,14 +5250,14 @@ $('#btnSettings').addEventListener('click', async () => {
           : `<button type="button" class="btn small" data-cli-do="test" data-cli="${c.id}" ${cliBusy ? 'disabled' : ''}>${cliBusy === 'test:' + c.id ? '시험 중…' : '시험'}</button>`;
         const m = cliMsg[c.id] || (job ? { t: `인터넷에서 내려받는 중입니다 (${c.size}, 1~5분).` } : c.job && c.job.state === 'error' ? { t: c.job.error, err: true }
           : cliWait[c.id] ? { t: '검은 창과 브라우저가 열려요. 브라우저에서 계정으로 로그인하고 [허용] 을 누르세요 (Gemini 는 창에 [Y/n] 이 나오면 Enter). 다 되면 여기가 저절로 바뀝니다.' } : null);
-        return `<div class="cli-ready${pick === c.id ? ' picked' : ''}${step === 3 ? ' ok' : ''}" data-cli-pick="${c.id}" role="radio" aria-checked="${pick === c.id}" title="${pick === c.id ? '지금 이 AI 로 바이브 코딩합니다' : '눌러서 이 AI 로 바꾸기'}">
-          <span class="cli-pick-dot" aria-hidden="true"></span><span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}</span>${pick === c.id ? ' <span class="cli-pick-badge">✓ 사용 중</span>' : ' <span class="cli-pick-hint">눌러서 쓰기</span>'}</span>${btn}
+        return `<div class="cli-ready${pick === c.id ? ' picked' : ''}${step === 3 ? ' ok' : ''}" data-cli-pick="${c.id}" role="radio" aria-checked="${pick === c.id}" title="${pick === c.id ? '지금 이 AI 로 앱을 만듭니다' : '눌러서 이 AI 로 바꾸기'}">
+          <span class="cli-pick-dot" aria-hidden="true"></span><span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}</span>${pick === c.id ? (c.installed ? ' <span class="cli-pick-badge">✓ 사용 중</span>' : ' <span class="cli-pick-hint">골랐어요 — 아직 설치 전이라 쓸 수 없어요</span>') : ' <span class="cli-pick-hint">눌러서 쓰기</span>'}</span>${btn}
           <span class="bridge-steps"><span class="${step > 1 ? 'done' : 'now'}">① 설치${step > 1 ? ' ✓' : ''}</span><span class="${step > 2 ? 'done' : step === 2 ? 'now' : ''}">② 로그인${step > 2 ? ' ✓' : ''}</span><span class="${step === 3 ? 'now' : ''}">③ 시험${cliMsg[c.id]?.ok ? ' ✓' : ''}</span></span>
           ${m ? `<span class="cli-ready-msg ${m.err ? 'err' : m.ok ? 'ok' : ''}">${esc(m.t)}</span>` : ''}</div>`;
       }).join('') + `<div class="cli-ready-more">${cliOthers.filter((c) => !READY_IDS.includes(c.id) && c.id !== 'custom').map((c) =>
         `<button type="button" class="btn small ${c.installed ? '' : 'ghost'}" data-cli-pick="${esc(c.id)}" title="${esc(c.path || c.note)}">${c.installed ? '✅' : '○'} ${esc(c.bin)} ${c.installed ? '(설치됨)' : '(미설치)'}</button>`).join('')}
         <button type="button" class="btn small ghost" id="btnCliRedetect" title="설치·로그인 다시 확인">↻</button>
-        <span class="muted small-note">줄을 누르면 그 CLI 로 바이브 코딩합니다.</span></div>`;
+        <span class="muted small-note">줄을 누르면 그 AI 로 앱을 만듭니다.</span></div>`;
     };
     const pollCli = () => {
       clearTimeout(cliPoll);
@@ -5199,6 +5276,17 @@ $('#btnSettings').addEventListener('click', async () => {
         cliState = bridgeSt.clis || [];
         cliOthers = det.clis || [];
         for (const c of cliState) if (cliWait[c.id] && c.loggedIn) { delete cliWait[c.id]; cliMsg[c.id] = { t: '로그인됐어요 ✓ [시험] 을 눌러 보세요. 열린 검은 창은 닫아도 됩니다.', ok: false }; }
+        // 처음 열 때: 고른 것이 설치되지 않았고 다른 것이 깔려 있으면 깔린 것을 먼저 골라 둔다
+        // (예전엔 깔리지도 않은 Codex 가 "✓ 사용 중" 으로 골라져 있어, 그대로 저장하면 쓸 수 없는 AI 로 연결됨)
+        if (!cliAutoPicked && $('#setCliPreset') && $('#setProvider')?.value !== 'cli') {
+          cliAutoPicked = true;
+          const cur = cliState.find((c) => c.id === $('#setCliPreset').value);
+          const ready = cliState.filter((c) => READY_IDS.includes(c.id) && c.installed);
+          const best = ready.find((c) => c.loggedIn) || ready[0];
+          if ((!cur || !cur.installed) && best) $('#setCliPreset').value = best.id;
+          // 아직 아무 AI 도 연결되지 않았는데 로그인까지 된 프로그램이 있으면 그것을 먼저 보여 준다 (저장해야 바뀜)
+          if (!s.hasKey && best?.loggedIn) { $('#setProvider').value = 'cli'; showSection(); }
+        }
         drawCli();
       } catch (e) {
         if (!$('#cliDetectList')) return;
@@ -5273,7 +5361,8 @@ $('#btnSettings').addEventListener('click', async () => {
     geminiModel: $('#setGeminiModel').value,
     localUrl: $('#setLocalUrl').value,
     localModel: $('#setLocalModel').value,
-    cliPreset: $('#setCliPreset')?.value || 'codex',
+    cliPreset: $('#setCliPreset')?.value || '',
+    cliTimeoutMin: Number($('#setCliTimeout')?.value) || 10,
     cliCommand: $('#setCliCommand')?.value || '',
     cliArgs: $('#setCliArgs')?.value || '',
     cliModel: /:\/\/|\s/.test($('#setCliModel')?.value.trim() || '') ? '' : $('#setCliModel')?.value || '',
@@ -5295,7 +5384,8 @@ $('#btnSettings').addEventListener('click', async () => {
   if ($('#setGeminiKey').value.trim()) body.geminiKey = $('#setGeminiKey').value.trim();
   if ($('#setLocalKey').value.trim()) body.localKey = $('#setLocalKey').value.trim();
   await api('PUT', '/api/settings', body);
-  if (body.freeMode?.enabled || body.provider === 'cli') state.parallelMode = false;
+  state.aiProvider = body.provider || ''; state.aiFree = !!body.freeMode?.enabled;
+  if (state.aiFree) state.parallelMode = false;
   refreshQuotaBadge();
   reloadPreview();
   toast('설정을 저장했습니다');
@@ -5538,7 +5628,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     }
     if (b.id === 'qaRun2') return runBot({ autoHeal: true, forceRegen: false });
     if (b.id === 'qaRunMore') return runBot({ autoHeal: true, forceRegen: true });
-    if (b.id === 'qaExportNow') { $('#dlg').close(); setTimeout(() => $('#btnExport')?.click(), 30); return; }
+    if (b.id === 'qaExportNow') { $('#dlg').close(); state.exportAutoRun = true; setTimeout(() => $('#btnExport')?.click(), 30); return; }
   });
   box().addEventListener('change', async (ev) => {
     if (ev.target.id !== 'qaDataInput') return;
@@ -5591,12 +5681,30 @@ async function loadChatMemory() {
     applyChatMemory(mem);
   } catch {}
 }
-function setLiveState(text, active = false) {
+// liveBusy: 지금 무언가 하고 있는지. 끝난 뒤에는 "… 하는 중…" 줄을 끝난 줄로 보여 준다 (끝난 뒤에도 "확인하는 중 (1~3분)" 이 남아
+// 아직 도는 줄 알았다, 2026-12-14 시뮬레이션)
+let liveBusy = false;
+function setLiveState(text, active = false, { busy = active } = {}) {
   const b = $('#plStateBadge');
+  const was = liveBusy;
+  liveBusy = Boolean(busy);
+  if (was && !liveBusy) setTimeout(renderLivePanel, 0);
   if (!b) return;
   b.textContent = text;
   b.style.background = active ? 'var(--accent)' : '';
   b.style.color = active ? '#fff' : '';
+}
+// 할 일이 끝났을 때의 표시: 실행을 기다리는 계획이 있으면 "대기 중" 이 아니라 "계획 확인 기다림"
+// (2026-12-15 시뮬레이션: 계획이 나온 뒤 배지가 "대기 중" 으로 바뀌어 끝난 줄 알고 8분 동안 승인하지 않음)
+function planWaiting() {
+  const pl = proj.plan;
+  if (!pl?.uid || pl.ran) return false;
+  return Boolean((pl.steps || []).length || [...(pl.newRegions || []), ...(pl.deleteRegions || []), ...(pl.removeRegions || []), ...(pl.featureMoves || [])].some((x) => x.enabled) || pl.layout?.enabled);
+}
+function idleLiveState() {
+  const waiting = planWaiting();
+  setLiveState(waiting ? '🙋 계획 확인 기다림' : '대기 중', waiting, { busy: false });
+  $('#plStateBadge')?.classList.toggle('waiting', waiting);
 }
 // 펼쳐 둔 작업 기록 묶음 (다시 그려도 펼친 채로)
 const openWorklogs = new Set();
@@ -5609,15 +5717,15 @@ document.addEventListener('toggle', (ev) => {
 function renderLivePanel() {
   const box = $('#plLiveLog');
   if (!box) return;
-  const actionLabel = { edit: '✨ 수정', layout: '📐 배치', verify: '🤖 검증', export: '📦 내보내기', ask: '💬 질문', 'run-plan': '✅ 계획 실행', 'cancel-plan': '✕ 취소', 'focus-input': '💬 의견 입력', 'autorun-on': '⚡ 설정' };
+  const actionLabel = { edit: '✨ 수정', layout: '📐 배치', verify: '🤖 검증', export: '📦 내보내기', ask: '💬 질문', 'run-plan': '✅ 계획 실행', 'cancel-plan': '✕ 취소', 'focus-input': '💬 의견 입력', 'autorun-on': '⚡ 설정', 'add-memo': '📌 기억', noop: '👌 그대로' };
   const planDoneMap = planDone();
   const latestPlanUid = liveActivities.reduce((u, a) => planUidOf(a.options) || u, '');
   const prHtml = prSummaries.map((pr) => `
     <details class="pl-pr-card">
       <summary><span>📌 ${esc(String(pr.title || "").replace(/^PR #(\d+)/, "지난 대화 묶음 $1"))}</span><span class="spacer"></span><span class="muted">${pr.itemCount || 0}건</span></summary>
-      <ul>${(pr.changes || []).map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
+      <ul>${(pr.changes || []).map((c) => `<li>${esc(easyLine(c))}</li>`).join('')}</ul>
       <div class="pl-pr-meta">
-        ${(pr.regions || []).slice(0, 4).map((r) => `<span class="badge-soft">${esc(r)}</span>`).join('')}
+        ${(pr.regions || []).slice(0, 4).map((r) => `<span class="badge-soft">${esc(region(r)?.title || r)}</span>`).join('')}
         <span class="spacer"></span>
         <button type="button" class="btn tiny ghost" data-pr-archive="${esc(pr.id)}">📜 원본 로그 보기</button>
       </div>
@@ -5655,6 +5763,13 @@ function renderLivePanel() {
     if (hand) return `<div class="pl-item ok"><time>${esc(fmtTime(a.ts))}</time>✓ "${esc(region(hand[1])?.title || hand[1])}" 칸을 고쳤어요</div>`;
     // 고친 뒤 점검 한 줄: 자세한 것은 이미 있는 ✅ 점검 창에서
     if (isCheckLine(a.text)) return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-check>결과 보기</button></div>`;
+    // 실패 줄: 같은 일을 한 번 더 하는 단추 (시간 초과·끊김 뒤에 대화로 다시 부탁하지 않아도 되게)
+    if (a.kind === 'err' && typeof a.retry === 'function') return `<div class="pl-item err"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-retry="${idx}">${esc(a.retryLabel || '↻ 다시 하기')}</button></div>`;
+    // 진행 줄(…하는 중): 일이 끝났거나 뒤에 다른 진행 줄이 왔으면 끝난 줄로 (시간 어림 "(1~3분)" 도 뺀다)
+    if (a.kind === 'run' && (!liveBusy || liveActivities.slice(idx + 1).some((x) => x.kind === 'run'))) {
+      const doneText = `${String(a.text || '').replace(/\s*\((?:한 곳에 )?[0-9~]+분(?:쯤 걸려요)?\)\s*$/, '').replace(/\s*…\s*$/, '')}${/중$/.test(String(a.text || '').replace(/\s*\([^)]*\)\s*$/, '').replace(/\s*…\s*$/, '')) ? ' — 끝났어요' : ''}`;
+      return `<div class="pl-item run done"><time>${esc(fmtTime(a.ts))}</time>${esc(doneText)}</div>`;
+    }
     return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)}</div>`;
     })();
     return { idx, work, html };
@@ -5701,7 +5816,7 @@ function pushLiveActivity(kind, text, extra = {}) {
     }).then((res) => {
       if (res?.compactedPr && res?.state) {
         applyChatMemory(res.state);
-        toast(`📦 대화가 상한선을 넘어 ${res.compactedPr.id}로 요약·아카이브되었습니다`);
+        toast(compactedToast(res.compactedPr));
       }
     }).catch(() => {});
   }
@@ -5749,6 +5864,12 @@ document.addEventListener('click', async (ev) => {
       return moduleOffWithCleanup(opt.module.id, opt.prompt, tg);
     }
     if (opt.action === 'noop') return pushLiveActivity('ok', opt.done || '👍 그대로 둘게요');
+    if (opt.action === 'add-memo' && opt.lines?.length) {
+      return api('POST', '/api/project/decisions/add', { lines: opt.lines }).then((r) => {
+        if (r?.decisions != null) proj.decisions = r.decisions;
+        pushLiveActivity('ok', r?.added ? '📌 기억해 두었어요. 다음에 고칠 때도 지켜요' : '📌 이미 기억하고 있는 규칙이에요');
+      }).catch((e) => toast(e.message, true));
+    }
     if (opt.action === 'module-reset' && opt.moduleId) {
       // 방금 고친 것을 실수로 되돌리지 않게 한 번 확인
       if (!(await confirmBox('방금 고친 내용을 지우고 처음 넣은 모양으로 되돌릴까요?', '↩ 되돌리기'))) return;
@@ -5790,6 +5911,7 @@ document.addEventListener('click', async (ev) => {
       markPlan(proj.plan?.uid || planUidOf(liveActivities[aiIdx]?.options), 'cancelled');
       proj.plan = null;
       pushLiveActivity('ok', '✕ 계획을 취소했어요. 아무것도 바꾸지 않았습니다.', { session: 'integrated' });
+      idleLiveState();
       return;
     }
     if (opt.action === 'focus-input') {
@@ -5797,6 +5919,8 @@ document.addEventListener('click', async (ev) => {
       if (inp) { inp.value = ''; inp.focus(); inp.placeholder = '💬 수정 계획의 방향을 어떻게 바꿀지 적어 주세요…'; }
       return;
     }
+    // 고치는 중에 다음 선택지를 누르면 두 일이 겹친다 → 끝난 뒤에 누르게
+    if (proj.running || $('#btnPreviewPromptRun')?.disabled) return toast('지금 고치는 중이에요. 끝난 뒤에 눌러 주세요', true);
     // 되묻는 답에서 미뤄 둔 기능 켜기는 이 선택지를 고를 때 함께 한다
     (async () => {
       if (opt.modules?.length) await applyModuleChanges(opt.modules);
@@ -5805,6 +5929,16 @@ document.addEventListener('click', async (ev) => {
   }
   // 고친 뒤 점검 줄의 "결과 보기": 이미 있는 ✅ 점검 창을 연다 (지난 점검 결과가 그대로 보임)
   if (ev.target.closest?.('[data-pl-check]')) return $('#btnAiQaBot')?.click();
+  // ↻ 다시 하기: 한 번만 (두 번 눌러 같은 일이 두 번 돌지 않게)
+  const retryBtn = ev.target.closest?.('[data-pl-retry]');
+  if (retryBtn) {
+    const a = liveActivities[Number(retryBtn.dataset.plRetry)];
+    const fn = a?.retry;
+    if (typeof fn !== 'function') return;
+    a.retry = null;
+    renderLivePanel();
+    return fn();
+  }
   const prArcBtn = ev.target.closest?.('[data-pr-archive]');
   if (prArcBtn) {
     const prId = prArcBtn.dataset.prArchive;
@@ -5843,17 +5977,81 @@ function startPlanRun(startText) {
   markPlan(pl.uid, 'running');
   setLiveState('계획 실행 중…', true);
   pushLiveActivity('run', startText, { session: 'integrated' });
-  return runPlan().then((out) => {
+  return applyPlanMemo(pl).then(() => runPlan()).then((out) => {
     markPlan(pl.uid, 'ran');
-    pushLiveActivity('ok', '✓ 계획대로 고쳤어요. 미리보기에서 확인해 보세요.', { session: 'integrated' });
+    const failed = out?.failed || [];
+    if (failed.length) {
+      // 한 곳이라도 못 고쳤으면 "계획대로 고쳤어요" 라고 하지 않는다 (빠진 것을 모르고 지나가지 않게)
+      const steps = failed.filter((f) => f.s);
+      const why = [...new Set(failed.map((f) => f.error).filter(Boolean))][0] || '';
+      pushLiveActivity('err', `⚠ ${out.total}가지 가운데 ${Math.max(0, out.total - failed.length)}가지만 고쳤어요. 못 고친 것: ${failed.map((f) => `"${f.title}"`).join(', ')}${why ? ` — ${why}` : ''}`, {
+        session: 'integrated',
+        retry: steps.length ? () => retryPlanSteps(pl, steps) : null,
+        retryLabel: steps.length ? `↻ 못 고친 ${steps.length}가지 다시 하기` : '',
+      });
+    } else pushLiveActivity('ok', '✓ 계획대로 고쳤어요. 미리보기에서 확인해 보세요.', { session: 'integrated' });
     postCheckLine(out?.verify || null);
     reloadPreview();
     renderAll();
   }).catch((e) => {
     markPlan(pl.uid, 'ran');
-    pushLiveActivity('err', `✗ 계획 실행 오류: ${e.message}`);
+    pushLiveActivity('err', `✗ 계획 실행 오류: ${e.message}`, { retry: () => retryPlanSteps(pl, (pl.steps || []).filter((s) => s.enabled && s.valid).map((s) => ({ s }))) });
     toast(e.message, true);
-  }).finally(() => { setLiveState('대기 중', false); renderLivePanel(); });
+  }).finally(() => { idleLiveState(); renderLivePanel(); });
+}
+// 대화가 길어져 앞부분을 묶었다는 알림 (예전: "대화가 상한선을 넘어 PR #2로 요약·아카이브되었습니다")
+function compactedToast(pr) {
+  const n = String(pr?.id || '').replace(/\D+/g, '');
+  return `📦 대화가 길어져 앞부분을 "지난 대화 묶음${n ? ` ${n}` : ''}"으로 줄여 두었어요. 대화칸 위에서 펼쳐 볼 수 있어요`;
+}
+// 선생님이 읽는 줄에서 칸 ID·코드 낱말을 칸 이름·쉬운 말로 (계획 요약·지난 대화 묶음)
+function easyLine(text) {
+  let t = String(text || '');
+  // 칸 ID → 칸 이름 (긴 ID 부터 바꿔 겹치지 않게)
+  const ids = flatten(state.layout || { regions: [] }).map((e) => e.region).filter((r) => r.id && r.title && r.id.length > 2).sort((a, b) => b.id.length - a.id.length);
+  for (const r of ids) t = t.replace(new RegExp(`(^|[^\\w-])${r.id.replace(/[-]/g, '\\-')}(?![\\w-])`, 'g'), `$1"${r.title}"`);
+  return t
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\bapp\.[\w.]+(?:\([^)]*\))?/g, '')
+    .replace(/\bdata-[a-z-]+(?:=\S+)?/g, '')
+    .replace(/\b(?:view\.html|style\.css|script\.js)\b/g, '')
+    .replace(/\s+([,.·)])/g, '$1').replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+// 계획 카드에 보일 결정 메모 바꾸기 (앞으로도 지킬 것 · 바뀐 요청과 맞지 않는 옛 규칙)
+const easyMemo = (l) => {
+  const t = String(l || '').replace(/^\[[^\]]+\]\s*/, '').replace(/`[^`]*`|\bapp\.[\w.]+(?:\([^)]*\))?|\bfit\s+'[^']*'|'[a-z]+'/g, '').replace(/\s+([,.·)])/g, '$1').replace(/\s+/g, ' ').trim();
+  return t.length > 60 ? `${t.slice(0, 58)}…` : t;
+};
+function planMemoLines(pl) {
+  const m = pl?.memo;
+  return [
+    ...(m?.add?.length ? [`📌 실행하면 앞으로도 지킬 것으로 기억해요: ${m.add.join(' / ')}`] : []),
+    ...(m?.drop?.length ? [`🗑 이번 요청과 맞지 않는 옛 규칙 ${m.drop.length}가지를 빼요: ${m.drop.map(easyMemo).join(' / ')}`] : []),
+  ];
+}
+// 계획이 정한 결정 메모 바꾸기는 칸을 고치기 **전에** 넣는다 — 그래야 이번 실행의 칸 AI 도 옛 규칙(틀의 "5분" 등)을 보지 않고,
+// 다음 작업에서 고친 것이 되돌아가지 않는다 (2026-12-14 센서 수업 시뮬레이션)
+async function applyPlanMemo(pl) {
+  const m = pl?.memo;
+  if (!m || (!m.add?.length && !m.drop?.length)) return;
+  try {
+    const r = await api('POST', '/api/project/decisions/add', { lines: m.add || [], drop: m.drop || [] });
+    if (r?.decisions != null) proj.decisions = r.decisions;
+    const bits = [];
+    if (r?.added) bits.push(`📌 앞으로도 지킬 것으로 기억했어요: ${(m.add || []).join(' / ')}`);
+    if (r?.dropped) bits.push(`🗑 이번 요청과 맞지 않는 옛 규칙 ${r.dropped}가지를 뺐어요`);
+    if (bits.length) pushLiveActivity('ok', bits.join('\n'), { session: 'integrated' });
+  } catch { /* 메모를 못 바꿔도 고치기는 계속 */ }
+}
+// ↻ 계획에서 못 고친 단계만 다시: 새 계획으로 세워 같은 길(실행 → 고친 뒤 점검)로 돌린다
+function retryPlanSteps(pl, failedSteps) {
+  if (proj.running) return toast('지금 다른 고치기가 진행 중이에요. 끝난 뒤 다시 눌러 주세요', true);
+  const steps = failedSteps.map((f) => ({ ...f.s, enabled: true, valid: true }));
+  if (!steps.length) return toast('다시 할 단계가 없어요', true);
+  proj.plan = { ...pl, uid: `${pl.uid || 'plan'}-r${Date.now().toString(36)}`, steps, newRegions: [], featureMoves: [], removeRegions: [], deleteRegions: [], layout: null, memo: null, ran: false };
+  return startPlanRun(`↻ 못 고친 ${steps.length}가지를 다시 고치는 중…`);
 }
 
 // 🗺 고친 곳과 기능 지도로 이어진 곳만 다시 점검하고 결과를 대화 기록에 한 줄로 남긴다
@@ -5879,13 +6077,18 @@ function renderMapFocus() {
 }
 
 // 🧩 제작기 AI 가 모듈 자체를 이 프로젝트용으로 고친다 (원래 모듈은 그대로, ↩ 로 되돌리기)
-async function editModule(id, request) {
+async function editModule(id, request, { quietFail = false } = {}) {
   const name = SKILLS.find((k) => k.id === id);
   const label = name ? `${name.icon} ${name.title}` : id;
   pushLiveActivity('run', `🧩 넣은 기능 '${label}' 을(를) 고치는 중… (고친 뒤 원래 쓰던 방법이 그대로인지 검사)`, { session: 'integrated' });
   try {
     const r = await api('POST', `/api/modules/${encodeURIComponent(id)}/edit`, { request });
-    pushLiveActivity('ai', `✓ '${r.title || label}' 을(를) 이 앱에 맞게 고쳤어요${r.summary ? `: ${r.summary}` : ''}${r.attempts > 1 ? ` (검사에서 문제가 있어 ${r.attempts - 1}번 다시 물었어요)` : ''}`, {
+    if (r.unchanged) {
+      pushLiveActivity('ai', `✓ '${r.title || label}' 은(는) 고칠 곳이 없었어요${r.summary ? `: ${easyLine(r.summary)}` : ''}`, { session: 'integrated' });
+      return { ok: true, unchanged: true };
+    }
+    // 아래 두 단추는 고르지 않아도 된다는 것을 함께 알린다 (고칠 때마다 단추 한 쌍이 남아 무엇을 눌러야 하는지 헷갈렸다, 2026-12-14 시뮬레이션)
+    pushLiveActivity('ai', `✓ '${r.title || label}' 을(를) 이 앱에 맞게 고쳤어요${r.summary ? `: ${easyLine(r.summary)}` : ''}${r.attempts > 1 ? ` (검사에서 문제가 있어 ${r.attempts - 1}번 다시 물었어요)` : ''}\n미리보기에서 눌러 보고, 마음에 들지 않을 때만 "↩ 원래대로"를 눌러 주세요. 아무것도 누르지 않으면 고친 그대로 써요.`, {
       session: 'integrated',
       replyType: 'answer',
       options: [
@@ -5896,7 +6099,8 @@ async function editModule(id, request) {
     reloadPreview();
     return { ok: true };
   } catch (e) {
-    pushLiveActivity('err', `✗ '${label}' 고치기 실패: ${e.message}`);
+    // 계획 안에서 부른 것이면 계획이 끝날 때 못 고친 것을 모아 알리고 다시 하기를 붙인다 (여기서 따로 알리면 두 번)
+    if (!quietFail) pushLiveActivity('err', `✗ '${label}' 고치기 실패: ${e.message}`, { retry: () => editModule(id, request) });
     return { ok: false, error: e.message };
   }
 }
@@ -5917,6 +6121,7 @@ async function applyModuleChanges(changes = []) {
     const name = (id) => { const k = (next.catalog || next.skills || []).find?.((x) => x.id === id); return k ? `${k.icon} ${k.title}` : id; };
     pushLiveActivity('ok', `🧩 넣은 기능 ${changes.map((c) => `${c.on ? '켬' : '끔'}: ${name(c.id)}`).join(', ')}`);
     reloadPreview();
+    refreshClassChip();
   } catch (e) {
     toast(e.message, true);
   }
@@ -6020,7 +6225,7 @@ async function autoLayoutFromRequest(text, { feedback = '' } = {}) {
       `📐 ${proj.wf.proposed?.summary || '화면과 칸 배치를 잡았습니다.'}`,
       ...screens.map((sc) => `• ${sc.title || sc.id}: ${sorted(sc.regions || []).map((x) => x.title || x.id).join(' · ')}`),
       '📱 휴대폰에서는 칸이 위→아래 한 줄로 쌓입니다 (위 🖥/태블릿/모바일 단추로 확인·끌어서 바꾸기).',
-      turnedOn.length ? `🧩 요청에 맞는 기능을 켰습니다: ${turnedOn.join(', ')} (🧩 스킬에서 끌 수 있어요)` : '',
+      turnedOn.length ? `🧩 요청에 맞는 기능을 켰습니다: ${turnedOn.join(', ')} (⋯ 더 보기 → 🧩 기능 넣고 빼기에서 끌 수 있어요)` : '',
       '칸은 끌어서 옮기고, 가장자리를 끌어 크기를 바꾸고, 눌러서 이름·내용을 고칠 수 있어요.',
     ].filter(Boolean);
     pushLiveActivity('ai', lines.join('\n'), {
@@ -6037,7 +6242,7 @@ async function autoLayoutFromRequest(text, { feedback = '' } = {}) {
     fitCanvas();
   } catch (e) {
     if (e.name !== 'AbortError') {
-      pushLiveActivity('err', `✗ 배치를 잡지 못했습니다: ${e.message}`);
+      pushLiveActivity('err', `✗ 배치를 잡지 못했습니다: ${e.message}`, { retry: () => autoLayoutFromRequest(text, { feedback }) });
       toast(e.message, true);
     }
   } finally {
@@ -6058,7 +6263,8 @@ async function buildFromLayout() {
       reloadPreview();
     }
   } catch (e) {
-    pushLiveActivity('err', `✗ 만들기 오류: ${e.message}`);
+    // 다시 하기 = 멈춘 곳부터 이어서 만들기 (이미 만든 칸은 그대로)
+    pushLiveActivity('err', `✗ 만들기 오류: ${e.message}`, { retry: () => resumeBuild(), retryLabel: '▶ 멈춘 곳부터 이어서 만들기' });
   }
   setLiveState('대기 중', false);
 }
@@ -6106,6 +6312,13 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
 
   const executeEdit = async (execKind, execText, targets = []) => {
     setLiveState('수정 중…', true);
+    // 대화 답이 영역과 모듈을 함께 고치라고 하면(targets 에 'module:모듈id') 모듈을 먼저 고치고 영역으로 이어 간다
+    const modTargets = execKind === 'feature' ? targets.filter((t) => /^module:/.test(t)).map((t) => t.slice(7)) : [];
+    if (modTargets.length) {
+      targets = targets.filter((t) => !/^module:/.test(t));
+      for (const mid of modTargets) await editModule(mid, execText);
+      if (!targets.length) { await recheckConnected({ modules: modTargets }); return; }
+    }
     if (execKind === 'module') {
       let any = false;
       for (const mid of targets) any = (await editModule(mid, execText)).ok || any;
@@ -6144,7 +6357,8 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       pushLiveActivity('run', '🧭 여러 칸을 함께 고쳐야 해서 어디를 어떻게 고칠지 계획을 세우는 중…', { session: 'integrated' });
       const focus = { regions: targets.filter((t) => region(t)), modules: [] };
       if (focus.regions.length) pushLiveActivity('run', `🗺 기능 지도: ${focus.regions.map((t) => region(t)?.title || t).join(', ')} 와(과) 이어진 곳만 보고 계획합니다`, { session: 'integrated' });
-      proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}) });
+      // 대화가 정한 칸이 둘 이상이면 direct: 모양만 고치는 일은 서버가 계획 AI 를 다시 부르지 않고 칸마다 같은 지시로 나눈다
+      proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}), ...(focus.regions.length >= 2 ? { direct: true } : {}) });
       if (proj.plan) { proj.plan.uid = `p${Date.now().toString(36)}`; proj.plan.request = proj.plan.request || execText; }
       const steps = proj.plan?.steps || [];
       const pl = proj.plan || {};
@@ -6159,7 +6373,8 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const blocked = [...(pl.deleteRegions || []), ...(pl.removeRegions || [])].filter((r) => !r.valid && r.warn).map((r) => `⚠ ${region(r.id)?.title || r.id}: ${r.warn}`);
       const nWork = steps.length + structural.length;
       const cleanDesc = (st) => {
-        const raw = String(st.why || st.summary || st.prompt || '').split('\n')[0].trim();
+        // 칸 ID 는 먼저 칸 이름으로 바꾼다 (지우기만 하면 "계산은 가 함"처럼 빈자리가 남았다)
+        const raw = easyLine(String(st.why || st.summary || st.prompt || '').split('\n')[0].trim());
         // 칸 AI 에게 가는 지시에는 코드 낱말(<button data-go=…>, screenAudience, app.xxx, 칸 ID)이 섞여 있다 → 화면에는 빼고 보여 준다
         const easy = raw.replace(/^(?:script\.js|style\.css|view\.html)(?:와|과|\s|,|만|\s*수정하세요\.?)+/i, '').replace(/<[^>]*>|`[^`]*`|\bapp\.[\w.]+(?:\([^)]*\))?|\bdata-[a-z-]+(?:=\S+)?|\bscreen[A-Z]\w*\b(?:\s*[:=]?\s*['"]?\w+['"]?)?|#[a-z][\w-]*|\b[a-z]+(?:-[a-z0-9]+)+\b|\(\s*\)/g, '').replace(/\s+([,.·)])/g, '$1').replace(/\s+/g, ' ').trim();
         return easy.slice(0, 80) || '화면 동작·모양 다듬기';
@@ -6169,7 +6384,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const runNow = Boolean(autoRun && nWork && !planAskReason(pl));
       const lines = [
         ...(nWork ? [planWhyLine(pl, { autoRun })] : []),
-        proj.plan?.summary ? `요약: ${proj.plan.summary}` : '다음 순서로 수정을 진행할 계획입니다:',
+        proj.plan?.summary ? `요약: ${easyLine(proj.plan.summary)}` : '다음 순서로 고칠게요:',
         ...steps.map((st, i) => {
           const rid = st.target || st.region || st.id || st.regionId || '';
           const label = rid === 'shared:css' ? '공통 스타일' : String(rid).startsWith('module:') ? `🧩 ${rid.slice(7)} 모듈` : rid ? (region(rid)?.title || rid) : '전체 화면';
@@ -6177,7 +6392,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         }),
       ];
       if (pl.modulesTurnedOn?.length) lines.push(`🧩 계획이 쓰는 기능을 켰습니다: ${pl.modulesTurnedOn.join(', ')}`);
-      lines.push(...structural, ...blocked);
+      lines.push(...structural, ...blocked, ...planMemoLines(pl));
       if (!nWork) lines.push('(변경할 세부 단계가 비어 있습니다. 요청을 조금 더 구체적으로 적어 주세요.)');
       pushLiveActivity('ai', lines.join('\n'), {
         session: 'integrated',
@@ -6190,6 +6405,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         ] : [],
       });
       if (runNow) await startPlanRun(`⚡ 묻지 않고 바로 실행해요 — ${nWork}가지를 고치는 중…`);
+      else if (nWork) toast('🙋 고칠 계획이 나왔어요. 대화칸의 "이 계획대로 실행"을 눌러야 고치기 시작해요');
       return;
     }
     reloadPreview();
@@ -6216,7 +6432,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       chatHistory.push({ role: 'assistant', text: r.answer });
       if (r.memory) applyChatMemory(r.memory);
       else pushLiveActivity('ai', r.answer, { replyType: r.replyType, options: r.options || [], skipPersist: true });
-      if (r.compactedPr) toast(`📦 대화가 상한선을 넘어 ${r.compactedPr.id}로 요약·아카이브되었습니다`);
+      if (r.compactedPr) toast(compactedToast(r.compactedPr));
       if (r.modules?.length) await applyModuleChanges(r.modules);
       state.mapFocus = null;
       renderMapFocus();
@@ -6233,10 +6449,11 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       else await executeEdit(route.kind === 'layout' && /칸.{0,6}(?:지워|지우|삭제)/.test(text) ? 'feature' : route.kind, text, mf?.regions || []);
     }
   } catch (e) {
-    pushLiveActivity('err', `✗ 오류: ${e.message}`);
+    // 시간 초과·끊김이면 같은 말을 다시 적지 않고 한 번 더 보낼 수 있게
+    pushLiveActivity('err', `✗ 오류: ${e.message}`, { retry: () => runPreviewPrompt({ overrideText: text, overrideMode: forceMode }), retryLabel: '↻ 같은 말 다시 보내기' });
     toast(e.message, true);
   }
-  setLiveState('대기 중', false);
+  idleLiveState();
   btn.disabled = false;
 }
 $('#btnPreviewPromptRun')?.addEventListener('click', runPreviewPrompt);
@@ -6324,6 +6541,7 @@ async function guideBuild(workload, onStage, opts = {}) {
     proj.wfBusy = false;
   }
   renderAll();
+  refreshClassChip(); // 요청서가 💬 AI 채팅·📋 칠판에 모으기를 켰으면 위쪽 막대에 🧑‍🏫 교실 모드 입구
   // 화면을 놓는 동안 멈춤을 눌렀으면 자동 제작을 시작하지 않는다 (시작하면 멈춤 표시가 지워진다)
   if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
   const built = await runWfAutopilot({ skipDistribute: false });
@@ -6408,6 +6626,8 @@ async function boot() {
   });
   $('#btnFeatureMap')?.addEventListener('click', () => openFeatureMap());
   initShare();
+  // 🧑‍🏫 교실 모드: 앱이 💬 AI 채팅·📋 칠판에 모으기를 쓰면 위쪽 막대에 입구, 켜면 초록 표시 (class-relay-ui.js)
+  initClassMode();
   // 🧠 큰 AI 에게 통째로 맡기기: 끝나면 바뀐 칸(되돌리면 모든 칸)을 다시 읽고 미리보기를 새로 그림
   initAgent({
     refresh: async (ids) => {
@@ -6445,7 +6665,8 @@ async function boot() {
   renderProjects().catch((e) => toast(e.message, true));
   refreshQuotaBadge();
   const s = await api('GET', '/api/settings');
-  if (s.freeMode?.enabled || s.provider === 'cli') state.parallelMode = false;
+  state.aiProvider = s.provider || ''; state.aiFree = !!s.freeMode?.enabled;
+  if (state.aiFree) state.parallelMode = false;
   setPreviewBase(s.previewPort);
   state.layout = await api('GET', '/api/layout');
   state.activeScreenId = activeScreenOf(state.layout).id;
@@ -6495,6 +6716,12 @@ async function boot() {
     saveRegionCss: async (id, css) => { await api('PUT', `/api/regions/${id}`, { css }); await loadRegion(id, true); },
     reloadPreview: () => reloadPreview(),
     onSaved: () => reloadPreview(),
+    // 디자인 창의 예시 그림을 이 앱 이름·화면 이름으로
+    appInfo: () => ({
+      name: state.layout?.name || '',
+      screens: (state.layout?.screens || []).map((sc) => sc.title || ''),
+      card: allRegions().find((r) => !isContainer(r) && r.title)?.title || '',
+    }),
   });
   let view = 'preview';
   try { view = localStorage.getItem('ide-view') || 'preview'; } catch {}

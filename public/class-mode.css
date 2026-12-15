@@ -1,0 +1,52 @@
+/* 🧑‍🏫 교실 모드 시트 (public/class-relay-ui.js) — ⋯ 더 보기와 같은 아래에서 올라오는 모양 */
+.class-btn { border-color: var(--line); }
+.class-btn.on { background: color-mix(in srgb, var(--ok, #1a7f37) 14%, var(--panel, #fff)); border-color: color-mix(in srgb, var(--ok, #1a7f37) 55%, var(--line, #ddd)); color: var(--ok, #1a7f37); font-weight: 600; }
+.class-root { position: fixed; inset: 0; z-index: 61; pointer-events: none; }
+.class-scrim { position: absolute; inset: 0; background: rgba(15, 18, 30, .35); opacity: 0; transition: opacity .2s; }
+.class-sheet {
+  position: absolute; left: 50%; bottom: 0; width: min(760px, 100%); max-height: 86vh; overflow: auto; overscroll-behavior: contain;
+  transform: translate(-50%, 105%); transition: transform .25s ease; box-sizing: border-box;
+  background: var(--panel, #fff); color: inherit; border-radius: 20px 20px 0 0; padding: 6px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, .18);
+}
+.class-root.on { pointer-events: auto; }
+.class-root.on .class-scrim { opacity: 1; }
+.class-root.on .class-sheet { transform: translate(-50%, 0); }
+.class-grab { width: 44px; height: 5px; border-radius: 3px; background: var(--line, #ddd); margin: 6px auto 10px; cursor: grab; touch-action: none; }
+.class-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; position: sticky; top: -6px; background: var(--panel, #fff); padding: 4px 0; z-index: 1; }
+.class-head b { font-size: 16px; }
+.class-head .btn { margin-left: auto; }
+.class-pill { font-size: 12px; color: var(--muted, #777); }
+.class-pill.on { color: var(--ok, #1a7f37); font-weight: 700; }
+.class-body { display: grid; gap: 10px; font-size: 14px; }
+.class-body p { margin: 0; line-height: 1.55; }
+.class-lead { font-size: 14.5px; }
+.class-warn { background: color-mix(in srgb, var(--warn, #b26a00) 10%, var(--panel, #fff)); border: 1px solid color-mix(in srgb, var(--warn, #b26a00) 35%, var(--line, #ddd)); border-radius: 12px; padding: 10px 12px; }
+.class-addr { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.class-big-btn { min-height: 48px; font-size: 16px; }
+.class-code-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.class-code { font: 800 26px ui-monospace, monospace; letter-spacing: 2px; background: var(--bg, #f7f8fa); border: 1px solid var(--line, #ddd); border-radius: 12px; padding: 8px 14px; user-select: all; }
+.class-stats { display: flex; flex-wrap: wrap; gap: 6px; }
+.class-stats span { background: var(--bg, #f7f8fa); border: 1px solid var(--line, #e3e6eb); border-radius: 999px; padding: 4px 10px; font-size: 13px; }
+.class-no { color: var(--danger, #c0392b); }
+.class-sec { border: 1px solid var(--line, #e3e6eb); border-radius: 14px; padding: 8px 12px; }
+.class-sec > summary { cursor: pointer; font-weight: 600; }
+.class-log, .class-items { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.class-log > li, .class-items > li { border-top: 1px dashed var(--line, #e3e6eb); padding-top: 8px; }
+.class-li-head { font-size: 13px; }
+.class-ask { white-space: pre-wrap; word-break: break-word; margin: 2px 0 4px; }
+.class-log details summary { font-size: 12.5px; color: var(--accent, #5b5bd6); cursor: pointer; }
+.class-ans { white-space: pre-wrap; word-break: break-word; background: var(--bg, #f7f8fa); border-radius: 10px; padding: 8px 10px; margin-top: 4px; font-size: 13px; }
+.class-boards > b { display: block; margin-bottom: 6px; }
+.class-board-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.class-data { white-space: pre-wrap; word-break: break-word; font: 13px/1.5 inherit; font-family: inherit; margin: 4px 0 0; background: var(--bg, #f7f8fa); border-radius: 10px; padding: 8px 10px; max-height: 320px; overflow: auto; }
+.class-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.class-actions .spacer { flex: 1; }
+.class-confirm { border: 1px solid color-mix(in srgb, var(--danger, #c0392b) 40%, var(--line, #ddd)); border-radius: 14px; padding: 12px; display: grid; gap: 10px; background: color-mix(in srgb, var(--danger, #c0392b) 5%, var(--panel, #fff)); }
+@media (max-width: 520px) { .class-code { font-size: 20px; } }
+@media (prefers-reduced-motion: reduce) { .class-sheet, .class-scrim { transition: none; } }
+/* 코드 크게 보기 (전자칠판에 띄워 학생이 따라 넣게) */
+dialog.class-big { border: 0; border-radius: 24px; padding: 32px 40px; text-align: center; max-width: 92vw; z-index: 70; }
+dialog.class-big::backdrop { background: rgba(0, 0, 0, .6); }
+dialog.class-big p { font-size: clamp(16px, 2.4vw, 28px); margin: 0 0 12px; }
+.class-big-code { font: 800 clamp(36px, 9vw, 120px) ui-monospace, monospace; letter-spacing: .06em; margin: 0 0 20px; user-select: all; }

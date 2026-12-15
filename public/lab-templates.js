@@ -33,7 +33,7 @@ export const LAB_TEMPLATES = [
     answers: { measure: ['camera', 'timer'], graph: ['fit', 'compare', 'live'], flow: ['safety', 'steps'] },
     sample: [[0, 128], [1, 108], [2, 96], [3, 89], [4, 85], [5, 83]],
     rest: 72,
-    derive: ['운동 전(쉴 때) 심박수를 따로 한 번 재서 기준선(점선)으로', '0분 값 − 쉴 때 값 = 운동으로 오른 만큼', '처음으로 반쯤 돌아온 시간: 추세선(fit exp, base = 쉴 때 심박수)의 반감 시간과, 측정값 사이를 이어 읽은 값을 함께 보여 주기', '두 번 잰 것은 같은 시간끼리 평균'],
+    derive: ['운동 전(쉴 때) 심박수를 따로 한 번 재서 기준선(점선)으로', '0분 값 − 쉴 때 값 = 운동으로 오른 만큼', '처음으로 반쯤 돌아온 시간: 쉴 때 심박수를 바닥으로 한 회복 곡선 추세선에서 읽은 값과, 측정값 사이를 이어 읽은 값을 함께 보여 주기', '두 번 잰 것은 같은 시간끼리 평균'],
     checks: ['심박수가 40 미만이나 220 초과면 다시 재기 안내', '같은 시간 두 번 값이 15 이상 차이 나면 표시'],
     hints: ['0분 값에서 5분 값을 빼 보세요', '회복 곡선이 더 빨리 내려가면 심장이 운동에 익숙한 거예요'],
     tips: ['0분 값이 가장 높아요 — 곡선의 첫 값은 튀는 값이 아니에요'],
@@ -108,10 +108,10 @@ export const LAB_TEMPLATES = [
     sample: [[0, 80], [2, 66], [4, 55], [6, 47], [8, 41], [10, 37]],
     room: 22,
     sampleNote: '1모둠은 덮개 없음(위 값), 2모둠은 덮개 있음: (0, 80) (2, 70) (4, 62) (6, 55) (8, 50) (10, 46) — 두 모둠을 함께 넣어 비교가 바로 보이게',
-    derive: ['방 온도를 따로 적고 점선으로', '추세선 fit exp (base = 방 온도) 의 식, 식는 빠르기 k(1/분), 온도 차가 절반이 되는 시간(분)', '구간마다 1분에 몇 °C 내려갔는지 표 (처음이 가장 빠름을 보이게)', '덮개 있음·없음(또는 모둠)끼리 k 를 비교해 "몇 배 빨리 식었어요"'],
+    derive: ['방 온도를 따로 적고 점선으로', '방 온도를 바닥으로 한 식는 곡선 추세선의 식, 식는 빠르기 k(1/분), 온도 차가 절반이 되는 시간(분)', '구간마다 1분에 몇 °C 내려갔는지 표 (처음이 가장 빠름을 보이게)', '덮개 있음·없음(또는 모둠)끼리 k 를 비교해 "몇 배 빨리 식었어요"'],
     checks: ['온도가 100 °C 를 넘거나 방 온도보다 낮으면 다시 보기 안내', '시간이 지났는데 온도가 오르면 표시'],
     hints: ['구간마다 내려간 온도 표를 보세요', '덮개가 있을 때 k 와 없을 때 k 를 비교해 보세요'],
-    tips: ['처음 온도(0분)는 가장 높아요 — 곡선의 첫 값은 튀는 값이 아니에요', '추세선과 결과 표는 같은 fit 결과 하나를 함께 쓰기(숫자가 서로 다르지 않게)'],
+    tips: ['처음 온도(0분)는 가장 높아요 — 곡선의 첫 값은 튀는 값이 아니에요', '추세선과 결과 표는 같은 계산 결과 하나를 함께 쓰기(숫자가 서로 다르지 않게)'],
     words: /식는|냉각|온도\s*(변화|가|를)|가열|끓는/,
   },
   {
@@ -131,7 +131,7 @@ export const LAB_TEMPLATES = [
     answers: { measure: ['type', 'light', 'repeat'], graph: ['fit', 'compare'], flow: ['safety', 'steps'] },
     sample: [[0.2, 2500], [0.4, 640], [0.6, 280], [0.8, 160], [1.0, 100]],
     sampleTable: { cols: ['거리(m)', '빛의 세기(lx)'], row: ([d, v]) => [d.toFixed(1), v], note: '거리마다 1회 값만 — 2·3회 칸이 있으면 비워 두고 평균은 있는 값으로, 주변 밝기는 0 lx 로' },
-    derive: ['거리마다 3번 평균에서 주변 밝기를 뺀 값(광원 빛)', '세기 × 거리² (lx·m²) 열: 거의 일정하면 역제곱', '추세선 fit invsq 의 k (lx·m²) 와 R²', '로그 그래프(log: \'xy\' 또는 fit power)로 기울기(지수)가 −2 에 가까운지', '거리가 2배일 때 세기가 몇 분의 1 인지'],
+    derive: ['거리마다 3번 평균에서 주변 밝기를 뺀 값(광원 빛)', '세기 × 거리² (lx·m²) 열: 거의 일정하면 역제곱', '거리 제곱에 반비례하는 추세선의 k (lx·m²) 와 R²', '로그 눈금 그래프로 기울기(지수)가 −2 에 가까운지', '거리가 2배일 때 세기가 몇 분의 1 인지'],
     checks: ['같은 거리 3번 값이 서로 20% 넘게 다르면 표시', '거리가 멀어졌는데 세기가 커지면 표시', '카메라로 잰 값은 lx 가 아닌 상대 밝기 — lx 값과 섞지 말 것'],
     hints: ['0.2 m 와 0.4 m 의 세기를 나눠 보세요', '주변 밝기를 빼지 않으면 먼 거리에서 어떻게 될까요?'],
     tips: ['광원은 작을수록(점광원) 역제곱에 잘 맞아요'],
@@ -264,14 +264,29 @@ export function templateFor(tpl, { sensor = false } = {}) {
   return { ...t, ...t.bySensor, method: 'sensor' };
 }
 
+// 요청서 카드에서 쉬운 말로 바꾼 계산 방법의 코드 쪽 풀이 (AI 만 읽는 결정 메모에)
+const TECH_HINTS = {
+  heart: "반쯤 돌아온 시간 = app.lab.fit(points, 'exp', { base: 쉴 때 심박수 }).half — 그래프도 같은 fit·base",
+  cooling: "식는 곡선 = app.lab.fit(points, 'exp', { base: 방 온도 }) 의 eq·k·half, 그래프 범례와 결과 표는 같은 fit 결과(g.fits()) 하나를 함께 쓰기",
+  light: "k = app.lab.fit(points, 'invsq').a 와 r2, 지수는 { fit: 'power', log: 'xy' } 그래프나 app.lab.fit(points, 'power').b 로",
+};
+
+// 추세선 모양을 쉬운 말로 (요청서 카드용)
+const FIT_WORDS = { prop: '원점을 지나는 곧은 선(비례)', linear: '곧은 선(일차)', invsq: '거리 제곱에 반비례하는 곡선' };
+function fitWords(t) {
+  if (t.graph.shape === 'curve') return `${graphCaption(t).desc} 가는 곡선`;
+  return FIT_WORDS[t.graph.shape] || GRAPH_SHAPES[t.graph.shape]?.label || '';
+}
+
 // 요청서에 들어갈 줄 (화면 id 별) — prep·measure·analysis·report. opts.sensor: 센서 장치로 잴 때의 글로
 export function templateItems(tpl, opts = {}) {
   const t = templateFor(tpl, opts);
   if (!t) return {};
-  const g = GRAPH_SHAPES[t.graph.shape];
+  // 요청서 카드는 선생님이 읽고 고치는 글이라 코드 낱말(app.lab, 'invsq', toImage)을 넣지 않는다 — 그런 것은 결정 메모(AI 용)에만
+  // (2026-12-14 센서 수업 시뮬레이션: 카드에 "추세선 'invsq'(app.lab)", "toImage" 가 그대로 보였다)
   const graphLine = t.graph.shape === 'bar'
-    ? `조건별 막대 비교 그래프(app.lab.bars): 가로 ${t.graph.x}${t.conditions ? `(${t.conditions.join('·')})` : ''}, 세로 ${t.graph.y}. ${t.graph.note}`
-    : `${graphCaption(t).label} 그래프: 가로 ${t.graph.x}, 세로 ${t.graph.y}, 추세선 '${g.fit}'(app.lab). ${t.graph.note}`;
+    ? `조건별 막대 비교 그래프: 가로 ${t.graph.x}${t.conditions ? `(${t.conditions.join('·')})` : ''}, 세로 ${t.graph.y}. ${t.graph.note}`
+    : `${graphCaption(t).label} 그래프: 가로 ${t.graph.x}, 세로 ${t.graph.y}, 추세선은 ${fitWords(t)}. ${t.graph.note}`;
   return {
     prep: [
       `실험 "${t.title}" — 목표: ${t.goal}`,
@@ -288,7 +303,8 @@ export function templateItems(tpl, opts = {}) {
       ...(t.derive?.length ? [`계산해 보일 것: ${t.derive.join(' / ')}`] : [])],
     report: [`변인 정리: 바꾼 것 ${t.vars.change} · 잰 것 ${t.vars.measure} · 같게 한 것 ${t.vars.same}`,
       `생각해 볼 질문: ${t.questions.map((q, i) => `${q}${t.hints?.[i] ? ` (도움말: ${t.hints[i]})` : ''}`).join(' / ')}`,
-      '결과로 결론 첫 문장을 만들어 주는 버튼(학생이 고쳐 쓰게), 인쇄 보고서에는 목표·변인·표·그래프 그림(toImage)·계산값·결론·질문 답'],
+      // 결론 문장을 대신 넣어 주는 단추는 "결론은 스스로" 라는 채점 기준과 부딪쳤다 (2026-12-14 시뮬레이션) → 생각을 돕는 길잡이로
+      '결론 쓰기 길잡이: 결론 칸 옆에 내 결과(기울기·계산값)와 "무엇을 바꾸니 무엇이 어떻게 되었나?" 같은 질문을 보여 주기 — 학생 글 칸에 문장을 대신 넣지 않기. 인쇄 보고서에는 목표·변인·표·그래프 그림·계산값·결론·질문 답'],
   };
 }
 
@@ -310,22 +326,45 @@ export function sampleText(tpl) {
 }
 
 // AI 가 늘 읽는 결정 메모 줄 (요청서에 있는 것을 짧게)
+// opts.items: 요청서의 기능 줄 글 전부. 주면, 선생님이 요청서에서 고치거나 뺀 틀 줄은 메모에서도 "요청서대로"로 바꾸거나 뺀다.
+// 예전에는 틀의 처음 값(표 열·안전 점검·횟수·예시 값)이 "그대로 쓸 것"으로 메모에 남아, 선생님이 고친 요청서와 계속 부딪치고
+// 고친 것이 나중에 되돌아왔다 (2026-12-14 센서 수업 시뮬레이션, 5수업 모두)
 export function templateDecisionLines(tpl, opts = {}) {
   const t = templateFor(tpl, opts);
   if (!t) return [];
   const g = GRAPH_SHAPES[t.graph.shape];
+  const ti = templateItems(tpl, opts);
+  const items = Array.isArray(opts.items) ? opts.items.map((x) => String(x ?? '').trim()) : null;
+  // 그 틀 줄이 요청서에 글자 그대로 남아 있는지 (요청서를 모르면 남은 것으로 본다)
+  const kept = (screen, test) => {
+    const line = (ti[screen] || []).find((l) => (typeof test === 'number' ? false : l.startsWith(test))) ?? (typeof test === 'number' ? ti[screen]?.[test] : undefined);
+    return !items || !line || items.includes(line);
+  };
+  const mentions = (re) => !items || items.some((l) => re.test(l));
+  const tableKept = kept('measure', '측정값 표 열');
+  const graphKept = kept('analysis', 0);
+  const base = g.fit === 'exp' ? `. fit 'exp' 에는 꼭 base: ${t.rest ? '쉴 때 심박수' : t.room ? '방 온도' : '다가가는 값'}(사람이 적은 값)을 넘기고, app.lab.fit 도 같은 base 로 — 안 넘기면 바닥값이 엉뚱하게 잡혀 반쯤 돌아온 시간이 틀려요` : '';
   return [
-    `- [실험 틀] ${t.title}: 표 열 ${t.table.join(' · ')} — 열 이름·단위를 그대로 쓸 것`,
+    '- [실험 틀] 이 [실험 틀] 줄들은 고른 실험 틀의 처음 값입니다. 요청서(화면 기능 줄)나 선생님이 대화에서 새로 정한 것(열 이름·단위·횟수·시간·안전 점검 항목·예시 값)과 다르면 요청서·선생님 말을 따르세요',
+    tableKept
+      ? `- [실험 틀] ${t.title}: 표 열 ${t.table.join(' · ')} — 요청서가 바꾸지 않았으면 열 이름·단위를 그대로 쓸 것`
+      : `- [실험 틀] ${t.title}: 표 열·단위는 선생님이 고친 요청서대로`,
     t.graph.shape === 'bar'
-      ? `- [실험 틀] 그래프는 app.lab.bars 로 조건별 평균 막대(±표준편차)와 각 회 점. 가로 ${t.graph.x}, 세로 ${t.graph.y}`
-      : `- [실험 틀] 그래프는 app.lab.chart 에 fit '${g.fit}' (${graphCaption(t).label}). 가로 ${t.graph.x}, 세로 ${t.graph.y}${g.fit === 'exp' ? `. fit 'exp' 에는 꼭 base: ${t.rest ? '쉴 때 심박수' : t.room ? '방 온도' : '다가가는 값'}(사람이 적은 값)을 넘기고, app.lab.fit 도 같은 base 로 — 안 넘기면 바닥값이 엉뚱하게 잡혀 반쯤 돌아온 시간이 틀려요` : ''}`,
-    `- [실험 틀] 안전 점검 항목: ${t.safety.join(' / ')} (교사가 고칠 수 있게)`,
-    ...(t.theory ? [`- [실험 틀] 이론값: ${t.theory.how}`] : []),
-    ...(t.derive?.length ? [`- [실험 틀] 계산해 보일 것(분석 화면 한 영역이 한 번 계산해 app.set('lab:result', …) 로 나누고, 다른 화면은 그 값을 읽기 — 숫자가 서로 다르지 않게): ${t.derive.join(' / ')}`] : []),
-    ...(t.checks?.length ? [`- [실험 틀] 입력할 때 쉬운 말로 알려 줄 것(지우지 말고 표시): ${t.checks.join(' / ')}`] : []),
+      ? `- [실험 틀] 그래프는 app.lab.bars 로 조건별 평균 막대(±표준편차)와 각 회 점. ${graphKept ? `가로 ${t.graph.x}, 세로 ${t.graph.y}` : '가로·세로는 요청서대로'}`
+      : `- [실험 틀] 그래프는 app.lab.chart 에 fit '${g.fit}' (${graphCaption(t).label}). ${graphKept ? `가로 ${t.graph.x}, 세로 ${t.graph.y}` : '가로·세로·모양은 선생님이 고친 요청서대로'}${base}`,
+    ...(kept('prep', '안전 점검(') ? [`- [실험 틀] 안전 점검 항목: ${t.safety.join(' / ')} (교사가 고칠 수 있게)`] : []),
+    ...(t.theory && kept('analysis', '이론값 비교:') ? [`- [실험 틀] 이론값: ${t.theory.how}`] : []),
+    ...(t.derive?.length ? [kept('analysis', '계산해 보일 것:')
+      ? `- [실험 틀] 계산해 보일 것(분석 화면 한 영역이 한 번 계산해 app.set('lab:result', …) 로 나누고, 다른 화면은 그 값을 읽기 — 숫자가 서로 다르지 않게): ${t.derive.join(' / ')}`
+      : "- [실험 틀] 계산한 값은 분석 화면 한 영역이 한 번 계산해 app.set('lab:result', …) 로 나누고, 다른 화면은 그 값을 읽기 — 무엇을 계산할지는 요청서대로"] : []),
+    ...(t.checks?.length && kept('measure', '입력 확인:') ? [`- [실험 틀] 입력할 때 쉬운 말로 알려 줄 것(지우지 말고 표시): ${t.checks.join(' / ')}`] : []),
+    ...(TECH_HINTS[t.id] ? [`- [실험 틀] 그래프·계산 방법: ${TECH_HINTS[t.id]}`] : []),
     ...(t.sensor ? [`- [실험 틀] 📶 블루투스(app.ble)가 켜져 있을 때만 — 연습용 가짜 장치가 이 실험의 값을 보내게: ${t.sensor.how}`] : []),
-    ...(t.sample?.length ? [`- [실험 틀] "예시 자료" 버튼은 지어내지 말고 이 값 그대로: ${sampleText(t)}`] : []),
-    `- [실험 틀] 안전 잠금: 준비 화면에서 안전 점검을 모두 체크하면 app.set('lab:safetyOk', true). 측정 화면은 app.on('state:lab:safetyOk') 로 받아, 아니면 입력·초시계·센서 버튼을 잠그고 "안전 점검을 먼저 해 주세요 → 준비로" 안내 (예시 자료로 둘러보기는 열어 두기)`,
+    ...(t.sample?.length ? (kept('measure', '"예시 자료"')
+      ? [`- [실험 틀] "예시 자료" 버튼은 지어내지 말고 이 값 그대로: ${sampleText(t)}`]
+      : mentions(/예시 자료/) ? ['- [실험 틀] "예시 자료" 버튼은 지어내지 말고 선생님이 고친 요청서의 예시 자료 줄 값 그대로'] : []) : []),
+    ...(mentions(/안전 점검/) ? [`- [실험 틀] 안전 잠금: 준비 화면에서 안전 점검을 모두 체크하면 app.set('lab:safetyOk', true). 측정 화면은 app.on('state:lab:safetyOk') 로 받아, 아니면 입력·초시계·센서 버튼을 잠그고 "안전 점검을 먼저 해 주세요 → 준비로" 안내 (예시 자료로 둘러보기는 열어 두기)`] : []),
+    '- [실험 틀] 인쇄 보고서의 그래프 그림은 그래프의 toImage() 로 넣기. 결론 칸에 문장을 대신 써 넣는 단추는 만들지 말고, 결과 숫자와 생각할 질문만 옆에 보여 주기',
   ];
 }
 

@@ -133,7 +133,9 @@ const RUNTIME = String.raw`(() => {
     practice(Kk, opts) {
       let t = 0, nextDrop = 2;
       const mode = () => (Kk.st() && Kk.st().practiceMode) || opts.mode || 'pendulum';
-      const period = () => (Kk.st() && Kk.st().practicePeriod) || opts.period || 1.6;
+      // 실 길이(m)를 주면 그 길이의 진자 주기 2π√(L/g) 로 흔든다 (길이마다 주기가 달라야 연습이 실험처럼 됨, 2026-12-15)
+      const lenPeriod = (L) => (+L > 0 ? 2 * Math.PI * Math.sqrt(+L / G) : 0);
+      const period = () => (Kk.st() && Kk.st().practicePeriod) || opts.period || lenPeriod(opts.length) || 1.6;
       const id = setInterval(() => {
         for (let k = 0; k < 5; k++) {
           t += 0.02;
@@ -192,7 +194,12 @@ const RUNTIME = String.raw`(() => {
     supported, ...K.api, period,
     lastFall: () => lastFall,
     // 연습용 가짜 값 바꾸기: mode('pendulum'|'drop'|'tilt'|'shake'|'still'), period(초)
-    practice: { mode(m) { const s = K.st(); if (s && s.practice) s.practiceMode = m; }, period(p) { const s = K.st(); if (s && s.practice) s.practicePeriod = +p || 1.6; } },
+    practice: {
+      mode(m) { const s = K.st(); if (s && s.practice) s.practiceMode = m; },
+      period(p) { const s = K.st(); if (s && s.practice) s.practicePeriod = +p || 1.6; },
+      // 연습용 진자의 실 길이(m) → 주기 2π√(L/9.8)
+      length(L) { const s = K.st(); if (s && s.practice && +L > 0) s.practicePeriod = 2 * Math.PI * Math.sqrt(+L / G); },
+    },
     messages: MSG,
     __feed: (t, g, lin, rot) => feed(t, g, lin, rot), // 시험용
   };
@@ -210,5 +217,5 @@ export default {
   runtime: RUNTIME,
   css: SENSOR_CSS,
   provides: { events: ['motion:status', 'motion:data', 'motion:error', 'motion:measured', 'motion:fall'], states: ['motion'] },
-  guide: "- 📱 휴대폰 움직임 센서: devicemotion·deviceorientation·아이폰 권한(requestPermission)을 직접 짜지 말고 app.motion 을 쓰세요. 화면: app.motion.mount('#칸') 한 줄이면 큰 숫자·실시간 그림·▶ 켜기/■ 끄기 버튼·쉬운 안내 글·(센서가 안 되면) '연습용으로 해 보기' 버튼까지 나옵니다(보기 탭: 기울기·가속도·x·y·z·방위, 처음 보기는 mount('#칸', { show: 'accel' })). 직접 켤 때는 반드시 버튼 click 안에서 const r = await app.motion.start() (r.ok 가 false 면 r.message 를 그대로 보이고 app.motion.start({ practice: true, mode: 'pendulum'|'drop'|'tilt'|'shake' }) 연습 버튼을 내밀기). 값: app.on('motion:data', s => …) s = { t(초), a(전체 가속도 m/s², 가만히 9.8), shake(흔들림 m/s²), ax, ay, az(중력 뺀 가속도), gx, gy, gz(중력 포함), tilt(바닥에서 기울어진 각°), tiltX(앞뒤°), tiltY(좌우°), rot(°/s), heading(방위°, 없으면 null) } — 1초에 수십 번 오므로 화면은 mount 에 맡기고 직접 그릴 때는 줄여서. 정해진 시간 재기: const res = await app.motion.measure(5, p => 남은 초 p.left) → { ok, samples, stats: { a: { mean, min, max, sd }, tilt: {…} } }. 진자: 휴대폰을 줄에 매달아 흔든 뒤 app.motion.period() → { ok, period(초), freq, swings, message }. 자유 낙하: app.on('motion:fall', f => f.duration(초)·f.height(m)·f.heightCm) — 꼭 푹신한 이불·쿠션 위 50cm 이하에서, 휴대폰 줄·케이스를 쓰라는 안전 안내를 화면에 넣기. 📈 그래프와 같이 쓸 때: const g = app.lab.chart('#그래프', { x: '시간 (s)', y: '가속도 (m/s²)' }); const off = app.motion.pipe(g, { key: 'a', label: '가속도' }) (멈출 때 off()). 주소가 https 이거나 이 컴퓨터에서 연 파일이어야 켜지고(app.motion.supported()), 컴퓨터에는 센서가 없으니 연습용으로 시험하세요.",
+  guide: "- 📱 휴대폰 움직임 센서: devicemotion·deviceorientation·아이폰 권한(requestPermission)을 직접 짜지 말고 app.motion 을 쓰세요. 화면: app.motion.mount('#칸') 한 줄이면 큰 숫자·실시간 그림·▶ 켜기/■ 끄기 버튼·쉬운 안내 글·(센서가 안 되면) '연습용으로 해 보기' 버튼까지 나옵니다(보기 탭: 기울기·가속도·x·y·z·방위, 처음 보기는 mount('#칸', { show: 'accel' })). 직접 켤 때는 반드시 버튼 click 안에서 const r = await app.motion.start() (r.ok 가 false 면 r.message 를 그대로 보이고 app.motion.start({ practice: true, mode: 'pendulum'|'drop'|'tilt'|'shake' }) 연습 버튼을 내밀기). 연습용 진자는 실 길이를 주면 그 길이의 주기(2π√(L/9.8))로 흔들립니다: app.motion.start({ practice: true, mode: 'pendulum', length: 0.6 }) 또는 켠 뒤 app.motion.practice.length(실 길이 m) — 영역에서 주기를 따로 계산해 만들지 마세요. 값: app.on('motion:data', s => …) s = { t(초), a(전체 가속도 m/s², 가만히 9.8), shake(흔들림 m/s²), ax, ay, az(중력 뺀 가속도), gx, gy, gz(중력 포함), tilt(바닥에서 기울어진 각°), tiltX(앞뒤°), tiltY(좌우°), rot(°/s), heading(방위°, 없으면 null) } — 1초에 수십 번 오므로 화면은 mount 에 맡기고 직접 그릴 때는 줄여서. 정해진 시간 재기: const res = await app.motion.measure(5, p => 남은 초 p.left) → { ok, samples, stats: { a: { mean, min, max, sd }, tilt: {…} } }. 진자: 휴대폰을 줄에 매달아 흔든 뒤 app.motion.period() → { ok, period(초), freq, swings, message }. 자유 낙하: app.on('motion:fall', f => f.duration(초)·f.height(m)·f.heightCm) — 꼭 푹신한 이불·쿠션 위 50cm 이하에서, 휴대폰 줄·케이스를 쓰라는 안전 안내를 화면에 넣기. 📈 그래프와 같이 쓸 때: const g = app.lab.chart('#그래프', { x: '시간 (s)', y: '가속도 (m/s²)' }); const off = app.motion.pipe(g, { key: 'a', label: '가속도' }) (멈출 때 off()). 주소가 https 이거나 이 컴퓨터에서 연 파일이어야 켜지고(app.motion.supported()), 컴퓨터에는 센서가 없으니 연습용으로 시험하세요.",
 };

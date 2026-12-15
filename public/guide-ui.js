@@ -3,11 +3,11 @@
 // 대화창의 막연한 요청도 같은 모양의 작은 팝업으로 구체화한다. 순수 로직은 guide.js.
 import { addMissingToSpec } from './guide-missing.js';
 import { $, api, esc, toast } from './ui-core.js';
-import { buildStageList } from './chatflow.js';
+import { buildStageList, buildStageIndex } from './chatflow.js';
 import {
   APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
   buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
-  recommendModules, applyModulesToSpec, detectLab, labAnswersFor, labStartAnswers, labUsesSensor, EXTRA_SCREENS,
+  recommendModules, applyModulesToSpec, detectLab, labAnswersFor, labStartAnswers, labUsesSensor, EXTRA_SCREENS, deviceNotices,
 } from './guide.js';
 import { LAB_TEMPLATES, labTemplate, detectTemplate, shapeSvg, graphCaption, templateFor } from './lab-templates.js';
 import { understood, understoodInSpec } from './guide-understood.js';
@@ -124,6 +124,9 @@ function bindSwipe(body) {
 }
 
 // ───────────── 시트 안 작은 팝업 (동작 고르기·입력) ─────────────
+// 요청서 기능 카드 한 줄의 최대 길이 (guide.js normalizeSpec 과 같게). 예전에는 입력 칸이 200자에서 잘라
+// 실험 틀이 넣은 긴 줄(250자 넘음)을 고치면 뒤가 사라졌다 (2026-12-14 시뮬레이션)
+const ITEM_MAX = 400;
 let popResolve = null;
 // html: 이 파일이 만든(esc 한) 글만 — 실험 틀 미리보기처럼 그림이 든 팝업
 function pop({ title, sub = '', html = '', options = [], input = null, okLabel = '', cancelLabel = '취소' }) {
@@ -132,14 +135,23 @@ function pop({ title, sub = '', html = '', options = [], input = null, okLabel =
   box.innerHTML = `<div class="gd-pop-card">
       <b class="gd-pop-title">${esc(title)}</b>${sub ? `<p class="gd-pop-sub">${esc(sub)}</p>` : ''}${html}
       ${options.length ? `<div class="gd-pop-opts">${options.map((o, i) => `<button type="button" class="gd-pop-opt ${o.danger ? 'danger' : ''}" data-pop="${i}">${o.icon ? `<span class="gd-ic">${esc(o.icon)}</span>` : ''}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ''}</span></button>`).join('')}</div>` : ''}
-      ${input ? `<input type="text" class="gd-pop-input" value="${esc(input.value || '')}" placeholder="${esc(input.placeholder || '')}" maxlength="200">` : ''}
+      ${input ? (input.long
+        ? `<textarea class="gd-pop-input long" rows="4" placeholder="${esc(input.placeholder || '')}" maxlength="${ITEM_MAX}">${esc(input.value || '')}</textarea><small class="gd-pop-count"></small>`
+        : `<input type="text" class="gd-pop-input" value="${esc(input.value || '')}" placeholder="${esc(input.placeholder || '')}" maxlength="200">`) : ''}
       <div class="gd-pop-foot"><button type="button" class="gd-btn ghost" data-pop="cancel">${esc(cancelLabel)}</button>${okLabel ? `<button type="button" class="gd-btn primary" data-pop="ok">${esc(okLabel)}</button>` : ''}</div>
     </div>`;
   box.hidden = false;
   const inp = box.querySelector('.gd-pop-input');
   if (inp) {
-    setTimeout(() => inp.focus(), 30);
-    inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); box.querySelector('[data-pop="ok"]')?.click(); } });
+    setTimeout(() => { inp.focus(); if (input?.long) inp.setSelectionRange(inp.value.length, inp.value.length); }, 30);
+    // 긴 글 칸은 Shift+Enter 로 줄 바꿈, Enter 로 바로 확인 (한 줄 칸과 같게)
+    inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); box.querySelector('[data-pop="ok"]')?.click(); } });
+    const count = box.querySelector('.gd-pop-count');
+    if (count) {
+      const upd = () => { count.textContent = `${inp.value.length} / ${ITEM_MAX}자`; };
+      inp.addEventListener('input', upd);
+      upd();
+    }
   }
   return new Promise((resolve) => {
     popResolve = resolve;
@@ -173,8 +185,9 @@ function dots() {
   return `<div class="gd-progress" aria-label="${at + 1}/${total}단계"><i style="width:${Math.round(((at + 1) / total) * 100)}%"></i></div>`;
 }
 
+let lastRenderKey = '';
 function render() {
-  if (!sheet || sheet.hidden) return;
+  if (!sheet || sheet.hidden) { lastRenderKey = ''; return; }
   const head = sheet.querySelector('.gd-head');
   const body = sheet.querySelector('.gd-body');
   const foot = sheet.querySelector('.gd-foot');
@@ -190,10 +203,15 @@ function render() {
     ${G.building ? '<span class="gd-icon-sp"></span>' : '<button type="button" class="gd-icon-btn" data-gd="close" aria-label="닫기">✕</button>'}
     ${G.step === 'check' ? `<button type="button" class="gd-mini-btn" data-gd="mini" aria-expanded="${!G.mini}">${G.mini ? '▴ 확인 목록 펼치기' : '▾ 접고 앱 보기'}</button>` : ''}
     ${dots()}`;
-  body.scrollTop = 0;
+  // 같은 단계를 다시 그릴 때(요청서 카드 글 고치기·빼기·옮기기)는 보던 자리를 지킨다. 예전에는 늘 맨 위로 튀어
+  // 긴 요청서에서 고친 카드를 다시 찾아 내려가야 했다 (2026-12-14 시뮬레이션)
+  const key = `${G.step}:${G.qi}`;
+  const keep = key === lastRenderKey ? body.scrollTop : 0;
+  lastRenderKey = key;
   const r = { kind: renderKind, tpl: renderTpl, tplv: renderTplView, q: renderQuestion, modules: renderModules, design: renderDesign, spec: renderSpec, build: renderBuild, check: renderCheck }[G.step];
   const out = r();
   body.innerHTML = out.body;
+  body.scrollTop = keep;
   foot.innerHTML = out.foot || '';
   foot.hidden = !out.foot;
   if (G.step === 'spec') bindSortable(body);
@@ -284,8 +302,13 @@ function renderTplView() {
   };
 }
 
-function pickTemplate(id) {
+async function pickTemplate(id) {
   if (id === '__free') {
+    // 틀이 없으면 무슨 실험인지 먼저 묻는다 (처음 화면에 적지 않았을 때만). 안 적어도 넘어갈 수 있다
+    if ((G.oneLiner || '').trim().length < 6) {
+      const r = await pop({ title: '어떤 실험인가요?', sub: '무엇을 바꾸며 무엇을 재는지 한두 줄로 적어 주세요. 요청서와 앱이 이 실험에 맞게 만들어져요.', input: { long: true, value: G.oneLiner || '', placeholder: '예) 중화 반응: 묽은 염산 20 mL 에 수산화 나트륨 수용액을 2 mL 씩 넣으며 온도 재기' }, okLabel: '다음', cancelLabel: '나중에 적을게요' });
+      if (r?.ok && r.text) G.oneLiner = r.text.replace(/\s*\n+\s*/g, ' ').slice(0, 400);
+    }
     G.template = '';
     G.tplPicked = true;
     G.answers = { ...labAnswersFor(G.oneLiner) };
@@ -308,6 +331,13 @@ function startTemplate() {
   return loadQuestions();
 }
 
+// 휴대폰·태블릿 센서·블루투스를 고르면: 학생에게 줄 때 https 주소가 필요하다는 것, 아이폰·아이패드는 블루투스가 안 된다는 것을 바로 알린다
+function deviceNoticeHtml(where = 'question') {
+  const list = deviceNotices(G.answers || {});
+  if (!list.length) return '';
+  return `<div class="gd-dnote gd-devnote" data-where="${where}">${where === 'spec' ? '<b>학생에게 나눠 줄 때 알아 둘 점</b>' : ''}${list.map((n) => `<p>${esc(n.text)}</p>`).join('')}</div>`;
+}
+
 function renderQuestion() {
   const q = G.questions[G.qi];
   if (!q) return { body: '' };
@@ -323,6 +353,7 @@ function renderQuestion() {
         <span class="gd-ic">${esc(o.icon || '•')}</span><span class="gd-chip-t">${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ''}</span>${sel.has(o.id) ? '<span class="gd-check">✓</span>' : ''}</button>`).join('')}
         <button type="button" class="gd-chip dk" data-opt="${DONT_KNOW.id}"><span class="gd-ic">${DONT_KNOW.icon}</span><span class="gd-chip-t">${DONT_KNOW.label}<small>${DONT_KNOW.desc}</small></span></button>
       </div>
+      ${['measure', 'use', 'device'].includes(q.id) ? deviceNoticeHtml() : ''}
       <p class="gd-swipe-hint">옆으로 밀어서 넘길 수도 있어요</p>`,
     foot: many || sel.size ? `<button type="button" class="gd-btn primary wide" data-gd="next" ${many && !sel.size ? 'disabled' : ''}>다음</button>` : '',
   };
@@ -410,6 +441,7 @@ function renderSpec() {
         <button type="button" class="gd-add" data-gd="addItem" data-si="${si}">＋ 기능 더하기</button>
       </div>`).join('')}</div>
       ${s.screens.length < 6 ? '<button type="button" class="gd-add screen" data-gd="addScreen">＋ 화면 더하기</button>' : ''}
+      ${deviceNoticeHtml('spec')}
       ${s.notes.length ? `<div class="gd-notes"><b>알아 둘 점</b>${s.notes.map((n, i) => `<div class="gd-note"><span>${esc(n)}</span><button type="button" class="gd-mini" data-gd="noteDel" data-i="${i}" aria-label="빼기">✕</button></div>`).join('')}</div>` : ''}
       <div class="gd-design-sum" data-gd="editDesign" role="button" tabindex="0">${mockHtml(s.design, s)}<span>🎨 디자인 다시 고르기</span></div>`,
     foot: `<button type="button" class="gd-quality-toggle ${qualityOn() ? 'on' : ''}" data-gd="toggleQuality" aria-pressed="${qualityOn()}" title="전문가 설계서를 먼저 쓰고, 다 만든 뒤 앱 전체를 보며 두 번 더 다듬어요. 시간이 2배쯤 걸려요.">${qualityOn() ? '☑' : '☐'} 꼼꼼하게<small>설계서·다듬기</small></button><span class="gd-foot-note">화면 ${s.screens.length}개 · 기능 ${total}개</span><button type="button" class="gd-btn primary wide" data-gd="build">${G.missingBusy ? '빠진 것 확인 중… (기다리지 않고 만들기)' : '✨ 이대로 만들기'}</button>`,
@@ -432,8 +464,13 @@ function renderBuild() {
   // 끝난 단계 ✓ · 지금 단계 (돌아가는 표시) · 남은 단계 ○ — 단계는 뒤로 가지 않는다 (chatflow.js)
   const list = buildStageList({ label: p.label || G.stage || '', prevAt: G.stageAt || 0, quality: G.quality, polishing: G.polishing, current: p.current, total: p.total });
   G.stageAt = list.at;
+  // 다듬기·점검 단계에서 칸을 다시 고칠 때 머리 글이 "제작 중 · 칸" 으로 돌아가 "만들기 끝" 과 어긋나던 것 (2026-12-14 시뮬레이션):
+  // 지금 단계 이름을 앞에 붙인다
+  const rawLabel = String(p.label || G.stage || '준비 중…').replace(/^\d\/\d\s*/, '');
+  const li = buildStageIndex(rawLabel);
+  const head = li >= 0 && li < list.at ? `${list.items[list.at].text.replace(/ · 칸.*$/, '')} · ${rawLabel.replace(/^(제작 중|만드는 중|만들기)\s*[·:]?\s*/, '')}` : rawLabel;
   return {
-    body: `<div class="gd-wait"><span class="gd-spin"></span><b>${esc(String(p.label || G.stage || '준비 중…').replace(/^\d\/\d\s*/, ''))}</b>${pct !== null ? `<div class="gd-progress big"><i style="width:${pct}%"></i></div>` : ''}<p>${p.elapsedSec ? `${p.elapsedSec}초 지났어요. ` : ''}몇 분 걸려요. 창을 닫지 말고 기다려 주세요.</p></div>
+    body: `<div class="gd-wait"><span class="gd-spin"></span><b>${esc(head)}</b>${pct !== null ? `<div class="gd-progress big"><i style="width:${pct}%"></i></div>` : ''}<p>${p.elapsedSec ? `${p.elapsedSec}초 지났어요. ` : ''}몇 분 걸려요. 창을 닫지 말고 기다려 주세요.</p></div>
       <ol class="gd-stages">${list.items.map((it) => `<li class="${it.state === 'todo' ? '' : it.state}">${it.state === 'done' ? '<span class="gd-st">✓</span>' : it.state === 'on' ? '<span class="gd-st"><i class="gd-spin sm"></i></span>' : '<span class="gd-st">○</span>'} ${esc(it.text)}${it.state === 'done' ? '<small>끝</small>' : it.state === 'on' ? '<small>하는 중</small>' : ''}</li>`).join('')}</ol>`,
     foot: '<button type="button" class="gd-btn ghost wide" data-gd="abort">⏹ 그만 만들기</button>',
   };
@@ -592,6 +629,8 @@ async function startBuild() {
     clearInterval(progTimer);
     G.building = false;
     G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
+    // 진행 목록이 오류 글로 바뀌기만 해서, 다른 곳을 보던 선생님이 한참 뒤에 알던 것: 알림도 함께 띄운다
+    if (e.name !== 'AbortError') toast('😥 만들다가 멈췄어요. 아래 창의 "이어서 만들기"로 계속할 수 있어요', true);
     render();
   }
 }
@@ -657,6 +696,7 @@ export async function guideResume(run) {
     clearInterval(progTimer);
     G.building = false;
     G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
+    if (e.name !== 'AbortError') toast('😥 또 멈췄어요. 아래 창에서 다시 이어서 만들 수 있어요', true);
     render();
   }
 }
@@ -839,21 +879,24 @@ async function onClick(ev) {
   }
 }
 
+// 요청서 카드 한 줄: 줄 바꿈은 띄어쓰기로, 길이는 ITEM_MAX 까지
+const oneLine = (t) => String(t || '').replace(/\s*\n+\s*/g, ' ').trim().slice(0, ITEM_MAX);
+
 async function addItemTo(si) {
-  const r = await pop({ title: `"${G.spec.screens[si].title}"에 더할 기능`, sub: '눈으로 보이는 결과로 적으면 좋아요. 예) 학생별 합계를 표 맨 아래에', input: { placeholder: '예) 이름으로 찾기' }, okLabel: '더하기' });
+  const r = await pop({ title: `"${G.spec.screens[si].title}"에 더할 기능`, sub: '눈으로 보이는 결과로 적으면 좋아요. 예) 학생별 합계를 표 맨 아래에', input: { placeholder: '예) 이름으로 찾기', long: true }, okLabel: '더하기' });
   if (!r?.ok || !r.text) return;
-  G.spec.screens[si].items.push({ id: `f${Date.now().toString(36)}`, text: r.text.slice(0, 200) });
+  G.spec.screens[si].items.push({ id: `f${Date.now().toString(36)}`, text: oneLine(r.text) });
   saveSpec();
   render();
 }
 
 async function addFeatureAfterBuild() {
   const opts = G.spec.screens.map((sc) => ({ icon: '📄', label: sc.title }));
-  const r = await pop({ title: '어느 화면에 더할까요?', options: opts, input: { placeholder: '더할 기능 (예: 이름으로 찾기)' } });
+  const r = await pop({ title: '어느 화면에 더할까요?', options: opts, input: { placeholder: '더할 기능 (예: 이름으로 찾기)', long: true } });
   if (!r || r.index === undefined) return;
   if (!r.text) return toast('더할 기능을 한 줄 적어 주세요', true);
   const sc = G.spec.screens[r.index];
-  sc.items.push({ id: `f${Date.now().toString(36)}`, text: r.text.slice(0, 200) });
+  sc.items.push({ id: `f${Date.now().toString(36)}`, text: oneLine(r.text) });
   saveSpec();
   closeSheet();
   hooks.sendEdit?.(`"${sc.title}" 화면에 이 기능을 더해 주세요: ${r.text}\n처음 쓰는 사람도 찾기 쉬운 자리에 두고, 다른 기능은 그대로 두세요.`);
@@ -868,8 +911,8 @@ async function itemMenu(id) {
   if (!r || r.index === undefined) return;
   const o = r.option;
   if (o.label === '글 고치기') {
-    const e = await pop({ title: '기능 고치기', input: { value: f.it.text }, okLabel: '바꾸기' });
-    if (e?.ok && e.text) f.it.text = e.text.slice(0, 200);
+    const e = await pop({ title: '기능 고치기', input: { value: f.it.text, long: true }, okLabel: '바꾸기' });
+    if (e?.ok && e.text) f.it.text = oneLine(e.text);
   } else if (o.sc) {
     f.sc.items.splice(f.i, 1);
     o.sc.items.push(f.it);

@@ -11,11 +11,11 @@ import { importHtml } from './lib/importer.js';
 import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
 import { find, flatten, ancestors, isContainer, getScreens, stackBreakpoint } from './public/tree.js';
-import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, MODELS, SYSTEM, AI_EFFORT, clipText, clipCode } from './lib/ai.js';
-import { analyze, isOverlayHtml, lostIds, withFeatureIds, featureIdsIn } from './lib/features.js';
+import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, MODELS, SYSTEM, AI_EFFORT, clipText, clipLines, clipCode } from './lib/ai.js';
+import { analyze, isOverlayHtml, lostIds, withFeatureIds, featureIdsIn, carryFeatureIds } from './lib/features.js';
 import { featureDeps, planMove } from './lib/feature-deps.js';
 import {
-  PLAN_SYSTEM, buildPlanPrompt, parsePlan, validateLayoutPlan, normalizeLayoutPlan, buildLayoutFixPrompt, parseLayoutJson,
+  PLAN_SYSTEM, buildPlanPrompt, parsePlan, directPlan, validateLayoutPlan, normalizeLayoutPlan, buildLayoutFixPrompt, parseLayoutJson,
   SHARED_CSS_SYSTEM, buildSharedCssPrompt, addsLayoutCss, plannedLayout, fitLayoutTo, layoutFromRows,
 } from './lib/planner.js';
 import * as gemini from './lib/gemini.js';
@@ -59,7 +59,7 @@ import { ensureSemanticTokens } from './public/tokens.js';
 import { componentRefSection } from './lib/component-ref.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
-  DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist,
+  DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist, distributeBatches, agreedSoFar,
   checkDistributePlan, PLAN_REVIEW_SYSTEM, buildPlanReviewPrompt, parsePlanReview, applyPlanReview,
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
@@ -233,7 +233,8 @@ const DEFAULT_SETTINGS = {
   localUrl: local.PRESETS.lmstudio,
   localModel: '',
   localKey: '',
-  cliPreset: 'codex',
+  cliPreset: '', // 비어 있으면 이 컴퓨터에 깔린 CLI 를 고른다 (getSettings → defaultCliPreset)
+  cliTimeoutMin: cli.CLI_TIMEOUT_MIN.default, // 구독 CLI 답을 기다리는 시간(분)
   cliCommand: '',
   cliArgs: '',
   cliModel: '',
@@ -254,12 +255,19 @@ const DEFAULT_SETTINGS = {
   prices: {}, // 모델별 1백만 토큰당 가격(입력/출력, 달러) — 사용량 화면의 비용 추정용
 };
 
+// CLI 를 아직 고른 적이 없으면 이 컴퓨터에 깔린 것 가운데 하나 (예전엔 늘 codex 라서, 깔리지 않은 Codex 가 "✓ 사용 중" 으로 먼저 골라져 있었음)
+function defaultCliPreset() {
+  return ['claude', 'codex', 'gemini', 'agy'].find((id) => cli.CLI_PRESETS[id] && cli.cliPresent({ preset: id })) || 'claude';
+}
 async function getSettings() {
+  let s;
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(await fs.readFile(SETTINGS_PATH, 'utf8')) };
+    s = { ...DEFAULT_SETTINGS, ...JSON.parse(await fs.readFile(SETTINGS_PATH, 'utf8')) };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    s = { ...DEFAULT_SETTINGS };
   }
+  if (!s.cliPreset) s.cliPreset = defaultCliPreset();
+  return s;
 }
 async function saveSettings(s) {
   await fs.writeFile(SETTINGS_PATH, JSON.stringify(s, null, 2), 'utf8');
@@ -399,7 +407,8 @@ app.get('/api/settings', wrap(async (req, res) => {
     localUrl: s.localUrl,
     localModel: s.localModel,
     localPresets: local.PRESETS,
-    cliPreset: s.cliPreset || 'codex',
+    cliPreset: s.cliPreset,
+    cliTimeoutMin: cli.cliTimeoutMs(s) / 60000,
     cliCommand: s.cliCommand || '',
     cliArgs: s.cliArgs || '',
     cliModel: cli.cleanCliModel(s.cliModel),
@@ -432,6 +441,7 @@ app.put('/api/settings', wrap(async (req, res) => {
   for (const k of ['geminiModel', 'localUrl', 'localModel', 'cliPreset', 'cliCommand', 'cliArgs', 'cliModel']) {
     if (typeof b[k] === 'string') s[k] = b[k].trim();
   }
+  if (b.cliTimeoutMin !== undefined && Number(b.cliTimeoutMin) > 0) s.cliTimeoutMin = cli.cliTimeoutMs({ cliTimeoutMin: b.cliTimeoutMin }) / 60000;
   // CLI 모델 칸에 주소(예: LM Studio http://localhost:1234/v1)가 잘못 들어오면 버림 → CLI 기본 모델
   s.cliModel = cli.cleanCliModel(s.cliModel);
   if (typeof b.apiKey === 'string') s.apiKey = b.apiKey.trim();
@@ -1037,12 +1047,46 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const layout = await project.getLayout();
   const leaves = flatten(layout).filter((e) => !isContainer(e.region)).map((e) => e.region);
   if (!leaves.length) throw new Error('캔버스에 영역이 없습니다. 먼저 영역을 배치하세요');
-  const prompt = buildDistributePrompt({ workload, layout, existingChecklist: wf.checklist || [], decisions: await project.readDecisions(), skillsSection: skillsPromptSection(await project.readSkills().catch(() => null)) });
-  let text = '';
-  for await (const ev of runProvider(await getSettings(), { prompt, system: DISTRIBUTE_PROMPTS_SYSTEM }, { purpose: 'plan' })) {
-    if (ev.type === 'final') text = ev.text;
+  const decisions = await project.readDecisions();
+  const skillsSec = skillsPromptSection(await project.readSkills().catch(() => null));
+  // 칸이 많으면 화면 차례대로 묶어 나눠 묻는다 (한 답이 너무 커서 시간 초과로 멈추지 않게).
+  // 끝난 묶음은 workflow.json 에 적어 두어, 중간에 멈췄다가 "이어서 만들기" 를 누르면 남은 묶음만 묻는다
+  const batches = distributeBatches(layout);
+  const distKey = crypto.createHash('sha1').update(JSON.stringify([workload, decisions, leaves.map((r) => [r.id, r.title || '', r.summary || ''])])).digest('hex').slice(0, 16);
+  const done = batches.length > 1 && wf.distPartial?.key === distKey && Array.isArray(wf.distPartial.done) ? wf.distPartial.done.slice(0, batches.length) : [];
+  for (let bi = 0; bi < batches.length; bi++) {
+    if (done[bi]?.prompts?.length) continue;
+    const batch = batches.length > 1 ? { ids: batches[bi], index: bi, total: batches.length, agreed: agreedSoFar(done.slice(0, bi)) } : null;
+    const prompt = buildDistributePrompt({ workload, layout, existingChecklist: wf.checklist || [], decisions, skillsSection: skillsSec, batch });
+    const stable = batch ? prompt.slice(0, prompt.indexOf('\n# 이번 차례에 쓸 칸')) : undefined;
+    let part = null;
+    let lastErr = null;
+    // JSON 을 못 읽으면 무엇이 틀렸는지 알려 주고 한 번 더 묻는다 (하네스 규칙)
+    for (let attempt = 0; attempt < 2 && !part; attempt++) {
+      let text = '';
+      const ask = attempt ? `${prompt}\n\n# 앞 답의 문제\n${lastErr.message}. 다른 말 없이 위 출력 형식의 JSON 만 다시 써 주세요.` : prompt;
+      for await (const ev of runProvider(await getSettings(), { prompt: ask, system: DISTRIBUTE_PROMPTS_SYSTEM, ...(stable && !attempt ? { stable } : {}) }, { purpose: 'plan' })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+      try {
+        part = parseDistributeResponse(text, batches[bi]);
+        if (!part.prompts.length) throw new Error('이번 차례 칸의 지시(prompts)가 하나도 없습니다');
+      } catch (e) {
+        part = null;
+        lastErr = e;
+      }
+    }
+    if (!part) throw lastErr;
+    stillHere();
+    done[bi] = part;
+    // 여러 묶음일 때만 적어 둔다 (한 번에 묻는 작은 앱은 예전처럼 다시 물음)
+    if (batches.length > 1) await workflowStore().write({ distPartial: { key: distKey, done } });
   }
-  const dist = parseDistributeResponse(text, leaves.map((r) => r.id));
+  const dist = {
+    summary: done.map((d) => d.summary).filter(Boolean).join('\n'),
+    prompts: done.flatMap((d) => d.prompts),
+    checklist: done.flatMap((d) => d.checklist).map((f, i) => ({ ...f, id: `feat-${i + 1}` })),
+  };
   // 계획 점검: 지시 글만 보고 짝 안 맞는 이벤트·빠진 칸을 찾고, 계획을 쓴 모델과 따로 '주 모델'이 한 번 검토해 덧붙인다
   // (설정에서 계획을 가벼운 모델로 보내도 검토는 주 모델이 한다. settings.planReview === false 면 건너뜀)
   const skillsNow = await project.readSkills().catch(() => null);
@@ -1077,6 +1121,7 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const updated = await workflowStore().write({
     step: 4,
     workload,
+    distPartial: null,
     distributed: dist.prompts,
     checklist: dist.checklist.length ? dist.checklist : wf.checklist,
     deployReady: false,
@@ -1097,6 +1142,7 @@ app.post('/api/workflow/verify-features', wrap(async (req, res) => {
   }
   const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false });
   await attachFieldErrors(report);
+  await rememberTestProblems(report);
   const layout = await project.getLayout();
   const regionFiles = {};
   for (const { region: r } of flatten(layout)) {
@@ -1249,20 +1295,27 @@ async function classAsk({ system, messages }) {
     return text;
   });
 }
-const classStatus = async () => {
+// 선생님 판: 켜짐·코드·기기 수·학생 질문(새것 먼저)·칠판 목록. ?board=이름 이면 그 칠판에 낸 결과도, ?all=1 이면 기록 전부와 모든 칠판 결과(끄기 전에 파일로 받기)
+const classStatus = async (q = {}) => {
   const s = training.applySettings(await getSettings(), 'class-relay'); // [연수 모드]
+  const on = Boolean(classRoom && !classRoom.closed);
+  const all = q.all === '1';
+  const board = typeof q.board === 'string' ? q.board : '';
   return {
-    running: Boolean(classRoom && !classRoom.closed),
-    code: classRoom && !classRoom.closed ? classRelay.showCode(classRoom.code) : '',
+    running: on,
+    code: on ? classRelay.showCode(classRoom.code) : '',
     address: classRoom?.address || '',
     until: classRoom?.until || 0,
     addresses: classRelay.lanAddresses(),
     aiReady: Boolean(PROVIDER_READY[s.provider]?.(s)),
-    stats: classRoom && !classRoom.closed ? classRoom.stats() : null,
-    log: classRoom && !classRoom.closed ? classRoom.log().slice(-30).reverse() : [],
+    stats: on ? classRoom.stats() : null,
+    log: on ? classRoom.log().slice(all ? 0 : -80).reverse() : [],
+    boards: on ? classRoom.boards() : [],
+    ...(on && board ? { board, items: classRoom.boardItems(board) } : {}),
+    ...(on && all ? { results: classRoom.boards().map((b) => ({ ...b, items: classRoom.boardItems(b.name) })) } : {}),
   };
 };
-app.get('/api/class-relay', wrap(async (req, res) => res.json(await classStatus())));
+app.get('/api/class-relay', wrap(async (req, res) => res.json(await classStatus(req.query || {}))));
 app.post('/api/class-relay', wrap(async (req, res) => {
   const action = String(req.body?.action || '');
   if (action === 'start') {
@@ -1568,13 +1621,21 @@ app.put('/api/project', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// drop: 지울 줄(계획이 "이번 요청과 부딪쳐 더는 맞지 않는다"고 한 메모 줄 — 사용자가 계획을 실행했을 때만 옴)
 app.post('/api/project/decisions/add', wrap(async (req, res) => {
-  const lines = (Array.isArray(req.body.lines) ? req.body.lines : []).map((l) => String(l).trim()).filter(Boolean);
-  const before = await project.readDecisions();
-  const have = new Set(before.split('\n').map((l) => l.replace(/^\s*[-*•]\s*/, '').trim()));
+  const clean = (l) => String(l).replace(/^\s*[-*•]\s*/, '').replace(/\s+/g, ' ').trim();
+  const lines = (Array.isArray(req.body.lines) ? req.body.lines : []).map(clean).filter((l) => l && l.length <= 300);
+  const drop = new Set((Array.isArray(req.body.drop) ? req.body.drop : []).map(clean).filter(Boolean));
+  let before = await project.readDecisions();
+  let dropped = 0;
+  if (drop.size) {
+    const kept = before.split('\n').filter((l) => { const hit = drop.has(clean(l)); if (hit) dropped++; return !hit; });
+    if (dropped) before = kept.join('\n');
+  }
+  const have = new Set(before.split('\n').map(clean));
   const add = lines.filter((l) => !have.has(l));
-  if (add.length) await project.writeDecisions(`${before.trimEnd()}${before.trim() ? '\n' : ''}${add.map((l) => `- ${l}`).join('\n')}\n`);
-  res.json({ decisions: await project.readDecisions(), added: add.length });
+  if (add.length || dropped) await project.writeDecisions(`${before.trimEnd()}${before.trim() && add.length ? '\n' : ''}${add.map((l) => `- ${l}`).join('\n')}\n`);
+  res.json({ decisions: await project.readDecisions(), added: add.length, dropped });
 }));
 
 // 프로젝트 요청 → 영역별 작업 계획 (실행은 편집기가 단계마다 영역 생성 API 를 호출)
@@ -1617,19 +1678,26 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     decisions: await project.readDecisions(),
     modules: planModules,
   });
-  let text = '';
-  try {
-    for await (const ev of runProvider(await getSettings(), { prompt, system: PLAN_SYSTEM, images: userImages }, { purpose: 'plan' })) {
-      if (ev.type === 'final') text = ev.text;
+  // 대화가 고칠 칸을 정했고 모양만 고치는 일이면 계획 AI 를 다시 부르지 않고 칸마다 같은 지시 (lib/planner.js directPlan)
+  const direct = req.body.direct && !userImages.length
+    ? directPlan(request, focus.regions.filter((id) => regions[id]), { titles: Object.fromEntries(flatten(layout).map((e) => [e.region.id, e.region.title || e.region.id])) })
+    : null;
+  let text = direct ? JSON.stringify(direct) : '';
+  if (!direct) {
+    try {
+      for await (const ev of runProvider(await getSettings(), { prompt, system: PLAN_SYSTEM, images: userImages }, { purpose: 'plan' })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+    } catch (err) {
+      throw new Error(errorMessage(err));
     }
-  } catch (err) {
-    throw new Error(errorMessage(err));
   }
   const valid = new Set(['shared:css', ...Object.keys(regions), ...planModules.map((m) => `module:${m.id}`)]);
   const topRegions = new Map();
   for (const sc of (layout.screens?.length ? layout.screens : [{ id: '', regions: layout.regions }])) for (const r of sc.regions || []) topRegions.set(r.id, { title: r.title || r.id, screen: sc.id || '' });
-  const { rawLayout, ...parsed } = parsePlan(text, valid, { layout, overlays, features, topRegions, request });
-  const plan = { request, createdAt: new Date().toISOString(), ...parsed };
+  const planDecisions = await project.readDecisions();
+  const { rawLayout, ...parsed } = parsePlan(text, valid, { layout, overlays, features, topRegions, request, decisions: planDecisions });
+  const plan = { request, createdAt: new Date().toISOString(), ...parsed, ...(direct ? { direct: true } : {}) };
   // 배치가 잘못됐으면(영역 빠짐·겹침 등) 오류를 알려 주고 한 번 더 고치게 한다
   // 새 영역·지울 영역을 반영한 최상위 영역으로 배치를 검사한다
   const base = plannedLayout(layout, { newRegions: plan.newRegions, removeRegions: plan.removeRegions.filter((r) => r.valid).map((r) => r.id), deleteRegions: plan.deleteRegions.filter((r) => r.valid).map((r) => r.id) });
@@ -1655,6 +1723,7 @@ app.post('/api/project/plan', wrap(async (req, res) => {
     featureMoves: plan.featureMoves,
     removeRegions: plan.removeRegions,
     deleteRegions: plan.deleteRegions,
+    memo: plan.memo,
   });
   stillHere();
   await project.writeProjectPrompt({ request, plan });
@@ -1839,7 +1908,7 @@ async function* callSingleProvider(settings, ctx, meta) {
   const inner = {
     gemini: () => gemini.generate({ ...safeCtx, apiKey: geminiKey(settings), model: settings.geminiModel, signal }),
     local: () => local.generate({ ...safeCtx, baseUrl: settings.localUrl, apiKey: localKey(settings), model: settings.localModel, signal }),
-    cli: () => cli.generate({ ...safeCtx, preset: settings.cliPreset, command: settings.cliCommand, args: settings.cliArgs, model: settings.cliModel, effort: AI_EFFORT, cwd: project?.root || here, signal }),
+    cli: () => cli.generate({ ...safeCtx, preset: settings.cliPreset, command: settings.cliCommand, args: settings.cliArgs, model: settings.cliModel, effort: AI_EFFORT, cwd: project?.root || here, signal, timeoutMs: cli.cliTimeoutMs(settings) }),
     claude: () => generate({ ...safeCtx, apiKey: settings.apiKey, model: settings.model, signal }),
     training: () => training.relay({ ...safeCtx, purpose: meta.purpose, region: meta.region, project: project ? path.basename(project.root) : '', signal }), // [연수 모드]
   }[settings.provider]();
@@ -2256,6 +2325,13 @@ app.post('/api/regions/:id/prompt', wrap(async (req, res) => {
   res.json({ text: `${prompt}\n\n(파일 위치: ${dir}/view.html, style.css, script.js — 규칙은 프로젝트 폴더의 AGENTS.md 참고)` });
 }));
 
+// 검토 대기 결과가 품은 요청들 (적용할 때 요청 기록에 남김). 예전 검토 대기에는 request 하나만 있음
+function pendingRequests(p) {
+  const m = p?.meta || {};
+  const list = Array.isArray(m.requests) ? m.requests : m.request ? [m.request] : [];
+  return list.map((r) => String(r || '').trim()).filter(Boolean);
+}
+
 // 바이브 코딩: 응답을 NDJSON 으로 스트리밍하고, 끝나면 파일에 저장
 app.post('/api/regions/:id/generate', async (req, res) => {
   res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -2274,12 +2350,13 @@ app.post('/api/regions/:id/generate', async (req, res) => {
     const settings = await getSettings();
     const appJs = await project.readShared('js');
     const saved = await project.readRegion(id);
-    const pendingBase = req.body.fromPending ? (await project.readPending(id))?.files : null;
+    const pendingPrev = req.body.fromPending ? await project.readPending(id) : null;
+    const pendingBase = pendingPrev?.files || null;
+    // 요청 기록(prompt-log.md)은 다음 요청의 프롬프트에 "이미 코드에 반영됨"으로 들어가므로, 저장(또는 검토 대기)된 뒤에만 남긴다.
+    // 예전엔 AI 를 부르기 전에 남겨서, 시간 초과·멈춤·검사 실패로 저장되지 않은 요청도 "반영됨"으로 갔음 (센서 실험 수업 시뮬레이션 2026-12-15)
+    const logRequests = [...pendingRequests(pendingPrev), ...(runtimeError ? [] : [request])];
 
-    if (!runtimeError) {
-      await project.writeRegion(id, { prompt: request }, { backup: false });
-      await project.appendLog(id, request);
-    }
+    if (!runtimeError) await project.writeRegion(id, { prompt: request }, { backup: false });
 
     // 생성 → 검사(형식·문법·사라진 id) → 문제가 있으면 문제를 알려 주고 다시 (최대 3번)
     let base = pendingBase; // AI 에게 "현재 코드"로 보여 줄 내용 (없으면 저장된 파일)
@@ -2337,18 +2414,21 @@ app.post('/api/regions/:id/generate', async (req, res) => {
       const names = needSkills.map((sid) => { const k = SKILLS.find((x) => x.id === sid); return k ? `${k.icon} ${k.title}` : sid; });
       send({ type: 'delta', text: `\n🧩 이 칸이 쓰는 기능을 켰어요: ${names.join(', ')}\n` });
     }
+    // 영역 AI 가 지운 기능 표시(data-feature)를 예전 블록에서 되살린다 (기능 메모·기능 지도가 같은 기능을 따라가게)
+    if (typeof result.candidate.html === 'string' && saved.html) result.candidate.html = carryFeatureIds(saved.html, result.candidate.html);
     const changed = ['html', 'css', 'js'].filter((k) => result.candidate[k] !== saved[k]);
     const memoHave = await project.readDecisions();
     const memo = result.memo.filter((l) => !memoHave.includes(l));
     if (memo.length) logger.event('memo-suggested', { region: id, memo });
     if (review) {
-      await project.writePending(id, result.candidate, { request, projectRequest, attempt: result.attempt });
+      await project.writePending(id, result.candidate, { request, requests: logRequests, projectRequest, attempt: result.attempt });
       logger.event('ai-pending', { region: id, files: changed, attempt: result.attempt });
       await sessionStore().append(sessionKey, { role: 'assistant', status: 'ok', summary: `검토 대기 (${changed.join(', ') || '변경 없음'}): ${request.slice(0, 100)}` }).catch(() => {});
       send({ type: 'done', pending: true, files: result.candidate, current: pick(saved), updated: changed, usage: result.usage, attempt: result.attempt, memo });
     } else {
       await project.writeRegion(id, Object.fromEntries(changed.map((k) => [k, result.candidate[k]])));
       await project.clearPending(id);
+      for (const r of logRequests) await project.appendLog(id, r);
       logger.event('ai-saved', { region: id, files: changed, attempt: result.attempt, fromPlan: Boolean(projectRequest) });
       await dropStaleTests(id, saved);
       await project.markFieldErrorsFixed(id).catch(() => {});
@@ -2471,9 +2551,12 @@ app.post('/api/analysis/appjs/move', wrap(async (req, res) => {
 // ── AI PR 요약기 (상한선 초과 시 오래된 대화·세션 전달 기록을 PR 카드로 압축) ──
 const chatMemory = () => new ChatMemoryStore(project);
 async function aiSummarizePr(prNumber, older) {
-  const transcript = older.map((it) => `[${it.session || 'chat'}${it.region ? '/' + it.region : ''}] (${it.kind}) ${String(it.text || '').slice(0, 220)}`).join('\n').slice(0, 8000);
+  // 줄마다 문장 경계에서 줄이고, 전체도 줄 단위로 자른다 (문장·줄 가운데서 끊긴 기록이 요약을 엉뚱하게 만들었음, 2026-12-15)
+  const transcript = clipLines(older.map((it) => `[${it.session || 'chat'}${it.region ? '/' + it.region : ''}] (${it.kind}) ${clipText(String(it.text || '').replace(/\s+/g, ' '), 300)}`).join('\n'), 8000);
   const prompt = `다음은 웹앱 개발 중 사용자·AI 대화 및 통합/영역/검증 세션 간 주고받은 작업 로그입니다.
 나중에 개발을 이어갈 때 참고할 수 있도록 GitHub PR 요약 형식으로 압축하세요.
+제목과 changes 는 코딩을 모르는 선생님이 "지난 대화 묶음"으로 읽는 글입니다: 칸 ID·함수·코드 낱말(app.…, data-…, 영어 변수 이름, 파일 이름) 대신
+화면 이름·칸 이름·기능 이름과 쉬운 말로, 무엇을 바꾸고 무엇을 정했는지만 쓰세요.
 다른 설명 없이 아래 JSON만 출력하세요:
 {"title": "PR #${prNumber} · 핵심 변경/결정 한 줄 제목 (35자 이내)", "changes": ["세션 간 전달·변경·결정 핵심 1", "핵심 2", "핵심 3"]}
 
@@ -2586,6 +2669,7 @@ async function chatContext(screenId, inspected, focus = null) {
 
 // 질문 하나를 하네스로 돌린다. save=false 면 대화 기록에 남기지 않는다 (하네스 시험용)
 async function runChat({ question, screenId = '', inspected = null, focus = null, allowExecute = true, history = [], save = true, view = '', device = '', onStage = () => {} }) {
+  if (save) history = await chatHistoryFor(history);
   const harness = await readHarness();
   const { ctx, regionIds } = await chatContext(screenId, inspected, focus);
   if (view === 'layout') ctx.view = { name: 'layout', device: ['tablet', 'mobile'].includes(device) ? device : 'desktop' };
@@ -2618,7 +2702,25 @@ async function runChat({ question, screenId = '', inspected = null, focus = null
   return { ...out, traceId, counts };
 }
 
+// 최근 대화(사람 말·AI 답)만 따로 보관한다. 대화 기록(.chat-memory.json)에는 제작 기록(✓ 칸 완료 …)도 섞여
+// 길어지면 요약·보관되면서 바로 앞의 말까지 빠졌다 (시뮬 2026-12-15: "아까 이어서 고친다고 하셨는데"를 AI 가 몰랐음)
+const CHAT_RECENT_FILE = '.sessions/chat-recent.json';
+const CHAT_RECENT_MAX = 16;
+async function rememberChatTurn(question, answer) {
+  const cur = await readProjectJson(CHAT_RECENT_FILE, []);
+  const next = [...(Array.isArray(cur) ? cur : []), { role: 'user', text: String(question || '').slice(0, 1000) }, { role: 'assistant', text: String(answer || '').slice(0, 1000) }].slice(-CHAT_RECENT_MAX);
+  await writeProjectJson(CHAT_RECENT_FILE, next).catch(() => {});
+}
+// 화면이 보낸 대화가 짧으면(새로 고침·기록 요약 뒤) 보관해 둔 최근 대화를 쓴다
+async function chatHistoryFor(sent = []) {
+  const saved = await readProjectJson(CHAT_RECENT_FILE, []);
+  const list = (Array.isArray(saved) ? saved : []).filter((h) => h && typeof h.text === 'string' && h.text).map((h) => ({ role: h.role === 'user' ? 'user' : 'assistant', text: h.text }));
+  // 화면 쪽 목록 끝에는 지금 질문이 들어 있어 하나를 빼고 센다
+  return list.length > Math.max(0, sent.length - 1) ? list : sent;
+}
+
 async function saveChatTurn(question, screenId, r) {
+  await rememberChatTurn(question, r.answer);
   await chatMemory().append({ kind: 'user', session: 'chat', screen: screenId, text: `💬 ${question}` }, { summarizeFn: aiSummarizePr }).catch(() => {});
   return chatMemory().append({
     kind: 'ai',
@@ -2626,7 +2728,8 @@ async function saveChatTurn(question, screenId, r) {
     screen: screenId,
     text: r.answer,
     replyType: r.replyType,
-    options: r.replyType === 'execute' ? [] : r.options,
+    // 바로 하는 답에 붙은 뒷일 선택지(예: "끝나면 ○○도 고칠까요?")도 남긴다 — 예전엔 버려져 화면에 안 나왔음
+    options: r.options,
     harness: { traceId: r.traceId, attempts: r.attempts, checks: r.checks.map(({ id, label, status, note }) => ({ id, label, status, note })) },
   }, { summarizeFn: aiSummarizePr }).catch(() => null);
 }
@@ -2745,6 +2848,7 @@ app.post('/api/modules/:id/edit', wrap(async (req, res) => {
     const e = new Error(`모듈을 고치지 못했습니다 (검사 통과 못 함: ${out.checks.filter((c) => c.status === 'fail').map((c) => `${c.label} — ${c.note || ''}`).join(' / ')})`);
     throw e;
   }
+  if (out.unchanged) { res.json({ ok: true, unchanged: true, module: id, title: `${info.icon} ${info.title}`, summary: out.summary, checks: out.checks, attempts: out.attempts }); return; }
   await project.writeModuleOverride(id, { js: out.js, css: out.css }, request);
   res.json({ ok: true, module: id, title: `${info.icon} ${info.title}`, summary: out.summary, checks: out.checks, attempts: out.attempts });
 }));
@@ -2849,7 +2953,8 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
   // 상태 색(--ok·--warn·--danger)·계열 색(--c1~--c6)도 채워 둔다: '색은 토큰만' 규칙과 '모둠마다 다른 색' 이 부딪치지 않게
   await project.writeShared('css', ensureSemanticTokens(upsertDesignCss(await project.readShared('css'), spec.design)));
   // 🧪 실험 수업 앱이면 실험 수업 가이드라인 줄도 (아니게 바뀌면 뺀다). 센서 장치(📶 블루투스)로 재면 틀의 안전 점검도 센서에 맞는 글로
-  const decisions = upsertTemplateDecisions(upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec)), spec.kind === 'lab' ? spec.template : '', { sensor: spec.skills.includes('bluetooth') });
+  // 틀 줄은 선생님이 고친 요청서와 맞춰서 (고친 줄은 메모에서도 "요청서대로")
+  const decisions = upsertTemplateDecisions(upsertLabDecisions(upsertDesignDecisions(await project.readDecisions(), spec.design), isLabSpec(spec)), spec.kind === 'lab' ? spec.template : '', { sensor: spec.skills.includes('bluetooth'), items: spec.screens.flatMap((sc) => sc.items.map((it) => it.text)) });
   await project.writeDecisions(decisions);
   let workload = '';
   let skills = null;
@@ -3041,7 +3146,19 @@ app.post('/api/chat/harness/test', async (req, res) => {
 });
 
 // ── 동작 테스트 및 앱 통합 검증 ──
-const TEST_ACTIONS = ['navigate', 'click', 'type', 'wait', 'expectText', 'expectValue', 'expectVisible', 'expectCount'];
+const TEST_ACTIONS = ['navigate', 'role', 'click', 'type', 'wait', 'expectText', 'expectValue', 'expectVisible', 'expectCount'];
+// 지난 점검에서 "점검 순서가 틀렸던 것"(앱 코드에 없는 선택자를 찾음 등)을 기억해 두었다가 다음에 순서를 새로 만들 때 알려 준다.
+// 같은 질문을 같은 글로 다시 보내 같은 실수가 되풀이되던 것 (센서 실험 수업 시뮬레이션 2026-12-15)
+const TEST_PROBLEMS_FILE = '.sessions/test-problems.json';
+async function rememberTestProblems(report) {
+  const tr = report?.browser?.testResults;
+  if (!Array.isArray(tr) || !tr.length) return;
+  const items = tr.filter((t) => !t.ok && t.suspect && !t.staleExpect).slice(0, 8).map((t) => {
+    const st = (t.steps || []).find((x) => !x.ok) || {};
+    return { name: String(t.name || '').slice(0, 80), selector: String(st.selector || '').slice(0, 160), why: String(t.suspect || '').slice(0, 200) };
+  });
+  await writeProjectJson(TEST_PROBLEMS_FILE, { at: new Date().toISOString(), items }).catch(() => {});
+}
 const sanitizeTests = (raw) =>
   (Array.isArray(raw) ? raw : []).map((t) => ({
     name: String(t?.name || '테스트').slice(0, 80),
@@ -3085,18 +3202,31 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
     ? `\n# 앱 요구사항 요약\n${clipText(baseWorkload, 2400)}\n`
     : '') + mustHaveTestGuide(brief);
   const regions = [];
+  // 칸이 많으면 칸마다 줄여 넣는다: 전체 약 45,000자 안에서 HTML(선택자)을 먼저 (예전엔 8만 자 넘게 갔음, 2026-12-15)
+  const leafCount = screens.reduce((n, sc) => n + flatten(sc).filter(({ region }) => !region.regions?.length).length, 0) || 1;
+  const perRegion = Math.max(1600, Math.min(5500, Math.floor(45000 / leafCount)));
+  const htmlMax = Math.round(perRegion * 0.6), jsMax = perRegion - htmlMax;
   for (const sc of screens) {
     for (const { region } of flatten(sc)) {
       if (region.regions?.length) continue;
       const f = await project.readRegion(region.id);
       if (!f.html.trim()) continue;
-      const scrTag = multiScreen ? ` [화면: ${sc.id} / ${sc.title || sc.id}]` : '';
-      regions.push(`## 영역 ${region.id} (${region.title || ''})${scrTag}\n\`\`\`html\n${clipCode(f.html, 3000, 'html')}\n\`\`\`\n\`\`\`js\n${clipCode(f.js, 2500)}\n\`\`\``);
+      const scrTag = multiScreen ? ` [화면: ${sc.id} / ${sc.title || sc.id}${sc.audience === 'teacher' ? ' · 🧑‍🏫 선생님 화면' : ''}]` : '';
+      regions.push(`## 영역 ${region.id} (${region.title || ''})${scrTag}\n\`\`\`html\n${clipCode(f.html, htmlMax, 'html')}\n\`\`\`\n\`\`\`js\n${clipCode(f.js, jsMax)}\n\`\`\``);
     }
   }
   if (!regions.length) throw new Error('아직 구현된 영역 마크업이 없습니다');
   const screenGuide = multiScreen
     ? `\n다중 화면 앱입니다. 화면 목록: ${screens.map((s) => `${s.id}(${s.title || s.id})`).join(', ')}. 기본 시작 화면은 "${screens[0].id}"입니다.\n다른 화면의 요소를 검증할 때는 반드시 먼저 {"action": "navigate", "selector": "", "value": "화면ID"} 단계를 넣으세요.`
+    : '';
+  // 🧑‍🏫 선생님 화면이 있는 앱: 점검 브라우저는 선생님 모드로 연다는 것을 알려 준다 (학생 입력이 선생님에게 숨겨져 시나리오가 막히던 것)
+  const hasTeacher = screens.some((sc) => sc.audience === 'teacher');
+  const roleGuide = hasTeacher
+    ? `\n- 점검 브라우저는 앱을 🧑‍🏫 선생님 모드로 엽니다(선생님 화면도 모두 열림, html 에 data-role="teacher"). 학생이 하는 흐름(학생 화면의 입력·보고서 쓰기 등, 선생님에게 숨기는 data-student-only 요소)은 테스트 첫 단계에 {"action": "role", "selector": "", "value": "student"} 를 넣고, 선생님 화면을 시험할 때는 그대로 두세요.`
+    : '';
+  const probs = (await readProjectJson(TEST_PROBLEMS_FILE, null))?.items || [];
+  const pastProblems = probs.length
+    ? `\n- 지난번에 만든 점검 순서에서 틀렸던 것입니다. 같은 선택자·같은 실수를 되풀이하지 마세요:\n${probs.map((p) => `  · "${p.name}" ${p.selector ? `(${p.selector}) ` : ''}— ${p.why}`).join('\n')}`
     : '';
   const mustN = brief?.mustHave?.length || 0;
   const targetCount = mustN
@@ -3115,10 +3245,12 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
 중요 규칙:
 - HTML 에 \`hidden\` 속성이나 \`display:none\` 으로 처음부터 숨겨진 요소(닫힌 모달, 조건부 타이머, 오류 배너 등)에는 사전 동작(클릭·입력) 없이 \`expectVisible\` 을 걸지 마세요.
 - 화면에 즉시 표시되는 요소이거나, 앞선 \`click\`/\`type\` 동작으로 표시되는 요소만 \`expectVisible\` 로 검증하세요.
-- 테스트는 하나씩 따로, 저장된 자료가 하나도 없는 처음 연 앱에서 시작합니다(앞 테스트가 넣은 자료는 남지 않음). 자료가 필요하면 그 테스트 안에서 먼저 넣으세요.${screenGuide}${depthGuide}
+- 테스트는 하나씩 따로, 저장된 자료가 하나도 없는 처음 연 앱에서 시작합니다(앞 테스트가 넣은 자료는 남지 않음). 자료가 필요하면 그 테스트 안에서 먼저 넣으세요.
+- 스크립트가 나중에 만드는 요소(표의 줄·목록 칸처럼 위 HTML 에 없는 #…-0 같은 id)는 그 요소를 만드는 단계(예시 자료 넣기·추가 버튼) 뒤에만 쓰고, 되도록 위 HTML 에 있는 부모 id 와 구조 선택자로 찾으세요.${roleGuide}${pastProblems}${screenGuide}${depthGuide}
 
 사용 가능한 action:
-- "navigate": 다중 화면 앱에서 value 에 적힌 화면 ID 로 이동 (selector: "", value: "화면ID")
+- "navigate": 다중 화면 앱에서 value 에 적힌 화면 ID 로 이동 (selector: "", value: "화면ID")${hasTeacher ? `
+- "role": 학생·선생님으로 바꿔 보기 (selector: "", value: "student" 또는 "teacher")` : ''}
 - "click": selector 클릭 (value: "")
 - "type": selector 입력칸에 value 입력
 - "wait": value 밀리초 대기 (예: "200")
@@ -3154,8 +3286,17 @@ app.post('/api/verify', wrap(async (req, res) => {
     focus = { changed: f.regions, modules: f.modules, regions: relatedRegions(map, f.regions, { modules: f.modules, direction: 'out' }), total: Object.keys(map.regions).length };
     if (!focus.regions.length) focus = null;
   }
-  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, ...(focus ? { focus: focus.regions, viewports: false } : {}) });
+  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, ...(focus ? { focus: focus.regions, viewports: false, changed: focus.changed } : {}) });
   if (focus) report.focus = focus;
+  await rememberTestProblems(report);
+  // 바꾼 칸의 옛 값을 기다리던 점검 순서는 빼 둔다 (다음 ✅ 점검 시작 때 새로 짬). 그대로 두면 고칠 때마다 헛실패
+  const stale = (report.browser?.testResults || []).filter((t) => t.staleExpect).map((t) => t.name);
+  if (stale.length) {
+    const tests = await project.readTests();
+    await project.writeTests(tests.filter((t) => !stale.includes(t.name)));
+    report.staleTestsDropped = stale;
+    logger.event('tests-stale-expect', { dropped: stale, changed: focus?.changed || [] });
+  }
   await attachFieldErrors(report);
   logger.event('verify', { ok: report.ok, syntaxErrors: report.syntaxErrors.length, connectionIssues: report.connectionIssues.length, runtimeErrors: report.browser?.runtimeErrors?.length || 0 });
   const tests = report.browser?.testResults || [];
@@ -3212,6 +3353,7 @@ app.post('/api/regions/:id/pending/apply', wrap(async (req, res) => {
   const changed = ['html', 'css', 'js'].filter((k) => p.files[k] !== saved[k]);
   await project.writeRegion(id, Object.fromEntries(changed.map((k) => [k, p.files[k]])));
   await project.clearPending(id);
+  for (const r of pendingRequests(p)) await project.appendLog(id, r); // 적용한 때에야 "반영된 요청"이 된다
   logger.event('ai-saved', { region: id, files: changed, reviewed: true });
   await dropStaleTests(id, saved);
   await project.markFieldErrorsFixed(id).catch(() => {});

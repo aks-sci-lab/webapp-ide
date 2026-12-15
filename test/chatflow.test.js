@@ -226,7 +226,8 @@ test('브라우저: 계획 카드는 실행한 뒤 "✓ 실행했어요"로 바�
     const page = await (await browser.newContext({ viewport: { width: 1366, height: 768 } })).newPage();
     await page.goto(srv.base, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('.cf-resume').count(), 0, '다 만든 앱에는 안내가 없다');
-    const idle = () => page.waitForFunction(() => !document.querySelector('#btnPreviewPromptRun')?.disabled && document.querySelector('#plStateBadge')?.textContent === '대기 중', null, { timeout: 90000 });
+    // 할 일이 끝난 표시: 실행을 기다리는 계획이 있으면 "대기 중" 이 아니라 "🙋 계획 확인 기다림" (끝난 줄 알고 승인을 늦게 누르지 않게)
+    const idle = () => page.waitForFunction(() => !document.querySelector('#btnPreviewPromptRun')?.disabled && /^(대기 중|🙋 계획 확인 기다림)$/.test(document.querySelector('#plStateBadge')?.textContent || ''), null, { timeout: 90000 });
 
     // 여러 칸을 고치는 요청 → 계획 카드 (왜 묻는지 첫 줄)
     await page.fill('#previewPromptInput', '버튼을 크게 해줘');
@@ -234,12 +235,14 @@ test('브라우저: 계획 카드는 실행한 뒤 "✓ 실행했어요"로 바�
     const runBtn = page.locator('#plLiveLog .pl-opt-btn', { hasText: '이 계획대로 실행' });
     await runBtn.waitFor({ timeout: 60000 });
     await idle();
+    assert.equal(await page.locator('#plStateBadge').innerText(), '🙋 계획 확인 기다림', '계획을 기다리는 동안은 "대기 중" 이 아니다');
     assert.match(await page.locator('#plLiveLog .pl-item.ai').last().innerText(), /여러 칸을 함께 고쳐야 해서 먼저 계획을 보여 드려요/);
     assert.equal(await page.locator('#plLiveLog .pl-opt-btn', { hasText: '다음부터는 묻지 않고 바로 실행' }).count(), 1);
     await runBtn.click();
     await page.waitForSelector('#plLiveLog [data-plan-state="ran"]', { timeout: 120000 });
     await page.waitForSelector('#plLiveLog [data-pl-check]', { timeout: 120000 });
     await idle();
+    assert.equal(await page.locator('#plStateBadge').innerText(), '대기 중', '실행한 뒤에는 대기 중');
     assert.equal(await runBtn.count(), 0, '실행한 계획은 누르는 단추가 없다');
     assert.match(await page.locator('#plLiveLog [data-plan-state="ran"]').innerText(), /✓ 실행했어요/);
     assert.match(await page.locator('#plLiveLog .pl-item:has([data-pl-check])').last().innerText(), /고친 뒤 점검/);

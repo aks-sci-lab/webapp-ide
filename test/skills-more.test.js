@@ -201,6 +201,55 @@ test('timer: stopwatch precision, ms/seconds, stop·lap events, lap target, inde
   assert.notEqual(a, b);
 });
 
+test('timer: 같은 칸에 다시 mount 하면 앞 시계는 조용히 치우고(단추 하나에 시계 하나), 같은 id 면 돌던 시계를 이어서 그린다', () => {
+  let now = 0;
+  const queue = [];
+  const performance = { now: () => now };
+  const { app } = sandbox(['timer'], { performance, setTimeout: (fn, ms) => { queue.push({ fn, at: now + ms }); return queue.length; }, clearTimeout: () => {} });
+  // 아주 작은 가짜 칸: 단추 처리(click)를 세고, '시작' 누르기를 흉내 낸다
+  const fakeEl = () => {
+    const handlers = new Set(), parts = {};
+    return {
+      handlers,
+      set innerHTML(v) { this._html = v; for (const k of Object.keys(parts)) delete parts[k]; },
+      get innerHTML() { return this._html; },
+      querySelector(sel) { return (parts[sel] ||= { textContent: '', disabled: false, classList: { toggle() {} } }); },
+      addEventListener(type, fn) { if (type === 'click') handlers.add(fn); },
+      removeEventListener(type, fn) { if (type === 'click') handlers.delete(fn); },
+      press(t) { const ev = { target: { closest: () => ({ dataset: { t } }) } }; for (const h of [...handlers]) h(ev); },
+    };
+  };
+  const starts = [];
+  app.on('timer:start', (i) => starts.push(i.id));
+  const el = fakeEl();
+  const t1 = app.timer.mount(el, { seconds: 60, sound: false });
+  const t2 = app.timer.mount(el, { seconds: 120, sound: false });
+  assert.notEqual(t1, t2);
+  assert.equal(el.handlers.size, 1, '단추 처리는 하나만');
+  el.press('toggle');
+  assert.deepEqual(starts, [t2.id], '보이지 않는 앞 시계는 돌지 않음');
+  assert.equal(t1.running, false);
+  assert.equal(app.timer.get(t1.id), null, '앞 시계는 목록에서 빠짐');
+  assert.equal(t2.running, true);
+  // 같은 id 로 다시 그리기: 시간이 이어진다
+  const el2 = fakeEl();
+  const s1 = app.timer.mount(el2, { id: '단계', seconds: 300, sound: false });
+  s1.start(); now += 5000;
+  const s2 = app.timer.mount(el2, { id: '단계', seconds: 300, sound: false });
+  assert.equal(s2, s1, '같은 시계');
+  assert.equal(s2.running, true);
+  assert.equal(Math.round(s2.remaining), 295);
+  assert.equal(el2.handlers.size, 1);
+  el2.press('toggle');
+  assert.equal(s2.running, false, '한 번 누르면 한 번만 멈춤');
+  // 듣기 그만
+  const seen = [];
+  const fn = (type) => seen.push(type);
+  s2.on(fn); s2.start(); s2.off(fn); s2.pause();
+  assert.equal(seen[0], 'start');
+  assert.ok(!seen.includes('pause') && !seen.includes('stop'), seen.join());
+});
+
 test('sheets: share links become CSV links, reads parse, writes queue offline and flush later', async () => {
   const calls = [];
   let online = true;

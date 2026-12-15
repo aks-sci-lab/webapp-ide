@@ -27,6 +27,17 @@ test('skeleton: normalizeParts drops unknown kinds, clamps numbers, splits strin
   assert.equal(normalizeParts('not a list').length, 0);
 });
 
+test('skeleton: 강조 카드 단추 — AI 가 고른 뼈대에는 할 일 없는 기본 단추를 채우지 않고, 사람이 비운 단추도 그대로', () => {
+  const [ai] = normalizeParts([{ t: 'hero', text: '진자의 주기', sub: '실 길이와 주기' }], 'ai');
+  assert.equal(ai.items, undefined, 'AI 뼈대: 바로가기 단추 없음');
+  const [me] = normalizeParts([{ t: 'hero', text: '큰 글씨' }], 'me');
+  assert.deepEqual(me.items, ['바로가기'], '사람이 새로 넣은 부품은 기본 모양 그대로');
+  const [cleared] = normalizeParts([{ t: 'hero', text: '큰 글씨', items: [] }], 'me');
+  assert.equal(cleared.items, undefined, '사람이 일부러 비운 단추는 다시 생기지 않음');
+  const [kept] = normalizeParts([{ t: 'hero', text: '오늘 실험', items: ['측정하러 가기'] }], 'ai');
+  assert.deepEqual(kept.items, ['측정하러 가기']);
+});
+
 test('skeleton: every drawer kind renders and escapes user text', () => {
   for (const t of DRAWER_KINDS) {
     assert.ok(PART_KINDS[t], t);

@@ -79,7 +79,7 @@ export function postCheckLine(report, { quick = false } = {}) {
   const counts = report ? hooks.countIssues?.(report) : null;
   const names = (report?.focus?.regions || []).map((id) => hooks.regionTitle?.(id) || id);
   const where = names.length ? (names.length > 3 ? `${names.slice(0, 3).join(', ')} 등 ${names.length}칸` : names.join(', ')) : '';
-  const line = checkLine(counts, { where, quick });
+  const line = checkLine(counts, { where, quick, stale: (report?.staleTestsDropped || []).length });
   hooks.pushActivity?.(line.kind, line.text);
   return line;
 }

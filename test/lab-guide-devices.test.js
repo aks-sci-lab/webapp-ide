@@ -52,3 +52,17 @@ test('AI 채팅은 보고서 화면에, 센서는 측정 화면에 (칠판 화�
   assert.ok(!spec.screens[0].items.some((it) => it.module && it.module !== 'timer'), '칠판 화면에는 타이머 말고 모듈 줄이 없음');
   assert.equal(where('timer'), 'board', '타이머는 칠판 수업 화면에');
 });
+
+// 2026-12-14 센서 수업 5개 시뮬레이션: https 주소가 있어야 휴대폰에서 센서가 켜진다는 것을 다 만든 뒤 내보내기 창에서야 알았다
+test('길잡이: 휴대폰 센서·블루투스를 고르면 나눠 주기 안내(https·아이폰 블루투스)가 바로 나온다', async () => {
+  const { deviceNotices } = await import('../public/guide.js');
+  assert.deepEqual(deviceNotices({ measure: ['type', 'repeat'], use: ['groupPhone'] }), [], '손으로 적기만 하면 안내 없음');
+  const cam = deviceNotices({ measure: ['camera'], use: ['groupPhone'] });
+  assert.deepEqual(cam.map((n) => n.id), ['https']);
+  assert.match(cam[0].text, /https 주소/);
+  assert.match(cam[0].text, /📲 나눠 주기/);
+  const ble = deviceNotices({ measure: ['sensor'], use: ['tablet'] });
+  assert.deepEqual(ble.map((n) => n.id), ['https', 'ios']);
+  assert.match(ble[1].text, /아이폰·아이패드/);
+  assert.deepEqual(deviceNotices({ measure: ['sensor'], use: ['teacher'] }).map((n) => n.id), ['ios'], '선생님 컴퓨터만 쓰면 https 안내는 없이');
+});

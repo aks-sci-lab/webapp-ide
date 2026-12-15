@@ -81,3 +81,26 @@ test('다시 점검할 곳은 고친 곳이 보내는 쪽만 (값을 주는 쪽�
   assert.deepEqual(relatedRegions(map, ['table']).sort(), ['check', 'table'], 'AI 에게는 주고받는 곳 모두');
   assert.deepEqual(relatedRegions(map, ['check'], { direction: 'out' }).sort(), ['check', 'table']);
 });
+
+test('기능 지도: 요청서 항목은 칸 이름이 맞는 칸에 — 지시가 긴 칠판 칸이 다른 칸 항목을 끌어가지 않는다', () => {
+  const lay = {
+    name: '진자',
+    screens: [
+      { id: 'board', title: '수업 화면(칠판)', grid: { cols: 12, rows: 12 }, regions: [{ id: 'board-steps', title: '수업 단계와 타이머', x: 0, y: 0, w: 4, h: 12 }, { id: 'board-results', title: '모둠 결과 모아 보기', x: 4, y: 0, w: 8, h: 12 }] },
+      { id: 'graph', title: '그래프', grid: { cols: 12, rows: 12 }, regions: [{ id: 'graph-charts', title: '주기²-길이 그래프', x: 0, y: 0, w: 12, h: 12 }] },
+    ],
+  };
+  const fl = {
+    'board-steps': { html: '<div><h2>수업 단계</h2></div>', js: '', prompt: '수업 단계: 도입 → 측정(모둠마다 주기 재기, 결과 표에 적기) → 정리(모둠 결과 비교, 그래프 보기, 오차 이야기) → 보고서 제출. 단계마다 타이머' },
+    'board-results': { html: '<div><h2>모둠 결과</h2></div>', js: '', prompt: '모은 결과' },
+    'graph-charts': { html: '<div><h2>그래프</h2></div>', js: '', prompt: '그래프' },
+  };
+  const sp = { screens: [
+    { id: 'board', title: '수업 화면(칠판)', items: [{ id: 'x', text: '모둠 결과 모아 보기: 칠판에 모으기로 들어온 모둠의 주기·오차를 표와 그래프로 비교' }] },
+    { id: 'graph', title: '그래프', items: [{ id: 'y', text: '모둠마다 다른 색으로 한 그래프에 겹쳐 비교' }] },
+  ] };
+  const map = buildFeatureMap({ layout: lay, files: fl, modules: [], spec: sp });
+  assert.deepEqual(map.regions['board-results'].items.map((i) => i.id), ['x']);
+  assert.deepEqual(map.regions['graph-charts'].items.map((i) => i.id), ['y']);
+  assert.deepEqual(map.regions['board-steps'].items, []);
+});

@@ -237,6 +237,17 @@ test('제작기 서버: 교실 모드를 켜면 학생 질문을 이 컴퓨터�
     const st = (await api('GET', '/api/class-relay')).data;
     assert.equal(st.stats.asked, 1);
     assert.equal(st.log[0].who, '1모둠');
+    assert.match(st.log[0].answer, /마찰 때문에/, '선생님 판에 AI 답도 보임');
+    assert.deepEqual(st.boards, []);
+    // 모둠이 낸 결과: 칠판 목록 → 칠판 하나 펼치기 → 끄기 전에 모두 받기
+    const sub = await fetch(`http://${addr}:${CLASS_PORT}/class/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: on.code, device: 'tab1', who: '1모둠', board: 'reports', data: { 결론: '마찰이 클수록 가속도가 작다' } }) });
+    assert.equal(sub.status, 200);
+    assert.deepEqual((await api('GET', '/api/class-relay')).data.boards.map((b) => [b.name, b.count]), [['reports', 1]]);
+    const one = (await api('GET', '/api/class-relay?board=reports')).data;
+    assert.equal(one.items[0].data.결론, '마찰이 클수록 가속도가 작다');
+    const full = (await api('GET', '/api/class-relay?all=1')).data;
+    assert.equal(full.log.length, 1);
+    assert.equal(full.results[0].items[0].who, '1모둠');
     // 수업 중에 선생님이 제작기에서 다른 프로젝트를 열어도 학생 질문에는 계속 답한다
     // (교실 모드를 켠 요청의 "그때 열려 있던 프로젝트" 를 학생 질문에 잘못 적용하지 않는다)
     assert.equal((await api('POST', '/api/projects', { name: '수업 중에 연 앱' })).status, 200);
@@ -252,4 +263,62 @@ test('제작기 서버: 교실 모드를 켜면 학생 질문을 이 컴퓨터�
     ai.server.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+// ── 센서 실험 수업 시뮬레이션(2026-12-15)에서 드러난 것: 연결된 기기 0대, 질문 잘림·앱 요청 섞임, 답 안 보임, 긴 글 끝 잘림 ──
+test('중계: 코드를 넣고 [연결] 한 기기·칠판 화면도 세고, 학생 질문과 앱 평가 요청을 나누고, AI 답을 남긴다', async () => {
+  const r = await start({ ask: async ({ messages }) => '답: ' + messages.at(-1).content.slice(-10) });
+  const base = `http://127.0.0.1:${r.port}`;
+  try {
+    assert.equal(r.stats().devices, 0);
+    assert.equal((await fetch(`${base}/class/hello?code=${r.code}&device=stu1`)).status, 200);
+    assert.equal((await fetch(`${base}/class/hello?code=${r.code}&device=board1&role=board`)).status, 200);
+    assert.equal((await fetch(`${base}/class/hello?code=${r.code}`)).status, 200, '기기 번호 없이 묻는 옛 앱도 됨');
+    let s = r.stats();
+    assert.equal(s.devices, 2, '질문·결과를 내기 전에도 연결한 기기를 셈 (기기 번호가 없는 옛 앱은 질문할 때 셈)');
+    assert.equal(s.boardScreens, 1);
+    // 칠판 화면은 결과를 읽을 때도 "보는 중" 으로 셈
+    assert.equal((await fetch(`${base}/class/board?code=${r.code}&board=results&device=board2`)).status, 200);
+    assert.equal(r.stats().boardScreens, 2);
+    const long = '학생이 친 질문입니다. '.repeat(120);
+    assert.equal((await post(r, q(r, long, { kind: 'chat', who: '1모둠', device: 'stu1' }))).status, 200);
+    assert.equal((await post(r, q(r, '<자료>\n보고서 글\n</자료>\n점수를 매기세요', { kind: 'app', device: 'stu1' }))).status, 200);
+    assert.equal((await post(r, q(r, '옛 앱 질문', { device: 'stu1' }))).status, 200);
+    s = r.stats();
+    assert.equal(s.asked, 3);
+    assert.equal(s.chat, 2, '종류 없는 옛 앱 질문은 학생 질문으로');
+    assert.equal(s.app, 1);
+    const log = r.log();
+    assert.equal(log[0].kind, 'chat');
+    assert.ok(log[0].ask.length > 1000, '160자에서 자르지 않음');
+    assert.match(log[0].ask, /…\(뒤 생략\)$/, '너무 길면 줄였다고 표시');
+    assert.match(log[0].answer, /^답: /, 'AI 답이 남음');
+    assert.equal(log[1].kind, 'app');
+    assert.equal(log[1].ask, '점수를 매기세요', '앱이 붙인 자료 묶음은 빼고 보여 줌');
+  } finally { r.close(); }
+});
+
+test('중계: 너무 긴 대화 글은 끝이 아니라 가운데를 줄인다 (</자료> 닫는 표시와 끝의 질문이 남게)', () => {
+  const text = '<자료>\n' + '가'.repeat(LIMITS.messageChars + 500) + '\n</자료>\n이 보고서를 평가해 주세요';
+  const v = checkAsk({ messages: [{ role: 'user', content: text }] }).value;
+  const got = v.messages[0].content;
+  assert.ok(got.length <= LIMITS.messageChars);
+  assert.match(got, /<\/자료>\n이 보고서를 평가해 주세요$/);
+  assert.match(got, /…\(가운데 \d+자 줄임\)…/);
+});
+
+test('중계: 선생님 판에 칠판 목록·낸 결과를 기기 번호 없이 준다', async () => {
+  const r = await start();
+  const base = `http://127.0.0.1:${r.port}`;
+  const submit = (device, who, board, data) => fetch(`${base}/class/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: r.code, device, who, board, data }) });
+  try {
+    assert.equal((await submit('d1', '1모둠', 'results', { 평균: 2.01 })).status, 200);
+    assert.equal((await submit('d2', '2모둠', 'reports', { 결론: '길이가 길수록\n주기가 길다' })).status, 200);
+    assert.deepEqual(r.boards().map((b) => [b.name, b.count]), [['reports', 1], ['results', 1]]);
+    const items = r.boardItems('reports');
+    assert.equal(items[0].who, '2모둠');
+    assert.equal(items[0].data.결론, '길이가 길수록\n주기가 길다');
+    assert.doesNotMatch(JSON.stringify(items), /d2|127\.0\.0\.1/, '기기 번호·주소는 빼고');
+    assert.deepEqual(r.boardItems('없는칠판'), []);
+  } finally { r.close(); }
 });

@@ -78,6 +78,35 @@ test('하네스: 이름·전화번호 가리고 답에서 이름 되돌리기, �
   });
 });
 
+test('ask busy: 기다리는 동안 버튼을 끄고 초를 세며, 그 사이 또 부르면 보내지 않음 · 기록에 어디서 물었는지(src)와 긴 질문', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
+  await withPage(async (page) => {
+    await connect(page, { provider: 'openai', url: 'http://localhost:1234/v1', model: 'local-model' });
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML('beforeend', '<button id="ev" type="button">🧐 내 질문 평가받기</button>');
+      const f = window.fetch;
+      window.fetch = async (...a) => { await new Promise((r) => { window.__release = r; }); return f(...a); };
+      window.__replies.push('좋은 질문이에요');
+      window.__p1 = app.ai.ask('가'.repeat(1500), { busy: '#ev' });
+    });
+    await page.waitForFunction(() => document.querySelector('#ev').disabled && /⏳ AI 가 보는 중… \d+초/.test(document.querySelector('#ev').textContent));
+    const second = await page.evaluate(() => app.ai.ask('또 평가해 줘', { busy: document.querySelector('#ev') }));
+    assert.equal(second.busy, true);
+    assert.equal(second.blocked, true);
+    await page.waitForFunction(() => typeof window.__release === 'function');
+    await page.evaluate(() => window.__release());
+    const r = await page.evaluate(() => window.__p1);
+    assert.equal(r.text, '좋은 질문이에요');
+    const btn = await page.evaluate(() => ({ d: document.querySelector('#ev').disabled, t: document.querySelector('#ev').textContent, b: document.querySelector('#ev').hasAttribute('aria-busy') }));
+    assert.deepEqual(btn, { d: false, t: '🧐 내 질문 평가받기', b: false });
+    assert.equal(await page.evaluate(() => window.__reqs.length), 1, '두 번째는 보내지 않음');
+    const log = await page.evaluate(() => app.ai.log());
+    assert.equal(log.length, 1);
+    assert.equal(log[0].src, 'app');
+    assert.equal(log[0].q.length, 1201);
+    assert.ok(log[0].q.endsWith('…'));
+  });
+});
+
 test('하네스: 명단 모듈 없이 앱이 가진 회원 목록(members)·names 함수의 이름도 가린다', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   await withPage(async (page) => {
     await connect(page, { provider: 'gemini', key: 'k1', model: 'gemini-flash-latest' });

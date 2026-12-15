@@ -132,6 +132,23 @@ test('📱 연습용 진자 + 정해진 시간 재기(measure)', async () => {
   assert.equal(app.motion.state().running, false);
 });
 
+test('📱 연습용 진자: 실 길이를 주면 2π√(L/g) 주기로 흔들리고, practice.length 로 길이를 바꿀 수 있다', async () => {
+  let tick = null;
+  const { app } = makeApp(motion, { extra: { window: { setInterval: (fn) => { tick = fn; return 1; }, clearInterval() {} } } });
+  await app.motion.start({ practice: true, mode: 'pendulum', length: 1.0 });
+  assert.ok(tick, '연습 장치가 돌기 시작');
+  for (let i = 0; i < 120; i++) tick(); // 12초어치 (한 번에 0.1초)
+  let r = app.motion.period();
+  assert.ok(r.ok, r.message);
+  assert.ok(Math.abs(r.period - 2 * Math.PI * Math.sqrt(1 / G)) < 0.05, `길이 1 m → ${r.period}초`);
+  app.motion.practice.length(0.25);
+  for (let i = 0; i < 120; i++) tick();
+  r = app.motion.period();
+  assert.ok(r.ok, r.message);
+  assert.ok(Math.abs(r.period - 2 * Math.PI * Math.sqrt(0.25 / G)) < 0.05, `길이 0.25 m → ${r.period}초`);
+  app.motion.stop();
+});
+
 // ───────── 🎤 소리 ─────────
 test('🎤 소리 높이: 진동수 칸에서 꼭대기를 ±2Hz 로, 잡음만이면 null', () => {
   const { app } = makeApp(sound);
@@ -219,6 +236,33 @@ test('💡 연습용(거리 바꾸기) + 그래프에 실시간 점 더하기(pi
   assert.ok(res.ok);
   assert.ok(Math.abs(res.stats.value.mean - (40 / 0.25 + 20)) < 15, `${res.stats.value.mean}`);
   assert.ok(pts.length >= 5 && pts[0].label === '빛' && pts[0].x === 0);
+  app.light.stop();
+});
+
+test('💡 카메라 어림: 값이 끝에 붙으면 바로 주의, 여러 번 잰 값이 거의 같으면 결과에 warning', async () => {
+  const { app } = makeApp(light);
+  const st = [];
+  app.on('light:status', (d) => st.push(d));
+  await app.light.start({ practice: true, manual: true });
+  let T = 0;
+  const feed = (v, n = 20) => { for (let k = 0; k < n; k++) app.light.__feed((T += 0.1), v, 'camera'); };
+  feed(99.6);
+  assert.equal(app.light.state().phase, 'warn');
+  assert.match(st.at(-1).message, /너무 밝아서/);
+  feed(50);
+  assert.equal(app.light.state().phase, 'ok', '돌아오면 주의를 거둠');
+  const measureAt = async (v) => { const p = app.light.measure(0.5); feed(v, 5); return p; };
+  const r1 = await measureAt(40.2), r2 = await measureAt(40.8);
+  assert.ok(r1.ok && r2.ok && !r1.warning && !r2.warning, '두 번까지는 판단하지 않음');
+  const r3 = await measureAt(41.0);
+  assert.match(r3.warning || '', /거의 같아요 \(40~41\)/);
+  assert.equal(app.light.state().phase, 'warn');
+  const r4 = await measureAt(12);
+  assert.ok(!r4.warning, '값이 크게 바뀌면 주의 없음');
+  assert.equal(app.light.state().phase, 'ok');
+  // 빛 센서(lx)·연습용 값에는 이 주의를 붙이지 않음
+  const r5 = await (async () => { const p = app.light.measure(0.5); for (let k = 0; k < 5; k++) app.light.__feed((T += 0.1), 300, 'sensor'); return p; })();
+  assert.ok(r5.ok && !r5.warning);
   app.light.stop();
 });
 
