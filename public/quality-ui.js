@@ -48,7 +48,8 @@ export async function qualityPolish({ api, rounds = DEFAULT_ROUNDS, runSteps, on
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 // 길잡이 "원하는 대로 됐나요?" 위에 붙는 작은 카드: 설계서 몇 개 중 몇 개 됐는지 + 점수 변화
-export function qualitySummaryHtml(q) {
+// opts.done: 다 만든 뒤(확인 단계)에 부름 — 검토가 한 번도 없으면 "다 만든 뒤 확인해요" 대신 아직 확인 안 했다고 (이어서 만들기는 검토를 건너뜀)
+export function qualitySummaryHtml(q, opts = {}) {
   const reviews = (q?.reviews || []).filter((r) => r && !r.error);
   if (!q?.brief && !reviews.length) return '';
   const total = q?.brief?.mustHave?.length || 0;
@@ -56,10 +57,14 @@ export function qualitySummaryHtml(q) {
   const first = reviews[0];
   const met = last ? last.met.length : 0;
   const trend = reviews.length > 1 && first.avg != null && last.avg != null ? `${first.avg} → ${last.avg}` : last?.avg ?? '';
-  const missing = (last?.missing || []).map((id) => q.brief?.mustHave?.find((m) => m.id === id)?.what).filter(Boolean);
+  const what = (id) => q.brief?.mustHave?.find((m) => m.id === id)?.what;
+  const missing = (last?.missing || []).map(what).filter(Boolean);
+  // 코드에는 있는데 자동 점검으로 확인하지 못한 것 ("아직"이라고 하면 믿을 수 없어서 따로)
+  const unsure = (last?.unsure || []).map(what).filter(Boolean);
   return `<div class="gd-quality-card">
     <b>✨ 꼼꼼하게 만들기</b>
-    <span>${total ? (reviews.length ? `꼭 갖출 것 ${total}가지 가운데 <b>${met}가지</b>를 AI 가 앱에서 확인했어요` : `설계서에 꼭 갖출 것 ${total}가지를 적었어요 · 다 만든 뒤 AI 가 하나씩 확인해요`) : ''}${trend !== '' ? ` · 검토 점수 <b>${esc(trend)}</b>/10` : ''}${reviews.length ? ` · 다듬기 ${reviews.length}번` : ''}</span>
-    ${missing.length ? `<small>아직: ${missing.slice(0, 3).map(esc).join(' / ')}</small>` : ''}
+    <span>${total ? (reviews.length ? `꼭 갖출 것 ${total}가지 가운데 <b>${met}가지</b>를 AI 가 앱에서 확인했어요` : (opts.done ? `설계서에 꼭 갖출 것 ${total}가지를 적었어요 · 아직 AI 가 앱에서 하나씩 확인하지는 않았어요 (✨ 한 번 더 다듬기를 누르면 확인해요)` : `설계서에 꼭 갖출 것 ${total}가지를 적었어요 · 다 만든 뒤 AI 가 하나씩 확인해요`)) : ''}${trend !== '' ? ` · 검토 점수 <b>${esc(trend)}</b>/10` : ''}${reviews.length ? ` · 다듬기 ${reviews.length}번` : ''}</span>
+    ${missing.length ? `<small>아직 안 된 것: ${missing.slice(0, 3).map(esc).join(' / ')}</small>` : ''}
+    ${unsure.length ? `<small>만들어 두었지만 자동 점검으로는 확인하지 못했어요 — 미리보기에서 한 번 눌러 보세요: ${unsure.slice(0, 3).map(esc).join(' / ')}</small>` : ''}
   </div>`;
 }

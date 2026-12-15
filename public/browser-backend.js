@@ -280,6 +280,14 @@ function testRunnerScript(test, index) {
     const test = ${JSON.stringify(test).replace(/</g, '\\u003c')};
     const errors = [];
     window.addEventListener('error', (e) => errors.push(e.message));
+    // 숨은 점검 창에서 앱의 확인 창·알림 창·인쇄·새 창·내려받기가 선생님 화면에 뜨지 않게 (설치판 lib/build.js 의 quietScript 와 같게)
+    try {
+      window.alert = () => {}; window.confirm = () => true; window.prompt = (m, d) => (d == null ? '' : String(d)); window.print = () => {}; window.open = () => null;
+      const isDl = (a) => !!a && (a.hasAttribute('download') || /^(blob|data):/i.test(a.getAttribute('href') || ''));
+      const aClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { if (isDl(this)) return; return aClick.call(this); };
+      document.addEventListener('click', (e) => { const a = e.target && e.target.closest && e.target.closest('a[href]'); if (a && (isDl(a) || !a.getAttribute('href').startsWith('#'))) e.preventDefault(); }, true);
+    } catch {}
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const find = async (sel) => { for (let i = 0; i < 20; i++) { const el = document.querySelector(sel); if (el) return el; await sleep(80); } throw new Error('요소를 찾지 못함: ' + sel); };
     const vis = (el) => !!el && (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : !!(el.offsetWidth || el.offsetHeight));

@@ -177,8 +177,8 @@ export function renderVerifyReport(report, esc, chip) {
 
     ${report.localCompatibility ? `
       <div class="q-group ${report.localCompatibility.canRunLocally ? '' : 'error'}">
-        <b>💻 로컬 단독 실행 판정: ${report.localCompatibility.status === 'local-ready' ? '🟢' : report.localCompatibility.status === 'internet-needed' ? '🟡' : '🔴'} ${esc(report.localCompatibility.label)}</b>
-        ${(report.localCompatibility.issues || []).map((i) => `<div class="q-item">${chip(i.region)}<span class="${i.level === 'error' ? 'err' : ''}">${i.level === 'error' ? '❌' : '⚠'} ${esc(i.detail)}</span><span class="muted">${esc(i.fix)}</span></div>`).join('') || '<div class="q-item"><span class="ok">✓ 서버 API 의존성 없이 HTML 파일 하나로 로컬에서 바로 실행됩니다.</span></div>'}
+        <b>💻 파일 하나로 열 수 있나요: ${report.localCompatibility.status === 'local-ready' ? '🟢' : report.localCompatibility.status === 'internet-needed' ? '🟡' : '🔴'} ${esc(report.localCompatibility.label)}</b>
+        ${(report.localCompatibility.issues || []).map((i) => `<div class="q-item">${chip(i.region)}<span class="${i.level === 'error' ? 'err' : ''}">${i.level === 'error' ? '❌' : '⚠'} ${esc(i.detail)}</span><span class="muted">${esc(i.fix)}</span></div>`).join('') || '<div class="q-item"><span class="ok">✓ 서버 없이 파일 하나로 바로 열려요.</span></div>'}
       </div>` : ''}
 
     ${report.browser?.runtimeErrors?.length ? `

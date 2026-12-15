@@ -7,7 +7,7 @@ import { buildStageList, buildStageIndex } from './chatflow.js';
 import {
   APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
   buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
-  recommendModules, applyModulesToSpec, detectLab, labAnswersFor, labStartAnswers, labUsesSensor, EXTRA_SCREENS, deviceNotices,
+  recommendModules, applyModulesToSpec, detectLab, labAnswersFor, labStartAnswers, labUsesSensor, EXTRA_SCREENS, deviceNotices, ONE_LINER_MAX, detailedRequest, commonAnswersFor,
 } from './guide.js';
 import { LAB_TEMPLATES, labTemplate, detectTemplate, shapeSvg, graphCaption, templateFor } from './lab-templates.js';
 import { understood, understoodInSpec } from './guide-understood.js';
@@ -22,10 +22,17 @@ const G = {
 };
 const skillOf = (id) => SKILLS.find((k) => k.id === id);
 const shortDesc = (d) => String(d || '').split(/(?<=[.。])\s|(?<=니다\.)/)[0].slice(0, 70);
+// 첫 문장만으로는 중요한 것이 안 보이는 기능 (💬 AI 채팅: API 키 없이 이 컴퓨터의 구독 AI 로 잇는 길 — 2026-12-15 앱 5개 시뮬에서 안 보였음)
+const MODULE_SHORT = {
+  aiChat: '앱 화면에 AI 채팅 창. API 키 없이 이 컴퓨터에 로그인된 Claude Code·Gemini CLI 로도 답해요(💻 연결 다리). 학생 기기는 선생님 컴퓨터(교실 모드)로 물어요.',
+  bluetooth: '모둠마다 센서 장치를 블루투스나 USB 선으로 이어 값이 저절로 들어와요. 장치 없을 때 연습용 가짜 장치.',
+};
 let sheet = null;
 let progTimer = null;
 
 const kindOf = (id) => APP_KINDS.find((k) => k.id === id);
+// 새 앱을 만들 때 사람이 직접 지은 이름(한글·띄어쓰기가 든 이름)은 요청서 제목으로 그대로 — AI 가 지은 이름으로 바뀌던 것 (2026-12-15 앱 5개 시뮬)
+const ownName = () => { const n = String(hooks.appName?.() || '').trim(); return n && /[^\x00-\x7F]|\s/.test(n) ? n.slice(0, 40) : ''; };
 const answersSig = () => JSON.stringify([G.kind, G.template, G.oneLiner, G.answers, G.questions.map((q) => q.id)]);
 
 // ───────────── 시트 뼈대 ─────────────
@@ -75,9 +82,9 @@ export function closeSheet() {
   if (!sheet) return;
   sheet.classList.remove('on');
   closePop();
-  setTimeout(() => { if (!sheet.classList.contains('on')) sheet.hidden = true; }, 220);
+  // 시작 카드는 시트가 정말 숨은 뒤에 다시 그린다 (바로 부르면 아직 시트가 보이는 줄 알고 카드를 숨겨, ✕ 뒤에 빈 화면이 남았다 — 2026-12-15 앱 5개 시뮬)
+  setTimeout(() => { if (!sheet.classList.contains('on')) sheet.hidden = true; updateStartCard(); }, 220);
   document.body.classList.remove('gd-docked');
-  updateStartCard();
   setTimeout(() => hooks.onSheet?.(), 240);
 }
 
@@ -227,7 +234,8 @@ function renderKind() {
       <div class="gd-kinds">${APP_KINDS.map((x) => `<button type="button" class="gd-kind ${x.id === G.kind ? 'on' : ''}" data-kind="${x.id}">
         <span class="gd-kind-ic">${x.icon}</span><b>${esc(x.title)}</b>${x.example ? `<small>${esc(x.example)}</small>` : '<small>한 줄로 적어 주면 AI 가 질문을 골라요</small>'}</button>`).join('')}</div>
       <label class="gd-field"><span>${G.kind === 'custom' ? '어떤 앱인지 한 줄로 적어 주세요' : '덧붙일 말 (안 적어도 돼요)'}</span>
-        <textarea data-gd-in="oneLiner" rows="2" maxlength="400" placeholder="${esc(G.kind === 'custom' ? '예) 작은 카페 주문과 재고 관리, 우리 집 가계부, 동호회 예약…' : k?.example || '')}">${esc(G.oneLiner)}</textarea></label>
+        <textarea data-gd-in="oneLiner" rows="${G.oneLiner.length > 120 || G.oneLiner.includes('\n') ? 6 : 2}" maxlength="${ONE_LINER_MAX}" placeholder="${esc(G.kind === 'custom' ? '예) 작은 카페 주문과 재고 관리, 우리 집 가계부, 동호회 예약…' : k?.example || '')}">${esc(G.oneLiner)}</textarea>
+        <small class="gd-count" ${G.oneLiner.length > 300 ? '' : 'hidden'}>${G.oneLiner.length} / ${ONE_LINER_MAX}자 · 길게 적어도 빠짐없이 요청서에 넘어가요</small></label>
       ${G.kind === 'custom' ? `<div class="gd-labhint" ${detectLab(G.oneLiner) ? '' : 'hidden'}><span>🧪 과학 실험 수업 앱 같아요. 측정·그래프·안전 점검에 맞춘 질문으로 물어볼까요?</span>
         <button type="button" class="gd-btn" data-gd="toLab">실험 수업으로</button></div>` : ''}
       ${G.kind === 'custom' ? `<div class="gd-ideas"><span>눌러서 채우기</span>${IDEA_EXAMPLES.map((x, i) => `<button type="button" class="gd-idea" data-idea="${i}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>` : ''}`,
@@ -307,7 +315,7 @@ async function pickTemplate(id) {
     // 틀이 없으면 무슨 실험인지 먼저 묻는다 (처음 화면에 적지 않았을 때만). 안 적어도 넘어갈 수 있다
     if ((G.oneLiner || '').trim().length < 6) {
       const r = await pop({ title: '어떤 실험인가요?', sub: '무엇을 바꾸며 무엇을 재는지 한두 줄로 적어 주세요. 요청서와 앱이 이 실험에 맞게 만들어져요.', input: { long: true, value: G.oneLiner || '', placeholder: '예) 중화 반응: 묽은 염산 20 mL 에 수산화 나트륨 수용액을 2 mL 씩 넣으며 온도 재기' }, okLabel: '다음', cancelLabel: '나중에 적을게요' });
-      if (r?.ok && r.text) G.oneLiner = r.text.replace(/\s*\n+\s*/g, ' ').slice(0, 400);
+      if (r?.ok && r.text) G.oneLiner = r.text.trim().slice(0, ONE_LINER_MAX);
     }
     G.template = '';
     G.tplPicked = true;
@@ -333,7 +341,7 @@ function startTemplate() {
 
 // 휴대폰·태블릿 센서·블루투스를 고르면: 학생에게 줄 때 https 주소가 필요하다는 것, 아이폰·아이패드는 블루투스가 안 된다는 것을 바로 알린다
 function deviceNoticeHtml(where = 'question') {
-  const list = deviceNotices(G.answers || {});
+  const list = deviceNotices(G.answers || {}, G.oneLiner);
   if (!list.length) return '';
   return `<div class="gd-dnote gd-devnote" data-where="${where}">${where === 'spec' ? '<b>학생에게 나눠 줄 때 알아 둘 점</b>' : ''}${list.map((n) => `<p>${esc(n.text)}</p>`).join('')}</div>`;
 }
@@ -365,16 +373,23 @@ function renderModules() {
   const list = [...SKILLS].sort((a, b) => Number(rec.has(b.id)) - Number(rec.has(a.id)));
   return {
     body: `<p class="gd-lead">앱에 바로 끼워 넣을 수 있는 기능이에요. <b>추천</b>은 미리 골라 두었어요. 눌러서 더하거나 빼 주세요. 나중에 대화창에서 "AI 채팅 빼 줘"처럼 말해도 돼요.</p>
-      <div class="gd-mods">${list.map((k) => `<button type="button" class="gd-mod ${on.has(k.id) ? 'on' : ''}" data-mod="${esc(k.id)}" aria-pressed="${on.has(k.id)}">
+      <div class="gd-mods">${list.map((k) => `<button type="button" class="gd-mod ${on.has(k.id) ? 'on' : ''}" data-mod="${esc(k.id)}" aria-pressed="${on.has(k.id)}" title="${esc(k.desc || '')}">
         <span class="gd-mod-ic">${esc(k.icon)}</span>
-        <span class="gd-mod-t"><b>${esc(k.title)}</b>${rec.has(k.id) ? '<em>추천</em>' : ''}<small>${esc(shortDesc(k.desc))}</small></span>
+        <span class="gd-mod-t"><b>${esc(k.title)}</b>${rec.has(k.id) ? '<em>추천</em>' : ''}<small>${esc(MODULE_SHORT[k.id] || shortDesc(k.desc))}</small></span>
         <span class="gd-mod-check">${on.has(k.id) ? '✓' : '＋'}</span>
       </button>`).join('')}</div>`,
     foot: `<span class="gd-foot-note">${on.size}개 넣기</span><button type="button" class="gd-btn primary wide" data-gd="toDesign">다음: 디자인</button>`,
   };
 }
 
-function mockHtml(design, spec) {
+// 휴대폰 없이 컴퓨터·전자칠판에서 쓰는 앱이면 미리 그림도 넓은 화면 모양으로 (예전에는 늘 휴대폰 모양)
+function bigScreenApp() {
+  const dev = G.answers.device || [];
+  const use = G.answers.use || [];
+  if (dev.includes('phone') || use.includes('groupPhone')) return false;
+  return dev.some((x) => x === 'tv' || x === 'pc') || use.some((x) => x === 'board' || x === 'teacher' || x === 'tablet');
+}
+function mockHtml(design, spec, wide = false) {
   const d = normalizeDesign(design);
   const t = designTokens(d);
   const style = Object.entries(t).map(([k, v]) => `${k}:${v}`).join(';');
@@ -384,7 +399,7 @@ function mockHtml(design, spec) {
   const screens = [all[first], ...all.filter((_, i) => i !== first)];
   const items = (screens[0].items || []).slice(0, 3);
   const tabs = all.map((s, i) => `<span class="${i === first ? 'on' : ''}">${EXTRA_SCREENS[s.id]?.teacher ? '🧑‍🏫 ' : ''}${esc(s.title)}</span>`).join('');
-  return `<div class="gd-mock nav-${d.nav}" style="${esc(style)}">
+  return `<div class="gd-mock nav-${d.nav}${wide ? ' wide' : ''}" style="${esc(style)}" ${wide ? 'title="컴퓨터·전자칠판 화면 모양"' : ''}>
     <div class="gd-mock-top">${esc(spec?.title || '내 앱')}</div>
     ${d.nav === 'top' ? `<div class="gd-mock-tabs">${tabs}</div>` : ''}
     <div class="gd-mock-mid">
@@ -402,12 +417,12 @@ function mockHtml(design, spec) {
 
 function renderDesign() {
   const d = normalizeDesign(G.design || {});
-  const specForMock = G.spec || buildSpec({ kind: G.kind, template: G.kind === 'lab' ? G.template : '', oneLiner: G.oneLiner, answers: G.answers, questions: G.questions, design: d, title: G.ai?.title, screens: G.ai?.screens, purpose: G.ai?.purpose });
+  const specForMock = G.spec || buildSpec({ kind: G.kind, template: G.kind === 'lab' ? G.template : '', oneLiner: G.oneLiner, answers: G.answers, questions: G.questions, design: d, title: ownName() || G.ai?.title, screens: G.ai?.screens, purpose: G.ai?.purpose });
   const row = (key, label, list, cell) => `<div class="gd-drow"><span class="gd-dlabel">${label}</span><div class="gd-dopts">${list.map((x) => `<button type="button" class="gd-dopt ${d[key] === x.id ? 'on' : ''}" data-design="${key}:${x.id}" aria-pressed="${d[key] === x.id}">${cell(x)}</button>`).join('')}</div></div>`;
   return {
     body: `<p class="gd-lead">${G.designOnly ? '고르면 바로 아래 그림이 바뀌어요. "바로 적용"을 누르면 앱에도 바로 바뀌어요(AI 없이).' : '눌러 보면 아래 그림이 바로 바뀌어요. 마음에 드는 걸로 골라 주세요.'}</p>
-      <div class="gd-mock-wrap">${mockHtml(d, specForMock)}</div>
-      ${specForMock.screens.length > 1 ? `<p class="gd-mock-screens"><b>화면 ${specForMock.screens.length}개</b>${specForMock.screens.map((sc) => `<span>${EXTRA_SCREENS[sc.id]?.teacher ? '🧑‍🏫 ' : ''}${esc(sc.title)}</span>`).join('')}</p>` : ''}
+      <div class="gd-mock-wrap">${mockHtml(d, specForMock, bigScreenApp())}</div>
+      ${specForMock.screens.length > 1 ? `<p class="gd-mock-screens"><b>${d.nav === 'one' ? `한 화면에 ${specForMock.screens.length}묶음` : `화면 ${specForMock.screens.length}개`}</b>${specForMock.screens.map((sc) => `<span>${EXTRA_SCREENS[sc.id]?.teacher ? '🧑‍🏫 ' : ''}${esc(sc.title)}</span>`).join('')}</p>` : ''}
       ${row('mood', '분위기', DESIGN_MOODS, (x) => `<span class="gd-sw" style="background:${x.tokens['--bg']};border-color:${x.tokens['--border']}"><i style="background:${x.tokens['--primary']}"></i></span>${esc(x.label)}`)}
       ${row('size', '글씨', DESIGN_SIZES, (x) => `<span class="gd-aa" style="font-size:${Math.round(x.px * 0.9)}px">가</span>${esc(x.label)}`)}
       ${specForMock.screens.some((sc) => EXTRA_SCREENS[sc.id]?.teacher) ? '<p class="gd-dnote">🧑‍🏫 전자칠판에 띄우는 수업 화면은 큰 화면에 맞춰 저절로 아주 크게 보여요. 여기서 고르는 글씨는 <b>학생 화면</b>에 쓰여요.</p>' : ''}
@@ -425,7 +440,9 @@ function renderSpec() {
   return {
     body: `<p class="gd-lead">고른 내용을 쉬운 말 요청서로 정리했어요. 기능 카드를 <b>꾹 눌러 끌면</b> 순서나 화면을 옮길 수 있고, <b>누르면</b> 고치거나 뺄 수 있어요.</p>
       <button type="button" class="gd-spec-title" data-gd="renameApp"><span>앱 이름</span><b>${esc(s.title)}</b><i>✏️</i></button>
-      ${s.oneLiner ? `<p class="gd-quote">“${esc(s.oneLiner)}”</p>` : ''}
+      ${s.oneLiner ? (s.oneLiner.length > 240
+        ? `<details class="gd-quote"><summary>“${esc(s.oneLiner.slice(0, 200))}…” <small>(처음 적은 말 ${s.oneLiner.length}자 모두 보기)</small></summary><p>${esc(s.oneLiner)}</p></details>`
+        : `<p class="gd-quote">“${esc(s.oneLiner)}”</p>`) : ''}
       ${understoodHtml(s)}
       ${G.missingBusy ? '<p class="gd-missing-wait"><span class="gd-spin"></span> 처음 적으신 말에서 빠진 것이 없는지 보는 중…</p>' : ''}
       ${G.missing?.length ? `<div class="gd-missing"><b>💡 처음 적으신 말에 있는데 요청서에 빠진 것 같아요</b>
@@ -444,7 +461,7 @@ function renderSpec() {
       ${deviceNoticeHtml('spec')}
       ${s.notes.length ? `<div class="gd-notes"><b>알아 둘 점</b>${s.notes.map((n, i) => `<div class="gd-note"><span>${esc(n)}</span><button type="button" class="gd-mini" data-gd="noteDel" data-i="${i}" aria-label="빼기">✕</button></div>`).join('')}</div>` : ''}
       <div class="gd-design-sum" data-gd="editDesign" role="button" tabindex="0">${mockHtml(s.design, s)}<span>🎨 디자인 다시 고르기</span></div>`,
-    foot: `<button type="button" class="gd-quality-toggle ${qualityOn() ? 'on' : ''}" data-gd="toggleQuality" aria-pressed="${qualityOn()}" title="전문가 설계서를 먼저 쓰고, 다 만든 뒤 앱 전체를 보며 두 번 더 다듬어요. 시간이 2배쯤 걸려요.">${qualityOn() ? '☑' : '☐'} 꼼꼼하게<small>설계서·다듬기</small></button><span class="gd-foot-note">화면 ${s.screens.length}개 · 기능 ${total}개</span><button type="button" class="gd-btn primary wide" data-gd="build">${G.missingBusy ? '빠진 것 확인 중… (기다리지 않고 만들기)' : '✨ 이대로 만들기'}</button>`,
+    foot: `<button type="button" class="gd-quality-toggle ${qualityOn() ? 'on' : ''}" data-gd="toggleQuality" aria-pressed="${qualityOn()}" title="전문가 설계서를 먼저 쓰고, 다 만든 뒤 앱 전체를 보며 두 번 더 다듬어요. 시간이 2배쯤 걸려요.">${qualityOn() ? '☑' : '☐'} 꼼꼼하게<small>설계서·다듬기</small></button><span class="gd-foot-note">${normalizeDesign(s.design).nav === 'one' && s.screens.length > 1 ? '한 화면에 모두' : `화면 ${s.screens.length}개`} · 기능 ${total}개</span><button type="button" class="gd-btn primary wide" data-gd="build">${G.missingBusy ? '빠진 것 확인 중… (기다리지 않고 만들기)' : '✨ 이대로 만들기'}</button>`,
   };
 }
 
@@ -470,7 +487,7 @@ function renderBuild() {
   const li = buildStageIndex(rawLabel);
   const head = li >= 0 && li < list.at ? `${list.items[list.at].text.replace(/ · 칸.*$/, '')} · ${rawLabel.replace(/^(제작 중|만드는 중|만들기)\s*[·:]?\s*/, '')}` : rawLabel;
   return {
-    body: `<div class="gd-wait"><span class="gd-spin"></span><b>${esc(head)}</b>${pct !== null ? `<div class="gd-progress big"><i style="width:${pct}%"></i></div>` : ''}<p>${p.elapsedSec ? `${p.elapsedSec}초 지났어요. ` : ''}몇 분 걸려요. 창을 닫지 말고 기다려 주세요.</p></div>
+    body: `<div class="gd-wait"><span class="gd-spin"></span><b>${esc(head)}</b>${pct !== null ? `<div class="gd-progress big"><i style="width:${pct}%"></i></div>` : ''}<p>${p.elapsedSec ? `${p.elapsedSec < 60 ? `${p.elapsedSec}초` : `${Math.floor(p.elapsedSec / 60)}분 ${p.elapsedSec % 60}초`} 지났어요. ` : ''}몇 분 걸려요. 창을 닫지 말고 기다려 주세요.</p></div>
       <ol class="gd-stages">${list.items.map((it) => `<li class="${it.state === 'todo' ? '' : it.state}">${it.state === 'done' ? '<span class="gd-st">✓</span>' : it.state === 'on' ? '<span class="gd-st"><i class="gd-spin sm"></i></span>' : '<span class="gd-st">○</span>'} ${esc(it.text)}${it.state === 'done' ? '<small>끝</small>' : it.state === 'on' ? '<small>하는 중</small>' : ''}</li>`).join('')}</ol>`,
     foot: '<button type="button" class="gd-btn ghost wide" data-gd="abort">⏹ 그만 만들기</button>',
   };
@@ -484,13 +501,14 @@ function renderCheck() {
     body: `${G.qualityHtml || ''}<p class="gd-lead">미리보기에서 직접 눌러 보고, <b>다른 것만 👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요. 나머지는 누르지 않아도 돼요.</p>
       ${s.screens.flatMap((sc) => sc.items).some((it) => !it.vote) ? '<button type="button" class="gd-btn wide gd-allok" data-gd="allOk">👍 나머지는 전부 됐어요</button>' : ''}
       ${s.screens.map((sc) => `<div class="gd-cgroup"><b class="gd-cg-title">${esc(sc.title)}</b>${sc.items.map((it) => `<div class="gd-citem ${it.vote || ''}">
-        <span class="gd-citem-t">${esc(it.text)}${it.vote === 'down' && it.reason ? `<small>${esc(FIX_REASONS.find((r) => r.id === it.reason)?.label || '')}</small>` : ''}</span>
+        <span class="gd-citem-t">${esc(it.text)}${it.vote === 'down' && it.reason ? `<small>${esc(FIX_REASONS.find((r) => r.id === it.reason)?.label || '')}${it.note ? ` — “${esc(it.note)}”` : ''}</small>` : ''}</span>
         <button type="button" class="gd-vote up ${it.vote === 'up' ? 'on' : ''}" data-vote="up" data-item="${esc(it.id)}" aria-label="됐어요">👍</button>
         <button type="button" class="gd-vote down ${it.vote === 'down' ? 'on' : ''}" data-vote="down" data-item="${esc(it.id)}" aria-label="달라요">👎</button>
       </div>`).join('')}</div>`).join('')}
       <div class="gd-check-tools">
         <button type="button" class="gd-tool" data-gd="designOnly"><span>🎨</span>디자인 바꾸기</button>
         <button type="button" class="gd-tool" data-gd="addFeature"><span>➕</span>기능 더하기</button>
+        <button type="button" class="gd-tool" data-gd="removeExtra"><span>➖</span>안 시킨 것 빼기</button>
         <button type="button" class="gd-tool" data-gd="pointFix"><span>🎯</span>찍어서 고치기</button>
         <button type="button" class="gd-tool" data-gd="polish"><span>✨</span>한 번 더 다듬기</button>
         <button type="button" class="gd-tool" data-gd="restart"><span>🔄</span>처음부터</button>
@@ -555,6 +573,8 @@ async function loadQuestions() {
   // 이미 고른 답은 남기고, 없어진 질문의 답만 버린다
   const ids = new Set(G.questions.map((q) => q.id));
   for (const k of Object.keys(G.answers)) if (!ids.has(k)) delete G.answers[k];
+  // 적어 준 말에 기기(전자칠판·노트북·휴대폰)가 있으면 그 답을 미리 고른다 (아직 안 고른 질문만)
+  for (const [k, v] of Object.entries(commonAnswersFor(G.oneLiner))) if (ids.has(k) && !G.answers[k]?.length) G.answers[k] = v;
   G.qi = 0;
   G.step = 'q';
   render();
@@ -567,7 +587,7 @@ function ensureSpec() {
     if (G.modules) applyModulesToSpec(G.spec, G.modules);
     return;
   }
-  G.spec = buildSpec({ kind: G.kind, template: G.kind === 'lab' ? G.template : '', oneLiner: G.oneLiner, answers: G.answers, questions: G.questions, design: G.design, title: G.ai?.title, screens: G.ai?.screens, purpose: G.ai?.purpose });
+  G.spec = buildSpec({ kind: G.kind, template: G.kind === 'lab' ? G.template : '', oneLiner: G.oneLiner, answers: G.answers, questions: G.questions, design: G.design, title: ownName() || G.ai?.title, screens: G.ai?.screens, purpose: G.ai?.purpose });
   if (G.modules) applyModulesToSpec(G.spec, G.modules);
   G.specSig = sig;
 }
@@ -624,7 +644,7 @@ async function startBuild() {
     G.step = 'check';
     await refreshQuality();
     render();
-    toast('✨ 다 만들었어요! 미리보기에서 눌러 보고 원하는 대로 됐는지 알려 주세요');
+    toast(hooks.checking?.() ? '✨ 다 만들었어요! 고친 곳을 한 번 더 확인하는 중이에요 — 끝나면 대화칸에 알려 드려요. 그동안 미리보기를 눌러 봐도 돼요' : '✨ 다 만들었어요! 미리보기에서 눌러 보고 원하는 대로 됐는지 알려 주세요');
   } catch (e) {
     clearInterval(progTimer);
     G.building = false;
@@ -637,7 +657,7 @@ async function startBuild() {
 
 // ✨ 다듬기 결과 카드 (설계서 몇 개 됐는지·점수)
 async function refreshQuality() {
-  G.qualityHtml = qualitySummaryHtml(await api('GET', '/api/quality').catch(() => null));
+  G.qualityHtml = qualitySummaryHtml(await api('GET', '/api/quality').catch(() => null), { done: true });
 }
 
 // ✨ 한 번 더 다듬기: 앱 전체를 보는 검토 → 고치기 → 다시 살펴보기 (길잡이 "만드는 중" 화면에서 진행)
@@ -691,7 +711,7 @@ export async function guideResume(run) {
     G.step = 'check';
     await refreshQuality();
     render();
-    toast('✨ 다 만들었어요! 미리보기에서 눌러 보고 원하는 대로 됐는지 알려 주세요');
+    toast(hooks.checking?.() ? '✨ 다 만들었어요! 고친 곳을 한 번 더 확인하는 중이에요 — 끝나면 대화칸에 알려 드려요. 그동안 미리보기를 눌러 봐도 돼요' : '✨ 다 만들었어요! 미리보기에서 눌러 보고 원하는 대로 됐는지 알려 주세요');
   } catch (e) {
     clearInterval(progTimer);
     G.building = false;
@@ -756,23 +776,34 @@ async function onClick(ev) {
   if (b.dataset.vote) {
     const f = findItem(b.dataset.item);
     if (!f) return;
+    // 👎 이유를 고른 뒤에도 보던 자리 그대로 (예전에는 누를 때마다 확인 목록이 맨 위로 돌아갔다 — 2026-12-15 앱 5개 시뮬)
+    const bodyEl = sheet.querySelector('.gd-body');
+    const y = bodyEl?.scrollTop || 0;
+    const keepPlace = () => {
+      if (!bodyEl) return;
+      bodyEl.scrollTop = y;
+      requestAnimationFrame(() => { bodyEl.scrollTop = y; bodyEl.querySelector(`[data-item="${CSS.escape(f.it.id)}"]`)?.closest('.gd-citem')?.scrollIntoView({ block: 'nearest' }); });
+    };
     if (b.dataset.vote === 'up') {
       f.it.vote = f.it.vote === 'up' ? undefined : 'up';
       delete f.it.fix;
       delete f.it.reason;
     } else {
-      if (f.it.vote === 'down') { f.it.vote = undefined; delete f.it.fix; delete f.it.reason; }
+      if (f.it.vote === 'down') { f.it.vote = undefined; delete f.it.fix; delete f.it.reason; delete f.it.note; }
       else {
         const r = await pop({ title: '어떻게 달라요?', sub: `“${f.it.text}”`, options: FIX_REASONS.map((x) => ({ icon: x.icon, label: x.label })), input: { placeholder: '한 줄 더 적어도 돼요 (안 적어도 돼요)' } });
         if (!r || r.index === undefined) return;
         const reason = FIX_REASONS[r.index];
         f.it.vote = 'down';
         f.it.reason = reason.id;
+        f.it.note = String(r.text || '').trim().slice(0, 300);
         f.it.fix = fixPromptFor(f.it.text, reason.id, r.text);
       }
     }
+    if (f.it.vote !== 'down') delete f.it.note;
     saveSpec();
-    return render();
+    render();
+    return keepPlace();
   }
   const a = b.dataset.gd;
   if (a === 'allOk' && G.spec) {
@@ -829,10 +860,19 @@ async function onClick(ev) {
   }
   if (a === 'screenDel') {
     const sc = G.spec.screens[si];
-    const r = await pop({ title: `"${sc.title}" 화면을 뺄까요?`, sub: sc.items.length ? `이 화면의 기능 ${sc.items.length}개는 첫 화면으로 옮겨요.` : '', options: [{ icon: '🗑', label: '빼기', danger: true }] });
-    if (r?.index !== 0) return;
+    // 화면을 빼면 기능을 늘 첫 화면으로 옮기기만 해서, 필요 없는 화면의 기능을 하나씩 다시 지워야 했다 → 옮길지 함께 뺄지 고르기 (2026-12-15 앱 5개 시뮬)
+    const target = G.spec.screens.find((x, i) => i !== si) || G.spec.screens[0];
+    const r = await pop({
+      title: `"${sc.title}" 화면을 뺄까요?`,
+      sub: sc.items.length ? `이 화면에 기능이 ${sc.items.length}개 있어요.` : '',
+      options: sc.items.length
+        ? [{ icon: '🗑', label: '기능도 함께 빼기', desc: sc.items.slice(0, 3).map((it) => it.text.slice(0, 24)).join(' · '), danger: true },
+          { icon: '↪', label: `기능은 "${target.title}" 화면으로 옮기기` }]
+        : [{ icon: '🗑', label: '빼기', danger: true }],
+    });
+    if (r?.index !== 0 && r?.index !== 1) return;
     G.spec.screens.splice(si, 1);
-    G.spec.screens[0].items.push(...sc.items);
+    if (r.index === 1) target.items.push(...sc.items);
     saveSpec();
     return render();
   }
@@ -867,11 +907,21 @@ async function onClick(ev) {
     Object.assign(G, { step: 'kind', kind: '', template: '', tplPicked: false, oneLiner: '', questions: [], qi: 0, answers: {}, ai: null, design: null, spec: null, specSig: '' });
     return render();
   }
+  // 요청서에 없는데 앱에 들어간 것(되살아난 틀 카드·덤 기능)은 👎 를 누를 카드가 없었다 → 적어서 빼기 (2026-12-15 앱 5개 시뮬)
+  if (a === 'removeExtra') {
+    const r = await pop({ title: '요청서에 없는데 들어간 것', sub: '앱에서 빼고 싶은 것을 적어 주세요. 여러 개면 줄을 바꿔 적어도 돼요.', input: { long: true, placeholder: '예) 안전 점검 체크 잠금\n중력 가속도 계산 칸' }, okLabel: '빼 달라고 하기' });
+    if (!r?.ok || !r.text) return;
+    const list = r.text.split(/\n+/).map((x) => x.trim()).filter(Boolean);
+    const text = `요청서에 없는데 앱에 들어간 것을 빼 주세요 (요청서에서 뺐거나 처음부터 시키지 않은 것입니다):\n${list.map((x, i) => `${i + 1}. ${x}`).join('\n')}\n이것과 이어진 잠금·안내 글·저장 칸도 함께 빼고, 다른 기능은 그대로 두세요.`;
+    closeSheet();
+    hooks.sendEdit?.(text);
+    return;
+  }
   if (a === 'sendFixes') {
     const items = G.spec.screens.flatMap((sc) => sc.items.map((it) => ({ ...it, screen: sc.title }))).filter((it) => it.vote === 'down' && it.fix);
     if (!items.length) return;
     const text = `요청서와 비교해 보니 원하는 것과 다른 곳이 ${items.length}개 있습니다. 하나씩 고쳐 주세요.\n${items.map((it, i) => `${i + 1}. [${it.screen}] ${it.fix.replace(/\n다른 기능은 그대로 두세요\.$/, '')}`).join('\n')}\n다른 기능은 그대로 두세요.`;
-    for (const sc of G.spec.screens) for (const it of sc.items) if (it.vote === 'down') { it.vote = undefined; it.sent = true; delete it.fix; delete it.reason; }
+    for (const sc of G.spec.screens) for (const it of sc.items) if (it.vote === 'down') { it.vote = undefined; it.sent = true; delete it.fix; delete it.reason; delete it.note; }
     saveSpec();
     closeSheet();
     hooks.sendEdit?.(text);
@@ -928,6 +978,8 @@ function onInput(ev) {
   if (!k) return;
   G[k] = ev.target.value;
   if (k === 'oneLiner') {
+    const cnt = sheet.querySelector('.gd-count');
+    if (cnt) { cnt.hidden = G.oneLiner.length <= 300; cnt.textContent = `${G.oneLiner.length} / ${ONE_LINER_MAX}자 · 길게 적어도 빠짐없이 요청서에 넘어가요`; }
     const btn = sheet.querySelector('[data-gd="toQuestions"]');
     if (btn) btn.disabled = !G.kind || (G.kind === 'custom' && !G.oneLiner.trim());
     const hint = sheet.querySelector('.gd-labhint');
@@ -1094,9 +1146,31 @@ export async function openGuide(opts = {}) {
 
 // 아직 빈 앱인데 아래 대화창에 "카메라로 심장박동 재는 실험 앱" 처럼 실험 앱을 한 줄로 적으면
 // 일반 대화(시작 카드에 가려 답이 안 보임)로 보내지 않고 🧪 실험 수업 길잡이를 그 말로 바로 시작한다 → true 면 처리함
+// 자세히 적은 요청(계획을 길게 적어 온 경우, detailedRequest)은 길잡이로 바로 가로채지 않고 먼저 묻는다 → 'cancel' 이면 아무것도 안 함(입력 글은 남김)
+// (2026-12-15 앱 5개 시뮬: 화면·기능을 다 적은 계획이 "어떤 실험인가요?" 틀 고르기로 넘어가 뒤쪽 요청이 빠졌다)
 export async function guideFromChat(text) {
   const t = String(text || '').trim();
   if (!t || hooks.hasRegions?.() || G.building || !detectLab(t)) return false;
+  if (detailedRequest(t)) {
+    ensureSheet();
+    sheet.hidden = false;
+    sheet.classList.add('pop-only');
+    let r;
+    try {
+      r = await pop({
+        title: '🧪 실험 수업 앱 같아요. 어떻게 만들까요?',
+        sub: `자세히 적어 주셨어요 (${t.length}자). 적은 그대로 만들면 빠지는 것 없이 AI 가 화면 배치부터 잡아요.`,
+        options: [
+          { icon: '📝', label: '적은 그대로 만들기 (추천)', desc: '적은 내용을 모두 AI 에게 넘겨 화면과 칸 배치를 바로 잡아요. 실험 틀 질문은 건너뛰어요.' },
+          { icon: '🧪', label: '실험 길잡이로 골라 가며 만들기', desc: '안전 점검·측정·그래프를 눌러 고르며 요청서를 만들어요. 적은 글도 함께 넘어가요.' },
+        ],
+      });
+    } finally {
+      finishPopOnly();
+    }
+    if (!r || r.index === undefined) return 'cancel';
+    if (r.index === 0) return false;
+  }
   G.answers = labAnswersFor(t);
   await openGuide({ kind: 'lab', oneLiner: t });
   toast('🧪 실험 수업 앱으로 알아들었어요. 몇 가지만 눌러서 골라 주세요');

@@ -46,3 +46,31 @@ test('화면 크기 점검: 떠 있는 단추에 가린 버튼, 안 보이는 �
     assert.deepEqual(r.issues.filter((i) => ['contrast', 'long-decimal', 'covered'].includes(i.kind)), []);
   } finally { await fs.rm(good.dir, { recursive: true, force: true }); }
 });
+
+// 2026-12-15 앱 5개 시뮬: 고친 뒤 그래프 아래(x 축)가 안쪽 상자에 잘림, 칸 안을 내려야 잔차 그래프가 보임,
+// 크게 보기 숫자 "01:0(" 이 잘림 — 셋 다 "잘 됨" 이었다
+test('화면 크기 점검: 안쪽 상자에 잘린 그래프·칸 안 스크롤 뒤 그래프·잘린 큰 숫자를 잡는다', { timeout: 180000 }, async (t) => {
+  const browser = await findBrowser();
+  if (!browser) return t.skip('Edge/Chrome 이 없어 실제 브라우저 검사를 건너뜀');
+  const bad = await oneScreen(`<h2>그래프</h2>
+    <div class="wrap"><canvas id="fit" width="600" height="400" style="width:100%;height:400px"></canvas></div>
+    <div class="scroller"><div style="height:120px">결과 글</div><svg id="res" viewBox="0 0 300 200" style="width:100%;height:220px"><line x1="0" y1="100" x2="300" y2="100" stroke="#333"/></svg></div>
+    <div class="big">01:05</div>`,
+  ':scope { padding: 10px; border: 1px solid #ccc; background: #fff; } .wrap { height: 200px; overflow: hidden; } .scroller { height: 160px; overflow: auto; } .big { font-size: 120px; width: 160px; overflow: hidden; white-space: nowrap; line-height: 1.2; }');
+  try {
+    const r = await checkViewports(bad.p, browser);
+    assert.ok(!r.error, r.error);
+    const kinds = (k) => r.issues.filter((i) => i.kind === k);
+    assert.ok(kinds('graph-clip').some((i) => /잘립니다/.test(i.message) && i.level === 'error'), JSON.stringify(r.issues.map((i) => `${i.kind}:${i.message}`)));
+    assert.ok(kinds('graph-scroll').some((i) => /내려야 보입니다/.test(i.message)), '칸 안 스크롤 뒤 그래프');
+    assert.ok(kinds('text-clip').some((i) => /01:05/.test(i.message) && i.level === 'error'), '잘린 큰 숫자');
+  } finally { await fs.rm(bad.dir, { recursive: true, force: true }); }
+  // 넉넉한 상자·한 줄 말줄임(…)은 문제 아님
+  const good = await oneScreen(`<h2>그래프</h2><div class="wrap"><canvas width="600" height="300" style="width:100%;height:180px"></canvas></div>
+    <p class="chip">아주 긴 이름표 글자는 말줄임으로 줄여 보여 줍니다 아주 긴 이름표</p><div class="big">01:05</div>`,
+  ':scope { padding: 10px; border: 1px solid #ccc; background: #fff; } .wrap { height: 200px; overflow: hidden; border-radius: 12px; } .chip { width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .big { font-size: 64px; overflow: hidden; }');
+  try {
+    const r = await checkViewports(good.p, browser);
+    assert.deepEqual(r.issues.filter((i) => ['graph-clip', 'graph-scroll', 'text-clip'].includes(i.kind)).map((i) => `${i.viewport} ${i.kind}: ${i.message}`), []);
+  } finally { await fs.rm(good.dir, { recursive: true, force: true }); }
+});

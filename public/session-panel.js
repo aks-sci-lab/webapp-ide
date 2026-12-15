@@ -67,7 +67,7 @@ export function extractFailingRegions(report, knownRegionIds = [], regionFiles =
   }
   for (const l of report?.localCompatibility?.issues || []) {
     if (l.level !== 'error') continue;
-    add(l.region, `로컬 단독 실행 불가(${l.detail}): ${l.fix}`);
+    add(l.region, `파일 하나로는 안 되는 곳(${l.detail}): ${l.fix}`);
   }
   for (const t of (report?.browser?.testResults || []).filter((x) => !x.ok && !x.suspect)) {
     const failed = (t.steps || []).find((s) => !s.ok);

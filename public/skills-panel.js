@@ -1,4 +1,4 @@
-// 🧩 스킬 창: 앱에 끼워 넣을 재사용 기능을 켜고 끄며, 학교 양식 파일을 미리 분석해 앱 설명에 넣는다.
+// 🧩 기능 넣고 빼기 창(예전 이름 '스킬'): 앱에 끼워 넣을 재사용 기능을 켜고 끄며, 학교 양식 파일을 미리 분석해 앱 설명에 넣는다.
 import { $, api, esc, toast, dialog } from './ui-core.js';
 import { SHEETS_SCRIPT, validSheetsOption } from './skills.js';
 import { handleClassClick, refreshClassChip } from './class-relay-ui.js';
@@ -30,18 +30,19 @@ function formAnalysisText(a, fileName) {
 
 const TYPE_LABEL = { number: '숫자', date: '날짜', name: '이름', text: '글', empty: '빈 칸' };
 
-async function openSkills() {
+// opts.bridge: 열면서 💻 AI 연결 다리 칸을 바로 펼친다 (위쪽 🧑‍🏫 교실 모드 시트의 "연결 다리 열기")
+async function openSkills(opts = {}) {
   let st = await api('GET', '/api/skills');
   const pending = dialog('🧩 기능 넣고 빼기 — 앱에 끼워 넣는 기능', '<div id="skillsBody"></div>', '닫기');
   $('#dlg').classList.add('wide');
   const draw = () => {
     $('#skillsBody').innerHTML = `
       <p class="muted small-note">켜 둔 기능은 만든 앱(미리보기·내보내기)에 들어가고, 칸을 만드는 AI 에게 사용법이 함께 전달됩니다. 요구사항에 맞는 기능에는 <b>추천</b> 표시가 붙습니다.</p>
-      <div class="skill-list">${st.catalog.map((k) => `
-        <label class="skill-card${st.enabled.includes(k.id) ? ' on' : ''}">
-          <input type="checkbox" data-skill="${k.id}" ${st.enabled.includes(k.id) ? 'checked' : ''}>
-          <span class="skill-icon">${k.icon}</span>
-          <span class="skill-text"><b>${esc(k.title)}</b>${st.recommended.includes(k.id) && !st.enabled.includes(k.id) ? ' <span class="badge-soft">추천</span>' : ''}<br><span class="muted">${esc(k.desc)}</span>
+      <div class="skill-list">${st.catalog.map((k) => /* 켜고 끄기는 체크 칸·그림·이름만 (설명 글 속 "플래시 켜기" 같은 낱말을 눌러도 켜지던 것 — 2026-12-15 앱 5개 시뮬) */ `
+        <div class="skill-card${st.enabled.includes(k.id) ? ' on' : ''}">
+          <input type="checkbox" id="skill-on-${k.id}" data-skill="${k.id}" ${st.enabled.includes(k.id) ? 'checked' : ''}>
+          <label class="skill-icon" for="skill-on-${k.id}">${k.icon}</label>
+          <span class="skill-text"><label class="skill-name" for="skill-on-${k.id}"><b>${esc(k.title)}</b></label>${st.recommended.includes(k.id) && !st.enabled.includes(k.id) ? ' <span class="badge-soft">추천</span>' : ''}<br><span class="muted">${esc(k.desc)}</span>
           ${k.id === 'backup' ? `<br><span class="skill-opt"><input type="checkbox" data-opt="backupButton" ${st.options.backupButton ? 'checked' : ''}> 화면 오른쪽 아래에 💾 백업 버튼 보이기</span>` : ''}
           ${k.id === 'formScan' ? '<br><button type="button" class="btn small" data-form-analyze>📋 양식 파일 미리 분석하기</button>' : ''}
           ${k.id === 'aiChat' ? '<br><button type="button" class="btn small primary" data-class-open>🧑‍🏫 교실 모드 켜기 (학생 AI 는 이 컴퓨터가 대신)</button> <button type="button" class="btn small" data-bridge-open>💻 내 컴퓨터 AI (CLI) 연결 다리</button>' : ''}
@@ -54,7 +55,7 @@ async function openSkills() {
             <span class="muted">비워 두면 앱을 쓰는 사람이 앱 화면의 ⚙ 시트 연결에서 넣습니다.</span>
             <button type="button" class="btn small" data-copy-script>📋 Apps Script 코드 복사</button></span>` : ''}
           </span>
-        </label>`).join('')}</div>
+        </div>`).join('')}</div>
       <div id="bridgePanel"></div>
       <div id="formResult"></div>`;
     if (bridgeOpen) drawBridge();
@@ -259,6 +260,7 @@ async function openSkills() {
     }
   });
   draw();
+  if (opts.bridge) openBridge();
   await pending;
   $('#dlg').classList.remove('wide');
   // 💬 AI 채팅·📋 칠판에 모으기를 켜거나 끄면 위쪽 막대의 🧑‍🏫 교실 모드 단추도 따라 보이거나 숨는다
@@ -268,4 +270,5 @@ async function openSkills() {
 export function initSkillsPanel(options = {}) {
   deps = { ...deps, ...options };
   $('#btnSkills')?.addEventListener('click', () => openSkills().catch((e) => toast(e.message, true)));
+  document.addEventListener('ide:open-bridge', () => openSkills({ bridge: true }).catch((e) => toast(e.message, true)));
 }

@@ -13,6 +13,8 @@ let busy = false;
 let poll = 0;
 let root = null; // 시트
 let uses = false; // 이 앱이 교실 기능을 쓰는가 (💬 AI 채팅 · 📋 칠판에 모으기)
+let usesAi = false; // 💬 AI 채팅을 쓰는가 (학생 앱의 ⚙ AI 연결 · 💻 연결 다리 안내)
+let usesBoard = false; // 📋 칠판에 모으기를 쓰는가 (🔗 수업 코드 넣기)
 let lastKey = '';
 // 다시 그려도 사람이 펼친 곳·보던 칠판은 그대로 (5초마다 다시 그리면서 접히던 문제)
 const view = { chat: true, app: false, board: '', items: null, itemsKey: '', confirmOff: false, answers: new Set() };
@@ -45,11 +47,39 @@ function paintChip() {
   const b = $('#btnClassMode');
   if (!b) return;
   const on = Boolean(st?.running);
-  b.hidden = !(on || uses);
+  const cut = !on && Boolean(st?.interrupted); // 켜 둔 채로 제작기가 꺼졌다 켜짐
+  b.hidden = !(on || uses || cut);
   b.classList.toggle('on', on);
+  b.classList.toggle('warn', cut);
   // 위쪽 막대가 두 줄로 밀리지 않게 짧게 (끌 시각·코드·기기 수는 단추 설명과 시트에)
-  b.textContent = on ? '🟢 교실 모드' : '🧑‍🏫 교실 모드';
-  b.title = on ? `켜짐 · ${hhmm(st.until)}에 저절로 꺼짐 · 수업 코드 ${st.code} · 연결된 기기 ${st.stats?.devices || 0}대 — 눌러서 학생 질문·낸 결과 보기, 끄기` : '수업 중 학생 기기의 AI 질문을 이 컴퓨터가 대신 묻고, 모둠 결과를 칠판에 모아요';
+  b.textContent = on ? '🟢 교실 모드' : cut ? '⚠ 교실 모드 꺼짐' : '🧑‍🏫 교실 모드';
+  b.title = on ? `켜짐 · ${hhmm(st.until)}에 저절로 꺼짐 · 수업 코드 ${st.code} · 연결된 기기 ${st.stats?.devices || 0}대 — 눌러서 학생 질문·낸 결과 보기, 끄기`
+    : cut ? '제작기를 다시 켜면서 교실 모드가 꺼졌어요. 다시 켜면 수업 코드가 바뀌어요'
+    : '수업 중 학생 기기의 AI 질문을 이 컴퓨터가 대신 묻고, 모둠 결과를 칠판에 모아요';
+}
+
+// 수업 중에 제작기(또는 컴퓨터)를 껐다 켜면 교실 모드도 꺼지고, 다시 켜면 코드가 바뀐다 — 처음 한 번 알려 준다
+// (코딩에 익숙한 교사 시뮬레이션 2026-12-14: 다시 켠 뒤 아무 표시가 없어 한참 뒤에야 "○ 꺼짐"을 보고, 켜니 코드가 바뀜)
+let toldCut = false;
+function tellInterrupted() {
+  if (toldCut || !st?.interrupted || st.running || document.querySelector('dialog[open]')) return;
+  toldCut = true;
+  const it = st.interrupted;
+  const d = document.createElement('dialog');
+  d.className = 'class-cut';
+  d.innerHTML = `<h3>⚠ 교실 모드가 꺼졌어요</h3>
+    <p>제작기를 다시 켜면서 교실 모드도 꺼졌어요${it.startedAt ? ` (${hhmm(it.startedAt)}에 켰고, ${hhmm(it.until)}까지 켜 둘 예정이었어요)` : ''}. 지금은 학생 기기의 AI 질문·칠판 내기가 이 컴퓨터에 닿지 않아요.</p>
+    <p><b>다시 켜면 수업 코드가 바뀌어요.</b> 학생·칠판 기기에서 새 코드를 다시 넣어야 해요 (📺 크게 보기로 칠판에 띄우면 편해요).</p>
+    <form method="dialog" class="class-actions"><button value="later" class="btn">그대로 두기</button><span class="spacer"></span><button value="start" class="btn primary">🧑‍🏫 다시 켜기</button></form>`;
+  document.body.appendChild(d);
+  d.addEventListener('close', async () => {
+    const v = d.returnValue;
+    d.remove();
+    if (v === 'start') { openClassMode({ start: true }); return; }
+    try { st = await api('POST', '/api/class-relay', { action: 'dismiss' }); } catch { /* 다음에 다시 */ }
+    paintChip();
+  });
+  d.showModal();
 }
 
 // 이 앱이 교실 기능을 쓰는지·켜져 있는지 다시 읽기 (처음, 🧩 기능 창을 닫은 뒤, 창으로 돌아왔을 때)
@@ -57,10 +87,13 @@ export async function refreshClassChip() {
   try {
     const sk = await api('GET', '/api/skills');
     uses = CLASS_SKILLS.some((id) => sk.enabled?.includes(id));
+    usesAi = Boolean(sk.enabled?.includes('aiChat'));
+    usesBoard = Boolean(sk.enabled?.includes('classBoard'));
   } catch { /* 웹 판 등 */ }
   try { st = await api('GET', '/api/class-relay'); } catch { st = st?.running ? st : null; }
   paintChip();
   if (isOpen()) draw();
+  else tellInterrupted();
   tick();
 }
 
@@ -106,6 +139,15 @@ export async function openClassMode({ start = false } = {}) {
 export const toggleClassPanel = () => (isOpen() ? closeSheet() : openClassMode());
 export const redrawClassPanel = () => { if (isOpen()) draw(); };
 
+// 학생 앱에서 수업 코드를 넣는 곳: 이 앱이 쓰는 기능에 맞춰 (AI 채팅이 없는 앱에 "⚙ AI 연결"을 말하지 않게)
+function codePlace() {
+  if (usesAi && !usesBoard) return '<b>⚙ AI 연결</b>';
+  if (usesBoard && !usesAi) return '<b>🔗 수업 코드 넣기</b>';
+  return '<b>⚙ AI 연결</b>이나 <b>🔗 수업 코드 넣기</b>';
+}
+// 💬 AI 채팅을 쓰는 앱: 이 컴퓨터에서 혼자 여는 앱이면 교실 모드 대신 💻 연결 다리 (예전엔 ⋯ → 🧩 → 카드 → 단추로 4번 들어가야 했음)
+const bridgeRow = () => (usesAi ? `<div class="class-bridge-row"><span class="muted small-note">💻 선생님 혼자 <b>이 컴퓨터에서</b> 여는 앱이면 교실 모드 없이 <b>연결 다리</b>로 이 컴퓨터의 구독 AI(Claude Code·Gemini 등)를 쓸 수 있어요.</span><button type="button" class="btn small" data-class-bridge>💻 연결 다리 열기</button></div>` : '');
+
 function statusKey() {
   return JSON.stringify([st, busy, view.confirmOff, view.board, view.itemsKey]);
 }
@@ -134,12 +176,14 @@ function draw() {
   const many = st.addresses.length > 1;
   if (!st.running) {
     box.innerHTML = `
+      ${st.interrupted ? `<p class="class-warn">⚠ 제작기를 다시 켜면서 교실 모드가 꺼졌어요. 다시 켜면 <b>새 수업 코드</b>가 나와요 — 학생·칠판 기기에서 새 코드를 다시 넣어 주세요.</p>` : ''}
       <p class="class-lead">켜면 학생 기기의 <b>💬 AI 질문</b>을 이 컴퓨터가 대신 물어 답을 돌려주고, 모둠이 <b>📋 칠판에 낸 결과</b>를 모아 전자칠판 화면에 보여 줘요. AI 키·로그인은 이 컴퓨터 밖으로 나가지 않습니다.</p>
       ${!st.aiReady ? '<p class="class-warn">먼저 AI 를 연결해 주세요. 연결이 없으면 학생 질문에 답하지 못합니다. <button type="button" class="btn small" data-class-settings>⚙ AI 연결하러 가기</button></p>' : ''}
       ${none ? '<p class="class-warn">이 컴퓨터가 교실 Wi-Fi(또는 랜)에 연결되어 있지 않습니다. 연결한 뒤 다시 열어 주세요.</p>' : ''}
       ${many ? `<label class="class-addr">교실 Wi-Fi 주소 고르기 <select data-class-address>${st.addresses.map((a) => `<option value="${esc(a.address)}">${esc(a.address)} (${esc(a.name)})</option>`).join('')}</select></label>` : ''}
       <button type="button" class="btn primary class-big-btn" data-class="start" ${busy || none ? 'disabled' : ''}>${busy ? '켜는 중…' : '🧑‍🏫 교실 모드 켜기'}</button>
-      <p class="muted small-note">켜면 <b>수업 코드</b>가 나옵니다. 3시간 뒤 저절로 꺼지고, 다시 켜면 코드가 바뀝니다. 처음 켤 때 컴퓨터가 "네트워크 접근을 허용할까요?" 하고 물으면 <b>허용</b>을 눌러 주세요.</p>`;
+      <p class="muted small-note">켜면 <b>수업 코드</b>가 나옵니다. 3시간 뒤 저절로 꺼지고, 다시 켜면 코드가 바뀝니다 (제작기를 껐다 켜도 꺼지고 코드가 바뀌어요). 처음 켤 때 컴퓨터가 "네트워크 접근을 허용할까요?" 하고 물으면 <b>허용</b>을 눌러 주세요.</p>
+      ${bridgeRow()}`;
     return;
   }
   const s = st.stats || {};
@@ -151,7 +195,7 @@ function draw() {
     <div class="class-code-row"><code class="class-code">${esc(st.code)}</code>
       <button type="button" class="btn small" data-class-big>📺 크게 보기</button>
       <button type="button" class="btn small" data-class-copy>복사</button></div>
-    <p class="muted small-note">학생 앱의 <b>⚙ AI 연결</b>이나 <b>🔗 수업 코드 넣기</b>에 이 코드를 한 번만 넣으면 AI 질문과 칠판 내기가 함께 연결돼요. 학생 기기와 이 컴퓨터가 같은 교실 Wi-Fi 여야 하고, 앱은 파일로 받아서 열어야 합니다. <b>${hhmm(st.until)}</b>에 저절로 꺼집니다.</p>
+    <p class="muted small-note">학생 앱의 ${codePlace()}에 이 코드를 한 번만 넣으면 ${usesAi && usesBoard ? 'AI 질문과 칠판 내기가 함께 ' : ''}연결돼요. 학생 기기와 이 컴퓨터가 같은 교실 Wi-Fi 여야 해요. 앱은 받은 파일을 그대로 열면 됩니다 (https 주소로 올린 앱에서는 교실 모드가 안 돼요). <b>${hhmm(st.until)}</b>에 저절로 꺼지고, 제작기를 껐다 켜도 꺼져 코드가 바뀝니다.</p>
     <div class="class-stats">
       <span>📱 연결된 기기 <b>${s.devices || 0}</b>대</span>
       <span>📺 칠판 화면 <b>${s.boardScreens || 0}</b>대 보는 중</span>
@@ -172,7 +216,8 @@ function draw() {
     </div>
     ${view.confirmOff ? `<div class="class-confirm"><p><b>교실 모드를 끌까요?</b><br>${offNote ? `끄면 학생 질문 기록 ${s.asked || 0}개와 칠판에 낸 결과 ${s.results || 0}개가 이 컴퓨터에서 지워져요. 채점에 쓰려면 먼저 파일로 받아 두세요.` : '학생 기기의 AI 질문과 칠판 내기가 멈춰요.'}</p>
       <div class="class-actions">${offNote ? '<button type="button" class="btn primary" data-class-off="save">📄 기록 받고 끄기</button>' : ''}<button type="button" class="btn danger" data-class-off="now">${offNote ? '그냥 끄기' : '끄기'}</button><button type="button" class="btn" data-class-off="cancel">취소</button></div></div>`
-    : `<div class="class-actions"><button type="button" class="btn" data-class-save ${offNote ? '' : 'disabled'}>📄 기록 파일로 받기</button><span class="spacer"></span><button type="button" class="btn danger" data-class-off="ask" ${busy ? 'disabled' : ''}>끄기</button></div>`}`;
+    : `<div class="class-actions"><button type="button" class="btn" data-class-save ${offNote ? '' : 'disabled'}>📄 기록 파일로 받기</button><span class="spacer"></span><button type="button" class="btn danger" data-class-off="ask" ${busy ? 'disabled' : ''}>끄기</button></div>`}
+    ${bridgeRow()}`;
   if (scrollEl) scrollEl.scrollTop = keepScroll;
 }
 
@@ -215,15 +260,19 @@ async function showBoard(name) {
 function showBig() {
   const d = document.createElement('dialog');
   d.className = 'class-big';
-  d.innerHTML = `<p>앱의 ⚙ AI 연결 · 🔗 수업 코드 넣기 에 넣을 <b>수업 코드</b></p><div class="class-big-code">${esc(st.code)}</div><form method="dialog"><button class="btn primary">닫기</button></form>`;
+  d.innerHTML = `<p>앱의 ${codePlace()}에 넣을 <b>수업 코드</b></p><div class="class-big-code">${esc(groupCode(st.code))}</div><form method="dialog"><button class="btn primary">닫기</button></form>`;
   document.body.appendChild(d);
   d.addEventListener('close', () => d.remove());
   d.showModal();
 }
 
+// 칠판에서 따라 적기 쉽게 4·4·5 로 끊어 보여 준다 (넣을 때는 붙임표가 있어도 없어도 됨)
+const groupCode = (c) => { const x = String(c || '').replace(/[^0-9A-Za-z]/g, ''); return x.length === 13 ? `${x.slice(0, 4)}-${x.slice(4, 8)}-${x.slice(8)}` : String(c || ''); };
+
 async function onClick(ev) {
   const t = ev.target;
   if (t.closest('.class-scrim, [data-class-close]')) return closeSheet();
+  if (t.closest('[data-class-bridge]')) { closeSheet(); document.dispatchEvent(new CustomEvent('ide:open-bridge')); return; }
   const b = t.closest('[data-class]');
   if (b) return call({ action: b.dataset.class, address: root.querySelector('[data-class-address]')?.value || '' });
   if (t.closest('[data-class-big]')) return showBig();

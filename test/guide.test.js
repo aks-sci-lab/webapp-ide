@@ -117,7 +117,8 @@ test('AI 질문 검사: 코딩 용어는 다시 묻기, 보기 하나뿐인 질�
 
 test('고치기 지시: 이유마다 다른 지시, 덧붙인 말 포함', () => {
   assert.equal(new Set(FIX_REASONS.map((r) => fixPromptFor('합계', r.id))).size, FIX_REASONS.length);
-  assert.match(fixPromptFor('합계', 'dead', '맨 아래 버튼'), /합계[\s\S]*반응이 없습니다[\s\S]*맨 아래 버튼[\s\S]*다른 기능은 그대로/);
+  // 사용자가 적은 말이 먼저, 고른 이유는 참고로 뒤에 (2026-12-15 앱 5개 시뮬)
+  assert.match(fixPromptFor('합계', 'dead', '맨 아래 버튼'), /합계[\s\S]*맨 아래 버튼[\s\S]*반응이 없어요[\s\S]*다른 기능은 그대로/);
 });
 
 test('채팅 하네스: 선택지 없이 되묻으면 다시 묻고, 그래도 없으면 기본 선택지 · 어려운 말은 쉬운 말로', async () => {
@@ -213,7 +214,11 @@ test('서버: AI 없으면 질문 모음, AI 질문은 하네스로 검사·다�
 test('넣을 기능 추천: 종류·답·적은 말, 요청서에 화면에 보이는 모듈 줄을 넣고 빼기', async () => {
   const { recommendModules, applyModulesToSpec } = await import('../public/guide.js');
   const { recommendSkills } = await import('../public/skills.js');
-  assert.deepEqual(recommendModules({ kind: 'quiz' }), ['backup', 'timer', 'aiChat']);
+  // 보기로 고르는 기능(⏱ 타이머·💬 AI)은 그 보기를 골랐을 때만 (고르지 않은 QR 이 추천에 들던 것 — 2026-12-15 앱 5개 시뮬)
+  assert.deepEqual(recommendModules({ kind: 'quiz' }), ['backup']);
+  assert.deepEqual(recommendModules({ kind: 'quiz', answers: { after: ['timer'], author: ['ai'] } }).sort(), ['aiChat', 'backup', 'timer']);
+  assert.ok(!recommendModules({ kind: 'classtools', answers: { tools: ['timer', 'groups'] } }).includes('qr'), '고르지 않은 QR');
+  assert.ok(recommendModules({ kind: 'classtools', answers: { tools: ['qr'] } }).includes('qr'));
   const r = recommendModules({ kind: 'record', kw: recommendSkills('아두이노 센서 값을 블루투스로 받아 기록') });
   assert.ok(r.includes('bluetooth'), r.join());
   const s = buildSpec({ kind: 'quiz', answers: { after: ['timer'] } });

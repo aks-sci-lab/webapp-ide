@@ -16,7 +16,7 @@ export const MISSING_SYSTEM = `당신은 학교용 웹앱 기획 도우미입니
 // 앞부분(규칙)은 system 에, 사용자 자료는 뒤 <자료> 울타리에 (프롬프트 캐시 순서)
 export function buildMissingPrompt({ oneLiner, spec }) {
   const screens = (spec?.screens || []).map((sc) => `## ${sc.title}\n${(sc.items || []).map((it) => `- ${it.text}`).join('\n') || '(비어 있음)'}`).join('\n');
-  return `<자료 이름="처음 적은 요청">\n${String(oneLiner || '').slice(0, 1200)}\n</자료>\n\n<자료 이름="요청서">\n${screens.slice(0, 6000)}\n</자료>\n\n요청에 있는데 요청서에 빠진 기능을 JSON 으로 주세요.`;
+  return `<자료 이름="처음 적은 요청">\n${String(oneLiner || '').slice(0, 4000)}\n</자료>\n\n<자료 이름="요청서">\n${screens.slice(0, 6000)}\n</자료>\n\n요청에 있는데 요청서에 빠진 기능을 JSON 으로 주세요.`;
 }
 
 const JARGON = /(API|JSON|DOM|localStorage|innerHTML|데이터베이스|컴포넌트|백엔드|프론트엔드|이벤트 리스너)/i;

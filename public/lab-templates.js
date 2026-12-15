@@ -325,6 +325,17 @@ export function sampleText(tpl) {
   return `${head}: ${body}${extra ? ` · ${extra}` : ''}`;
 }
 
+// 틀 카드 가운데 요청서에 글자 그대로 남은 몫 (0~1). items 를 모르면 1.
+// 선생님이 틀 카드를 대부분 뺐으면(TEMPLATE_KEEP 미만) 틀을 버린 것으로 보고, 틀 목표·틀 이름·틀 메모를 AI 에게 주지 않는다
+// (2026-12-15 앱 5개 시뮬: 마이크로비트 충격 실험이 '떨어지는 물체' 틀로 잡혀 카드 17개를 뺐는데, 중력 가속도 분석·안전 잠금·예시 자료가 앱에 다시 들어갔다)
+export const TEMPLATE_KEEP = 0.4;
+export function templateShare(tpl, items, opts = {}) {
+  const all = Object.values(templateItems(tpl, opts)).flat();
+  if (!all.length || !Array.isArray(items)) return 1;
+  const have = new Set(items.map((x) => String(x ?? '').trim()));
+  return all.filter((l) => have.has(l)).length / all.length;
+}
+
 // AI 가 늘 읽는 결정 메모 줄 (요청서에 있는 것을 짧게)
 // opts.items: 요청서의 기능 줄 글 전부. 주면, 선생님이 요청서에서 고치거나 뺀 틀 줄은 메모에서도 "요청서대로"로 바꾸거나 뺀다.
 // 예전에는 틀의 처음 값(표 열·안전 점검·횟수·예시 값)이 "그대로 쓸 것"으로 메모에 남아, 선생님이 고친 요청서와 계속 부딪치고
@@ -335,6 +346,7 @@ export function templateDecisionLines(tpl, opts = {}) {
   const g = GRAPH_SHAPES[t.graph.shape];
   const ti = templateItems(tpl, opts);
   const items = Array.isArray(opts.items) ? opts.items.map((x) => String(x ?? '').trim()) : null;
+  if (items && templateShare(tpl, items, opts) < TEMPLATE_KEEP) return [];
   // 그 틀 줄이 요청서에 글자 그대로 남아 있는지 (요청서를 모르면 남은 것으로 본다)
   const kept = (screen, test) => {
     const line = (ti[screen] || []).find((l) => (typeof test === 'number' ? false : l.startsWith(test))) ?? (typeof test === 'number' ? ti[screen]?.[test] : undefined);
@@ -358,7 +370,7 @@ export function templateDecisionLines(tpl, opts = {}) {
       ? `- [실험 틀] 계산해 보일 것(분석 화면 한 영역이 한 번 계산해 app.set('lab:result', …) 로 나누고, 다른 화면은 그 값을 읽기 — 숫자가 서로 다르지 않게): ${t.derive.join(' / ')}`
       : "- [실험 틀] 계산한 값은 분석 화면 한 영역이 한 번 계산해 app.set('lab:result', …) 로 나누고, 다른 화면은 그 값을 읽기 — 무엇을 계산할지는 요청서대로"] : []),
     ...(t.checks?.length && kept('measure', '입력 확인:') ? [`- [실험 틀] 입력할 때 쉬운 말로 알려 줄 것(지우지 말고 표시): ${t.checks.join(' / ')}`] : []),
-    ...(TECH_HINTS[t.id] ? [`- [실험 틀] 그래프·계산 방법: ${TECH_HINTS[t.id]}`] : []),
+    ...(TECH_HINTS[t.id] && graphKept ? [`- [실험 틀] 그래프·계산 방법: ${TECH_HINTS[t.id]}`] : []),
     ...(t.sensor ? [`- [실험 틀] 📶 블루투스(app.ble)가 켜져 있을 때만 — 연습용 가짜 장치가 이 실험의 값을 보내게: ${t.sensor.how}`] : []),
     ...(t.sample?.length ? (kept('measure', '"예시 자료"')
       ? [`- [실험 틀] "예시 자료" 버튼은 지어내지 말고 이 값 그대로: ${sampleText(t)}`]

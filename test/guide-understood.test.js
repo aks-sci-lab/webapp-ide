@@ -168,12 +168,18 @@ test('브라우저: 긴 요청을 입력창에 적으면 미리보기가 시트 
       await page.goto(srv.base, { waitUntil: 'networkidle' });
       await page.fill('#previewPromptInput', o.text);
       await page.click('#btnPreviewPromptRun');
+      // 자세히 적은 요청은 먼저 "적은 그대로 / 골라 가며" 를 묻는다 (2026-12-15 앱 5개 시뮬) → 길잡이로
+      if (o.text.length >= 160) {
+        await page.waitForSelector('.gd-pop:not([hidden]) .gd-pop-opt');
+        assert.match(await page.locator('.gd-pop-title').innerText(), /어떻게 만들까요/);
+        await page.locator('.gd-pop-opt', { hasText: '실험 길잡이로 골라 가며' }).click();
+      }
       // 미리보기 단계: 같은 시트 안, 팝업 없음
       await page.waitForSelector('.gd-sheet .gd-body .gd-tplv');
       assert.equal(await page.locator('.gd-pop:not([hidden])').count(), 0, '팝업 위 팝업이 없음');
       const view = await page.locator('.gd-body').innerText();
       assert.match(view, /말씀하신 것 가운데 알아들은 것/);
-      for (const w of ['전자칠판에 띄울 수업 화면', '블루투스 센서 장치로 재기', 'AI 도우미와 보고서 쓰기', '붙여넣은 글 찾아 감점', '질문(프롬프트) 평가', '결론 디펜스']) assert.ok(view.includes(w), `${o.tpl}: 칩 "${w}"`);
+      for (const w of ['전자칠판에 띄울 수업 화면', '센서 장치(블루투스·USB)로 재기', 'AI 도우미와 보고서 쓰기', '붙여넣은 글 찾아 감점', '질문(프롬프트) 평가', '결론 디펜스']) assert.ok(view.includes(w), `${o.tpl}: 칩 "${w}"`);
       assert.doesNotMatch(view, /온도계가 깨지면/);
       assert.match(view, /센서/);
       if (o.tpl === 'cooling') { assert.match(view, /식는 곡선/); assert.doesNotMatch(view, /회복 곡선/); }
