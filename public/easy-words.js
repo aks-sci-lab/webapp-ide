@@ -48,3 +48,33 @@ export function stripCodeTokens(text) {
     // 맨 앞 낱말이 빠져 조사만 남은 것 ("로 부르면 …")
     .replace(/^(?:으로|로|을|를|은|는)\s+/, '');
 }
+
+// 받침에 맞는 조사 붙이기: josa('그래프', '을/를') → '그래프를', josa('"관찰 기록"', '은/는') → '"관찰 기록"은'.
+// 쌍은 "받침 있을 때/없을 때" 차례: '을/를' '이/가' '은/는' '과/와' '으로/로'('ㄹ' 받침도 '로').
+// 끝의 따옴표·괄호는 건너뛰고 그 앞 글자를 봅니다. 숫자는 읽는 소리(1 일, 2 이 …), 영어는 끝 글자 이름(L 엘, M 엠, N 엔, R 알)으로.
+// 알 수 없으면(이모지 등) 예전처럼 '을(를)' 을 붙입니다. (2026-12-15 MCP 전체 검사: 알림 글마다 "을(를)·(으)로"가 그대로 보였다)
+export function josa(word, pair) {
+  const w = String(word ?? '');
+  const [withB, noB] = String(pair || '').split('/');
+  if (!withB || !noB) return w;
+  const core = w.replace(/[\s"'“”‘’「」『』()[\]{}<>《》〈〉.…,!?]+$/u, '');
+  const last = core.slice(-1);
+  const rieul = withB === '으로';
+  let has = null; // 받침 있음
+  let isR = false; // 받침이 ㄹ
+  const c = last.charCodeAt(0);
+  if (c >= 0xac00 && c <= 0xd7a3) {
+    const jong = (c - 0xac00) % 28;
+    has = jong !== 0;
+    isR = jong === 8;
+  } else if (/[0-9]/.test(last)) {
+    has = '013678'.includes(last); // 영·일·삼·육·칠·팔
+    isR = '178'.includes(last); // 일·칠·팔
+  } else if (/[a-z]/i.test(last)) {
+    has = /[lmnr]/i.test(last); // 엘·엠·엔·알
+    isR = /[lr]/i.test(last);
+  }
+  if (has === null) return `${w}${withB}(${noB})`;
+  if (rieul && isR) return w + noB;
+  return w + (has ? withB : noB);
+}

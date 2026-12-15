@@ -876,6 +876,8 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
   box-shadow: inset 0 1px 2px rgba(15, 23, 42, .05);
 }
 .preview-prompt-bar input::placeholder, .preview-prompt-bar textarea::placeholder { color: color-mix(in srgb, var(--muted) 90%, var(--text)); }
+/* 안내 글은 한 줄로 (긴 안내가 두 줄로 넘쳐 아랫줄이 반쯤 잘려 보이던 것 — 2026-12-15 MCP 전체 검사). 넘치면 … */
+.preview-prompt-bar textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .preview-prompt-bar input:focus, .preview-prompt-bar textarea:focus {
   outline: none; border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
@@ -1097,6 +1099,10 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
   .workspace[data-mode="design"] .sidebar .screen-bar > * { flex: 0 0 auto; max-width: 140px; }
   .workspace[data-mode="design"] .sidebar > :not(.side-section) { display: none; }
   .workspace[data-mode="design"] .stage-bar { flex-wrap: nowrap; overflow-x: auto; }
+  /* 빠른 배치 단추·열/행/간격도 한 줄로 두고 옆으로 밀기 (단추가 세로로 쌓여 캔버스를 밀어내고 "채우기"가 한 글자씩 꺾이던 것) */
+  .workspace[data-mode="design"] .stage-bar > * { flex: 0 0 auto; }
+  .workspace[data-mode="design"] .preset-bar { flex-wrap: nowrap; }
+  .workspace[data-mode="design"] .stage-bar label { white-space: nowrap; }
   .design-row { min-height: 0; }
   .design-row > .canvas-wrap { min-height: 42vh; }
   .design-chat { height: 46vh; }
@@ -1121,3 +1127,13 @@ dialog#dlg #dlgContent { overflow: auto; min-height: 0; overscroll-behavior: con
 .preview-iframe-col.pv-sized { overflow: auto; background: color-mix(in srgb, var(--line) 35%, transparent); padding: 6px; }
 .preview-iframe-col.pv-sized iframe { box-shadow: 0 2px 10px rgba(0, 0, 0, .18); border-radius: 6px; }
 @media (max-width: 700px) { .pv-size-btn { padding: 4px 7px; } }
+
+/* 쉬운 모드: 칸을 2개 넘게 고르면 캔버스 아래에 뜨는 막대 (⧉ 하나로 합치기 · 선택 해제). 전문가 모드는 오른쪽 인스펙터에 같은 단추가 있다 */
+.multi-bar {
+  position: absolute; left: 12px; bottom: 12px; z-index: 7; max-width: calc(100% - 24px);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; font-size: 13px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: 0 8px 24px rgba(0, 0, 0, .16);
+}
+.multi-bar[hidden], body.pro-mode .multi-bar { display: none; }
+.multi-bar .muted { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.multi-bar .multi-why { flex-basis: 100%; font-size: 12px; color: var(--danger, #c0392b); }

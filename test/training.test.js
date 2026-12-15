@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createTraining, phaseOf, kstDay, costUsd, maskPersonal, checkDates, modelFor } from '../lib/training.js';
 import { APP_TEMPLATES } from '../public/templates.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 const tmpFile = async () => path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'training-')), 'training.json');
 const exists = (f) => fs.access(f).then(() => true, () => false);
@@ -114,7 +115,7 @@ async function startIde(dir, port, extraArgs = [], extraEnv = {}) {
   delete env.ANTHROPIC_API_KEY;
   const child = spawn(process.execPath, ['server.js', '--port', String(port), ...extraArgs], { cwd: process.cwd(), env, stdio: 'pipe' });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 200; i++) {
     try { if ((await fetch(`${base}/api/settings`)).ok) return { child, base }; } catch {}
     await new Promise((r) => setTimeout(r, 150));
   }
@@ -170,9 +171,9 @@ test('강사 제작기 ↔ 연수자 제작기: 열쇠는 강사에게만, 모�
   const mock = await startMockAnthropic();
   const hostDir = await fs.mkdtemp(path.join(os.tmpdir(), 'training-host-'));
   const traineeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'training-trainee-'));
-  const p0 = 5600 + Math.floor(Math.random() * 300) * 2;
-  const host = await startIde(hostDir, p0, ['--host', '127.0.0.1'], { ANTHROPIC_BASE_URL: mock.url });
-  const trainee = await startIde(traineeDir, p0 + 10);
+  // 빈 포트는 서버를 하나 띄운 뒤에 다시 찾는다 (먼저 띄운 강사 서버의 포트를 피하게)
+  const host = await startIde(hostDir, await freePortPair(), ['--host', '127.0.0.1'], { ANTHROPIC_BASE_URL: mock.url });
+  const trainee = await startIde(traineeDir, await freePortPair());
   try {
     const start = kstDay();
     const end = kstDay(new Date(Date.now() + 2 * 86400e3));

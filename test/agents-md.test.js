@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { buildProjectAgentsMd, writeAgentFiles, nextPointer, POINTERS, USER_MARK } from '../lib/agents-md.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 const tmpDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'agents-md-'));
 
@@ -92,7 +93,7 @@ test('writeAgentFiles: 사람이 먼저 만든 AGENTS.md 는 "직접 적는 곳"
 test('서버: 프로젝트를 열면 AGENTS.md 를 쓰고, 스킬·결정 메모·영역 코드가 바뀌면 다시 쓴다', async () => {
   const tmp = await tmpDir();
   const projectsDir = path.join(tmp, 'projects');
-  const port = 5600 + Math.floor(Math.random() * 300);
+  const port = await freePortPair();
   const base = `http://127.0.0.1:${port}`;
   // 예전 제작기가 쓴 CLAUDE.md 가 있는 프로젝트
   const old = path.join(projectsDir, 'old-app');
@@ -118,7 +119,7 @@ test('서버: 프로젝트를 열면 AGENTS.md 를 쓰고, 스킬·결정 메모
     assert.fail(`${f} 에 ${re} 가 시간 안에 안 나옴:\n${await read(f)}`);
   };
   try {
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 200; i++) {
       try { if ((await fetch(`${base}/api/settings`)).ok) break; } catch {}
       await new Promise((r) => setTimeout(r, 150));
     }

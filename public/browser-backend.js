@@ -689,14 +689,20 @@ export function installBrowserBackend() {
       }
       if (p === '/api/projects/open') { store.current = body.name; saveStore(store); return jsonResp({ ok: true }); }
       if (p === '/api/projects/rename') {
+        // title: 앱 맨 위 제목도 함께 (서버 판과 같게). newName 없이 title 만 주면 이름은 그대로 두고 제목만
         const oldName = store.current, newName = String(body.newName || '').trim();
-        if (!newName || store.projects[newName]) throw new Error('사용할 수 없는 이름입니다');
-        store.projects[newName] = store.projects[oldName];
-        delete store.projects[oldName];
-        store.projects[newName].layout.name = newName;
-        store.current = newName;
+        const title = typeof body.title === 'string' ? body.title.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+        const move = Boolean(newName) && newName !== oldName;
+        if (!move && !title) throw new Error('새 이름을 적어 주세요');
+        if (move) {
+          if (store.projects[newName]) throw new Error('이미 같은 이름의 앱이 있어요');
+          store.projects[newName] = store.projects[oldName];
+          delete store.projects[oldName];
+          store.current = newName;
+        }
+        store.projects[store.current].layout.name = title || newName;
         saveStore(store);
-        return jsonResp({ ok: true, name: newName });
+        return jsonResp({ ok: true, name: store.current, title: store.projects[store.current].layout.name });
       }
       if (p === '/api/projects/clone') {
         const newName = String(body.newName || '').trim();

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkBrief, withBrief, briefToText, BRIEF_HEAD, checkReview, reviewToSteps, appCodeDigest, avgScore, buildReviewPrompt, mustHaveTestGuide, verifyDigest } from '../lib/quality.js';
 import { startGuideMockAi } from './fixtures/guide-mock-ai.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -104,7 +105,7 @@ test('앱 전체 코드 요약: 예산 안에서 칸마다 나누고, 지난 바
 
 async function startServer() {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'webapp-ide-quality-'));
-  const port = 6500 + Math.floor(Math.random() * 400);
+  const port = await freePortPair();
   const child = spawn(process.execPath, ['server.js', '--port', String(port)], {
     cwd: ROOT,
     env: { ...process.env, PROJECTS_DIR: path.join(tmp, 'projects'), LOGS_DIR: path.join(tmp, 'logs'), SETTINGS_PATH: path.join(tmp, 'settings.json') },

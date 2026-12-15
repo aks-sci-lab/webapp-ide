@@ -330,3 +330,7 @@ details.gd-quote p { margin: 8px 0 0; white-space: pre-wrap; max-height: 40vh; o
 .gd-devnote b { display: block; margin-bottom: 4px; }
 .gd-devnote p { margin: 0 0 6px; }
 .gd-devnote p:last-child { margin-bottom: 0; }
+/* 칸 모양만 있는 새 앱의 시작 카드: 고를 것 둘 (2026-12-15 MCP 전체 검사) */
+.gd-start .gd-kinds.gd-start-two { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 560px; margin: 0 auto; }
+.gd-start .gd-start-two .gd-kind small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 4px; font-weight: 400; }
+@media (max-width: 520px) { .gd-start .gd-kinds.gd-start-two { grid-template-columns: 1fr; } }

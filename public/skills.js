@@ -87,6 +87,22 @@ const moduleOf = (id) => MODULES.find((m) => m.id === id);
 export const SKILL_IDS = SKILLS.map((s) => s.id);
 export const DEFAULT_SKILLS = { enabled: SKILLS.filter((s) => s.default).map((s) => s.id), options: { backupButton: true } };
 
+// 기능 id → 앱 코드에서 부르는 이름 (app.<이름>). 첫 이름이 대표입니다 (labGraph → app.lab).
+// 기능 id 를 그대로 붙이면 "app.labGraph" 처럼 없는 이름을 AI 에게 알려 주게 됩니다
+// (2026-12-15 MCP 전체 검사: 📈 실험 그래프를 칸에 넣는 요청·기능 지도 요약·기능 빼기 요청이 모두 그랬다).
+// lib/validate.js(꺼 둔 기능을 쓰는지)·public/guide.js 의 SKILL_API(어느 칸이 쓰는지)와 맞아야 합니다 — test/fullcheck-fixes.test.js 가 봅니다.
+export const SKILL_NAMESPACES = {
+  print: ['print'], backup: ['store', 'persist', 'backup'], roster: ['roster'], formScan: ['form'], grades: ['grades'],
+  groups: ['groups'], timer: ['timer'], sheets: ['sheets'], qr: ['qr'], bluetooth: ['ble'], aiChat: ['ai'],
+  labGraph: ['lab'], cameraPulse: ['pulse'], phoneMotion: ['motion'], micSound: ['sound'], lightMeter: ['light'], classBoard: ['board'],
+};
+export const skillApiName = (id) => (SKILL_NAMESPACES[id] || [id])[0];
+// 칸 코드(html·js)가 그 기능을 부르는지 (주석은 빼고 본다). 칸에 기능을 넣었다고 알리기 전에 확인한다
+export function skillUsedInCode(id, files) {
+  const src = `${files?.html || ''}\n${files?.js || ''}`.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  return (SKILL_NAMESPACES[id] || [id]).some((n) => new RegExp(`\\b(?:window\\.)?app\\.${n}\\b`).test(src));
+}
+
 // 구글 시트 주소는 구글 주소만 받는다 (다른 곳으로 데이터를 보내는 앱이 되지 않게)
 const SHEET_URL_RE = /^https:\/\/docs\.google\.com\/spreadsheets\/[\w\-./?=&#%]*$/;
 const SCRIPT_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;

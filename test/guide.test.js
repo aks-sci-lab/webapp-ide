@@ -12,6 +12,7 @@ import {
 import { checkChatResponse, runChatHarness } from '../lib/chat-harness.js';
 import { SKILLS } from '../public/skills.js';
 import { startGuideMockAi } from './fixtures/guide-mock-ai.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -138,7 +139,7 @@ test('채팅 하네스: 선택지 없이 되묻으면 다시 묻고, 그래도 �
 
 async function startServer(env) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'webapp-ide-guide-'));
-  const port = 6100 + Math.floor(Math.random() * 400);
+  const port = await freePortPair();
   const child = spawn(process.execPath, ['server.js', '--port', String(port)], {
     cwd: ROOT,
     env: { ...process.env, PROJECTS_DIR: path.join(tmp, 'projects'), LOGS_DIR: path.join(tmp, 'logs'), SETTINGS_PATH: path.join(tmp, 'settings.json'), ...env },

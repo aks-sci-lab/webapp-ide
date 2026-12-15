@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { shareSlug, shareSafety, normalizeManualUrl, zipOne, crc32 } from '../lib/share.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 test('shareSlug: 한글 이름도 주소에 쓸 수 있는 글자로, 같은 이름은 같은 주소', () => {
   assert.equal(shareSlug('my-app'), 'my-app');
@@ -108,7 +109,7 @@ function startMockHosts() {
 }
 
 async function waitForServer(baseUrl) {
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 200; i++) {
     try { if ((await fetch(`${baseUrl}/api/settings`)).ok) return; } catch {}
     await new Promise((r) => setTimeout(r, 150));
   }
@@ -124,7 +125,7 @@ async function call(baseUrl, method, p, body) {
 test('나눠 주기: 확인 → Netlify 올리기 → 같은 주소에 다시 → GitHub Pages → 비밀 열쇠 막기', async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'webapp-ide-share-'));
   const hosts = await startMockHosts();
-  const port = 5600 + Math.floor(Math.random() * 300);
+  const port = await freePortPair();
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['server.js', '--port', String(port)], {
     cwd: process.cwd(),
