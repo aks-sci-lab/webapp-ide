@@ -226,7 +226,7 @@ const RUNTIME = String.raw`(() => {
   A.board = B;
 })();`;
 
-const CSS = `dialog.ide-board-dlg { box-sizing: border-box; margin: auto auto 0; width: min(520px, 100%); max-width: 100%; border: 0; border-radius: 16px 16px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -8px 30px rgba(0,0,0,.25); }
+const CSS = `dialog.ide-board-dlg { color-scheme: light; background: #fff; color: #1f2330; box-sizing: border-box; margin: auto auto 0; width: min(520px, 100%); max-width: 100%; border: 0; border-radius: 16px 16px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -8px 30px rgba(0,0,0,.25); }
 dialog.ide-board-dlg::backdrop { background: rgba(0,0,0,.35); }
 dialog.ide-board-dlg h3 { margin: 0 0 6px; font-size: 18px; }
 dialog.ide-board-dlg p { margin: 6px 0; font-size: 14px; line-height: 1.5; }
@@ -234,7 +234,7 @@ dialog.ide-board-dlg input { display: block; width: 100%; box-sizing: border-box
 dialog.ide-board-dlg .ide-board-msg { min-height: 1.5em; color: #b42318; }
 dialog.ide-board-dlg .ide-board-alt button { border: 0; background: none; padding: 0; color: #1a5fb4; text-decoration: underline; font-size: 13px; cursor: pointer; }
 dialog.ide-board-dlg menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 12px 0 0; }
-dialog.ide-board-dlg menu button { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid #b8c0d0; background: #fff; font-size: 15px; }
+dialog.ide-board-dlg menu button { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid #b8c0d0; background: #fff; color: #1f2330; font-size: 15px; }
 dialog.ide-board-dlg menu button.primary { background: #1a5fb4; border-color: #1a5fb4; color: #fff; }`;
 
 export default {

@@ -680,7 +680,7 @@ const CSS = `.ide-ble { position: relative; display: flex; flex-direction: colum
 .ide-ble-warn { margin: 0; padding: 10px 12px; border-radius: 10px; background: #fff9db; color: #7c5e00; font-size: 14px; line-height: 1.5; }
 .ide-ble-empty { margin: 0; padding: 22px 14px; border: 2px dashed #ced4da; border-radius: 14px; color: #666; text-align: center; line-height: 1.6; }
 .ide-ble-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
-.ide-ble-card { position: relative; display: flex; align-items: stretch; border-radius: 14px; background: #fff; border: 1px solid #e3e6ea; border-left: 6px solid var(--ble-c, #1c7ed6); box-shadow: 0 1px 3px rgba(0,0,0,.06); overflow: hidden; }
+.ide-ble-card { position: relative; display: flex; align-items: stretch; border-radius: 14px; background: #fff; border: 1px solid #e3e6ea; border-left: 6px solid var(--ble-c, #1c7ed6); box-shadow: 0 1px 3px rgba(0,0,0,.06); overflow: hidden; color: #1f2330; }
 .ide-ble-card.dragging { opacity: .85; box-shadow: 0 8px 24px rgba(0,0,0,.2); transform: scale(1.02); z-index: 2; }
 .ide-ble-grip { display: flex; align-items: center; padding: 0 6px; color: #adb5bd; cursor: grab; touch-action: none; user-select: none; font-size: 18px; }
 .ide-ble-main { flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr; column-gap: 8px; row-gap: 2px; align-items: center; text-align: left; padding: 10px 10px 8px 2px; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; min-height: 64px; }
@@ -703,7 +703,7 @@ const CSS = `.ide-ble { position: relative; display: flex; flex-direction: colum
 .ide-ble-sheet::backdrop { background: rgba(0,0,0,.35); }
 .ide-ble-sheet h3 { margin: 0 0 12px; font-size: 18px; }
 .ide-ble-sheet menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 14px 0 0; }
-.ide-ble-sheet menu button, .ide-ble-btns button, .ide-ble-send button { min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid #ced4da; background: #f1f3f5; font: inherit; cursor: pointer; }
+.ide-ble-sheet menu button, .ide-ble-btns button, .ide-ble-send button { min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid #ced4da; background: #f1f3f5; font: inherit; cursor: pointer; color: #1f2330; }
 .ide-ble-choice { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; padding: 12px; margin: 0 0 8px; border: 1px solid #dee2e6; border-radius: 14px; background: #fff; font: inherit; color: inherit; cursor: pointer; }
 .ide-ble-choice:hover:not(:disabled) { border-color: #1c7ed6; background: #e7f5ff; }
 .ide-ble-choice:disabled { opacity: .6; cursor: not-allowed; }
@@ -718,7 +718,7 @@ const CSS = `.ide-ble { position: relative; display: flex; flex-direction: colum
 .ide-ble-err { color: #c92a2a; font-size: 13px; margin: 4px 0; }
 .ide-ble-btns { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .ide-ble-btns .danger { color: #c92a2a; }
-.ide-ble-log { background: #f8f9fa; border-radius: 10px; padding: 8px 10px; height: 180px; overflow: auto; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; margin: 8px 0; white-space: pre-wrap; }
+.ide-ble-log { background: #f8f9fa; border-radius: 10px; padding: 8px 10px; height: 180px; overflow: auto; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; margin: 8px 0; white-space: pre-wrap; color: #1f2330; }
 .ide-ble-send { display: flex; gap: 6px; }
 .ide-ble-send input { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid #ced4da; border-radius: 10px; font: inherit; }
 @media (max-width: 600px) {

@@ -212,18 +212,18 @@ export const SENSOR_CSS = String.raw`.ide-sensor { display: block; min-width: 0;
 .ide-sensor-num b { font-size: 2.8em; line-height: 1; font-variant-numeric: tabular-nums; }
 .ide-sensor-unit { color: var(--muted, #666); font-size: 1em; }
 .ide-sensor-sub { flex-basis: 100%; color: var(--muted, #666); font-size: .92em; }
-.ide-sensor-src { font-size: .8em; padding: 2px 8px; border-radius: 999px; background: var(--bg, #f1f3f5); color: var(--muted, #555); white-space: nowrap; }
+.ide-sensor-src { font-size: .8em; padding: 2px 8px; border-radius: 999px; background: var(--bg, color-mix(in srgb, CanvasText 7%, Canvas)); color: var(--muted, color-mix(in srgb, CanvasText 70%, Canvas)); white-space: nowrap; }
 .ide-sensor-src:empty { display: none; }
 .ide-sensor-tabs { display: flex; gap: 6px; margin-top: 10px; overflow-x: auto; }
-.ide-sensor-tabs button { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border, #dde1e6); background: var(--surface, #fff); color: inherit; font: inherit; font-size: .92em; cursor: pointer; white-space: nowrap; }
+.ide-sensor-tabs button { min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border, #dde1e6); background: var(--surface, Canvas); color: inherit; font: inherit; font-size: .92em; cursor: pointer; white-space: nowrap; }
 .ide-sensor-tabs button[aria-selected="true"] { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }
-.ide-sensor-graph { display: block; width: 100%; height: 120px; margin-top: 10px; border-radius: var(--radius, 10px); background: var(--bg, #f6f7fb); }
+.ide-sensor-graph { display: block; width: 100%; height: 120px; margin-top: 10px; border-radius: var(--radius, 10px); background: var(--bg, color-mix(in srgb, CanvasText 4%, Canvas)); }
 .ide-sensor-msg { margin: 8px 0 0; min-height: 1.4em; font-size: .96em; }
 .ide-sensor[data-phase="error"] .ide-sensor-msg, .ide-sensor[data-phase="waiting"] .ide-sensor-msg { color: #c2410c; font-weight: 600; }
 .ide-sensor-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.ide-sensor-btns button { min-height: 44px; padding: 8px 16px; border-radius: var(--radius, 10px); border: 1px solid var(--border, #ced4da); background: var(--surface, #fff); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.ide-sensor-btns button { min-height: 44px; padding: 8px 16px; border-radius: var(--radius, 10px); border: 1px solid var(--border, #ced4da); background: var(--surface, Canvas); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 .ide-sensor-btns .ide-sensor-go { background: var(--ide-sensor-color); border-color: var(--ide-sensor-color); color: #fff; }
-.ide-sensor-btns .ide-sensor-go.on { background: var(--surface, #fff); color: inherit; border-color: var(--border, #ced4da); }
+.ide-sensor-btns .ide-sensor-go.on { background: var(--surface, Canvas); color: inherit; border-color: var(--border, #ced4da); }
 .ide-sensor-btns button:disabled { opacity: .6; }`;
 
 // 휴대폰에서 파일로 열었을 때·https 가 아닐 때 공통 안내 (모듈마다 장치 이름만 바꿔 씀)

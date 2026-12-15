@@ -396,7 +396,7 @@ export const TIMER_CSS = `.ide-timer { display: flex; flex-direction: column; al
 .ide-timer-warn .ide-timer-face { color: #d9480f; }
 .ide-timer-end .ide-timer-face { color: #c92a2a; animation: ide-timer-blink 1s steps(2) infinite; }
 @keyframes ide-timer-blink { 50% { opacity: .25; } }
-.ide-timer-count { font-size: 18px; font-weight: 600; color: #495057; }
+.ide-timer-count { font-size: 18px; font-weight: 600; opacity: .75; }
 .ide-timer-btns button[data-t="lap"] { font-weight: 700; }`;
 
 // ── 🟩 구글 시트 연동: app.sheets ──

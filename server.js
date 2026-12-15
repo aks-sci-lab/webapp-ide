@@ -3200,8 +3200,16 @@ app.post('/api/verify', wrap(async (req, res) => {
     focus = { changed: f.regions, modules: f.modules, regions: relatedRegions(map, f.regions, { modules: f.modules, direction: 'out' }), total: Object.keys(map.regions).length };
     if (!focus.regions.length) focus = null;
   }
-  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, ...(focus ? { focus: focus.regions, viewports: false } : {}) });
+  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, ...(focus ? { focus: focus.regions, viewports: false, changed: focus.changed } : {}) });
   if (focus) report.focus = focus;
+  // 바꾼 칸의 옛 값을 기다리던 점검 순서는 빼 둔다 (다음 ✅ 점검 시작 때 새로 짬). 그대로 두면 고칠 때마다 헛실패
+  const stale = (report.browser?.testResults || []).filter((t) => t.staleExpect).map((t) => t.name);
+  if (stale.length) {
+    const tests = await project.readTests();
+    await project.writeTests(tests.filter((t) => !stale.includes(t.name)));
+    report.staleTestsDropped = stale;
+    logger.event('tests-stale-expect', { dropped: stale, changed: focus?.changed || [] });
+  }
   await attachFieldErrors(report);
   logger.event('verify', { ok: report.ok, syntaxErrors: report.syntaxErrors.length, connectionIssues: report.connectionIssues.length, runtimeErrors: report.browser?.runtimeErrors?.length || 0 });
   const tests = report.browser?.testResults || [];

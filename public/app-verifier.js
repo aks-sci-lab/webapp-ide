@@ -207,6 +207,25 @@ export function renderVerifyReport(report, esc, chip) {
   `;
 }
 
+// 동작 테스트 실패를 선생님이 읽는 말로 (예전엔 expectValue(#measure-table-grid tbody tr:nth-child(6) input) 같은 코드가 그대로 보였음).
+// 앞의 [칸ID] 는 화면에서 칸 이름으로 바뀐다 (editor.js easyWhere)
+export function easyTestFail(t) {
+  const fail = (t?.steps || []).find((st) => !st.ok);
+  const name = String(t?.name || '써 보는 순서');
+  if (!fail) return `"${name}" 순서가 기대한 대로 되지 않았어요`;
+  const where = fail.region ? `[${fail.region}] ` : '';
+  const m = String(fail.msg || '');
+  let mm;
+  let what;
+  if ((mm = /^값이 "([\s\S]*)" 이 아님 \(실제: "([\s\S]*)"\)$/.exec(m))) what = `입력값이 "${mm[1]}" 이어야 하는데 "${mm[2]}" 이에요`;
+  else if ((mm = /^"([\s\S]*)" 가 없음 \(실제: "([\s\S]*)"\)$/.exec(m))) what = `"${mm[1]}" 글이 보여야 하는데 없어요${mm[2] ? ` (지금 보이는 글: "${mm[2].slice(0, 40)}")` : ''}`;
+  else if ((mm = /^(\d+)개가 아니라 (\d+)개$/.exec(m))) what = `${mm[1]}개가 있어야 하는데 ${mm[2]}개예요`;
+  else if (/^요소를 찾지 못함/.test(m)) what = '눌러 보거나 확인할 단추·칸을 찾지 못했어요';
+  else if (/^요소가 보이지 않음/.test(m)) what = '보여야 할 것이 화면에 안 보여요';
+  else what = m.replace(/(?:^|\s)[#.][\w-]+(?:\[[^\]]*\])?/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || '기대한 대로 되지 않았어요';
+  return `${where}"${name}" 순서에서 ${what}`;
+}
+
 // 최대 N회 자동 검증 후에도 통과하지 못했을 때 사용자에게 쉬운 한국어로 원인을 브리핑
 export function buildVerifyFailureBriefing(report, checklist = [], rounds = 5) {
   const reasons = [];
@@ -240,7 +259,8 @@ export function buildVerifyFailureBriefing(report, checklist = [], rounds = 5) {
     for (const e of report.fieldErrors || []) reasons.push({ kind: '실제 사용 오류', text: `${e.region ? `[${e.region}] ` : ''}${e.message} (${e.count || 1}회)` });
     for (const t of (report.browser?.testResults || []).filter((x) => !x.ok && !x.suspect)) {
       const fail = (t.steps || []).find((st) => !st.ok);
-      reasons.push({ kind: '동작 테스트 실패', text: `"${t.name}" — ${fail ? `${fail.action}(${fail.selector}): ${fail.msg}` : '기대 동작과 다름'}` });
+      // 화면에는 쉬운 말, AI 에게 고쳐 달라고 보낼 때는 선택자까지 (fix)
+      reasons.push({ kind: '동작 테스트 실패', text: easyTestFail(t), fix: `"${t.name}" — ${fail ? `${fail.action}(${fail.selector}): ${fail.msg}` : '기대 동작과 다름'}` });
     }
   }
   const unverified = (checklist || []).filter((f) => !f.verified);
@@ -253,6 +273,6 @@ export function buildVerifyFailureBriefing(report, checklist = [], rounds = 5) {
     reasons.push({ kind: '점검 보류', text: '자동 점검 결과 상세 원인을 특정하지 못했습니다. 미리보기에서 직접 동작을 확인해 주세요.' });
   }
   const summary = `자동 검증·수정을 ${rounds}회 진행했으나 ${reasons.length}건의 원인으로 최종 통과하지 못했습니다.`;
-  const fixText = `다음 검증 미통과 원인을 모두 해결해 줘:\n${reasons.slice(0, 8).map((r) => `- [${r.kind}] ${r.text}`).join('\n')}`;
+  const fixText = `다음 검증 미통과 원인을 모두 해결해 줘:\n${reasons.slice(0, 8).map((r) => `- [${r.kind}] ${r.fix || r.text}`).join('\n')}`;
   return { summary, reasons, fixText };
 }
