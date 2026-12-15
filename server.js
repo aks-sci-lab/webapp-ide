@@ -2325,6 +2325,13 @@ app.post('/api/regions/:id/prompt', wrap(async (req, res) => {
   res.json({ text: `${prompt}\n\n(파일 위치: ${dir}/view.html, style.css, script.js — 규칙은 프로젝트 폴더의 AGENTS.md 참고)` });
 }));
 
+// 검토 대기 결과가 품은 요청들 (적용할 때 요청 기록에 남김). 예전 검토 대기에는 request 하나만 있음
+function pendingRequests(p) {
+  const m = p?.meta || {};
+  const list = Array.isArray(m.requests) ? m.requests : m.request ? [m.request] : [];
+  return list.map((r) => String(r || '').trim()).filter(Boolean);
+}
+
 // 바이브 코딩: 응답을 NDJSON 으로 스트리밍하고, 끝나면 파일에 저장
 app.post('/api/regions/:id/generate', async (req, res) => {
   res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -2343,12 +2350,13 @@ app.post('/api/regions/:id/generate', async (req, res) => {
     const settings = await getSettings();
     const appJs = await project.readShared('js');
     const saved = await project.readRegion(id);
-    const pendingBase = req.body.fromPending ? (await project.readPending(id))?.files : null;
+    const pendingPrev = req.body.fromPending ? await project.readPending(id) : null;
+    const pendingBase = pendingPrev?.files || null;
+    // 요청 기록(prompt-log.md)은 다음 요청의 프롬프트에 "이미 코드에 반영됨"으로 들어가므로, 저장(또는 검토 대기)된 뒤에만 남긴다.
+    // 예전엔 AI 를 부르기 전에 남겨서, 시간 초과·멈춤·검사 실패로 저장되지 않은 요청도 "반영됨"으로 갔음 (센서 실험 수업 시뮬레이션 2026-12-15)
+    const logRequests = [...pendingRequests(pendingPrev), ...(runtimeError ? [] : [request])];
 
-    if (!runtimeError) {
-      await project.writeRegion(id, { prompt: request }, { backup: false });
-      await project.appendLog(id, request);
-    }
+    if (!runtimeError) await project.writeRegion(id, { prompt: request }, { backup: false });
 
     // 생성 → 검사(형식·문법·사라진 id) → 문제가 있으면 문제를 알려 주고 다시 (최대 3번)
     let base = pendingBase; // AI 에게 "현재 코드"로 보여 줄 내용 (없으면 저장된 파일)
@@ -2413,13 +2421,14 @@ app.post('/api/regions/:id/generate', async (req, res) => {
     const memo = result.memo.filter((l) => !memoHave.includes(l));
     if (memo.length) logger.event('memo-suggested', { region: id, memo });
     if (review) {
-      await project.writePending(id, result.candidate, { request, projectRequest, attempt: result.attempt });
+      await project.writePending(id, result.candidate, { request, requests: logRequests, projectRequest, attempt: result.attempt });
       logger.event('ai-pending', { region: id, files: changed, attempt: result.attempt });
       await sessionStore().append(sessionKey, { role: 'assistant', status: 'ok', summary: `검토 대기 (${changed.join(', ') || '변경 없음'}): ${request.slice(0, 100)}` }).catch(() => {});
       send({ type: 'done', pending: true, files: result.candidate, current: pick(saved), updated: changed, usage: result.usage, attempt: result.attempt, memo });
     } else {
       await project.writeRegion(id, Object.fromEntries(changed.map((k) => [k, result.candidate[k]])));
       await project.clearPending(id);
+      for (const r of logRequests) await project.appendLog(id, r);
       logger.event('ai-saved', { region: id, files: changed, attempt: result.attempt, fromPlan: Boolean(projectRequest) });
       await dropStaleTests(id, saved);
       await project.markFieldErrorsFixed(id).catch(() => {});
@@ -3344,6 +3353,7 @@ app.post('/api/regions/:id/pending/apply', wrap(async (req, res) => {
   const changed = ['html', 'css', 'js'].filter((k) => p.files[k] !== saved[k]);
   await project.writeRegion(id, Object.fromEntries(changed.map((k) => [k, p.files[k]])));
   await project.clearPending(id);
+  for (const r of pendingRequests(p)) await project.appendLog(id, r); // 적용한 때에야 "반영된 요청"이 된다
   logger.event('ai-saved', { region: id, files: changed, reviewed: true });
   await dropStaleTests(id, saved);
   await project.markFieldErrorsFixed(id).catch(() => {});

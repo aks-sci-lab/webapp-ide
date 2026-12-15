@@ -146,7 +146,7 @@ async function startServer(env) {
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; ; i++) {
     try { if ((await fetch(base + '/api/settings')).ok) break; } catch {}
-    if (i > 80) throw new Error('서버가 켜지지 않았습니다');
+    if (i > 200) { child.kill(); throw new Error('서버가 켜지지 않았습니다'); } // 끝내 안 뜨면 끄고 실패 (안 끄면 전체 시험이 멈춤)
     await new Promise((r) => setTimeout(r, 150));
   }
   const api = async (method, p, body) => {
@@ -160,7 +160,7 @@ async function startServer(env) {
 
 test('서버: AI 없으면 질문 모음, AI 질문은 하네스로 검사·다시 묻기, 요청서 적용은 요구사항·디자인·스킬을 넣는다', async () => {
   const ai = await startGuideMockAi();
-  const srv = await startServer();
+  const srv = await startServer().catch((e) => { ai.server.close(); throw e; });
   try {
     const st0 = await srv.api('GET', '/api/guide');
     assert.equal(st0.aiReady, false);
@@ -289,7 +289,7 @@ test('채팅 하네스: 모듈 켜기는 바로, 끄기는 확인, 모르는 모
 
 test('서버: 제작기 AI 대화가 모듈을 켜고 끄고, 모듈 자체를 이 프로젝트용으로 고치고(미리보기에 반영), 되돌린다', async () => {
   const ai = await startGuideMockAi();
-  const srv = await startServer();
+  const srv = await startServer().catch((e) => { ai.server.close(); throw e; });
   try {
     await srv.api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'sim', localModel: 'sim-guide' });
     await srv.api('PUT', '/api/skills', { enabled: ['aiChat', 'bluetooth'] });
@@ -329,7 +329,7 @@ test('서버: 제작기 AI 대화가 모듈을 켜고 끄고, 모듈 자체를 �
 
 test('서버: 🗺 기능 지도 — 코드에서 이어짐을 읽고, 대화·영역 AI 에게 주고, 고친 곳과 이어진 곳만 다시 점검', async () => {
   const ai = await startGuideMockAi();
-  const srv = await startServer();
+  const srv = await startServer().catch((e) => { ai.server.close(); throw e; });
   try {
     await srv.api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'sim', localModel: 'sim-guide' });
     const cur = await srv.api('GET', '/api/layout');
@@ -384,6 +384,46 @@ test('서버: 🗺 기능 지도 — 코드에서 이어짐을 읽고, 대화·�
     assert.match(dp.steps[1].prompt, /이 칸\(월별 출결표\)에 해당하는 부분만/);
     assert.equal(ai.calls.filter((k) => k === 'plan').length, plansBefore, '계획 AI 를 부르지 않음');
 
+  } finally {
+    srv.stop();
+    ai.server.close();
+  }
+});
+
+test('서버: 영역 요청 기록 — 저장되지 않은 요청(연결 끊김)은 다음 요청에 "이미 반영됨"으로 가지 않는다', async () => {
+  let dropping = true; // 처음 요청은 AI 연결이 끊겨 저장되지 않게
+  const ai = await startGuideMockAi({ hook: (kind) => (kind === 'region' && dropping ? 'drop' : null) });
+  const srv = await startServer().catch((e) => { ai.server.close(); throw e; });
+  try {
+    await srv.api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'sim', localModel: 'sim-guide' });
+    const cur = await srv.api('GET', '/api/layout');
+    await srv.api('PUT', '/api/layout', { ...cur, screens: undefined, regions: [{ id: 'table', title: '월별 출결표', x: 0, y: 0, w: 12, h: 12 }] });
+    await srv.api('PUT', '/api/regions/table', { html: '<section class="card"><h2>월별 출결표</h2></section>', js: '' });
+    const gen = async (request) => (await fetch(`${srv.base}/api/regions/table/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request }) })).text();
+    const lastRegionPrompt = () => ai.prompts.filter((p) => p.kind === 'region').at(-1).user;
+
+    assert.match(await gen('첫 요청: 머리줄을 파랗게'), /"type":"error"/);
+    dropping = false;
+    assert.match(await gen('둘째 요청: 글씨를 크게'), /"type":"done"/);
+    assert.doesNotMatch(lastRegionPrompt(), /첫 요청/, '저장되지 않은 요청은 반영된 요청 목록에 없음');
+    await gen('셋째 요청: 줄무늬를 넣어');
+    const p3 = lastRegionPrompt();
+    assert.match(p3, /이 영역에 대한 최근 요청[^\n]*\n- \[[^\]]+\] 둘째 요청/);
+    assert.doesNotMatch(p3, /첫 요청/);
+
+    // 검토 대기로 만든 요청은 적용할 때에야 기록된다 (버리면 기록 안 됨)
+    await gen2('넷째 요청: 버리기', true);
+    await srv.api('POST', '/api/regions/table/pending/discard', {});
+    await gen2('다섯째 요청: 적용하기', true);
+    await srv.api('POST', '/api/regions/table/pending/apply', {});
+    await gen('여섯째 요청: 마무리');
+    const p6 = lastRegionPrompt();
+    assert.doesNotMatch(p6, /넷째 요청/);
+    assert.match(p6, /다섯째 요청/);
+
+    async function gen2(request, review) {
+      return (await fetch(`${srv.base}/api/regions/table/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request, review }) })).text();
+    }
   } finally {
     srv.stop();
     ai.server.close();
