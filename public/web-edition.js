@@ -257,6 +257,47 @@ EngineEventSource.CONNECTING = 0;
 EngineEventSource.OPEN = 1;
 EngineEventSource.CLOSED = 2;
 
+// ───────────── 이 컴퓨터 주소로 가는 요청 (💻 AI 연결 · LM Studio · Ollama) ─────────────
+// 엔진(일꾼)은 이 컴퓨터 주소(127.0.0.1·localhost)에 직접 묻지 않고 이 창에 맡긴다 (web/engine/net.js).
+// 크롬은 공개 사이트가 이 컴퓨터의 프로그램에 묻는 것을 사람에게 "이 기기의 다른 앱 접근" 허락을 받아야 하고, 그 물음은 창에서만 뜬다.
+// 이 컴퓨터 주소만 이어 준다 (다른 곳은 엔진이 직접 보냄). 다른 곳으로 넘기기(redirect)는 따르지 않는다.
+const LOOPBACK_HOST = /^(127(?:\.\d{1,3}){3}|localhost|\[::1\])$/i;
+export async function loopbackPermission() {
+  for (const name of ['loopback-network', 'local-network-access', 'local-network']) {
+    try { return (await navigator.permissions.query({ name })).state; } catch {}
+  }
+  return '';
+}
+async function proxyLoopback(m) {
+  const port = m.port;
+  if (!port) return;
+  const ctrl = new AbortController();
+  port.onmessage = (e) => { if (e.data?.t === 'abort') ctrl.abort(); };
+  try {
+    const u = new URL(String(m.url));
+    if (u.protocol !== 'http:' || !LOOPBACK_HOST.test(u.hostname)) throw new TypeError('이 컴퓨터 주소만 이어 줄 수 있어요');
+    const res = await rawFetch(u.href, {
+      method: m.method || 'GET', headers: m.headers || {}, body: m.body ?? undefined,
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: ctrl.signal,
+      targetAddressSpace: 'loopback', // 크롬: 이 컴퓨터로 가는 요청임을 밝힘 (허락 물음·섞인 내용 막기 예외)
+    });
+    port.postMessage({ t: 'head', status: res.status, statusText: res.statusText, headers: [...res.headers] });
+    if (res.body) {
+      const reader = res.body.getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const copy = value.slice();
+        port.postMessage({ t: 'chunk', chunk: copy.buffer }, [copy.buffer]);
+      }
+    }
+    port.postMessage({ t: 'end' });
+  } catch (e) {
+    const aborted = ctrl.signal.aborted;
+    port.postMessage({ t: 'error', message: String(e?.message || e), aborted, permission: aborted ? '' : await loopbackPermission() });
+  }
+}
+
 // ───────────── 미리보기 ─────────────
 // 미리보기 틀은 출처가 없는(sandbox) 곳이라 브라우저 저장 공간(localStorage)을 쓸 수 없다 → 흉내를 넣는다.
 // 사용자가 보는 미리보기는 그 앱 이름으로 따로 모아 두었다가 다시 열 때 넣어 준다 (AI 가 고칠 때마다 넣어 둔 자료가 사라지지 않게).
@@ -479,6 +520,7 @@ function startEngine(engineUrl) {
       if (m.t === 'ready') { clearTimeout(t); resolve(m); }
       else if (m.t === 'boot-error') { clearTimeout(t); reject(new Error(`제작기 엔진을 켜지 못했어요: ${String(m.error).split('\n')[0]}`)); console.error(m.error); }
       else if (m.t === 'notice') onNotice(m);
+      else if (m.t === 'net') proxyLoopback(m);
     });
     // 켜지기 전의 'error' = 엔진 파일을 못 읽었거나 켜다가 멈춤 → 열지 못함.
     // 켜진 뒤의 'error' 는 엔진 안 어딘가의 잡히지 않은 오류로, 일꾼은 계속 돈다 → 멈춘 것으로 보지 않고 기록만
@@ -508,7 +550,7 @@ function onNotice(m) {
 
 export async function startWebEdition({ engine = './engine.js', version = '' } = {}) {
   buildInfo = { engine, version };
-  window.__webEdition = { version, engineFetch, saveFromEngine, storageInfo, flush: () => control('flush'), resolvePreviewUrl, sheet };
+  window.__webEdition = { version, engineFetch, saveFromEngine, storageInfo, flush: () => control('flush'), resolvePreviewUrl, sheet, loopbackPermission };
   cover('<div class="we-spin" aria-hidden="true"></div><p>웹앱제작기를 여는 중…</p>');
   if (!(await ensureSingleTab())) {
     cover('<h2>열지 못했어요</h2><p>다른 탭이 제작기를 놓지 않았어요. 다른 탭을 닫고 새로 고쳐 주세요.</p><button type="button" class="we-btn primary" onclick="location.reload()">새로 고치기</button>');

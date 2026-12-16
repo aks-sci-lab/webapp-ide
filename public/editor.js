@@ -29,6 +29,7 @@ import { appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, 
 import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo } from './chatflow-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { initUpdate, openUpdate } from './update-ui.js';
+import { mountBridgeLink } from './bridge-link-ui.js';
 import { screenIcon, audienceButtonHtml, toggleAudience, setTeacherPin, pinButtonHtml } from './teacher-ui.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
@@ -5291,14 +5292,14 @@ $('#btnSettings').addEventListener('click', async () => {
   const firstTime = !s.hasKey && s.provider === 'gemini' && !s.geminiKeySource;
   const pending = dialog('설정', `
     ${window.__WEB_STANDALONE__ ? '' : '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn small" id="btnUpdateOpen">🆕 제작기 새 판</button><button type="button" class="btn small" id="btnTrainingOpen">🎓 연수 모드 (기간 한정)</button></div>'}
-    ${firstTime ? `<p class="set-first">🔌 <b>아직 연결된 AI 가 없어요.</b> ${window.__WEB_STANDALONE__ ? 'AI 회사의 API 키가 있으면 그 회사를 골라 키를 넣어 주세요.' : '이 컴퓨터에 Claude Code·Gemini CLI 같은 구독 프로그램이 있으면 <b>💻 로컬 구독 CLI</b>를, AI 회사의 API 키가 있으면 그 회사를 골라 주세요.'}</p>` : ''}
+    ${firstTime ? `<p class="set-first">🔌 <b>아직 연결된 AI 가 없어요.</b> ${window.__WEB_STANDALONE__ ? 'Claude·ChatGPT·Gemini 구독이 있으면 <b>💻 내 컴퓨터의 구독 AI</b>를, AI 회사의 API 키가 있으면 그 회사를 골라 주세요.' : '이 컴퓨터에 Claude Code·Gemini CLI 같은 구독 프로그램이 있으면 <b>💻 로컬 구독 CLI</b>를, AI 회사의 API 키가 있으면 그 회사를 골라 주세요.'}</p>` : ''}
     <label>AI 제공자
       <select id="setProvider">
         ${firstTime ? '<option value="" selected>— 아직 고르지 않았어요 —</option>' : ''}
         <option value="gemini" ${s.provider === 'gemini' && !firstTime ? 'selected' : ''}>Google Gemini</option>
         <option value="claude" ${s.provider === 'claude' ? 'selected' : ''}>Anthropic Claude</option>
         <option value="local" ${s.provider === 'local' ? 'selected' : ''}>OpenAI 호환 / 로컬 LLM (OpenAI · OpenRouter · Groq · LM Studio · Ollama)</option>
-        ${window.__WEB_STANDALONE__ ? '' : `<option value="cli" ${s.provider === 'cli' ? 'selected' : ''}>💻 로컬 구독 CLI (Claude Code · Codex · Gemini CLI · Antigravity)</option>`}
+        <option value="cli" ${s.provider === 'cli' ? 'selected' : ''}>${window.__WEB_STANDALONE__ ? '💻 내 컴퓨터의 구독 AI (Claude Code · Codex · Gemini — AI 연결로)' : '💻 로컬 구독 CLI (Claude Code · Codex · Gemini CLI · Antigravity)'}</option>
       </select>
     </label>
     <div id="secCli" style="display:grid;gap:10px">
@@ -5319,14 +5320,14 @@ $('#btnSettings').addEventListener('click', async () => {
         <input type="text" id="setCliModel" class="mono" value="${esc(s.cliModel || '')}" placeholder="비워 두면 됩니다 (예: sonnet, gemini-2.5-pro)" autocomplete="off" spellcheck="false">
         <span id="cliModelWarn" class="err small-note" hidden>⚠ 여기는 모델 이름 칸이에요. 주소(http://…)는 넣지 않아요. 비워 두면 그 CLI 의 기본 모델을 씁니다.</span>
       </label>
-      <details><summary class="muted small-note" style="cursor:pointer">고급: 실행 명령 · 인자 직접 지정</summary>
+      ${window.__WEB_STANDALONE__ ? '' : `<details><summary class="muted small-note" style="cursor:pointer">고급: 실행 명령 · 인자 직접 지정</summary>
         <div style="display:grid;gap:6px;margin-top:6px">
           <button type="button" class="btn small" data-cli-pick="custom" style="justify-self:start">⌨ 직접 적은 명령으로 쓰기</button>
           <label>명령어 <input type="text" id="setCliCommand" class="mono" autocomplete="off" value="${esc(s.cliCommand || '')}" placeholder="비워 두면 됩니다"></label>
           <label>인자 <input type="text" id="setCliArgs" class="mono" autocomplete="off" value="${esc(s.cliArgs || '')}" placeholder="비워 두면 됩니다"></label>
         </div>
-      </details>
-      <p class="muted small-note" style="margin:0">이 컴퓨터에 설치하고 로그인한 AI 프로그램(구독 계정)으로 앱을 만듭니다. 따로 키나 요금을 넣지 않아요. (여러 칸을 한꺼번에 만들지 않고 차례로 만듭니다)</p>
+      </details>`}
+      <p class="muted small-note" style="margin:0">${window.__WEB_STANDALONE__ ? '이 컴퓨터에 켠 <b>AI 연결</b>을 거쳐, 로그인된 구독 AI 가 앱을 만듭니다. 따로 키나 요금을 넣지 않아요. AI 는 글로만 답하고 이 컴퓨터의 파일·명령은 쓰지 않아요.' : '이 컴퓨터에 설치하고 로그인한 AI 프로그램(구독 계정)으로 앱을 만듭니다. 따로 키나 요금을 넣지 않아요.'} (여러 칸을 한꺼번에 만들지 않고 차례로 만듭니다)</p>
     </div>
     <div id="secLocal" style="display:grid;gap:12px">
       <label>서버 주소 (OpenAI 호환)
@@ -5390,7 +5391,7 @@ $('#btnSettings').addEventListener('click', async () => {
           const sm = s.sessionModels?.[k] || {};
           return `<div class="sess-model-row">
             <b>${label}</b>
-            <select id="setSess_${k}_prov"><option value="">(주 모델)</option>${['gemini', 'claude', 'local', ...(window.__WEB_STANDALONE__ ? [] : ['cli'])].map((p) => `<option value="${p}" ${sm.provider === p ? 'selected' : ''}>${{ gemini: 'Gemini', claude: 'Claude', local: 'OpenAI/로컬', cli: '로컬 CLI' }[p]}</option>`).join('')}</select>
+            <select id="setSess_${k}_prov"><option value="">(주 모델)</option>${['gemini', 'claude', 'local', 'cli'].map((p) => `<option value="${p}" ${sm.provider === p ? 'selected' : ''}>${{ gemini: 'Gemini', claude: 'Claude', local: 'OpenAI/로컬', cli: window.__WEB_STANDALONE__ ? '내 컴퓨터 AI' : '로컬 CLI' }[p]}</option>`).join('')}</select>
             <input id="setSess_${k}_model" class="mono" placeholder="모델 이름 (비우면 기본)" value="${esc(sm.model || '')}">
           </div>`;
         }).join('')}
@@ -5398,7 +5399,7 @@ $('#btnSettings').addEventListener('click', async () => {
     <details class="light-model" ${s.light?.model ? 'open' : ''}><summary><b>가벼운 작업용 모델</b> <span class="muted">(작업마다 다른 모델 쓰기)</span></summary>
       <div style="display:grid;gap:8px;margin-top:6px">
         <span class="muted small-note">어려운 일(계획 등)은 위의 주 모델로, 가벼운 일은 아래 모델로 보냅니다. 키·서버 주소는 위에서 정한 것을 함께 씁니다.</span>
-        <span style="display:flex;gap:6px"><select id="setLightProv"><option value="">(쓰지 않음)</option>${['gemini', 'claude', 'local', ...(window.__WEB_STANDALONE__ ? [] : ['cli'])].map((p) => `<option value="${p}" ${s.light?.provider === p ? 'selected' : ''}>${{ gemini: 'Gemini', claude: 'Claude', local: 'OpenAI/로컬', cli: '로컬 CLI' }[p]}</option>`).join('')}</select>
+        <span style="display:flex;gap:6px"><select id="setLightProv"><option value="">(쓰지 않음)</option>${['gemini', 'claude', 'local', 'cli'].map((p) => `<option value="${p}" ${s.light?.provider === p ? 'selected' : ''}>${{ gemini: 'Gemini', claude: 'Claude', local: 'OpenAI/로컬', cli: window.__WEB_STANDALONE__ ? '내 컴퓨터 AI' : '로컬 CLI' }[p]}</option>`).join('')}</select>
           <input id="setLightModel" class="mono" style="flex:1" placeholder="모델 이름 (예: gemini-…-flash, claude-haiku-5-5, qwen3-8b)" value="${esc(s.light?.model || '')}"></span>
         <span style="display:flex;flex-wrap:wrap;gap:10px">${[['describe', '기능 설명'], ['fix', '자동 고치기(재시도)'], ['css', '공통 CSS'], ['region', '영역 구현'], ['plan', '프로젝트 계획']].map(([k, l]) => `<label><input type="checkbox" data-route="${k}" ${s.routes?.[k] ? 'checked' : ''}> ${l}</label>`).join('')}</span>
       </div></details>
@@ -5420,7 +5421,13 @@ $('#btnSettings').addEventListener('click', async () => {
     $('#secClaude').style.display = p === 'claude' ? 'grid' : 'none';
     $('#secLocal').style.display = p === 'local' ? 'grid' : 'none';
     if ($('#secCli')) $('#secCli').style.display = p === 'cli' ? 'grid' : 'none';
+    // 🌐 웹 버전: 💻 내 컴퓨터 AI 를 고를 때만 이 컴퓨터의 AI 연결을 찾는다 (찾을 때 크롬이 "이 기기의 앱 접근"을 물을 수 있어서)
+    if (window.__WEB_STANDALONE__ && p === 'cli' && !bridgeMounted && $('#cliDetectList')) {
+      bridgeMounted = true;
+      mountBridgeLink($('#cliDetectList'), { getPreset: () => $('#setCliPreset')?.value || '', setPreset: (id) => { if ($('#setCliPreset')) $('#setCliPreset').value = id; } });
+    }
   };
+  let bridgeMounted = false;
   showSection();
   $('#setProvider').addEventListener('change', showSection);
   $('#btnTrainingOpen')?.addEventListener('click', () => openTraining()); // [연수 모드]

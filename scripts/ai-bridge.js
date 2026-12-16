@@ -12,7 +12,7 @@ const allow = argv.flatMap((a, i) => (a === '--allow-origin' ? [argv[i + 1]] : [
 const port = val('--port') ? Number(val('--port')) : undefined;
 const openPage = (url) => {
   const cmd = process.platform === 'win32' ? `start "" "${url}/"` : process.platform === 'darwin' ? `open "${url}/"` : `xdg-open "${url}/"`;
-  exec(cmd, () => {});
+  exec(cmd, { windowsHide: true }, () => {});
 };
 
 try {

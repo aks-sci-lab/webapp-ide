@@ -10,6 +10,7 @@ dist-web/
 Thumbs.db
 .firebase/
 dist-installer/
+dist-ai-connect/
 training.json
 class-relay.json
 # 🆕 설치판 새 판 받기: 설치 파일을 만들 때 넣는 판 정보와 받아 둔 새 판

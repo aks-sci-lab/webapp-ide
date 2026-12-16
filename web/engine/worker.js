@@ -3,6 +3,7 @@
 // - 파일: 메모리(vfs.js)에 두고, 바뀐 것만 이 브라우저 저장 공간(IndexedDB, idb.js)에 모아서 씀
 // - 포트를 열지 않음: server.js 가 열려던 포트(본 서버 5180 · 미리보기 5181)로 어느 쪽 처리기인지 알아봄
 // - 웹판에서 안 되는 기능(unavailable.js)은 server.js 에 넘기지 않고 "아직 안 돼요"로 답함
+// - 이 컴퓨터 주소로 가는 요청(💻 AI 연결 등)은 화면이 대신 보냄 (net.js)
 // lib/web-bundle.js 가 이 파일을 server.js 와 함께 한 파일(engine-<판>.js)로 묶는다.
 import './process.js';
 import { installAsyncContext } from './ctx.js';
@@ -10,8 +11,11 @@ import * as vfs from './vfs.js';
 import { makeRequest, EngineResponse, listeningApps } from './express.js';
 import { openIdbStore, memoryStore } from './idb.js';
 import { unavailableAnswer } from './unavailable.js';
+import { installLoopbackFetch } from './net.js';
 
 installAsyncContext();
+// 이 컴퓨터 주소(💻 AI 연결·LM Studio·Ollama)로 가는 요청은 화면에 맡긴다 (크롬 "이 기기의 앱 접근" 허락은 창에서 묻기 때문 — net.js)
+installLoopbackFetch((m, transfer) => self.postMessage(m, transfer));
 
 const DATA = '/data';
 const MAIN_PORT = 5180;

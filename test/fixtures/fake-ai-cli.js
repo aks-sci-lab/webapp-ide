@@ -36,6 +36,13 @@ process.stdin.on('end', async () => {
   }
   let answer = /EMPTY/.test(input) ? '' : `${kind} 답: ${input.split('\n').filter(Boolean).at(-1) || ''}`;
   if (/HUGE/.test(input)) answer += '\n' + '가'.repeat(220 * 1024);
+  // FAKE_RELAY_URL: 받은 지침·질문을 흉내 AI(OpenAI 호환, test/fixtures/guide-mock-ai.js)에 그대로 물어 그 답을 낸다
+  // → 웹앱제작기가 CLI 로 앱을 만드는 흐름 전체를 진짜 AI 없이 볼 수 있다
+  if (process.env.FAKE_RELAY_URL && !/NOLOGIN|EMPTY|LEAK|HUGE/.test(input)) {
+    const r = await fetch(process.env.FAKE_RELAY_URL.replace(/\/+$/, '') + '/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'sim', stream: true, messages: [{ role: 'system', content: system }, { role: 'user', content: input }] }) });
+    answer = (await r.text()).split('\n').filter((l) => l.startsWith('data: ') && l !== 'data: [DONE]')
+      .map((l) => { try { return JSON.parse(l.slice(6)).choices?.[0]?.delta?.content || ''; } catch { return ''; } }).join('');
+  }
   if (/LEAK/.test(input)) answer += '\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n키 sk-ant-api03-abcdefghijklmnop';
   if (/CODE/.test(input)) answer += ' 코드 ' + (process.env.FAKE_ECHO_CODE || '');
   const noLogin = /NOLOGIN/.test(input) || !loggedIn;
