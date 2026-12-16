@@ -39,7 +39,8 @@ import { upsertTemplateDecisions } from './public/lab-templates.js';
 import { makeOffline } from './lib/offline.js';
 import { shareSlug, readShare, writeShare, shareSafety, checkToken, publishNetlify, publishGithub, normalizeManualUrl, zipOne } from './lib/share.js';
 import { exportElectronProject, buildElectronExe } from './lib/electron-export.js';
-import { shoot, onlyRegionStyle, findBrowser } from './lib/shot.js';
+import { shoot, onlyRegionStyle, findBrowser, isWebEdition } from './lib/shot.js';
+import * as bridgeClient from './lib/bridge-client.js';
 import { verifyProject, generateAutoTests, checkLocalCompatibility } from './lib/app-verify.js';
 import { SessionStore } from './lib/sessions.js';
 import { ChatMemoryStore } from './lib/chat-memory.js';
@@ -254,6 +255,10 @@ const DEFAULT_SETTINGS = {
   cliCommand: '',
   cliArgs: '',
   cliModel: '',
+  // 🌐 웹 버전의 💻 내 컴퓨터 AI: 이 컴퓨터에 켠 "AI 연결"(lib/ai-bridge.js) 주소와 허락 창에서 받은 열쇠 (API 키처럼 화면에 돌려주지 않음)
+  bridgeUrl: '',
+  bridgeToken: '',
+  bridgePairedAt: '',
   logging: true, // 작업·AI 로그 남기기
   logKeepDays: 30,
   // 영역 화면을 그림으로 AI 에게 보내기: off(안 보냄) | auto(모양·배치 요청이거나 칸 문제가 잰 값에 보일 때만) | always
@@ -450,7 +455,7 @@ app.get('/api/settings', wrap(async (req, res) => {
     gemini: Boolean(geminiKey(s) && s.geminiModel),
     claude: Boolean(claudeKey(s)),
     local: Boolean(s.localModel),
-    cli: cli.cliPresent({ preset: s.cliPreset, command: s.cliCommand }),
+    cli: Boolean(PROVIDER_READY.cli(s)),
   }[s.provider];
   res.json({
     provider: s.provider,
@@ -466,6 +471,8 @@ app.get('/api/settings', wrap(async (req, res) => {
     cliArgs: s.cliArgs || '',
     cliModel: cli.cleanCliModel(s.cliModel),
     cliPresets: cli.CLI_PRESETS,
+    // 🌐 웹 버전: 💻 내 컴퓨터 AI 와 짝을 맺었는지만 (열쇠는 보내지 않음)
+    bridge: { web: isWebEdition(), paired: bridgeClient.validBridgeToken(s.bridgeToken), url: bridgeClient.cleanBridgeUrl(s.bridgeUrl), pairedAt: s.bridgePairedAt || '' },
     hasKey,
     keySource: keySource(s.apiKey, 'ANTHROPIC_API_KEY'),
     geminiKeySource: keySource(s.geminiKey, 'GEMINI_API_KEY'),
@@ -622,7 +629,7 @@ function aiConnectionStatus(s0) {
   const s = training.applySettings(s0); // [연수 모드]
   const ready = Boolean(PROVIDER_READY[s.provider]?.(s));
   const labelMap = {
-    cli: `로컬 CLI (${s.cliPreset || 'codex'})`,
+    cli: isWebEdition() ? `💻 내 컴퓨터 AI (${bridgeClient.bridgeCli(s.cliPreset)})` : `로컬 CLI (${s.cliPreset || 'codex'})`,
     gemini: `Gemini (${s.geminiModel || '미선택'})`,
     claude: `Claude (${s.model || '미선택'})`,
     local: `OpenAI/로컬 (${s.localModel || '미선택'})`,
@@ -1311,6 +1318,55 @@ app.post('/api/local/models', wrap(async (req, res) => {
 
 app.get('/api/cli/detect', wrap(async (req, res) => {
   res.json({ clis: await cli.detectClis(req.query.force === '1') });
+}));
+
+// ── 🌐 웹 버전의 💻 내 컴퓨터 AI: 이 컴퓨터에 켠 "AI 연결"(lib/ai-bridge.js)과 짝 맺기 (lib/bridge-client.js) ──
+// 허락 창은 화면(public/bridge-link-ui.js)이 팝업으로 열고, 받은 열쇠를 여기로 보내면 다리에 물어 정말 통하는지 본 뒤에만 저장한다.
+// 열쇠는 API 키처럼 설정(웹 버전은 이 브라우저 저장 공간)에만 두고 화면에 돌려주지 않는다. 설치판은 CLI 를 직접 띄우므로 쓰지 않는다.
+async function bridgeLinkView(s, { withLogin = false } = {}) {
+  if (!isWebEdition()) return { web: false };
+  const st = await bridgeClient.bridgeStatus({ url: s.bridgeUrl, token: s.bridgeToken, withLogin });
+  return { web: true, ...st, saved: bridgeClient.validBridgeToken(s.bridgeToken), pairedAt: s.bridgePairedAt || '', cliPreset: bridgeClient.bridgeCli(s.cliPreset), cliModel: cli.cleanCliModel(s.cliModel), provider: s.provider, minVersion: bridgeClient.MIN_BRIDGE_VERSION };
+}
+app.get('/api/bridge-link', wrap(async (req, res) => res.json(await bridgeLinkView(await getSettings(), { withLogin: req.query.login === '1' }))));
+app.post('/api/bridge-link', wrap(async (req, res) => {
+  if (!isWebEdition()) return res.status(400).json({ error: '웹 버전에서 쓰는 연결이에요. 설치한 제작기는 ⚙ 설정 → 💻 로컬 구독 CLI 를 쓰세요.' });
+  const action = String(req.body?.action || '');
+  const s = await getSettings();
+  if (action === 'pair') {
+    const token = String(req.body.token || '').trim();
+    const url = bridgeClient.cleanBridgeUrl(req.body.url);
+    if (!bridgeClient.validBridgeToken(token)) return res.status(400).json({ error: '연결 열쇠 모양이 아니에요. [연결하기]를 다시 눌러 주세요.' });
+    const st = await bridgeClient.bridgeStatus({ url, token });
+    if (!st.paired) return res.status(409).json({ error: st.error || bridgeClient.MESSAGES.unpaired, code: st.code || 'unpaired' });
+    Object.assign(s, { bridgeToken: token, bridgeUrl: url, bridgePairedAt: new Date().toISOString() });
+    await saveSettings(s);
+    logger.event('bridge-link', { action: 'pair' });
+    return res.json(await bridgeLinkView(s, { withLogin: true }));
+  }
+  if (action === 'unpair') {
+    await bridgeClient.unpair({ url: s.bridgeUrl, token: s.bridgeToken });
+    Object.assign(s, { bridgeToken: '', bridgePairedAt: '' });
+    await saveSettings(s);
+    logger.event('bridge-link', { action: 'unpair' });
+    return res.json(await bridgeLinkView(s));
+  }
+  if (action === 'test') {
+    // 앱을 만들 때와 같은 길(제작용 질문·같은 생각 깊이)로 짧게 묻는다
+    const id = bridgeClient.bridgeCli(String(req.body.cli || s.cliPreset));
+    const t0 = Date.now();
+    try {
+      let text = '';
+      for await (const ev of bridgeClient.generate({ url: s.bridgeUrl, token: s.bridgeToken, cli: id, model: id === s.cliPreset ? s.cliModel : '', effort: AI_EFFORT, system: '한국어로 아주 짧게 답하세요.', prompt: '연결 시험입니다. "연결됐어요" 한 마디만 답하세요.', timeoutMs: 120000 })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+      if (!String(text).trim()) throw new Error('답이 비어 있어요. AI 연결 창에서 로그인이 풀렸는지 확인해 주세요.');
+      return res.json({ test: { cli: id, ok: true, text: String(text).trim().slice(0, 200), ms: Date.now() - t0 } });
+    } catch (e) {
+      return res.json({ test: { cli: id, ok: false, error: e.message, code: e.code || '' } });
+    }
+  }
+  return res.status(400).json({ error: '모르는 동작' });
 }));
 
 // ── 💻 AI 연결 다리: 만든 앱(💬 AI 채팅 모듈)이 이 컴퓨터의 Gemini CLI · Claude Code · Codex 를 부르게 하는 작은 서버 ──
@@ -2021,7 +2077,8 @@ const PROVIDER_READY = {
   gemini: (s) => Boolean(geminiKey(s) && s.geminiModel),
   local: (s) => Boolean(s.localModel && s.localUrl),
   // 고르기만 하고 설치하지 않은 CLI 는 "연결됨" 이 아니다 (이 컴퓨터에 그 프로그램이 있는지 본다 — lib/cli.js cliPresent)
-  cli: (s) => cli.cliPresent({ preset: s.cliPreset, command: s.cliCommand }),
+  // 🌐 웹 버전은 프로그램을 띄울 수 없어서, 이 컴퓨터의 "AI 연결"과 허락 창으로 짝을 맺었을 때만 (lib/bridge-client.js)
+  cli: (s) => (isWebEdition() ? bridgeClient.validBridgeToken(s.bridgeToken) : cli.cliPresent({ preset: s.cliPreset, command: s.cliCommand })),
   claude: (s) => Boolean(claudeKey(s) && s.model),
   training: (s) => Boolean(s.training), // [연수 모드]
 };
@@ -2068,7 +2125,10 @@ async function* callSingleProvider(settings, ctx, meta) {
   const inner = {
     gemini: () => gemini.generate({ ...safeCtx, apiKey: geminiKey(settings), model: settings.geminiModel, signal }),
     local: () => local.generate({ ...safeCtx, baseUrl: settings.localUrl, apiKey: localKey(settings), model: settings.localModel, signal }),
-    cli: () => cli.generate({ ...safeCtx, preset: settings.cliPreset, command: settings.cliCommand, args: settings.cliArgs, model: settings.cliModel, effort: AI_EFFORT, cwd: project?.root || here, signal, timeoutMs: cli.cliTimeoutMs(settings) }),
+    // 🌐 웹 버전: 이 컴퓨터의 "AI 연결"에 짝 맺은 열쇠로 묻는다 (도구 끈 CLI · 빈 폴더 — 앱 파일은 질문 글에 다 들어 있음)
+    cli: () => (isWebEdition()
+      ? bridgeClient.generate({ ...safeCtx, url: settings.bridgeUrl, token: settings.bridgeToken, cli: settings.cliPreset, model: settings.cliModel, effort: AI_EFFORT, signal, timeoutMs: cli.cliTimeoutMs(settings) })
+      : cli.generate({ ...safeCtx, preset: settings.cliPreset, command: settings.cliCommand, args: settings.cliArgs, model: settings.cliModel, effort: AI_EFFORT, cwd: project?.root || here, signal, timeoutMs: cli.cliTimeoutMs(settings) })),
     claude: () => generate({ ...safeCtx, apiKey: settings.apiKey, model: settings.model, signal }),
     training: () => training.relay({ ...safeCtx, purpose: meta.purpose, region: meta.region, project: project ? path.basename(project.root) : '', signal }), // [연수 모드]
   }[settings.provider]();

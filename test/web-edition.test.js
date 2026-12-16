@@ -212,6 +212,10 @@ test('웹 버전: 만든 폴더가 온전하다 (부르는 파일·홈 화면에
   const wrangler = JSON.parse(fs.readFileSync(path.join(root, 'wrangler.jsonc'), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
   assert.equal(wrangler.assets.directory, './dist-web');
   assert.ok(!wrangler.main, '서버 코드(Worker)는 올리지 않아요 — 화면 파일만');
+  // Cloudflare 화면에서 만들기 명령을 비워 둔 채 올려도 화면 파일이 빠지지 않게: wrangler deploy 가 먼저 만든다
+  assert.equal(wrangler.build?.command, 'npm run build:web');
+  // PR 미리보기(npx wrangler preview)는 previews 칸이 없으면 올리기 전에 멈춤 (2026-12-16 PR 61 에서 실패)
+  assert.deepEqual(wrangler.previews, {});
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts['build:web'], 'node scripts/build-web.js');
 
   // 다시 만들어도 된다 (전에 만든 폴더는 지우고 새로)

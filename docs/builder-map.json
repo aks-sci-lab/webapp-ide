@@ -1134,7 +1134,7 @@
       "group": "ai",
       "icon": "💻",
       "title": "AI 연결 다리·구독 CLI 준비",
-      "what": "127.0.0.1:47815 로컬 다리로 만든 앱이 내 컴퓨터 CLI(Claude·Codex·Gemini)를 쓴다. ① 설치 ② 로그인 ③ 시험.",
+      "what": "127.0.0.1:47815 로컬 다리로 만든 앱이 내 컴퓨터 CLI(Claude·Codex·Gemini)를 쓴다. ① 설치 ② 로그인 ③ 시험. 판 2부터 웹 버전 제작기와 허락 창으로 짝을 맺어 앱 만들기 질문도 받는다(bridge-link). 혼자 켜는 'AI 연결' 설치 파일·파일 하나(scripts/ai-bridge.js 를 묶음).",
       "ui": [
         "🧩 스킬 → AI 채팅 카드",
         "⚙ 설정 → 💻 로컬 구독 CLI",
@@ -1159,6 +1159,39 @@
       ],
       "next": [],
       "uses": []
+    },
+    {
+      "id": "bridge-link",
+      "group": "ai",
+      "icon": "🔗",
+      "title": "웹 버전의 💻 내 컴퓨터 AI (AI 연결과 짝 맺기)",
+      "what": "웹 버전 제작기는 프로그램을 띄울 수 없어서, 이 컴퓨터에 켠 AI 연결(127.0.0.1:47815, 판 2)과 허락 창(/pair)으로 짝을 맺고 그 주소 전용 열쇠로 구독 CLI 에 앱 만들기를 묻는다 (/v1/build — 도구 끈 CLI·빈 폴더). 이 컴퓨터 주소로 가는 요청은 엔진 대신 화면이 보낸다(크롬의 이 기기 앱 접근 허락 — web/engine/net.js). AI 연결 받기: 윈도우는 설치 파일(installer/build-ai-connect.sh → 릴리스 ai-connect, .github/workflows/ai-connect.yml), 맥·리눅스는 웹 버전에 함께 올라가는 파일 하나(ai-connect/webapp-ide-ai-connect.mjs, lib/web-bundle.js bundleAiConnect).",
+      "ui": [
+        "⚙ 설정 → 💻 내 컴퓨터 AI (웹 버전)",
+        "AI 연결 허락 창 (http://127.0.0.1:47815/pair)"
+      ],
+      "client": [
+        "public/bridge-link-ui.js",
+        "public/bridge-link.css",
+        "public/web-edition.js"
+      ],
+      "routes": [
+        "GET /api/bridge-link",
+        "POST /api/bridge-link"
+      ],
+      "lib": [
+        "lib/bridge-client.js"
+      ],
+      "ai": [],
+      "data": [
+        "settings.json 의 bridgeUrl·bridgeToken (웹 버전은 이 브라우저 저장 공간)",
+        "~/.webapp-ide/ai-bridge.json 의 pairings (열쇠 해시)"
+      ],
+      "next": [],
+      "uses": [
+        "ai-bridge",
+        "settings"
+      ]
     },
     {
       "id": "class-relay",

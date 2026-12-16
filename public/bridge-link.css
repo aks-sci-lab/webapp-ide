@@ -1,0 +1,34 @@
+/* 🌐 웹 버전 ⚙ 설정 → 💻 내 컴퓨터 AI 단계 화면 (public/bridge-link-ui.js) */
+.bl { display: grid; gap: 10px; width: 100%; }
+.bl-step { display: grid; grid-template-columns: 28px 1fr; gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.bl-step.now { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.bl-step.wait { opacity: .6; }
+.bl-step.done { padding: 8px 12px; }
+.bl-num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px; background: var(--accent-soft); color: var(--accent); }
+.bl-step.done .bl-num { background: color-mix(in srgb, var(--ok) 18%, var(--panel)); color: var(--ok); }
+.bl-body { display: grid; gap: 6px; min-width: 0; }
+.bl-body > b { font-size: 15px; line-height: 26px; }
+.bl-body p { margin: 0; }
+.bl-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.bl-row .btn { min-height: 40px; display: inline-flex; align-items: center; text-decoration: none; }
+.bl-msg { font-size: 13px; padding: 8px 10px; border-radius: 10px; background: var(--accent-soft); }
+.bl-msg.err { background: color-mix(in srgb, var(--danger) 12%, var(--panel)); color: var(--danger); }
+.bl-msg.ok { background: color-mix(in srgb, var(--ok) 12%, var(--panel)); color: var(--ok); }
+.bl-more summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.bl-more p { margin-top: 4px; }
+.bl-clis { display: grid; gap: 6px; }
+.bl-cli { display: grid; grid-template-columns: 18px 1fr auto; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.bl-cli.picked { border-color: var(--accent); background: var(--accent-soft); }
+.bl-cli.off .bl-cli-name { opacity: .7; }
+.bl-cli .cli-pick-dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line); box-sizing: border-box; }
+.bl-cli.picked .cli-pick-dot { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 4px, transparent 5px); }
+.bl-cli-name { min-width: 0; overflow-wrap: anywhere; }
+.bl-cli-msg { grid-column: 2 / -1; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.bl-cli-msg.ok { color: var(--ok); }
+.bl-cli-msg.err { color: var(--danger); }
+.bl .linklike { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+@media (max-width: 600px) {
+  .bl-step { grid-template-columns: 24px 1fr; padding: 10px; }
+  .bl-cli { grid-template-columns: 18px 1fr; }
+  .bl-cli > .btn { grid-column: 2; justify-self: start; }
+}

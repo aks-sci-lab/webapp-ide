@@ -1,0 +1,100 @@
+# 💻 "AI 연결" 윈도우 설치 파일 (웹 버전 웹앱제작기용)
+# - main 에서 연결 다리(lib/ai-bridge.js 등)가 바뀌면 만들어서 GitHub 릴리스 "ai-connect" 에 같은 이름으로 다시 올립니다.
+#   웹 버전 ⚙ 설정 → 💻 내 컴퓨터 AI 의 [윈도우용 받기] 가 늘 같은 주소로 받습니다 (public/bridge-link-ui.js 의 AI_CONNECT_DOWNLOAD):
+#   https://github.com/<저장소>/releases/download/ai-connect/WebappIDE-ai-connect.exe
+# - 이 릴리스는 "최신(Latest)"으로 표시하지 않습니다. 제작기 설치 파일 릴리스(release.yml)·설치판의 🆕 새 판 받기(release.json)와 상관없습니다.
+# - PR 에서는 만들어 보기만 하고 올리지 않습니다. Actions 탭 → "AI 연결 설치 파일" → Run workflow 로 직접 다시 올릴 수도 있습니다.
+# - 맥·리눅스(Node 가 있는 컴퓨터)용 파일 하나(webapp-ide-ai-connect.mjs)는 웹 버전을 만들 때 함께 들어갑니다 (lib/web-bundle.js).
+name: AI 연결 설치 파일
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/ai-bridge.js'
+      - 'lib/cli-setup.js'
+      - 'lib/web-bundle.js'
+      - 'scripts/ai-bridge.js'
+      - 'scripts/build-ai-connect.js'
+      - 'installer/ai-connect*'
+      - 'installer/build-ai-connect.sh'
+      - 'installer/make-icon.py'
+      - '.github/workflows/ai-connect.yml'
+  pull_request:
+    paths:
+      - 'lib/ai-bridge.js'
+      - 'lib/cli-setup.js'
+      - 'lib/web-bundle.js'
+      - 'scripts/ai-bridge.js'
+      - 'scripts/build-ai-connect.js'
+      - 'installer/ai-connect*'
+      - 'installer/build-ai-connect.sh'
+      - 'installer/make-icon.py'
+      - '.github/workflows/ai-connect.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-connect-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: v26.14.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: 묶기 도구 깔기 (esbuild)
+        run: npm ci --no-audit --no-fund --loglevel=error
+      - name: 설치 파일 도구 깔기 (NSIS · Pillow)
+        run: sudo apt-get update -q && sudo apt-get install -y -q nsis python3-pil
+      - name: AI 연결 설치 파일 만들기
+        run: |
+          bash installer/build-ai-connect.sh out | tail -1
+          ls -la out
+      - name: 설치 파일 보관
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with: { name: ai-connect-exe, path: out/WebappIDE-ai-connect.exe, retention-days: 3 }
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ai-connect-exe, path: out }
+      - name: 릴리스 "ai-connect" 에 올리기 (같은 이름으로 바꿔 넣기)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f=out/WebappIDE-ai-connect.exe
+          sha=$(sha256sum "$f" | cut -d' ' -f1)
+          size=$(stat -c %s "$f")
+          {
+            echo "## 💻 AI 연결 (웹 버전 웹앱제작기용)"
+            echo
+            echo "인터넷 주소로 쓰는 웹앱제작기(웹 버전)가 이 컴퓨터에 로그인한 구독 AI(Claude Code · Codex · Gemini CLI)를 쓰게 이어 주는 작은 프로그램입니다."
+            echo
+            echo "- 🪟 윈도우: 아래 Assets 의 \`WebappIDE-ai-connect.exe\` 를 받아 설치 (파란 창 \"Windows의 PC 보호\"가 뜨면 **추가 정보** → **실행**) → 바탕화면의 **AI 연결 켜기** → 웹앱제작기 ⚙ 설정 → 💻 내 컴퓨터 AI → **연결하기**"
+            echo "- 🍎 맥·리눅스: 웹앱제작기 ⚙ 설정 → 💻 내 컴퓨터 AI 에서 파일 하나(\`webapp-ide-ai-connect.mjs\`)를 받아 \`node webapp-ide-ai-connect.mjs --open\`"
+            echo "- 설치한 웹앱제작기(설치판)를 쓰시면 필요 없습니다 (이미 들어 있어요)."
+            echo "- 이 컴퓨터 안(127.0.0.1)에서만 열리고, AI 는 대화만 합니다 (파일·명령·웹 도구 꺼짐)."
+            echo
+            echo "만든 커밋: \`$GITHUB_SHA\` · SHA-256: \`$sha\` · 크기: $size 바이트"
+          } > notes.md
+          if gh release view ai-connect --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload ai-connect "$f" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit ai-connect --repo "$GITHUB_REPOSITORY" --notes-file notes.md --latest=false
+          else
+            gh release create ai-connect "$f" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "💻 AI 연결 (웹 버전 웹앱제작기용)" --notes-file notes.md --latest=false
+          fi
