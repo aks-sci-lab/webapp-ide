@@ -16,6 +16,9 @@ CHANNEL="${UPDATE_CHANNEL:-}"
 [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}-[0-9]{4}$ ]] || { echo "판 이름 모양이 틀렸어요: $TAG (v0.1.0-20261216-0930 모양)" >&2; exit 2; }
 case "$CHANNEL" in ""|training|dist) ;; *) echo "UPDATE_CHANNEL 은 training 또는 dist 여야 해요: $CHANNEL" >&2; exit 2 ;; esac
 mkdir -p "$OUT"
+# makensis 는 .nsi 가 있는 폴더(installer/)로 옮겨 가서 돌므로, 출력 폴더를 상대 경로(out)로 주면
+# "Can't open output file" 로 멈춥니다 → 처음부터 전체 경로로 바꿔 둡니다
+OUT="$(cd "$OUT" && pwd)"
 
 # 1) 윈도우용 Node (공식 zip, SHA256 확인)
 CACHE="${NODE_CACHE:-$HOME/.cache/webapp-ide-installer}"
