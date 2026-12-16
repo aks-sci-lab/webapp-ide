@@ -29,7 +29,8 @@ test('길잡이: 🧪 과학 실험 수업 종류 — 화면 4개(준비·측정
   }
   const spec = buildSpec({ kind: 'lab' });
   assert.equal(spec.title, '실험 수업 도우미');
-  assert.equal(spec.screens.length, 4);
+  // 학생 화면 4개 + 선생님 수업 화면(칠판) 하나를 따로 (주인 기준 2026-12-16 "학생용 화면과 교사용 화면을 따로")
+  assert.deepEqual(spec.screens.map((s) => s.id), ['board', 'prep', 'measure', 'analysis', 'report']);
   assert.ok(spec.skills.includes('labGraph'));
   const all = spec.screens.flatMap((s) => s.items.map((i) => i.text));
   assert.equal(new Set(all).size, all.length, '같은 기능 줄이 두 번 들어가지 않는다');

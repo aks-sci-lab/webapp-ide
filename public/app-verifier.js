@@ -1,4 +1,5 @@
 // 통합 웹앱 검증 모달 & 발견된 문제 AI 수정 연결 모듈
+import { devicesText } from './screen-devices.js';
 
 export function buildVerifyFixPrompt(report) {
   const lines = ['앱 통합 검증에서 다음 문제가 발견되었습니다. 각 영역을 수정해 해결해 주세요:'];
@@ -131,7 +132,8 @@ export function renderVerifyReport(report, esc, chip) {
 
     ${report.viewport ? (report.viewport.error ? `<div class="q-group"><b>🖥 화면 크기별 점검을 끝내지 못했습니다</b><div class="q-item"><span class="muted">${esc(report.viewport.error)}</span></div></div>` : `
       <div class="q-group ${report.viewport.errorCount ? 'error' : ''}">
-        <b>🖥 화면 크기별 점검 — ${report.viewport.sizes.map((v) => `${esc(v.label)} ${v.width}×${v.height}`).join(' · ')}, 모든 탭</b>
+        <b>🖥 화면 크기별 점검 — ${report.viewport.sizes.map((v) => `${esc(v.label)} ${v.width}×${v.height}`).join(' · ')}, ${report.viewport.plan?.length ? '탭마다 쓰는 기기 크기만' : '모든 탭'}</b>
+        ${report.viewport.plan?.length ? `<div class="q-item" style="flex-wrap:wrap"><span class="muted">📱💻 ${report.viewport.plan.map((p) => `${esc(p.screen)}: ${esc(devicesText(p.devices, '·'))}`).join(' / ')}</span></div>` : ''}
         ${report.viewport.issues.map((v) => `<div class="q-item" style="flex-wrap:wrap">${v.region ? chip(v.region) : ''}<span class="muted">${esc([v.size, v.screen && (/탭$/.test(v.screen) ? v.screen : v.screen + ' 탭')].filter(Boolean).join(' · ') || '모든 크기')}</span><span class="${v.level === 'error' ? 'err' : ''}">${v.level === 'error' ? '❌' : '⚠'} ${esc(v.message)}</span></div>`).join('') || '<div class="q-item"><span class="ok">✓ 가로 스크롤·넘침·잘림·안 그려지는 그림·작은 버튼·빈 칸·경계·탭 표시 모두 문제 없음</span></div>'}
         ${report.viewport.shots?.length ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">${report.viewport.shots.map((s) => `<a href="/api/verify-shot?file=${encodeURIComponent(s.file)}" target="_blank" title="${esc(s.size)} · ${esc(s.screen)}" style="text-align:center;font-size:11px"><img src="/api/verify-shot?file=${encodeURIComponent(s.file)}" alt="${esc(s.size)} ${esc(s.screen)} 화면" loading="lazy" style="width:160px;height:110px;object-fit:cover;object-position:top;border:1px solid #ccc;border-radius:6px;display:block"><span class="muted">${esc(s.size.split(' ').slice(0, -1).join(' '))} · ${esc(s.screen || '')}</span></a>`).join('')}</div>` : ''}
       </div>`) : ''}

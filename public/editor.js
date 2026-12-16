@@ -31,11 +31,13 @@ import { initTraining, openTraining } from './training-ui.js'; // [연수 모드
 import { initUpdate, openUpdate } from './update-ui.js';
 import { mountBridgeLink } from './bridge-link-ui.js';
 import { mountAiTransfer, resumeAiReceive } from './ai-transfer-ui.js';
-import { screenIcon, audienceButtonHtml, toggleAudience, setTeacherPin, pinButtonHtml } from './teacher-ui.js';
+import { screenIcon, setTeacherPin, pinButtonHtml } from './teacher-ui.js';
+import { screenWhoButtonHtml, editScreenWho } from './screen-devices-ui.js'; // 📱💻 화면마다 누가·어떤 기기
+import { devicesOf, devicesText, wantsBreakpoint } from './screen-devices.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 import { installProjectGuard } from './project-guard.js';
-import { initPreviewSize, previewSizeActive, reapplyPreviewSize } from './preview-size.js';
+import { initPreviewSize, previewSizeActive, reapplyPreviewSize, markPreviewSizes } from './preview-size.js';
 import { buildLive, initBuildLive, noteManualScreen } from './build-live-ui.js';
 import { cleanSay } from './build-live.js';
 
@@ -736,10 +738,13 @@ new ResizeObserver(() => fitCanvas()).observe($('#canvasWrap'));
 function renderDeviceSeg() {
   const seg = $('#deviceSeg');
   seg.hidden = state.layout.mode === 'flow';
+  // 📱💻 이 화면이 쓰는 기기의 크기만 (휴대폰을 안 쓰는 화면에는 모바일 배치 단추를 숨김)
+  const devs = devicesOf(bpHost());
   seg.innerHTML = Object.entries(DEVICES)
+    .filter(([k]) => k === 'desktop' || k === state.device || wantsBreakpoint(bpHost(), k))
     .map(([k, d]) => {
       const has = k !== 'desktop' && bpHost().breakpoints?.[k];
-      return `<button data-device="${k}" class="${state.device === k ? 'on' : ''}" title="${d.title}${k === 'desktop' ? '' : has ? ' — 따로 정한 배치 있음' : ' — 아직 따로 정하지 않음'}">${d.label}${has ? ' •' : ''}</button>`;
+      return `<button data-device="${k}" class="${state.device === k ? 'on' : ''}" title="${d.title}${k === 'desktop' ? (devs.length ? ` — 이 화면: ${devicesText(devs)}` : '') : has ? ' — 따로 정한 배치 있음' : ' — 아직 따로 정하지 않음'}">${d.label}${has ? ' •' : ''}</button>`;
     })
     .join('');
   // 미리보기도 그 기기 폭으로 (미리보기 줄의 📱/📺 크기를 골랐으면 그것이 먼저)
@@ -826,7 +831,9 @@ function ensureScreensArray() {
       title: '메인 화면',
       grid: { ...(state.layout.grid || { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }) },
       regions: state.layout.regions || [],
+      ...(state.layout.devices ? { devices: state.layout.devices } : {}), // 📱💻 쓰는 기기는 첫 화면으로
     }];
+    delete state.layout.devices;
     state.activeScreenId = 'main';
     state.layout.activeScreen = 'main';
   }
@@ -961,7 +968,7 @@ function renderScreenBar() {
         <span class="sc-name" title="${esc(sc.title || sc.id)}">${esc(sc.title || sc.id)}</span>
         ${scBusy ? '<span class="busy-pill">⚡ 작업 중</span>' : idx === 0 && screens.length > 1 ? '<span class="sc-main-badge">메인</span>' : ''}
         <span class="muted" style="font-size:10px">${(sc.regions || []).length}</span>
-        ${screens.length > 1 ? audienceButtonHtml(sc) : ''}
+        ${screenWhoButtonHtml(sc, { multi: screens.length > 1 })}
         ${depth > 0 ? `<button type="button" class="sc-del" data-detach-screen="${esc(sc.id)}" title="하위 연결 해제 (독립 페이지로)">↗</button>` : ''}
         ${screens.length > 1 ? `<button type="button" class="sc-del" data-del-screen="${esc(sc.id)}" title="이 화면 삭제">✕</button>` : ''}
         ${skelView() === 'skel' && screens.length <= 12 ? screenShotHtml(sc, sc.grid || state.layout.grid) : ''}
@@ -977,6 +984,7 @@ function renderScreenBar() {
         ordered.map(({ sc, depth }) => `<button type="button" class="ps-btn ${sc.id === curId ? 'on' : ''}" data-preview-screen="${esc(sc.id)}">${screenIcon(sc, depth)} ${esc(sc.title || sc.id)}</button>`).join('')
       : '';
   }
+  markPreviewSizes(devicesOf(currentScreen())); // 지금 화면이 쓰지 않는 기기 크기 단추는 흐리게
   renderCompanionPane();
 }
 
@@ -1044,14 +1052,14 @@ $('#screenBar')?.addEventListener('click', async (ev) => {
     }
     return;
   }
-  const aud = ev.target.closest('[data-audience-screen]');
-  if (aud) {
-    const msg = toggleAudience(ensureScreensArray(), aud.dataset.audienceScreen);
-    await saveLayout(true);
-    renderScreenBar();
-    if (msg) toast(msg);
-    // 선생님 화면이 생겼으면 그 자리에서 잠금 숫자를 정한다 (내보낼 때 학생이 먼저 정하지 못하게)
-    setTeacherPin({ onlyIfMissing: true });
+  // 📱💻 화면마다 누가(🧑‍🏫 선생님 화면)·어떤 기기 — 예전 🧑‍🏫 단추를 합침 (screen-devices-ui.js)
+  const who = ev.target.closest('[data-who-screen]');
+  if (who) {
+    await editScreenWho(who.dataset.whoScreen, {
+      layout: state.layout, current: currentScreen(), files: state.files, save: () => saveLayout(true),
+      refresh: () => { if (state.device !== 'desktop' && !wantsBreakpoint(currentScreen(), state.device)) { state.device = 'desktop'; state.bpView = null; } renderAll(); },
+      sendEdit: (text) => runPreviewPrompt({ overrideText: text, overrideMode: 'edit' }),
+    });
     return;
   }
   if (ev.target.closest('[data-teacher-pin]')) { setTeacherPin(); return; }
@@ -6280,6 +6288,9 @@ document.addEventListener('click', async (ev) => {
     if (opt.action === 'relayout') return autoLayoutFromRequest(proj.wf?.workload || opt.prompt, { feedback: '지난 배치와 다르게, 더 단순하고 쪼개지지 않게 다시 잡아 주세요.' });
     if (opt.action === 'show-phone') {
       setView('design');
+      // 지금 화면이 휴대폰에서 쓰지 않으면 휴대폰에서 쓰는 첫 화면으로
+      const ph = wantsBreakpoint(currentScreen(), 'mobile') ? null : getScreens(state.layout).find((sc) => wantsBreakpoint(sc, 'mobile'));
+      if (ph) { state.activeScreenId = ph.id; state.layout.activeScreen = ph.id; }
       state.device = 'mobile';
       state.bpView = null;
       state.path = [];
@@ -6656,10 +6667,12 @@ async function autoLayoutFromRequest(text, { feedback = '' } = {}) {
     state.files = {};
     await Promise.all([...allRegions().map((x) => loadRegion(x.id, true)), refreshSessions()]);
     const screens = getScreens(state.layout);
+    // 휴대폰에서 쓰는 화면이 있을 때만 휴대폰 배치 안내·단추 (기기를 정하지 않은 화면은 모든 기기)
+    const phoneLayouts = screens.some((sc) => wantsBreakpoint(sc, 'mobile'));
     const lines = [
       `📐 ${proj.wf.proposed?.summary || '화면과 칸 배치를 잡았습니다.'}`,
-      ...screens.map((sc) => `• ${sc.title || sc.id}: ${sorted(sc.regions || []).map((x) => x.title || x.id).join(' · ')}`),
-      '📱 휴대폰에서는 칸이 위→아래 한 줄로 쌓입니다 (위 🖥/태블릿/모바일 단추로 확인·끌어서 바꾸기).',
+      ...screens.map((sc) => `• ${sc.title || sc.id}${devicesOf(sc).length ? ` (${devicesText(devicesOf(sc), '·')})` : ''}: ${sorted(sc.regions || []).map((x) => x.title || x.id).join(' · ')}`),
+      phoneLayouts ? '📱 휴대폰에서는 칸이 위→아래 한 줄로 쌓입니다 (위 🖥/태블릿/모바일 단추로 확인·끌어서 바꾸기).' : '',
       turnedOn.length ? `🧩 요청에 맞는 기능을 켰습니다: ${turnedOn.join(', ')} (⋯ 더 보기 → 🧩 기능 넣고 빼기에서 끌 수 있어요)` : '',
       '칸은 끌어서 옮기고, 가장자리를 끌어 크기를 바꾸고, 눌러서 이름·내용을 고칠 수 있어요.',
     ].filter(Boolean);
@@ -6669,7 +6682,7 @@ async function autoLayoutFromRequest(text, { feedback = '' } = {}) {
       options: [
         { title: '✨ 이 배치로 앱 만들기', desc: '칸마다 화면과 기능을 만들고, 스스로 점검·고치기까지 합니다.', action: 'build-app', prompt: '' },
         { title: '🔄 배치 다시 잡기', desc: '같은 요청으로 다른 배치를 받아 봅니다.', action: 'relayout', prompt: text },
-        { title: '📱 휴대폰 배치 보기', desc: '휴대폰에서 칸이 쌓이는 순서를 보고 끌어서 바꿉니다.', action: 'show-phone', prompt: '' },
+        ...(phoneLayouts ? [{ title: '📱 휴대폰 배치 보기', desc: '휴대폰에서 칸이 쌓이는 순서를 보고 끌어서 바꿉니다.', action: 'show-phone', prompt: '' }] : []),
       ],
     });
     setView('design');

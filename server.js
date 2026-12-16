@@ -43,6 +43,7 @@ import { shoot, onlyRegionStyle, findBrowser, isWebEdition } from './lib/shot.js
 import * as bridgeClient from './lib/bridge-client.js';
 import { newTransferKey, buildPack, sealPack, openSealed, packSummary, applyPack } from './public/ai-transfer.js';
 import { verifyProject, generateAutoTests, checkLocalCompatibility } from './lib/app-verify.js';
+import { pickShots, viewportSize } from './lib/viewport-check.js';
 import { SessionStore } from './lib/sessions.js';
 import { ChatMemoryStore } from './lib/chat-memory.js';
 import { QuotaGuard, DEFAULT_FREE_MODE, normalizeFreeMode, isRateOrOverloadError, buildFallbackOrder } from './lib/quota-guard.js';
@@ -70,6 +71,7 @@ import {
 } from './lib/workflow.js';
 import { pruneStaleTests } from './lib/stale-tests.js';
 import { MISSING_SYSTEM, buildMissingPrompt, checkMissing } from './public/guide-missing.js';
+import { planFromWorkload, applyScreenPlan, normalizeDevices, phoneOnly, stackRegions, guessScreenPlan } from './public/screen-devices.js';
 import { BRIEF_SYSTEM, BRIEF_HEAD, mustHaveTestGuide, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore } from './lib/quality.js';
 
 const GENERATE_ATTEMPTS = 3;
@@ -1093,6 +1095,8 @@ app.post('/api/workflow/propose-layout', wrap(async (req, res) => {
     if (ev.type === 'final') text = ev.text;
   }
   const proposed = parseProposeResponse(text);
+  // 📱💻 요청서(워크로드)에 적힌 화면마다 누가·쓰는 기기를 그대로 붙인다 (AI 가 빠뜨리거나 바꿔도 요청서대로)
+  applyScreenPlan(proposed.screens, planFromWorkload(workload));
   const wf = await workflowStore().write({
     step: 2,
     workload,
@@ -1124,9 +1128,10 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
 
   const buildScreenRegions = (sc, scRegs) => {
     const cols = sc.layout?.cols || 12;
+    const devices = normalizeDevices(sc.devices);
     let maxBottom = 0;
     for (const p of sc.layout?.regions || []) maxBottom = Math.max(maxBottom, (p.y || 0) + (p.h || 1));
-    const placedRegs = scRegs.map((r) => {
+    let placedRegs = scRegs.map((r) => {
       const pos = sc.layout?.regions?.find((p) => p.id === r.id);
       const parts = normalizeParts(r.parts, 'ai');
       const extra = parts.length ? { parts } : {};
@@ -1135,16 +1140,24 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
       maxBottom += 2;
       return placed;
     });
-    const rows = Math.max(sc.layout?.rows || 12, maxBottom);
-    // 📱 휴대폰 배치도 AI 가 정한 순서로 처음부터 만들어 둔다 (레이아웃 → 📱 에서 끌어서 바꿀 수 있음)
-    const mobile = stackBreakpoint(placedRegs, { order: Array.isArray(sc.phone) ? sc.phone : [], gap: cur.grid.gap ?? 8 });
+    // 📱 휴대폰에서만 쓰는 화면: 넓은 화면 배치도 휴대폰처럼 위→아래 한 줄로 (내용 높이에 맞춰 스크롤)
+    const phoneScreen = phoneOnly(devices);
+    if (phoneScreen) {
+      placedRegs = stackRegions(placedRegs, Array.isArray(sc.phone) ? sc.phone : [], cols);
+      maxBottom = placedRegs.reduce((m, r) => Math.max(m, r.y + r.h), 0);
+    }
+    const rows = phoneScreen ? Math.max(1, maxBottom) : Math.max(sc.layout?.rows || 12, maxBottom);
+    // 📱 휴대폰 배치도 AI 가 정한 순서로 처음부터 만들어 둔다 (레이아웃 → 📱 에서 끌어서 바꿀 수 있음).
+    // 휴대폰에서 쓰지 않는 화면(노트북·태블릿·전자칠판만)은 만들지 않는다 — 기본 쌓기는 빌드가 해 줌
+    const mobile = !devices.length || devices.includes('phone') ? stackBreakpoint(placedRegs, { order: Array.isArray(sc.phone) ? sc.phone : [], gap: cur.grid.gap ?? 8 }) : null;
     return {
       id: sc.id,
       title: sc.title || sc.id,
-      grid: { ...cur.grid, cols, rows, fill: sc.layout?.fill !== false, gap: cur.grid.gap ?? 8 },
+      grid: { ...cur.grid, cols, rows, fill: phoneScreen ? false : sc.layout?.fill !== false, gap: cur.grid.gap ?? 8 },
       regions: placedRegs,
-      breakpoints: { mobile },
+      ...(mobile ? { breakpoints: { mobile } } : {}),
       ...(sc.audience === 'teacher' ? { audience: 'teacher' } : {}), // 🧑‍🏫 선생님 화면
+      ...(devices.length ? { devices } : {}), // 📱💻 쓰는 기기
     };
   };
 
@@ -1165,8 +1178,14 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
   };
   if (builtScreens.length <= 1) {
     delete nextLayout.screens;
-    nextLayout.breakpoints = builtScreens[0].breakpoints;
-  } else delete nextLayout.breakpoints;
+    nextLayout.breakpoints = builtScreens[0].breakpoints || {};
+    // 한 화면 앱은 앱 자신이 화면 — 쓰는 기기도 앱에
+    if (builtScreens[0].devices) nextLayout.devices = builtScreens[0].devices;
+    else delete nextLayout.devices;
+  } else {
+    delete nextLayout.breakpoints;
+    delete nextLayout.devices;
+  }
 
   await project.saveLayout(nextLayout);
   for (const r of activeRegions) {
@@ -2414,7 +2433,9 @@ app.post('/api/project/reorganize', wrap(async (req, res) => {
         layout.screens = [{ id: 'main', title: '메인 화면', grid: { ...(layout.grid || { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }) }, regions: layout.regions || [] }];
         layout.activeScreen = 'main';
       }
-      layout.screens.push({ id: wantScreen, title: String(n.screenTitle || n.title || wantScreen).slice(0, 30), grid: { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }, regions: [], ...(n.screenAudience === 'teacher' ? { audience: 'teacher' } : {}) });
+      // 📱💻 다른 화면들이 쓰는 기기를 정해 두었으면 새 화면도: 선생님 화면은 노트북·전자칠판, 학생 화면은 마지막 학생 화면과 같게
+      const plan = guessScreenPlan(layout.screens, n.screenAudience === 'teacher' ? '선생님' : '');
+      layout.screens.push({ id: wantScreen, title: String(n.screenTitle || n.title || wantScreen).slice(0, 30), grid: { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 }, regions: [], ...(n.screenAudience === 'teacher' ? { audience: 'teacher' } : {}), ...(plan.devices ? { devices: plan.devices } : {}) });
       freshScreens.add(wantScreen);
       log.push({ ok: true, text: `새 화면 "${String(n.screenTitle || n.title || wantScreen).slice(0, 30)}" 만듦${n.screenAudience === 'teacher' ? ' (🧑‍🏫 선생님 화면)' : ''}` });
     }
@@ -3320,15 +3341,15 @@ app.post('/api/quality/review', wrap(async (req, res) => {
   // 점검: 직접 눌러 보기는 만들기 끝에 이미 돌았으므로 빼고, 실행 오류·화면 크기·그림만 (빠르게)
   const verify = await verifyProject(project, { runBrowser: true, explore: false, viewports: true, viewportShots: true }).catch((e) => ({ error: e.message }));
   const all = verify?.viewport?.shots || [];
-  const pickShots = all.filter((s) => s.viewport === 'phone').concat(all.filter((s) => s.viewport === 'laptop')).slice(0, 8);
-  const shots = pickShots.map((s) => ({ ...s, path: `verify-shots/${s.file}` }));
+  // 화면마다 그 화면을 쓰는 기기 크기의 그림부터 (휴대폰에서만 쓰는 화면은 휴대폰, 칠판 화면은 노트북·전자칠판)
+  const shots = pickShots(all, 8).map((s) => ({ ...s, path: `verify-shots/${s.file}` }));
   const settings = await getSettings();
   const images = [];
   if (settings.provider !== 'cli' && !settings.freeMode?.enabled) {
     for (const s of shots) {
       try {
         const data = (await fs.readFile(path.join(project.root, 'verify-shots', s.file))).toString('base64');
-        const [w, h] = s.viewport === 'phone' ? [390, 844] : [1366, 768];
+        const [w, h] = viewportSize(s.viewport);
         images.push({ mime: 'image/png', data, width: w, height: h, bytes: Math.floor(data.length * 0.75) });
       } catch {}
     }

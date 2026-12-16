@@ -18,7 +18,10 @@ test('초음파·블루투스 수레 실험: 휴대폰 기울기·마이크를 �
 test('휴대폰을 직접 말하면 휴대폰 센서는 그대로', () => {
   assert.ok(labAnswersFor('휴대폰으로 진자의 가속도 재기').measure.includes('motion'));
   assert.ok(labAnswersFor('소리굽쇠 진동수 재기').measure.includes('sound'));
-  assert.deepEqual(labAnswersFor('모둠 휴대폰으로 재고 칠판에 모아 보기 낙하 실험').use, ['groupPhone', 'board']);
+  // 휴대폰으로 재면 측정만 휴대폰, 분석·보고서는 노트북·태블릿 (주인 기준 2026-12-16)
+  assert.deepEqual(labAnswersFor('모둠 휴대폰으로 재고 칠판에 모아 보기 낙하 실험').use, ['groupPhone', 'tablet', 'board']);
+  assert.deepEqual(labAnswersFor('휴대폰으로 적는 실험 기록').use, ['groupPhone', 'tablet', 'board']);
+  assert.deepEqual(labAnswersFor('학생이 노트북으로 블루투스 센서를 이어 재는 실험').use, ['tablet']);
 });
 
 test('답한 측정 방법이 센서 모듈을 정함 (한 줄 낱말로 다시 켜지지 않음)', () => {
