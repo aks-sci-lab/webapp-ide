@@ -1,0 +1,14 @@
+// Cloudflare 설정: 웹 버전 제작기를 올립니다 (화면 파일만 — 서버 코드·자료 저장소 없음).
+// Cloudflare 화면에서 이 저장소를 한 번 연결해 두면 main 에 들어갈 때마다 저절로 만들어 올립니다.
+//   만들기 명령: npm run build:web    (→ dist-web/ : 화면 파일 + 브라우저 안에서 도는 엔진 + 홈 화면에 추가)
+//   올리기 명령: npx wrangler deploy  (기본값 그대로)
+// 머리글(보안·캐시)은 dist-web/_headers 에 있습니다 (lib/web-bundle.js 가 만듦). 그 파일은 공개되지 않습니다.
+{
+  "name": "webapp-ide",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist-web",
+    // 없는 주소는 그냥 "없음"(404). 화면은 index.html 한 장이라 다른 주소로 열 일이 없습니다.
+    "not_found_handling": "none"
+  }
+}

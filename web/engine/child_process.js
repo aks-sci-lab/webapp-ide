@@ -6,7 +6,13 @@ function fake(cmd) {
   const stream = () => Object.assign(new EventEmitter(), { setEncoding() {}, write() { return true; }, end() {}, pipe() {} });
   c.stdout = stream(); c.stderr = stream(); c.stdin = stream();
   c.kill = () => true; c.unref = () => {}; c.ref = () => {};
-  setTimeout(() => { c.emit('error', Object.assign(new Error(`웹판에서는 컴퓨터 프로그램(${cmd})을 실행할 수 없어요`), { code: 'ENOENT' })); c.emit('close', -1); }, 0);
+  // 듣는 곳이 없으면 'error' 를 내지 않는다: execFile(…, 콜백) 은 콜백으로 알리므로 돌려준 것에는 듣는 곳이 없다
+  // (진짜 node 의 execFile 도 그 안에서 오류를 받아 콜백에 넘긴다). 내 버리면 엔진 안의 잡히지 않은 오류가 된다
+  setTimeout(() => {
+    if (c.listenerCount('error')) c.emit('error', Object.assign(new Error(`웹판에서는 컴퓨터 프로그램(${cmd})을 실행할 수 없어요`), { code: 'ENOENT' }));
+    c.emit('exit', -1, null);
+    c.emit('close', -1, null);
+  }, 0);
   return c;
 }
 export const spawn = (cmd) => fake(cmd);

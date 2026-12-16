@@ -1,32 +1,45 @@
-// 🌐 웹에 올리는 판(서버 없이 브라우저만으로 도는 판) 안전망.
-// 이 판은 `npm run build:web` 이 public/ 을 복사해 만들고, 화면의 /api 요청을 서버 대신
-// public/browser-backend.js 가 브라우저 저장 공간으로 답합니다. 지금까지 이 길을 지나는 시험이 없어서
-// index.html 한 줄만 달라져도 "만들어지긴 하는데 아무것도 안 되는 판"이 조용히 나올 수 있었습니다.
-// 여기서는 ① 만드는 명령이 조용히 틀리지 않는지 ② 이 판이 스스로 한다고 하는 바탕 일
-// (프로젝트·칸 저장·되돌릴 지점·내보내기·AI 연결 저장)이 실제로 되는지만 봅니다.
-// ③ 이 판이 모르는 주소(길잡이·대화·칸 나누기 등)에 빈 "됐어요"로 답하지 않고 "이 판에서는 아직 안 돼요"라고 답하는지도 봅니다
-// (빈 "됐어요"는 눌러도 아무 일이 없거나 화면 상태를 깨뜨렸습니다 — docs/builder-map.json 의 C15).
+// 🌐 웹 버전(설치 없이 주소로 쓰는 판) 안전망.
+// 웹 버전은 server.js 를 그대로 묶어(lib/web-bundle.js → dist-web/engine-<판>.js) 브라우저 일꾼(Web Worker) 안에서 돌리고,
+// 화면(public/web-edition.js)이 /api 요청을 그 일꾼에 넘깁니다. 만든 앱은 그 브라우저 저장 공간(IndexedDB)에 둡니다.
+// 예전에는 서버와 따로 쓴 두 번째 구현(public/browser-backend.js)이라 주소의 절반도 답하지 못했습니다 (docs/builder-map.json C15).
+// 여기서는
+//  ① 만드는 명령이 조용히 틀리지 않는지 (편집기 줄을 못 찾으면 멈춤 · 지워도 되는 폴더에만 · 어떤 길로 불러도 만듦)
+//  ② 만든 폴더가 온전한지 (index.html 이 부르는 파일이 다 있는지 · 홈 화면에 추가 · 머리글 · Cloudflare 설정)
+//  ③ 엔진이 일꾼 안에서 켜지고 바탕 일(앱·칸·미리보기·내보내기·파일로 저장/불러오기)이 되는지
+//  ④ 화면 코드에 적힌 /api 주소마다 엔진이 답하거나(서버 코드 그대로) "웹 버전에서는 아직 안 돼요"(501)로 답하는지
+//  ⑤ (크로미움이 있으면) 실제 브라우저에서 편집기가 열리고, 새로 고쳐도 남고, 두 번째 탭은 기다리는지 봅니다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { EDITOR_TAG, withStandaloneBootstrap, checkOutDir, buildWeb } from '../lib/web-bundle.js';
-import { flatten, isContainer } from '../public/tree.js';
+import { UNAVAILABLE_RULES, WEB_EDITION_CODE } from '../web/engine/unavailable.js';
+import { startEngine } from './fixtures/web-engine.js';
+import { findChromium } from './fixtures/browser.js';
+import { freePortPair } from './fixtures/free-port.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const tmpDirs = [];
 const tmp = (name) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), `web-edition-${name}-`)); tmpDirs.push(d); return d; };
 test.after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
 
-// 화면 코드(public/ 아래, vendor 와 browser-backend.js 빼고)에 글자로 적힌 /api 주소를 모은다.
+// 여러 시험이 함께 쓰는 만든 폴더 (한 번만 만든다)
+let sitePromise = null;
+const builtSite = () => (sitePromise ||= buildWeb(path.join(tmp('site'), 'site')));
+const engineFileOf = (site) => path.join(site, JSON.parse(fs.readFileSync(path.join(site, 'web-build.json'), 'utf8')).engine);
+const json = (o) => JSON.stringify(o);
+
+// 화면 코드(public/ 아래, vendor 와 web-edition.js 빼고)에 글자로 적힌 /api 주소를 모은다.
 // `${…}` 자리는 x1 로 바꾸고, 바로 앞 인자나 뒤따르는 method: 에서 보내는 방법을 읽는다 (못 읽으면 GET).
+// (web-edition.js 는 요청을 엔진으로 넘기는 곳이라 "부르는 쪽"이 아님)
 function screenApiCalls(pubDir) {
   const calls = new Set();
   const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'vendor' ? [] : walk(path.join(dir, e.name))) : [path.join(dir, e.name)]));
-  for (const file of walk(pubDir).filter((f) => f.endsWith('.js') && !f.endsWith('browser-backend.js'))) {
+  for (const file of walk(pubDir).filter((f) => f.endsWith('.js') && !f.endsWith('web-edition.js'))) {
     const src = fs.readFileSync(file, 'utf8');
     let from = 0;
     for (;;) {
@@ -66,83 +79,22 @@ function screenApiCalls(pubDir) {
   return [...calls].sort();
 }
 
-// 웹에 올리는 판이 실제로 답하는 주소 (화면 코드에 적힌 것 가운데). 여기 없는 주소는 "이 판에서는 아직 안 돼요"로 답해야 한다.
-// 이 판에 기능을 더하면 여기에 그 주소를 더하고, README·AGENTS.md 의 "웹에 올리는 판" 설명도 함께 고치세요.
-const WEB_ANSWERS = `
-DELETE /api/projects/x1
-DELETE /api/seed
-DELETE /api/sessions/x1
-DELETE /api/snapshots/x1
-GET /api/analysis/appjs
-GET /api/analysis/connections
-GET /api/gemini/models
-GET /api/layout
-GET /api/layout/backups
-GET /api/local/models
-GET /api/logs
-GET /api/logs/day/x1
-GET /api/project
-GET /api/projects
-GET /api/quota
-GET /api/regions/x1
-GET /api/regions/x1/features
-GET /api/regions/x1/pending
-GET /api/security-check
-GET /api/seed
-GET /api/sessions
-GET /api/sessions/verify
-GET /api/settings
-GET /api/shared/css
-GET /api/shared/head
-GET /api/shared/x1
-GET /api/skills
-GET /api/skills/runtime.js
-GET /api/snapshots
-GET /api/tests
-GET /api/usage
-GET /api/workflow
-POST /api/export
-POST /api/log
-POST /api/project/plan
-POST /api/projects
-POST /api/projects/clone
-POST /api/projects/open
-POST /api/projects/rename
-POST /api/regions/x1/generate
-POST /api/regions/x1/pending/apply
-POST /api/regions/x1/pending/discard
-POST /api/regions/x1/restore
-POST /api/security-check/html
-POST /api/sessions/region
-POST /api/shared/css/generate
-POST /api/snapshots
-POST /api/snapshots/x1/restore
-POST /api/tests/auto
-POST /api/verify
-PUT /api/layout
-PUT /api/project
-PUT /api/regions/x1
-PUT /api/seed
-PUT /api/settings
-PUT /api/shared/css
-PUT /api/shared/head
-PUT /api/shared/x1
-PUT /api/skills
-PUT /api/tests
-PUT /api/workflow
-`.trim().split('\n');
-
-test('웹판 만들기: 편집기를 불러오는 줄을 못 찾으면 조용히 넘어가지 않고 멈춘다', () => {
+test('웹 버전 만들기: 편집기를 불러오는 줄을 못 찾으면 조용히 넘어가지 않고 멈춘다', () => {
   const real = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   assert.equal(real.split(EDITOR_TAG).length - 1, 1, 'public/index.html 에 편집기를 불러오는 줄이 꼭 한 번 있어야 해요');
-  const out = withStandaloneBootstrap(real);
+  const out = withStandaloneBootstrap(real, { engine: './engine-abc.js', version: 'v1' });
   assert.ok(!out.includes(EDITOR_TAG));
   assert.match(out, /window\.__WEB_STANDALONE__ = true/);
-  assert.match(out, /installBrowserBackend\(\)/);
-  assert.throws(() => withStandaloneBootstrap('<html><script type="module" src="editor.js"></script></html>'), /찾지 못했어요/);
+  assert.match(out, /startWebEdition\(\{"engine":"\.\/engine-abc\.js","version":"v1"\}\)/);
+  assert.match(out, /import\('\.\/editor\.js'\)/, '엔진이 켜진 뒤에 편집기를 불러와요');
+  assert.match(out, /<link rel="manifest" href="manifest\.webmanifest">/);
+  assert.match(out, /apple-touch-icon/);
+  assert.match(out, /web-edition\.css/);
+  assert.throws(() => withStandaloneBootstrap('<html><head></head><script type="module" src="editor.js"></script></html>'), /찾지 못했어요/);
+  assert.throws(() => withStandaloneBootstrap(`<html>${EDITOR_TAG}</html>`), /<\/head> 가 없어요/);
 });
 
-test('웹판 만들기: 지워도 되는 폴더에만 내놓는다', async () => {
+test('웹 버전 만들기: 지워도 되는 폴더에만 내놓는다', async () => {
   await assert.rejects(checkOutDir(root), /내놓을 수 없어요/);
   await assert.rejects(checkOutDir(path.dirname(root)), /내놓을 수 없어요/);
   await assert.rejects(checkOutDir(path.join(root, 'public')), /dist-web 에만/);
@@ -158,13 +110,13 @@ test('웹판 만들기: 지워도 되는 폴더에만 내놓는다', async () =>
   assert.equal(await checkOutDir(empty), empty);
   assert.equal(await checkOutDir(path.join(empty, '아직-없는-폴더')), path.join(empty, '아직-없는-폴더'));
 
-  // 폴더가 아니라 파일 하나를 주면 그 파일을 지우지 않고 멈춘다 (전에는 "빈 폴더"로 보고 지웠다)
+  // 폴더가 아니라 파일 하나를 주면 그 파일을 지우지 않고 멈춘다
   const oneFile = path.join(mine, '내 문서.txt');
   await assert.rejects(checkOutDir(oneFile), /폴더가 아니라 파일/);
   await assert.rejects(buildWeb(oneFile), /폴더가 아니라 파일/);
   assert.equal(fs.readFileSync(oneFile, 'utf8'), '지우면 안 되는 파일');
 
-  // 맨 위 폴더(/ 나 C:\)도 "제작기 폴더의 위 폴더"로 알아본다 (전에는 안에 파일이 있다는 것으로만 막혔다)
+  // 맨 위 폴더(/ 나 C:\)도 "제작기 폴더의 위 폴더"로 알아본다
   await assert.rejects(checkOutDir(path.parse(root).root), /제작기 폴더나 그 위 폴더/);
   // 이름이 비슷할 뿐인 옆 폴더는 제작기 폴더 안으로 보지 않는다
   assert.equal(await checkOutDir(root + '-옆-폴더-없음'), root + '-옆-폴더-없음');
@@ -172,7 +124,7 @@ test('웹판 만들기: 지워도 되는 폴더에만 내놓는다', async () =>
   // 다른 곳에 복사해 둔 public/ 폴더(파일 이름은 같지만 이 명령이 만든 것이 아님)는 지우지 않는다
   const copy = tmp('copy');
   fs.writeFileSync(path.join(copy, 'index.html'), fs.readFileSync(path.join(root, 'public', 'index.html')));
-  fs.writeFileSync(path.join(copy, 'browser-backend.js'), '// 복사본');
+  fs.writeFileSync(path.join(copy, 'web-edition.js'), '// 복사본');
   await assert.rejects(checkOutDir(copy), /다른 파일이 있어서/);
   // 전에 이 명령이 만든 폴더(시작 표시가 있음)는 다시 내놓아도 된다
   fs.writeFileSync(path.join(copy, 'index.html'), withStandaloneBootstrap(fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8')));
@@ -191,11 +143,12 @@ test('웹판 만들기: 지워도 되는 폴더에만 내놓는다', async () =>
 
 // 만드는 명령은 어떤 길로 불러도 정말 만들어야 한다. 전에는 "명령으로 불렸는지"를 스스로 알아맞히다가
 // 바로가기(링크)를 거친 길이나 .js 를 뺀 이름으로 부르면 아무것도 만들지 않고 "됐어요"(0)로 끝났다.
-test('웹판 만들기 명령: 어떤 길로 불러도 정말 만들고, 못 만들면 실패로 끝난다', (t) => {
+test('웹 버전 만들기 명령: 어떤 길로 불러도 정말 만들고, 못 만들면 실패로 끝난다', (t) => {
   const script = path.join(root, 'scripts', 'build-web.js');
   const home = tmp('cmd');
   const run = (file, out) => spawnSync(process.execPath, [file, out], { cwd: home, encoding: 'utf8', env: { ...process.env, LANG: 'C.UTF-8' } });
-  const built = (out) => fs.existsSync(path.join(out, 'index.html')) && fs.existsSync(path.join(out, 'browser-backend.js'));
+  const built = (out) => fs.existsSync(path.join(out, 'index.html')) && fs.existsSync(path.join(out, 'web-edition.js'))
+    && fs.readdirSync(out).some((f) => /^engine-[0-9a-f]{12}\.js$/.test(f));
 
   const ways = [['그대로', script], ['.js 를 빼고', script.replace(/\.js$/, '')]];
   const fileLink = path.join(home, 'build-web-바로가기.js');
@@ -208,7 +161,7 @@ test('웹판 만들기 명령: 어떤 길로 불러도 정말 만들고, 못 만
     const r = run(file, out);
     assert.equal(r.status, 0, `${name} 불렀을 때 실패: ${r.stderr}`);
     assert.ok(built(out), `${name} 불렀는데 아무것도 만들지 않았어요 (출력: ${r.stdout.trim() || '없음'})`);
-    assert.match(r.stdout, /Built/);
+    assert.match(r.stdout, /웹 버전을 만들었어요/);
   });
 
   // 못 만들 때는 조용히 "됐어요"로 끝나지 않는다: 지우면 안 되는 폴더를 주면 실패(0 이 아님)로 끝나고 까닭을 말한다
@@ -221,174 +174,218 @@ test('웹판 만들기 명령: 어떤 길로 불러도 정말 만들고, 못 만
   assert.ok(fs.existsSync(path.join(keep, '내 문서.txt')));
 });
 
-test('웹판: 만든 폴더가 온전하고, 바탕 일이 서버 없이 브라우저 저장 공간만으로 된다', async (t) => {
-  const home = tmp('site');
-  // 임시 폴더 안의 .js 를 모듈로 읽게 (저장소의 package.json 이 닿지 않는 곳이라)
-  fs.writeFileSync(path.join(home, 'package.json'), JSON.stringify({ type: 'module' }));
-  const site = await buildWeb(path.join(home, 'site'));
+test('웹 버전: 만든 폴더가 온전하다 (부르는 파일·홈 화면에 추가·머리글·Cloudflare 설정)', async () => {
+  const site = await builtSite();
+  const info = JSON.parse(fs.readFileSync(path.join(site, 'web-build.json'), 'utf8'));
+  assert.match(info.version, /^[0-9a-f]{12}$/);
+  assert.match(info.engine, /^engine-[0-9a-f]{12}\.js$/);
+  assert.ok(fs.existsSync(path.join(site, info.engine)));
+  assert.ok(!fs.existsSync(path.join(site, 'browser-backend.js')), '따로 쓴 두 번째 구현은 이제 없어요');
 
-  // ── 만든 폴더 ──
+  // index.html 이 부르는 파일이 하나도 빠지지 않았는지 (편집기 부품을 더하고 복사 목록을 잊으면 여기서 잡힘)
   const html = fs.readFileSync(path.join(site, 'index.html'), 'utf8');
-  assert.ok(!html.includes(EDITOR_TAG) && html.includes('__WEB_STANDALONE__'));
-  for (const f of ['browser-backend.js', 'editor.js', 'project-guard.js', 'security-check.js', 'vendor/acorn/acorn.mjs']) {
-    assert.ok(fs.existsSync(path.join(site, f)), `${f} 가 있어야 해요`);
-  }
-  // index.html 이 가리키는 /vendor/ 파일이 하나도 빠지지 않았는지 (편집기 부품을 더하고 복사 목록을 잊으면 여기서 잡힘)
-  const vendorRefs = [...html.matchAll(/(?:src|href)="(\/vendor\/[^"]+)"/g)].map((m) => m[1]);
-  assert.ok(vendorRefs.length > 5);
-  for (const ref of vendorRefs) assert.ok(fs.existsSync(path.join(site, ref)), `${ref} 가 만든 폴더에 없어요`);
+  assert.ok(html.includes(`"engine":"./${info.engine}"`), 'index.html 이 이번에 만든 엔진을 불러요');
+  // (파일만 본다: 화면 안의 링크 /preview 같은 것은 엔진·미리보기가 답하는 주소)
+  const refs = [...html.matchAll(/(?:src|href)="([^"#:]+)"/g)].map((m) => m[1].replace(/[?].*$/, '')).filter((r) => !r.startsWith('//') && /\.(m?js|css|png|svg|json|webmanifest)$/.test(r));
+  assert.ok(refs.filter((r) => r.includes('vendor/')).length > 5);
+  for (const ref of refs) assert.ok(fs.existsSync(path.join(site, ref.replace(/^\.?\//, ''))), `${ref} 가 만든 폴더에 없어요`);
+
+  // 홈 화면에 추가: 그림이 모두 있고 앱처럼 열린다
+  const manifest = JSON.parse(fs.readFileSync(path.join(site, 'manifest.webmanifest'), 'utf8'));
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(manifest.icons.some((i) => i.purpose === 'maskable'));
+  for (const icon of manifest.icons) assert.ok(fs.existsSync(path.join(site, icon.src)), `${icon.src} 그림이 없어요`);
+  // 오프라인 보관(sw.js): 엔진·편집기를 담고, 판이 바뀌면 이름이 바뀐다
+  const sw = fs.readFileSync(path.join(site, 'sw.js'), 'utf8');
+  assert.ok(sw.includes(info.version));
+  assert.ok(sw.includes(info.engine) && sw.includes('editor.js'));
+  assert.match(sw, /skip-waiting/);
+
+  // 머리글: 남의 사이트가 틀(iframe)에 넣지 못하게 · 엔진은 오래 보관 · sw.js 는 늘 새로
+  const headers = fs.readFileSync(path.join(site, '_headers'), 'utf8');
+  assert.match(headers, /X-Content-Type-Options: nosniff/);
+  assert.match(headers, /frame-ancestors 'none'/);
+  assert.match(headers, /\/engine-\*\n\s+Cache-Control: public, max-age=31536000, immutable/);
+  assert.match(headers, /\/sw\.js\n\s+Cache-Control: no-cache/);
+
+  // Cloudflare: main 에 들어가면 `npm run build:web` 으로 만든 dist-web 을 올린다
+  const wrangler = JSON.parse(fs.readFileSync(path.join(root, 'wrangler.jsonc'), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
+  assert.equal(wrangler.assets.directory, './dist-web');
+  assert.ok(!wrangler.main, '서버 코드(Worker)는 올리지 않아요 — 화면 파일만');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts['build:web'], 'node scripts/build-web.js');
+
   // 다시 만들어도 된다 (전에 만든 폴더는 지우고 새로)
   fs.writeFileSync(path.join(site, '지난번-찌꺼기.txt'), 'x');
   await buildWeb(site);
   assert.ok(!fs.existsSync(path.join(site, '지난번-찌꺼기.txt')));
+});
 
-  // ── 가짜 브라우저 ──
-  const mem = new Map();
-  const outside = []; // 바깥(인터넷)으로 나간 요청
-  let lastBlob = null;
-  globalThis.window = globalThis;
-  globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => { mem.set(k, String(v)); }, removeItem: (k) => { mem.delete(k); } };
-  globalThis.location = { origin: 'http://web.test', reload() {} };
-  globalThis.document = { createElement: () => ({ click() {} }) };
-  globalThis.fetch = async (input) => { outside.push(String(input?.url || input)); return new Response('{}', { status: 599 }); };
-  URL.createObjectURL = (blob) => { lastBlob = blob; return 'blob:web-test'; };
-  URL.revokeObjectURL = () => {};
-  globalThis.__WEB_STANDALONE__ = true;
+test('웹 버전 엔진: 서버 코드가 일꾼 안에서 돌아 앱·칸·미리보기·내보내기·파일로 저장/불러오기가 된다', { timeout: 120000 }, async () => {
+  const eng = await startEngine(engineFileOf(await builtSite()));
+  try {
+    assert.equal(eng.info.storage, 'memory', '시험(node)에는 브라우저 저장 공간이 없어 메모리에 둬요');
+    const settings = await eng.request('GET', '/api/settings');
+    assert.equal(settings.status, 200);
+    assert.match(settings.json.projectDir, /^\/data\/projects\//);
+    assert.equal(settings.json.browserFound, false, '웹 버전에는 띄울 브라우저 프로그램이 없어요');
 
-  const { installBrowserBackend, webEditionMissing, WEB_EDITION_CODE } = await import(pathToFileURL(path.join(site, 'browser-backend.js')).href);
-  installBrowserBackend();
-  const webFetch = globalThis.fetch;
-  const call = async (method, url, body) => {
-    const res = await webFetch(url, { method, body: body === undefined ? undefined : JSON.stringify(body) });
-    return { status: res.status, json: await res.json() };
-  };
+    // 새 앱 → 칸 → 코드
+    assert.equal((await eng.request('POST', '/api/projects', json({ name: '웹 시험앱' }))).status, 200);
+    const list = (await eng.request('GET', '/api/projects')).json;
+    assert.equal(list.current, '웹 시험앱');
+    const layout = (await eng.request('GET', '/api/layout')).json;
+    layout.regions = [{ id: 'main', title: '기록', x: 0, y: 0, w: 12, h: 6 }];
+    assert.equal((await eng.request('PUT', '/api/layout', json(layout))).status, 200);
+    const code = { html: '<section><h2>오늘 실험</h2><button id="b">더하기</button></section>', css: 'h2 { color: var(--primary); }', js: "root.querySelector('#b').addEventListener('click', () => {});" };
+    assert.equal((await eng.request('PUT', '/api/regions/main', json(code))).status, 200);
+    assert.equal((await eng.request('GET', '/api/regions/main')).json.files.html, code.html);
 
-  // 창 지킴이는 이 판에서 끼어들지 않는다 (서버가 없어 프로젝트 이름표·멈춤 알림을 받을 곳이 없음)
-  const { installProjectGuard } = await import(pathToFileURL(path.join(site, 'project-guard.js')).href);
-  assert.equal(installProjectGuard(), null);
-  assert.equal(globalThis.fetch, webFetch);
+    // 미리보기: 미리보기 쪽 처리기가 만든 HTML 에 칸 코드가 들어 있다
+    const preview = await eng.request('GET', '/preview', undefined, { preview: true });
+    assert.equal(preview.status, 200);
+    assert.match(preview.headers['content-type'] || '', /text\/html/);
+    assert.ok(preview.text.includes('오늘 실험'));
 
-  // AI 연결: 처음에는 "연결 안 됨", 각자 넣은 키는 이 브라우저 저장 공간에만
-  assert.equal((await call('GET', '/api/settings')).json.hasKey, false);
-  assert.equal((await call('PUT', '/api/settings', { provider: 'gemini', geminiKey: 'web-test-key-1234', geminiModel: 'gemini-x' })).json.ok, true);
-  const s = (await call('GET', '/api/settings')).json;
-  assert.equal(s.hasKey, true);
-  assert.equal(s.geminiKeySource, 'settings');
-  assert.ok([...mem.values()].some((v) => v.includes('web-test-key-1234')), '키는 브라우저 저장 공간에 있어야 해요');
-  assert.deepEqual(outside, [], '설정을 저장하는 것만으로 바깥에 요청이 나가면 안 돼요');
+    // 내보내기 → 내려받기 (인터넷이 필요 없는 가벼운 파일로)
+    const exp = await eng.request('POST', '/api/export', json({ mode: 'online', offline: false }));
+    assert.equal(exp.status, 200, exp.text);
+    const dl = await eng.request('GET', exp.json.downloadUrl || '/api/export/download?file=index.html');
+    assert.equal(dl.status, 200);
+    assert.ok(dl.text.includes('오늘 실험'));
 
-  // 프로젝트: 처음 것 하나가 있고, 새로 만들면 그 앱이 열린다
-  const first = (await call('GET', '/api/projects')).json;
-  assert.deepEqual(first.list, ['my-app']);
-  assert.equal((await call('POST', '/api/projects', { name: '웹판-시험앱' })).json.ok, true);
-  assert.equal((await call('POST', '/api/projects', { name: '웹판-시험앱' })).status, 400, '같은 이름으로 또 만들 수 없어요');
-  const after = (await call('GET', '/api/projects')).json;
-  assert.equal(after.current, '웹판-시험앱');
-  assert.deepEqual(after.list, ['my-app', '웹판-시험앱']);
+    // 파일로 저장 → 불러오기: 같은 이름이 있으니 " 2" 로 들어온다
+    const backup = await eng.request('GET', `/api/projects/${encodeURIComponent('웹 시험앱')}/backup`);
+    assert.equal(backup.status, 200);
+    assert.match(backup.headers['content-disposition'] || '', /attachment/);
+    assert.equal(backup.json.format, 'webapp-ide-backup');
+    assert.equal(backup.json.apps[0].files['regions/main/view.html'], code.html);
+    const restored = await eng.request('POST', '/api/projects/restore', json({ backup: backup.json }));
+    assert.equal(restored.status, 200, restored.text);
+    assert.deepEqual(restored.json.restored.map((r) => r.name), ['웹 시험앱 2']);
+    const all = await eng.request('GET', '/api/backup');
+    assert.deepEqual(all.json.apps.map((a) => a.name).sort(), ['my-app', '웹 시험앱', '웹 시험앱 2']);
 
-  // 칸 고치기 → 다시 읽기 → 이전 것이 남는지
-  const layout = (await call('GET', '/api/layout')).json;
-  const leaf = flatten(layout).map((e) => e.region).find((r) => !isContainer(r));
-  assert.ok(leaf, '기본 앱에 칸이 하나는 있어야 해요');
-  const rid = encodeURIComponent(leaf.id);
-  assert.equal((await call('PUT', `/api/regions/${rid}`, { html: '<p class="mark">웹판 시험 표시</p>' })).json.ok, true);
-  const region = (await call('GET', `/api/regions/${rid}`)).json;
-  assert.equal(region.files.html, '<p class="mark">웹판 시험 표시</p>');
-  assert.equal(region.history.length, 1, '고치기 전 것이 하나 남아야 해요');
+    // 이 컴퓨터의 프로그램이 있어야 하는 기능은 "웹 버전에서는 아직 안 돼요" (빈 "됐어요"가 아니라)
+    const agent = await eng.request('POST', '/api/agent/run', json({}));
+    assert.equal(agent.status, 501);
+    assert.equal(agent.json.code, WEB_EDITION_CODE);
+    assert.match(agent.json.error, /웹 버전 제작기에서는 아직 쓸 수 없어요/);
+    // 구독 CLI 찾기는 화면에서 부르지 않지만, 불려도 엔진이 멈추지 않는다 (프로그램 띄우기 흉내가 잡히지 않은 오류를 내던 것)
+    const clis = await eng.request('GET', '/api/cli/detect');
+    assert.equal(clis.status, 200);
+    assert.ok(clis.json.clis.every((c) => !c.installed));
 
-  // 되돌릴 지점
-  await call('POST', '/api/snapshots', { label: '시험 지점' });
-  await new Promise((r) => setTimeout(r, 5)); // 지점 이름표가 시각이라 같은 순간에 둘을 만들지 않게
-  const extra = (await call('POST', '/api/snapshots', { label: '지울 지점' })).json;
-  assert.equal((await call('GET', '/api/snapshots')).json.list.length, 2);
-  // 지점 지우기: 고른 것만 지워진다 (전에는 "됐어요"라고만 하고 지우지 않았음)
-  assert.equal((await call('DELETE', `/api/snapshots/${encodeURIComponent(extra.id)}`)).status, 200);
-  const left = (await call('GET', '/api/snapshots')).json.list;
-  assert.deepEqual(left.map((x) => x.label), ['시험 지점']);
+    // 저장 공간에 다 썼는지 · 얼마나 있는지
+    assert.equal((await eng.control('flush')).ok, true);
+    const info = await eng.control('info');
+    assert.ok(info.files > 5);
+    assert.equal(info.pending, 0);
+    assert.deepEqual(eng.notices.filter((n) => n.kind === 'engine-error'), [], '엔진 안에서 잡히지 않은 오류가 없어야 해요');
+  } finally {
+    await eng.close();
+  }
+});
 
-  // 내보내기: 방금 고친 칸이 들어간 HTML 파일 하나 + 🛡 보안 점검(복사해 둔 파서로)이 돈다
-  const exp = (await call('POST', '/api/export', {})).json;
-  assert.match(exp.path, /\.html/);
-  assert.ok(exp.bytes > 500);
-  assert.ok(exp.security && !exp.security.error, `보안 점검이 돌아야 해요: ${exp.security?.error || ''}`);
-  // 내보내기 창의 "바로 다운로드" 링크는 서버 주소가 아니라 방금 만든 파일을 가리킨다 (서버 주소는 이 판에 없음)
-  assert.equal(exp.downloadUrl, 'blob:web-test');
-  assert.equal(exp.file, '웹판-시험앱.html');
-  const exported = await lastBlob.text();
-  assert.match(exported, /^<!doctype html>/i);
-  assert.ok(exported.includes('웹판 시험 표시'));
-  assert.ok(!exported.includes('web-test-key-1234'), '내보낸 파일에 키가 들어가면 안 돼요');
-
-  // 다른 프로젝트로 돌아가도 방금 것이 남아 있다 (프로젝트끼리 섞이지 않음)
-  await call('POST', '/api/projects/open', { name: 'my-app' });
-  const other = (await call('GET', `/api/regions/${rid}`)).json;
-  assert.notEqual(other.files.html, '<p class="mark">웹판 시험 표시</p>');
-  await call('POST', '/api/projects/open', { name: '웹판-시험앱' });
-  assert.equal((await call('GET', `/api/regions/${rid}`)).json.files.html, '<p class="mark">웹판 시험 표시</p>');
-  assert.deepEqual(outside, [], '바탕 일은 바깥 요청 없이 되어야 해요');
-
-  await t.test('모르는 주소에는 빈 "됐어요" 대신 "이 판에서는 아직 안 돼요"라고 답한다', async () => {
-    globalThis.addEventListener ||= () => {}; // ui-core.js 가 불러올 때 창의 오류 알림을 듣기 시작한다
-    const { api, friendlyError } = await import(pathToFileURL(path.join(site, 'ui-core.js')).href);
-    const storeBefore = mem.get('webapp-builder-standalone-v1');
-    const layoutBefore = (await call('GET', '/api/layout')).json;
-    const cases = [
-      ['POST', '/api/chat/ask', '대화'],
-      ['GET', '/api/guide', '길잡이'],
-      ['POST', '/api/guide/questions', '길잡이'],
-      ['POST', '/api/workflow/propose-layout', '한 번에 자동으로 만들기'],
-      ['POST', '/api/workflow/verify-features', '자동 점검'],
-      ['POST', '/api/layout/ai-adjust', '말로 배치 고치기'],
-      ['POST', `/api/regions/${rid}/split`, '칸 나누기'],
-      ['POST', `/api/regions/${rid}/unwrap`, '안쪽 배치 풀기'],
-      ['POST', `/api/regions/${rid}/rename`, '칸 이름 바꾸기'],
-      ['POST', '/api/regions/merge', '칸 합치기'],
-      ['GET', '/api/agent/ready', '통째로 맡기기'],
-      ['GET', '/api/field-errors', '실사용 오류'],
-      ['GET', '/api/teacher-lock', '선생님 화면 잠금'],
-      ['POST', '/api/아직-없는-주소', '이 기능은'],
-    ];
-    for (const [method, url, word] of cases) {
-      const r = await call(method, url, method === 'GET' ? undefined : { dir: 'h', count: 2, ids: [leaf.id], newId: 'zz', request: 'x' });
-      assert.equal(r.status, 501, `${method} ${url} 는 "아직 안 돼요"로 답해야 해요`);
-      assert.equal(r.json.code, WEB_EDITION_CODE);
-      assert.ok(!('ok' in r.json), `${method} ${url} 에 "됐어요"가 섞이면 안 돼요`);
-      assert.match(r.json.error, /웹 버전 제작기에서는 아직 쓸 수 없어요\. 컴퓨터에 설치한 제작기에서 써 주세요\./);
-      assert.ok(r.json.error.includes(word), `${method} ${url} 의 안내에 "${word}" 가 있어야 해요: ${r.json.error}`);
-      assert.equal(r.json.error, webEditionMissing(new URL(url, 'http://web.test').pathname));
-      // 화면의 알림 글 고치기(friendlyError)가 이 안내를 "AI 한도" 같은 다른 말로 바꾸지 않는다
-      assert.equal(friendlyError(r.json.error), r.json.error);
-    }
-    // 화면이 쓰는 요청 도우미(api)는 이 답을 받으면 그 글로 멈춘다 → 화면 상태(state.layout 등)에 빈 답이 들어가지 않는다
-    await assert.rejects(api('POST', `/api/regions/${rid}/split`, { dir: 'h', count: 2 }), /"칸 나누기" 기능은 웹 버전 제작기에서는 아직 쓸 수 없어요/);
-    await assert.rejects(api('POST', '/api/chat/ask', { text: '안녕' }), /웹 버전 제작기에서는 아직 쓸 수 없어요/);
-    // 안 되는 일을 눌렀다고 저장된 것이 달라지지 않는다 (칸 합치기 주소가 "merge" 라는 칸을 만들어 두지 않음)
-    assert.deepEqual((await call('GET', '/api/layout')).json, layoutBefore);
-    assert.equal(mem.get('webapp-builder-standalone-v1'), storeBefore);
-    // 조용히 받아 두는 기록 주소는 그대로 "됐어요"
-    assert.deepEqual(await call('POST', '/api/log', { kind: 'toast' }), { status: 200, json: { ok: true } });
-  });
-
-  await t.test('화면 코드에 적힌 /api 주소는 모두 제대로 답하거나 "아직 안 돼요"라고 답한다', async (tt) => {
-    const calls = screenApiCalls(path.join(root, 'public'));
-    assert.ok(calls.length > 100, `화면 코드에서 주소를 너무 적게 찾았어요 (${calls.length}개) — 찾는 방법이 깨졌을 수 있어요`);
-    const answered = [];
-    const missing = [];
-    for (const key of calls) {
-      const [method, p] = key.split(' ');
-      const res = await webFetch(p, { method, body: method === 'GET' ? undefined : JSON.stringify({ name: 'zz-new', newName: 'zz-new2', request: 'x', enabled: [], tests: [], text: '', html: '', regionId: 'x1' }) });
-      const type = res.headers.get('content-type') || '';
-      const json = type.includes('json') && !type.includes('ndjson') ? await res.json() : null;
-      if (res.status === 501) {
-        assert.equal(json?.code, WEB_EDITION_CODE, `${key}: 501 인데 이 판의 안내가 아니에요`);
-        assert.match(json.error, /웹 버전 제작기에서는 아직 쓸 수 없어요/);
-        missing.push(key);
-      } else {
-        // 빈 "됐어요"가 "이 판이 모르는 주소"의 답으로 다시 쓰이지 않게: 답하는 주소는 아래 목록에 있는 것뿐
-        answered.push(key);
+// 서버에 주소를 더하면 웹 버전에도 저절로 생긴다 (같은 코드). 이 컴퓨터의 프로그램·포트가 있어야 하는 것만
+// web/engine/unavailable.js 에 적어 "아직 안 돼요"(501)로 답한다. 화면이 부르는 주소마다 그 둘 중 하나여야 한다.
+test('웹 버전 엔진: 화면 코드에 적힌 /api 주소마다 엔진이 답하거나 "아직 안 돼요"로 답한다', { timeout: 180000 }, async () => {
+  const calls = screenApiCalls(path.join(root, 'public'));
+  assert.ok(calls.length > 100, `화면 코드에서 /api 주소를 ${calls.length}개만 찾았어요 — 찾는 방법이 깨졌나요?`);
+  const rank = { GET: 0, PUT: 1, POST: 2, PATCH: 2, DELETE: 3 }; // 지우기는 맨 나중에
+  calls.sort((a, b) => rank[a.split(' ')[0]] - rank[b.split(' ')[0]] || a.localeCompare(b));
+  const eng = await startEngine(engineFileOf(await builtSite()));
+  const missing = [];
+  const hung = [];
+  const unavailable = [];
+  try {
+    for (const c of calls) {
+      const [method, url] = c.split(' ');
+      const send = (m) => eng.request(m, url, m === 'GET' ? undefined : '{}', { waitMs: 5000 });
+      let r = await send(method);
+      // 보내는 방법을 글자로 못 읽은 것(GET 으로 짐작)은 POST 로도 본다
+      if (r.status === 404 && /없는 주소예요/.test(r.json?.error || '') && method === 'GET') r = await send('POST');
+      if (r.status === 404 && /없는 주소예요/.test(r.json?.error || '')) missing.push(c);
+      else if (r.timedOut && !(r.status === 200 && url === '/api/watch')) hung.push(c);
+      else if (r.status === 501) {
+        assert.equal(r.json?.code, WEB_EDITION_CODE, `${c}: 501 은 웹 버전 안내여야 해요`);
+        assert.match(r.json.error, /웹 버전/);
+        unavailable.push(c);
       }
     }
-    assert.deepEqual(answered, WEB_ANSWERS, '웹에 올리는 판이 답하는 주소가 달라졌어요. 일부러 바꿨으면 이 시험의 WEB_ANSWERS 와 README·AGENTS.md 의 설명을 함께 고치세요');
-    tt.diagnostic(`화면 코드에 적힌 주소 ${calls.length}개 가운데 이 판이 답하는 것 ${answered.length}개, "아직 안 돼요"로 답하는 것 ${missing.length}개`);
+    assert.deepEqual(missing, [], '엔진에 없는 주소를 화면이 불러요');
+    assert.deepEqual(hung, [], '답이 끝나지 않는 주소가 있어요');
+    assert.ok(unavailable.length >= 5 && unavailable.length < calls.length / 4, `"아직 안 돼요"가 ${unavailable.length}개 — 너무 많으면 엔진이 제 일을 못 하는 것`);
+    // 안 되는 기능 목록에 적힌 것은 모두 화면에 입구가 있는 기능이다 (지워진 기능이 목록에 남지 않게)
+    for (const rule of UNAVAILABLE_RULES) {
+      const re = new RegExp(rule.pattern);
+      assert.ok(calls.some((c) => (!rule.method || c.startsWith(`${rule.method} `)) && re.test(c.split(' ')[1])), `${rule.name}: 화면에서 부르는 곳이 없어요`);
+    }
+    assert.equal((await eng.request('GET', '/api/settings')).status, 200, '모두 부른 뒤에도 엔진이 살아 있어요');
+    assert.deepEqual(eng.notices.filter((n) => n.kind === 'engine-error').map((n) => n.message.split('\n')[0]), [], '엔진 안에서 잡히지 않은 오류');
+  } finally {
+    await eng.close();
+  }
+});
+
+// 만든 폴더를 Cloudflare 처럼 내놓는 작은 정적 서버 (없는 주소는 404)
+function serveSite(site, port) {
+  const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
+  const server = http.createServer((req, res) => {
+    let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (p.endsWith('/')) p += 'index.html';
+    const f = path.join(site, p);
+    if (!f.startsWith(site) || path.basename(f) === '_headers' || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' });
+    res.end(fs.readFileSync(f));
   });
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
+}
+
+test('웹 버전: 실제 브라우저에서 열리고, 새로 고쳐도 남고, 두 번째 탭은 기다린다', { timeout: 180000 }, async (t) => {
+  const chromium = await findChromium();
+  if (!chromium) return t.skip('크로미움을 띄울 수 없는 컴퓨터');
+  const site = await builtSite();
+  const server = await serveSite(site, await freePortPair());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch(process.env.IDE_BROWSER ? { executablePath: process.env.IDE_BROWSER } : {});
+  const errors = [];
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const ready = (p) => p.waitForFunction(() => !document.getElementById('weCover') && document.querySelector('#btnProjectHub'), null, { timeout: 60000 });
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${base}/`);
+    await ready(page);
+    const made = await page.evaluate(async () => {
+      const r = await fetch('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '브라우저 시험앱' }) });
+      return { status: r.status, storage: (await window.__webEdition.storageInfo()).engine?.storage };
+    });
+    assert.deepEqual(made, { status: 200, storage: 'idb' });
+    // "됐어요"를 받자마자 새로 고쳐도 남는다 (답을 끝내기 전에 저장 공간에 다 씀)
+    await page.reload();
+    await ready(page);
+    const list = await page.evaluate(async () => (await (await fetch('/api/projects')).json()).list);
+    assert.ok(list.includes('브라우저 시험앱'), `새로 고친 뒤 목록: ${list}`);
+    // 화면의 내려받기 링크(/api/…)도 엔진이 답한다
+    const backup = await page.evaluate(async () => {
+      const res = await window.__webEdition.engineFetch('GET', '/api/backup');
+      return { status: res.status, format: (await res.json()).format };
+    });
+    assert.deepEqual(backup, { status: 200, format: 'webapp-ide-backup' });
+    // 두 번째 탭은 "다른 탭에서 쓰고 있어요"로 기다린다 (같은 저장 공간을 둘이 동시에 고치지 않게)
+    const page2 = await ctx.newPage();
+    page2.on('pageerror', (e) => errors.push(e.message));
+    await page2.goto(`${base}/`);
+    await page2.waitForSelector('#weHere', { timeout: 20000 });
+    assert.equal(await page2.evaluate(() => performance.getEntriesByType('resource').some((e) => /\/editor\.js$/.test(e.name))), false, '편집기를 불러오지 않고 기다려요');
+    // "여기서 쓰기"를 누르면 옮겨 오고, 먼저 탭은 쉰다
+    await page2.click('#weHere');
+    await ready(page2);
+    await page.waitForSelector('#weHere', { timeout: 20000 });
+    assert.ok((await page2.evaluate(async () => (await (await fetch('/api/projects')).json()).list)).includes('브라우저 시험앱'));
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    server.close();
+  }
 });

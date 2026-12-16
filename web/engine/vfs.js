@@ -10,6 +10,15 @@ const dirty = new Map();
 let flushTimer = null;
 let flushing = Promise.resolve();
 const flushListeners = new Set();
+// 아직 저장 공간에 다 쓰지 못한 것이 있는지 (화면이 창을 닫을 때 "나갈까요?"를 묻는 데 씀)
+let unsavedNow = false;
+const unsavedListeners = new Set();
+function setUnsaved(v) {
+  if (v === unsavedNow) return;
+  unsavedNow = v;
+  for (const f of unsavedListeners) try { f(v); } catch {}
+}
+export function onUnsavedChange(fn) { unsavedListeners.add(fn); return () => unsavedListeners.delete(fn); }
 
 export const norm = (p) => path.resolve('/app', String(p ?? ''));
 const err = (code, msg, p) => Object.assign(new Error(`${code}: ${msg}, '${p}'`), { code, errno: -1, syscall: msg, path: p });
@@ -19,6 +28,7 @@ export function onFlush(fn) { flushListeners.add(fn); return () => flushListener
 function markDirty(p) {
   if (!store || !persistFilter(p)) return;
   dirty.set(p, nodes.get(p) || null);
+  setUnsaved(true);
   clearTimeout(flushTimer);
   flushTimer = setTimeout(flush, 250);
 }
@@ -27,11 +37,12 @@ export function flush() {
   if (!dirty.size) return flushing;
   const batch = [...dirty.entries()];
   dirty.clear();
-  flushing = flushing.then(() => store.write(batch)).then(() => { for (const f of flushListeners) f({ ok: true, count: batch.length }); }, (e) => {
+  const run = flushing.then(() => store.write(batch)).then(() => { for (const f of flushListeners) f({ ok: true, count: batch.length }); }, (e) => {
     for (const [p, v] of batch) if (!dirty.has(p)) dirty.set(p, v);
     for (const f of flushListeners) f({ ok: false, error: e });
-  });
-  return flushing;
+  }).then(() => { if (flushing === run && !dirty.size) setUnsaved(false); });
+  flushing = run;
+  return run;
 }
 export const pendingWrites = () => dirty.size;
 export function loadEntries(entries) {

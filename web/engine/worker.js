@@ -45,6 +45,7 @@ async function boot() {
   vfs.loadEntries(await store.loadAll());
   vfs.configurePersistence({ filter: keep, backend: store });
   vfs.onFlush((r) => { if (!r.ok) post({ t: 'notice', kind: 'save-failed', message: String(r.error?.message || r.error || '') }); });
+  vfs.onUnsavedChange((on) => post({ t: 'notice', kind: 'unsaved', on }));
   for (const d of [DATA, '/tmp', '/app', '/home']) vfs.mkdir(d, { recursive: true });
 
   await import('../../server.js');
@@ -70,12 +71,18 @@ async function handleRequest(msg, port) {
     const miss = unavailableAnswer(msg.method, url.pathname);
     if (miss) return answer(port, 501, miss);
   }
+  // 서버의 express.json() 자리: 글자로 온 본문은 JSON 이면 읽어 둔다 (못 읽으면 글자 그대로)
+  let body = msg.body;
+  if (typeof body === 'string') {
+    if (!body.trim()) body = undefined;
+    else try { body = JSON.parse(body); } catch {}
+  }
   const req = makeRequest({
     method: msg.method,
     url: url.pathname + url.search,
     // 화면에서 온 요청: 같은 출처(lib/access.js) · 이 컴퓨터 주소(guardHost) 로 보이게
     headers: { ...(msg.headers || {}), host: `127.0.0.1:${msg.preview ? PREVIEW_PORT : MAIN_PORT}`, 'sec-fetch-site': 'same-origin' },
-    body: msg.body,
+    body,
   });
   let ended = false;
   const res = new EngineResponse(
@@ -86,7 +93,8 @@ async function handleRequest(msg, port) {
         port.postMessage({ t: 'chunk', chunk: copy }, [copy.buffer]);
       } else port.postMessage({ t: 'chunk', chunk });
     },
-    () => { ended = true; port.postMessage({ t: 'end' }); },
+    // 답을 끝내기 전에 이 요청이 바꾼 파일을 저장 공간에 다 쓴다 → 화면이 "됐어요"를 본 뒤 곧바로 창을 닫아도 남는다
+    () => { ended = true; vfs.flush().then(() => port.postMessage({ t: 'end' })); },
   );
   // 화면이 받기를 그만두면(실시간 감시 끄기 등) 연결이 끊긴 것으로 알린다.
   // 멈춤(⏹)은 이것이 아니라 POST /api/stop 으로만 온다 (AGENTS.md "멈추면 정말 멈추게, 끊긴 것만으로는 멈추지 않게")
@@ -126,9 +134,14 @@ self.onmessage = (ev) => {
 };
 
 // 요청 밖에서 난 오류(타이머 등)는 엔진을 멈추지 않고 화면에만 알린다
+// (브라우저 일꾼은 잡히지 않은 오류가 나도 계속 돈다. 막지 않으면 화면 쪽 Worker 의 'error' 로 넘어감)
 self.addEventListener?.('unhandledrejection', (e) => {
   e.preventDefault?.();
   post({ t: 'notice', kind: 'engine-error', message: String(e.reason?.stack || e.reason || '').slice(0, 2000) });
+});
+self.addEventListener?.('error', (e) => {
+  e.preventDefault?.();
+  post({ t: 'notice', kind: 'engine-error', message: String(e.error?.stack || e.message || '').slice(0, 2000) });
 });
 
 booted.then(

@@ -181,11 +181,8 @@ function installFetch() {
     if (u.origin !== location.origin || !u.pathname.startsWith('/api/')) return rawFetch(input, init);
     const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
     const headers = { ...headerObject(input instanceof Request ? input.headers : null), ...headerObject(init.headers) };
-    const text = await bodyText(input, init);
-    let body;
-    if (text !== undefined && text !== '') {
-      try { body = JSON.parse(text); } catch { body = text; }
-    }
+    // 본문은 글자 그대로 넘기고, JSON 읽기는 엔진이 한다 (서버의 express.json() 자리)
+    const body = await bodyText(input, init);
     return engineFetch(method, u.pathname + u.search, body, headers, { signal: init.signal || (input instanceof Request ? input.signal : null) });
   };
 }
@@ -415,10 +412,18 @@ function installLinks() {
 
 // ───────────── 저장 ─────────────
 // 창을 숨기거나 닫을 때 엔진이 모아 둔 것을 바로 쓴다 (휴대폰은 숨긴 뒤 언제든 꺼질 수 있음)
+let unsaved = false; // 엔진이 아직 저장 공간에 다 쓰지 못한 것이 있음 (notice 'unsaved')
 function installFlush() {
   const flush = () => { if (worker && !engineDead) worker.postMessage({ t: 'flush' }); };
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
   window.addEventListener('pagehide', flush);
+  // 쓰는 중에 창을 닫거나 새로 고치면 브라우저가 "나갈까요?"를 묻게 (그 사이에 다 씀)
+  window.addEventListener('beforeunload', (e) => {
+    if (!unsaved || engineDead) return;
+    flush();
+    e.preventDefault();
+    e.returnValue = '';
+  });
 }
 // 저장 공간 안내: 얼마나 썼는지 · 브라우저가 지우지 않게 붙잡았는지
 export async function storageInfo() {
@@ -475,18 +480,23 @@ function startEngine(engineUrl) {
       else if (m.t === 'boot-error') { clearTimeout(t); reject(new Error(`제작기 엔진을 켜지 못했어요: ${String(m.error).split('\n')[0]}`)); console.error(m.error); }
       else if (m.t === 'notice') onNotice(m);
     });
+    // 켜지기 전의 'error' = 엔진 파일을 못 읽었거나 켜다가 멈춤 → 열지 못함.
+    // 켜진 뒤의 'error' 는 엔진 안 어딘가의 잡히지 않은 오류로, 일꾼은 계속 돈다 → 멈춘 것으로 보지 않고 기록만
+    let started = false;
+    worker.addEventListener('message', (e) => { if (e.data?.t === 'ready') started = true; });
     worker.addEventListener('error', (e) => {
+      if (started) { e.preventDefault?.(); console.warn('[웹판 엔진]', e.message); return; }
       clearTimeout(t);
-      const msg = '제작기 엔진이 멈췄어요. 화면을 새로 고쳐 주세요 (저장된 앱은 그대로 있어요).';
+      const msg = '제작기 엔진을 켜지 못했어요. 화면을 새로 고쳐 주세요 (저장된 앱은 그대로 있어요).';
       engineDead = msg;
       for (const it of [...live]) it.fail(msg);
       live.clear();
       reject(new Error(e.message || msg));
-      sheet('weDead', msg, [{ label: '새로 고치기', primary: true, onClick: () => location.reload() }]);
     });
   });
 }
 function onNotice(m) {
+  if (m.kind === 'unsaved') { unsaved = Boolean(m.on); return; }
   if (m.kind === 'no-storage') {
     sheet('weNoStorage', '⚠ 이 브라우저에서는 저장 공간을 쓸 수 없어서, 창을 닫으면 만든 것이 사라져요. 사생활 보호(시크릿) 창이면 보통 창으로 열어 주세요. 쓰는 동안에는 🗂 앱 목록의 <b>💾 모두 파일로 저장</b>으로 남겨 두세요.', [{ label: '알겠어요' }]);
   } else if (m.kind === 'save-failed') {

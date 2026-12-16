@@ -4817,7 +4817,7 @@ $('#btnProjectHub')?.addEventListener('click', async () => {
     const b = ev.target.closest('button');
     if (!b) return;
     // 📦 파일로 저장·불러오기 (public/backup-ui.js)
-    if (await handleHubBackupClick(b, { after: async () => { data = await api('GET', '/api/projects'); draw(); renderProjects(); } })) return;
+    if (await handleHubBackupClick(b, { after: async () => { data = await api('GET', '/api/projects'); $('#dlgTitle').textContent = `🗂 프로젝트 목록 (${data.list.length}개)`; draw(); renderProjects(); } })) return;
     if (b.id === 'hubNewProj') {
       $('#dlg').close();
       return $('#btnNewProject')?.click();
@@ -5037,6 +5037,8 @@ $('#importFile').addEventListener('change', async (ev) => {
 });
 
 $('#btnExport').addEventListener('click', async () => {
+  // 🌐 웹 버전: 이 컴퓨터의 폴더·윈도우 프로그램 만들기가 없음 → 그 칸은 감추고, 파일은 내려받기 폴더로만
+  const WEB = Boolean(window.__WEB_STANDALONE__);
   let savedDir = '';
   let savedName = '';
   // 마지막에 고른 내보내기 방식을 기억한다. 처음에는 "💼 웹 파일 1개(인터넷 없이도)" — 예전에는 열 때마다 .exe 가 골라져 있어
@@ -5048,6 +5050,7 @@ $('#btnExport').addEventListener('click', async () => {
     savedName = localStorage.getItem(exportNameKey()) || '';
     savedMode = ['offline', 'online', 'electron'].includes(localStorage.getItem('ide-export-mode')) ? localStorage.getItem('ide-export-mode') : 'offline';
   } catch {}
+  if (WEB) { savedDir = ''; if (savedMode === 'electron') savedMode = 'offline'; }
   const autoRun = Boolean(state.exportAutoRun);
   state.exportAutoRun = false;
   const defaultName = savedName || state.layout?.name || $('#projectSel')?.value || 'webapp';
@@ -5062,16 +5065,16 @@ $('#btnExport').addEventListener('click', async () => {
       <span class="muted small-note">🔍 이 앱을 파일 하나로 열 수 있는지 살펴보는 중…</span>
     </div>
     <div style="display:grid;gap:8px;margin-bottom:10px">
-      <label style="display:grid;gap:4px">
+      ${WEB ? '' : `<label style="display:grid;gap:4px">
         <span><b>📂 저장 폴더</b> <span class="muted small-note">(비워 두면 제작기 안에 저장하고, 웹 파일은 이 기기의 내려받기 폴더에도 받아요)</span></span>
         <span style="display:flex;gap:6px">
           <input type="text" id="expOutputDir" class="mono" style="flex:1" value="${esc(savedDir)}" placeholder="예: C:\\Users\\user\\Desktop\\my-webapp (비워 두면 기본 폴더)">
           <button type="button" class="btn small" id="btnExpPickDir">📁 폴더 찾아보기</button>
           <button type="button" class="btn small ghost" id="btnExpResetDir" title="기본 폴더로 되돌리기">기본값</button>
         </span>
-      </label>
+      </label>`}
       <label style="display:grid;gap:4px">
-        <span><b>📄 파일 이름</b> <span class="muted small-note">(끝의 .html · .exe 는 저절로 붙어요)</span></span>
+        <span><b>📄 파일 이름</b> <span class="muted small-note">(끝의 ${WEB ? '.html 은' : '.html · .exe 는'} 저절로 붙어요)</span></span>
         <input type="text" id="expFileName" value="${esc(defaultName)}" placeholder="예: 수행평가-관리프로그램">
       </label>
     </div>
@@ -5079,10 +5082,10 @@ $('#btnExport').addEventListener('click', async () => {
       <span><b>💼 웹 파일 1개 (인터넷 없이도)</b> <span class="muted small-note">(.html · 추천)</span><br><span class="muted small-note">필요한 것을 모두 파일 하나에 넣어요. 인터넷 없는 교실 PC 에서도 열리고, 메신저·USB 로 파일 하나만 주면 돼요. 파일이 조금 커져요(만든 뒤 크기를 알려 드려요).</span></span></label>
     <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="online" ${savedMode === 'online' ? 'checked' : ''}>
       <span><b>🌐 웹 파일 1개 (가볍게)</b> <span class="muted small-note">(.html)</span><br><span class="muted small-note">파일이 작아 메일·메신저로 보내기 좋아요. 휴대폰·컴퓨터 브라우저에서 열려요. 앱이 바깥 라이브러리(그래프·글꼴 등)를 쓰면 열 때 인터넷이 있어야 해요 — 아래 "파일 하나로 열 수 있나요"를 보세요.</span></span></label>
-    <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="electron" ${savedMode === 'electron' ? 'checked' : ''}>
+    ${WEB ? '' : `<label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="electron" ${savedMode === 'electron' ? 'checked' : ''}>
       <span><b>🖥️ 윈도우 프로그램으로</b> <span class="muted small-note">(.exe · 폴더째 만들어요)</span><br><span class="muted small-note">두 번 눌러 여는 프로그램 폴더를 만들어요. 크고 만드는 데 오래 걸려요. 보통은 위의 웹 파일이면 충분해요.</span>
         <label style="display:flex;gap:6px;align-items:center;margin-top:4px;font-size:12px"><input type="checkbox" id="expElectronOffline" checked> 글꼴 등도 함께 넣기 (인터넷 없는 교실 PC용)</label>
-      </span></label>
+      </span></label>`}
     <div class="actions" style="margin-top:8px;flex-wrap:wrap">
       <button type="button" class="btn primary" id="btnExportNow">📦 지금 파일 만들기</button>
       <button type="button" class="btn small" id="btnExportVerify">✅ 만들기 전에 앱 점검하기</button>
@@ -5233,11 +5236,11 @@ $('#btnExport').addEventListener('click', async () => {
         } else {
           doneBox.innerHTML = `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))">
             <b class="ok">✅ 파일을 만들었어요 (${sizeText}${r.report ? `, 함께 넣은 글꼴·부품 ${r.report.downloaded.length}개` : ''}${failed})</b>
-            <div class="mono muted small-note" style="margin:4px 0 8px;word-break:break-all">${esc(r.path)}</div>
-            ${outputDir ? '' : '<p class="muted small-note" style="margin:0 0 6px">⬇ 이 기기의 <b>내려받기 폴더</b>에도 받아 두었어요.</p>'}
+            ${WEB ? '' : `<div class="mono muted small-note" style="margin:4px 0 8px;word-break:break-all">${esc(r.path)}</div>`}
+            ${outputDir ? '' : `<p class="muted small-note" style="margin:0 0 6px">⬇ 이 기기의 <b>내려받기 폴더</b>에${WEB ? '' : '도'} 받아 두었어요.</p>`}
             <div class="actions" style="flex-wrap:wrap">
               <a class="btn small primary" id="btnExpDownload" href="${esc(r.downloadUrl || '/api/export/download?file=index.html')}" download>⬇ ${outputDir ? '' : '한 번 더 '}내려받기</a>
-              <button type="button" class="btn small" id="btnExpOpenFolder">📂 저장 폴더 열기</button>
+              ${WEB ? '' : '<button type="button" class="btn small" id="btnExpOpenFolder">📂 저장 폴더 열기</button>'}
               <a class="btn small" href="/preview" target="_blank" rel="noopener">🌐 새 탭에서 실행</a>
             </div>
           </div>${securitySummaryHtml(r.security)}`;
@@ -5401,7 +5404,7 @@ $('#btnSettings').addEventListener('click', async () => {
       </div></details>
     <label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap" title="칸 크기·넘침 같은 측정값은 늘 글로 보냅니다(토큰 적음). 그림은 영역 하나를 찍어 보내며 한 장에 수백~천 토큰이 듭니다">📷 영역 화면 그림을 AI 에게
       <select id="setVisual">${[['off', '보내지 않음 (측정값 글만)'], ['auto', '필요할 때만 (모양·배치 요청, 칸 문제 발견 시)'], ['always', '항상']].map(([v, l]) => `<option value="${v}" ${(s.visualMode || 'off') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      ${s.browserFound ? '' : '<span class="err small-note">화면을 찍을 Edge/Chrome 을 찾지 못했습니다</span>'}</label>
+      ${s.browserFound ? '' : `<span class="err small-note">${window.__WEB_STANDALONE__ ? '웹 버전에서는 화면을 찍을 수 없어요 (설치한 제작기에서는 돼요)' : '화면을 찍을 Edge/Chrome 을 찾지 못했습니다'}</span>`}</label>
     <label style="display:flex;gap:8px;align-items:center" title="영역마다 저장된 요청 기록(prompt-log.md) 중 최근 것들을 짧게 줄여 함께 보냅니다. 0 이면 보내지 않습니다">🕑 최근 요청 기록을 AI 에게
       <input type="number" id="setHistory" min="0" max="20" value="${s.historyCount ?? 8}" style="width:60px"><span class="muted">개까지 함께 보냄 (0 = 안 보냄)</span></label>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="setLogging" ${s.logging !== false ? 'checked' : ''}>

@@ -6,6 +6,10 @@ import { pathToFileURL } from 'node:url';
 
 const BOOT = `
 const { parentPort, workerData } = require('node:worker_threads');
+// 브라우저 일꾼처럼: 잡히지 않은 오류가 나도 일꾼은 계속 돌고, 화면에는 알림만 간다 (node 는 기본으로 일꾼을 끝내 버림)
+const notice = (e) => parentPort.postMessage({ t: 'notice', kind: 'engine-error', message: String((e && e.stack) || e).slice(0, 2000) });
+process.on('uncaughtException', notice);
+process.on('unhandledRejection', notice);
 globalThis.self = globalThis;
 self.postMessage = (m, t) => parentPort.postMessage(m, t);
 parentPort.on('message', (m) => { if (typeof self.onmessage === 'function') self.onmessage({ data: m.data, ports: m.ports || [] }); });
@@ -26,13 +30,19 @@ export async function startEngine(engineFile, { timeoutMs = 30000 } = {}) {
   });
   const info = await ready;
 
-  // 화면(public/web-edition.js)과 같은 모양으로 보낸다: { t:'req', method, url, headers, body, preview } + 답 받을 통로
-  function request(method, url, body, { headers = {}, preview = false, onChunk = null } = {}) {
+  // 화면(public/web-edition.js)과 같은 모양으로 보낸다: { t:'req', method, url, headers, body(글자), preview } + 답 받을 통로
+  // waitMs 를 주면 그 시간 안에 끝나지 않는 답(실시간 감시 등)은 받기를 그만두고 { timedOut: true } 로 돌려준다
+  function request(method, url, body, { headers = {}, preview = false, onChunk = null, waitMs = 0 } = {}) {
     return new Promise((resolve, reject) => {
       const { port1, port2 } = new MessageChannel();
       let head = null;
       const parts = [];
-      const t = setTimeout(() => { port1.close(); reject(new Error(`답이 없음: ${method} ${url}`)); }, timeoutMs);
+      const t = setTimeout(() => {
+        if (waitMs) { try { port1.postMessage({ t: 'cancel' }); } catch {} }
+        port1.close();
+        if (waitMs) resolve({ status: head?.status ?? 0, headers: head?.headers || {}, text: parts.join(''), json: null, timedOut: true });
+        else reject(new Error(`답이 없음: ${method} ${url}`));
+      }, waitMs || timeoutMs);
       port1.on('message', (m) => {
         if (m.t === 'head') head = m;
         else if (m.t === 'chunk') {
