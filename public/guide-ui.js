@@ -227,6 +227,9 @@ function render() {
   if (G.step === 'build' && !G.buildErr) paintBuild();
 }
 const docked = () => G.step === 'check' || G.step === 'build';
+// 휴대폰처럼 좁은 화면에서는 만드는 동안 창이 미리보기를 거의 다 덮는다 → 처음엔 접은 띠로 시작해
+// 미리보기 칸 위 표시(🔭)를 보며 기다리게 한다 (▴ 진행판 펼치기로 언제든 펼침)
+const narrowScreen = () => typeof matchMedia === 'function' && matchMedia('(max-width: 899px)').matches;
 
 function renderKind() {
   if (G.loading) {
@@ -646,6 +649,7 @@ async function startBuild() {
   G.stageAt = 0;
   G.polishing = false;
   G.stage = '요청서를 저장하는 중…';
+  G.mini = narrowScreen();
   buildLive.begin({ title: '앱 만들기' });
   render();
   clearInterval(progTimer);
@@ -692,6 +696,7 @@ async function startPolish() {
   G.buildErr = '';
   G.stageAt = 5;
   G.stage = '🔍 앱 전체를 살펴보는 중…';
+  G.mini = narrowScreen();
   buildLive.begin({ title: '한 번 더 다듬기' });
   render();
   clearInterval(progTimer);
@@ -729,6 +734,7 @@ export async function guideResume(run, opts = {}) {
   G.buildErr = '';
   G.stageAt = opts.stageAt ?? 3;
   G.stage = opts.stage || '멈춘 곳부터 이어서 만드는 중…';
+  G.mini = narrowScreen();
   buildLive.begin({ title: opts.stage || '이어서 만들기' });
   if (sheet.hidden) openSheet(); else render();
   clearInterval(progTimer);
