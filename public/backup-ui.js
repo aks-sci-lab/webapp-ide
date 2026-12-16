@@ -1,6 +1,8 @@
 // 📦 앱을 파일 하나로 저장(백업)·파일에서 불러오기 — 🗂 앱 목록과 "이 앱 관리" 창에 붙는 단추들 (서버 쪽: lib/backup.js)
 // 설치판·웹판이 같은 주소를 씁니다. 웹판은 앱이 이 브라우저에만 있으니 앱 목록에서 가끔 파일로 남기라고 알려 줍니다.
 import { api, toast, esc } from './ui-core.js';
+import { driveAvailable } from './drive-backup.js';
+import { openDriveSheet } from './drive-backup-ui.js';
 
 function fileNameOf(res, fallback) {
   const cd = res.headers.get('content-disposition') || '';
@@ -70,7 +72,7 @@ export function pickAndRestore() {
   });
 }
 
-// 웹판: 마지막으로 파일로 남긴 때 (이 브라우저에만 기억)
+// 웹판: 마지막으로 파일로 남긴 때 (이 브라우저에만 기억) — 💾 파일로 저장·☁️ 드라이브에 저장 둘 다
 const LAST_KEY = 'webapp-ide-last-backup';
 function rememberBackup() { try { localStorage.setItem(LAST_KEY, String(Date.now())); } catch {} }
 function lastBackupText() {
@@ -89,6 +91,7 @@ export function backupBarHtml() {
     <div class="actions">
       <button type="button" class="btn small" id="hubBackupAll">💾 모두 파일로 저장</button>
       <button type="button" class="btn small" id="hubRestore">📂 파일에서 불러오기</button>
+      ${driveAvailable() ? '<button type="button" class="btn small" id="hubDrive">☁️ 구글 드라이브</button>' : ''}
     </div>
   </div>`;
 }
@@ -96,6 +99,8 @@ export function backupBarHtml() {
 // 앱 목록 안 단추를 눌렀을 때: 처리했으면 true. after(restored) 는 불러온 뒤 목록을 다시 그리게
 export async function handleHubBackupClick(b, { after } = {}) {
   if (b.id === 'hubBackupAll') { await saveAllBackup(); return true; }
+  // ☁️ 구글 드라이브: 아래에서 올라오는 창 하나에서 저장·목록·불러오기 (public/drive-backup-ui.js)
+  if (b.id === 'hubDrive') { openDriveSheet({ after, onSaved: rememberBackup }); return true; }
   if (b.dataset.hubBackup) { await saveAppBackup(b.dataset.hubBackup, b.dataset.hubTitle || b.dataset.hubBackup); return true; }
   if (b.id === 'hubRestore') {
     const restored = await pickAndRestore();
