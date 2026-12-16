@@ -4,6 +4,8 @@
 # - 배포용 설치 파일은 저장소 비밀값 DIST_PASSWORD 로 잠가서 내려받기 페이지(GitHub Pages)에만 올라갑니다.
 #   잠그기 전 파일은 어디에도 올리지 않고, 암호는 기록(로그)에 나오지 않습니다.
 # - PR 에서는 두 판을 만들어 보기만 하고 아무것도 올리지 않습니다.
+# - 🆕 설치한 제작기는 페이지의 release.json 으로 새 판을 찾습니다 (lib/updater.js). 설치 파일마다 판 이름과 갈래
+#   (연수용 training / 배포용 dist)를 넣어 만들어서, 연수용은 연수용 새 판으로만·배포용은 배포용 새 판으로만 바뀝니다.
 name: 설치 파일 릴리스
 
 on:
@@ -43,11 +45,11 @@ jobs:
       - name: 연수용 소스 받기
         if: github.event_name == 'pull_request' || inputs.training_ref != ''
         uses: actions/checkout@v4
-        with: { path: src-training, ref: "${{ github.event_name == 'pull_request' && github.sha || inputs.training_ref }}" }
+        with: { path: src-training, fetch-depth: 30, ref: "${{ github.event_name == 'pull_request' && github.sha || inputs.training_ref }}" }
       - name: 배포용 소스 받기
         if: github.event_name == 'pull_request' || inputs.dist_ref != ''
         uses: actions/checkout@v4
-        with: { path: src-dist, ref: "${{ github.event_name == 'pull_request' && github.sha || inputs.dist_ref }}" }
+        with: { path: src-dist, fetch-depth: 30, ref: "${{ github.event_name == 'pull_request' && github.sha || inputs.dist_ref }}" }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: 설치 파일 도구 깔기 (NSIS · Pillow)
@@ -60,12 +62,14 @@ jobs:
           echo "tag=v$ver-$stamp" >> "$GITHUB_OUTPUT"
       - name: 연수용 만들기
         if: hashFiles('src-training/installer/build.sh') != ''
+        env: { RELEASE_TAG: "${{ steps.meta.outputs.tag }}", UPDATE_CHANNEL: training }
         run: |
           out=$(bash src-training/installer/build.sh "$RUNNER_TEMP/t" | tail -1)
           # GitHub 릴리스는 파일 이름의 한글을 지워 버리므로 영어 이름으로 올립니다
           mkdir -p out && mv "$out" "out/WebappIDE-training-${{ steps.meta.outputs.tag }}.exe"
       - name: 배포용 만들기
         if: hashFiles('src-dist/installer/build.sh') != ''
+        env: { RELEASE_TAG: "${{ steps.meta.outputs.tag }}", UPDATE_CHANNEL: dist }
         run: |
           if [ -f src-dist/lib/training.js ] && [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "::error::배포용 브랜치에 연수 모드(lib/training.js)가 아직 들어 있어요. 연수 모드를 뺀 브랜치를 골라 주세요."; exit 1
@@ -78,6 +82,8 @@ jobs:
           TRAINING_URL: https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/WebappIDE-training-${{ steps.meta.outputs.tag }}.exe
           DIST_PASSWORD: ${{ github.event_name == 'pull_request' && 'pr-check-only-not-a-real-password' || secrets.DIST_PASSWORD }}
           DIST_NOTE: ${{ inputs.dist_note }}
+          TRAINING_SRC: src-training
+          DIST_SRC: src-dist
         run: |
           [ -d out ] && export TRAINING_EXE="$(ls out/*.exe)"
           if [ -d dist-raw ]; then

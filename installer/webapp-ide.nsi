@@ -1,5 +1,7 @@
 ; 웹앱제작기 윈도우 설치 파일 (관리자 권한 없이 내 계정에만 설치)
 ; build.sh 가 STAGE(설치할 파일 모음), VERSION, OUTFILE 을 정해 makensis 를 부른다
+; 새 판으로 바꿀 때(제작기가 받아 둔 설치 파일을 "웹앱제작기 실행.vbs" 가 /update 로 돌림)는
+; 처음·끝 화면 없이 진행 막대만 보이고 저절로 닫힌다. 제작기를 다시 켜는 것은 실행 스크립트가 한다 (lib/updater.js)
 Unicode true
 ManifestDPIAware true
 RequestExecutionLevel user
@@ -7,6 +9,7 @@ SetCompressor /SOLID lzma
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
+!include "LogicLib.nsh"
 
 !define APPNAME "웹앱제작기"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WebappIDE"
@@ -35,24 +38,74 @@ VIAddVersionKey /LANG=1042 "LegalCopyright" "aks-sci-lab"
 !define MUI_FINISHPAGE_RUN_TEXT "지금 ${APPNAME} 열기"
 !define MUI_FINISHPAGE_RUN_FUNCTION RunApp
 
+Var IsUpdate ; 1 이면 새 판으로 바꾸는 중 (/update)
+
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipInUpdate
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW UpdateHeader
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipInUpdate
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Korean"
 
 ; 켜져 있는 웹앱제작기 서버를 끈다 (파일을 바꾸거나 지우기 전에)
+; - 잠금 파일(.pid)의 번호는 끝난 프로그램의 번호를 윈도우가 다른 프로그램에 다시 줬을 수 있어 node.exe 일 때만 끈다
+; - 직접 설치·지우기에서는 그 아래에서 돌던 것(제작기가 띄운 구독 CLI 등)까지 함께 끈다(/T).
+;   새 판으로 바꿀 때(/update)는 이 설치 파일이 제작기 아래에서 띄워졌을 수 있어 /T 를 쓰지 않는다 (자기 자신을 끄지 않게)
+; - 그 뒤 node.exe 가 풀릴 때까지(최대 15초) 기다린다: 아직 잡혀 있으면 새 node.exe 로 바꿀 수 없다
 !macro StopServer
+  StrCpy $1 ""
   IfFileExists "$INSTDIR\.webapp-ide-5180.pid" 0 +4
     FileOpen $0 "$INSTDIR\.webapp-ide-5180.pid" r
     FileRead $0 $1
     FileClose $0
-  StrCmp $1 "" +2
-    nsExec::Exec 'taskkill /F /PID $1'
+  ${If} $1 != ""
+    ${If} $IsUpdate == 1
+      nsExec::Exec 'taskkill /F /IM node.exe /FI "PID eq $1"'
+    ${Else}
+      nsExec::Exec 'taskkill /F /T /IM node.exe /FI "PID eq $1"'
+    ${EndIf}
+  ${EndIf}
   nsExec::Exec `cmd /c for /f "tokens=5" %a in ('netstat -ano ^| findstr ":5180 " ^| findstr "LISTENING"') do taskkill /F /PID %a`
   Sleep 500
+  StrCpy $2 0
+  ${DoWhile} ${FileExists} "$INSTDIR\node\node.exe"
+    Delete "$INSTDIR\node\node.exe"
+    ${IfNot} ${FileExists} "$INSTDIR\node\node.exe"
+      ${Break}
+    ${EndIf}
+    IntOp $2 $2 + 1
+    ${If} $2 >= 30
+      ${Break}
+    ${EndIf}
+    Sleep 500
+  ${Loop}
 !macroend
+
+Function .onInit
+  StrCpy $IsUpdate 0
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/update" $R1
+  ${IfNot} ${Errors}
+    StrCpy $IsUpdate 1
+  ${EndIf}
+FunctionEnd
+
+; 새 판으로 바꿀 때는 처음·끝 화면을 건너뛴다
+Function SkipInUpdate
+  ${If} $IsUpdate == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function UpdateHeader
+  ${If} $IsUpdate == 1
+    !insertmacro MUI_HEADER_TEXT "새 판으로 바꾸는 중" "잠시만 기다려 주세요. 다 바뀌면 이 창은 저절로 닫히고 웹앱제작기가 다시 켜져요. 만든 앱은 그대로예요."
+  ${EndIf}
+FunctionEnd
 
 Function RunApp
   Exec '"$SYSDIR\wscript.exe" //nologo "$INSTDIR\${APPNAME} 실행.vbs"'
@@ -60,7 +113,9 @@ FunctionEnd
 
 Section "install"
   SetShellVarContext current
-  StrCpy $1 ""
+  ${If} $IsUpdate == 1
+    SetAutoClose true
+  ${EndIf}
   !insertmacro StopServer
 
   ; 예전 버전 파일을 지우고 새로 깐다 (만든 앱은 문서 폴더에 있어서 건드리지 않음)
@@ -99,7 +154,6 @@ SectionEnd
 
 Section "uninstall"
   SetShellVarContext current
-  StrCpy $1 ""
   !insertmacro StopServer
   Delete "$DESKTOP\${APPNAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APPNAME}"
