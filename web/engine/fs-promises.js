@@ -1,0 +1,30 @@
+// node:fs/promises 흉내 (웹판 엔진) — 메모리 파일 저장소(vfs.js) 위에서
+import * as v from './vfs.js';
+const later = (fn) => new Promise((resolve, reject) => { try { resolve(fn()); } catch (e) { reject(e); } });
+export const readFile = (p, o) => later(() => v.readFile(p, o));
+export const writeFile = (p, d, o) => later(() => v.writeFile(p, d, o));
+export const appendFile = (p, d) => later(() => v.appendFile(p, d));
+export const mkdir = (p, o) => later(() => v.mkdir(p, o));
+export const readdir = (p, o) => later(() => v.readdir(p, o));
+export const rm = (p, o) => later(() => v.rm(p, o));
+export const rmdir = (p, o) => later(() => v.rmdir(p, o));
+export const unlink = (p) => later(() => v.unlink(p));
+export const rename = (a, b) => later(() => v.rename(a, b));
+export const copyFile = (a, b) => later(() => v.copyFile(a, b));
+export const cp = (a, b, o) => later(() => v.cp(a, b, o));
+export const stat = (p) => later(() => v.stat(p));
+export const lstat = stat;
+export const access = (p) => later(() => { v.stat(p); });
+export const realpath = (p) => later(() => { v.stat(p); return v.norm(p); });
+export const readlink = (p) => later(() => { throw Object.assign(new Error(`EINVAL: invalid argument, readlink '${p}'`), { code: 'EINVAL' }); });
+let tmpN = 0;
+export const mkdtemp = (prefix) => later(() => { const p = `${prefix}${Date.now().toString(36)}${(tmpN++).toString(36)}`; v.mkdir(p, { recursive: true }); return p; });
+export const utimes = () => Promise.resolve();
+export const chmod = () => Promise.resolve();
+export const open = (p, flags = 'r') => later(() => {
+  if (/w|a/.test(flags) && !v.exists(p)) v.writeFile(p, '');
+  v.stat(p);
+  return { close: async () => {}, readFile: (o) => readFile(p, o), writeFile: (d, o) => writeFile(p, d, o), stat: () => stat(p) };
+});
+export const constants = { F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1 };
+export default { readFile, writeFile, appendFile, mkdir, readdir, rm, rmdir, unlink, rename, copyFile, cp, stat, lstat, access, realpath, readlink, mkdtemp, utimes, chmod, open, constants };

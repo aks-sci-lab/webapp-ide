@@ -1,0 +1,12 @@
+export const tmpdir = () => '/tmp';
+export const homedir = () => '/home';
+export const platform = () => 'browser';
+export const type = () => 'Browser';
+export const hostname = () => 'browser';
+export const networkInterfaces = () => ({});
+export const cpus = () => [{}];
+export const totalmem = () => 4e9;
+export const freemem = () => 2e9;
+export const EOL = '\n';
+export const userInfo = () => ({ username: 'web' });
+export default { tmpdir, homedir, platform, type, hostname, networkInterfaces, cpus, totalmem, freemem, EOL, userInfo };
