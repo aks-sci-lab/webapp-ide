@@ -365,8 +365,14 @@ test('📱 실제 브라우저: 컴퓨터 ⚙ 설정 → 📱 보내기의 QR �
     await phone2.click('#aiMove [data-ait-row="receive"]');
     await phone2.waitForSelector('#aiRecvSheet[open]');
     assert.equal(await phone2.evaluate(() => document.querySelector('#dlg').open), false, '설정 창은 저장하지 않고 닫았다');
-    const box = await phone2.evaluate(() => { const r = document.querySelector('#aiRecvSheet').getBoundingClientRect(); return { bottom: Math.round(r.bottom), width: Math.round(r.width) }; });
-    assert.deepEqual(box, { bottom: 915, width: 412 }, '휴대폰에서는 아래에서 올라오는 창');
+    // 주인 규칙(2026-12-16): 팝업은 휴대폰에서도 아래 시트가 아니라 화면 가운데 창, 제목 줄(header)로 끌어 옮김
+    const box = await phone2.evaluate(() => {
+      const d = document.querySelector('#aiRecvSheet');
+      const r = d.getBoundingClientRect();
+      const head = d.querySelector(':scope > header.ait-head');
+      return { mid: Math.round((r.left + r.right) / 2), wide: r.width >= 360 && r.width <= 396, inside: r.top >= 0 && r.bottom <= innerHeight, head: Boolean(head), title: head?.textContent || '' };
+    });
+    assert.deepEqual(box, { mid: 206, wide: true, inside: true, head: true, title: '📷 컴퓨터에서 AI 설정 받기✕' }, '휴대폰에서도 가운데 창, 제목 줄은 창 바로 안의 header');
     await phone2.waitForSelector('#aiRecvSheet [data-ait="apply"]', { timeout: 60000 });
     await phone2.click('#aiRecvSheet [data-ait="apply"]');
     await phone2.waitForFunction(() => /넣었어요/.test(document.querySelector('#aiRecvSheet')?.textContent || ''));
@@ -375,7 +381,7 @@ test('📱 실제 브라우저: 컴퓨터 ⚙ 설정 → 📱 보내기의 QR �
 
     // 컴퓨터: 닫으면 QR 을 지운다
     await desk.click('#aiSendSheet [data-ait="close"]');
-    assert.deepEqual(await desk.evaluate(() => { const d = document.querySelector('#aiSendSheet'); return [d.open, d.innerHTML.length]; }), [false, 0]);
+    assert.deepEqual(await desk.evaluate(() => { const d = document.querySelector('#aiSendSheet'); return [d.open, d.querySelector('.ait-in').innerHTML, d.querySelector('.ait-title').textContent, d.querySelectorAll('svg').length]; }), [false, '', '', 0]);
 
     // 보낼 키가 없는 컴퓨터: 까닭과 [⚙ 설정 열기]
     const empty = await (await desktopBrowser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();

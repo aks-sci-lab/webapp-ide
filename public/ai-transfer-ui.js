@@ -4,11 +4,14 @@
 // 받기(휴대폰): ① 을 카메라 앱으로 찍어 제작기가 열리거나(주소 #ai-receive= → public/web-edition.js 가 떼어 둠),
 //   ⚙ 설정 → 📷 에서 제작기 안 카메라로 ①·② 를 비춥니다 (어느 쪽을 먼저 찍어도 됨)
 //   → 엔진이 풀어서 무엇이 들어오는지 보여 줌(/api/settings/receive) → [네, 넣기] 뒤에만 저장.
-// 화면은 한 창(컴퓨터는 가운데 카드, 휴대폰은 아래에서 올라오는 창) 안에서 차례로 바뀝니다. 잠그고 푸는 규칙은 public/ai-transfer.js
+// 화면은 가운데 창 하나 안에서 차례로 바뀝니다 (컴퓨터·휴대폰 모두). 제목 줄은 <header> 라서 팝업 공통 도구가 끌어 옮기게 해 줍니다.
+// 잠그고 푸는 규칙은 public/ai-transfer.js
 import { api, esc, toast } from './ui-core.js';
 import { qr } from './share-ui.js';
 import { RECEIVE_STASH, parseScanned, receiveUrl, validTransferKey } from './ai-transfer.js';
 
+const SEND_TITLE = '📱 휴대폰으로 AI 설정 보내기';
+const RECV_TITLE = '📷 컴퓨터에서 AI 설정 받기';
 const STASH_MS = 10 * 60 * 1000; // ① 로 연 탭이 열쇠를 들고 있는 시간
 const SCAN_MS = 150; // 카메라 화면을 읽는 간격
 const JSQR_URL = new URL('./vendor/jsqr/jsqr.js', import.meta.url).href; // 사파리처럼 QR 읽개가 없는 브라우저용 (lib/web-bundle.js 가 넣음)
@@ -17,23 +20,34 @@ const fmtLeft = (ms) => {
   const s = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
-const frame = (inner, bottom) => `<div class="ait-body"><div class="ait-grab" aria-hidden="true"></div>${inner}<div class="ait-bottom">${bottom}</div></div>`;
+const frame = (inner, bottom) => `<div class="ait-body">${inner}<div class="ait-bottom">${bottom}</div></div>`;
 const btn = (what, label, cls = '') => `<button type="button" class="btn ${cls}" data-ait="${what}">${label}</button>`;
 const itemLine = (i) => `<li><b>${esc(i.label)}</b>${i.main ? ' <span class="ait-main">주로 쓸 AI</span>' : ''}<br><span class="muted">${[i.key && `열쇠 ${esc(i.key)}`, i.model && `모델 ${esc(i.model)}`, i.url && `AI 주소 ${esc(i.url)}`].filter(Boolean).join(' · ')}</span></li>`;
 const extrasLine = (sum) => (sum?.extras?.length ? `<p class="muted small-note">함께 옮기는 것: ${sum.extras.map(esc).join(', ')}</p>` : '');
 
+// 창 = 제목 줄(<header>: 끌어 옮기는 손잡이 · ✕) + 안쪽. 단계가 바뀌면 안쪽만 다시 그려서 옮긴 자리가 그대로입니다.
 function sheet(id, onClick, onClose) {
   const d = document.createElement('dialog');
   d.className = 'ait-sheet';
   d.id = id;
+  d.setAttribute('aria-labelledby', `${id}Title`);
+  d.innerHTML = `<header class="ait-head"><b class="ait-title" id="${id}Title"></b><button type="button" class="ait-x" data-ait="close" aria-label="닫기" title="닫기">✕</button></header><div class="ait-in"></div>`;
   document.body.appendChild(d);
   d.addEventListener('click', (ev) => {
-    if (ev.target === d) { d.close(); return; } // 바깥(어두운 곳)을 누르면 닫기 — 휴대폰 시트처럼
+    if (ev.target === d) { onClick('close'); return; } // 바깥(어두운 곳)을 누르면 닫기 (열쇠도 바로 잊음)
     const b = ev.target.closest('button[data-ait]');
     if (b && !b.disabled) onClick(b.dataset.ait, b);
   });
   d.addEventListener('close', onClose);
   return d;
+}
+function paint(d, title, inner, bottom) {
+  d.querySelector('.ait-title').textContent = title;
+  d.querySelector('.ait-in').innerHTML = frame(inner, bottom);
+}
+function wipe(d) {
+  d.querySelector('.ait-title').textContent = '';
+  d.querySelector('.ait-in').innerHTML = '';
 }
 
 // ───────────── ⚙ 설정 안의 한 줄 ─────────────
@@ -74,7 +88,7 @@ export async function openAiSend() {
   if (!sendDlg) sendDlg = sheet('aiSendSheet', onSendClick, endSend);
   clearInterval(send?.tick);
   send = null;
-  sendDlg.innerHTML = frame('<h3>📱 휴대폰으로 AI 설정 보내기</h3><p class="ait-status">AI 설정을 잠그는 중…</p>', btn('close', '닫기'));
+  paint(sendDlg, SEND_TITLE, '<p class="ait-status">AI 설정을 잠그는 중…</p>', btn('close', '닫기'));
   if (!sendDlg.open) sendDlg.showModal();
   try {
     const r = await api('POST', '/api/settings/transfer', {});
@@ -83,7 +97,7 @@ export async function openAiSend() {
     renderSend();
   } catch (e) {
     if (!sendDlg.open) return;
-    sendDlg.innerHTML = frame(`<h3>📱 휴대폰으로 AI 설정 보내기</h3><p class="ait-status err">${esc(e.message)}</p>`,
+    paint(sendDlg, SEND_TITLE, `<p class="ait-status err">${esc(e.message)}</p>`,
       `${btn('close', '닫기')}${e.code === 'nothing' ? btn('settings', '⚙ 설정 열기', 'primary') : btn('restart', '다시 해 보기', 'primary')}`);
   }
 }
@@ -94,7 +108,7 @@ function renderSend() {
   const warn = '<p class="ait-warn">⚠ 이 QR 에는 <b>AI 열쇠</b>가 들어 있어요. 사진을 찍거나 다른 사람에게 보여 주지 마세요. 화면이 <b>전자칠판·TV</b>에 함께 비치고 있으면 먼저 꺼 주세요.</p>';
   if (send.step === 1) {
     const url = receiveUrl(new URL('./', location.href).href, send.key);
-    sendDlg.innerHTML = frame(`<h3>📱 휴대폰으로 AI 설정 보내기</h3>${warn}
+    paint(sendDlg, SEND_TITLE, `${warn}
       <ol class="ait-steps"><li class="on">① 열쇠 QR</li><li>② 설정 QR</li></ol>
       <figure class="ait-qr" data-qr="1">${qr().svg(url, { ecc: 'M', margin: 4 })}</figure>
       <p class="ait-say"><b>① 휴대폰 카메라로 이 QR 을 찍어</b> 웹앱제작기를 열어 주세요. 휴대폰에 "② QR 을 비춰 주세요"가 뜨면 아래 <b>[다음 ▶]</b>을 눌러요.</p>
@@ -102,7 +116,7 @@ function renderSend() {
       <div class="ait-what"><b>보낼 것</b><ul class="ait-sum">${send.summary.items.map(itemLine).join('')}</ul>${extrasLine(send.summary)}</div>
       ${left}`, `${btn('close', '닫기')}${btn('next', '다음 ▶', 'primary')}`);
   } else {
-    sendDlg.innerHTML = frame(`<h3>📱 휴대폰으로 AI 설정 보내기</h3>${warn}
+    paint(sendDlg, SEND_TITLE, `${warn}
       <ol class="ait-steps"><li class="done">① 열쇠 QR ✓</li><li class="on">② 설정 QR</li></ol>
       <figure class="ait-qr big" data-qr="2">${qr().svg(send.packToken, { ecc: send.packToken.length > 420 ? 'L' : 'M', margin: 4 })}</figure>
       <p class="ait-say"><b>② 휴대폰의 웹앱제작기 화면에 뜬 카메라로</b> 이 QR 을 비춰 주세요. (휴대폰 카메라 앱으로 찍으면 열리지 않아요)</p>
@@ -121,7 +135,7 @@ function onSendTick() {
   // 시간이 지나면 QR 과 열쇠를 지운다
   clearInterval(send.tick);
   send = null;
-  sendDlg.innerHTML = frame('<h3>📱 휴대폰으로 AI 설정 보내기</h3><p class="ait-status">⏱ 시간이 지나서 QR 을 지웠어요. 휴대폰이 아직 받지 못했다면 처음부터 다시 해 주세요.</p>',
+  paint(sendDlg, SEND_TITLE, '<p class="ait-status">⏱ 시간이 지나서 QR 을 지웠어요. 휴대폰이 아직 받지 못했다면 처음부터 다시 해 주세요.</p>',
     `${btn('close', '닫기')}${btn('restart', '처음부터 다시', 'primary')}`);
 }
 
@@ -136,7 +150,7 @@ function onSendClick(what) {
 function endSend() {
   clearInterval(send?.tick);
   send = null; // 열쇠·잠긴 글을 잊는다
-  if (sendDlg) sendDlg.innerHTML = '';
+  if (sendDlg) wipe(sendDlg);
 }
 
 // ───────────── 받기 (휴대폰) ─────────────
@@ -182,15 +196,13 @@ function setNote(text, kind = '') {
 function renderRecv() {
   if (!recv) return;
   if (recv.phase === 'scan') {
-    recvDlg.innerHTML = frame(`<h3>📷 컴퓨터에서 AI 설정 받기</h3>
-      <p class="ait-lead" data-lead></p>
+    paint(recvDlg, RECV_TITLE, `<p class="ait-lead" data-lead></p>
       <div class="ait-chips" data-chips></div>
       <div class="ait-cam"><video playsinline muted autoplay></video><span class="ait-aim" aria-hidden="true"></span></div>
       <p class="ait-status" data-note aria-live="polite"></p>`, `${btn('cam', '📷 카메라 다시 켜기')}${btn('close', '닫기')}`);
     updateScan();
   } else if (recv.phase === 'confirm') {
-    recvDlg.innerHTML = frame(`<h3>📷 컴퓨터에서 AI 설정 받기</h3>
-      <p class="ait-lead">이 휴대폰에 넣을 AI 설정이에요. 맞는지 보고 <b>[네, 넣기]</b>를 눌러 주세요.</p>
+    paint(recvDlg, RECV_TITLE, `<p class="ait-lead">이 휴대폰에 넣을 AI 설정이에요. 맞는지 보고 <b>[네, 넣기]</b>를 눌러 주세요.</p>
       <ul class="ait-sum">${recv.summary.items.map(itemLine).join('')}</ul>
       ${extrasLine(recv.summary)}
       <p class="muted small-note">이 휴대폰에 이미 넣어 둔 같은 회사의 열쇠는 새것으로 바뀌어요. 내가 만든 QR 이 아니면 넣지 마세요.</p>
@@ -198,8 +210,7 @@ function renderRecv() {
   } else {
     const r = recv.result || {};
     const main = recv.summary?.items.find((i) => i.provider === r.provider) || recv.summary?.items[0];
-    recvDlg.innerHTML = frame(`<h3>✅ 넣었어요</h3>
-      <p class="ait-lead">${r.ready ? `이제 이 휴대폰에서도 AI(${esc(main?.label || '')})를 쓸 수 있어요.` : `열쇠는 넣었지만 아직 쓸 모델을 고르지 않았어요. ⚙ 설정에서 ${esc(main?.label || 'AI')} 의 [모델 불러오기]를 눌러 골라 주세요.`}</p>
+    paint(recvDlg, '✅ 넣었어요', `<p class="ait-lead">${r.ready ? `이제 이 휴대폰에서도 AI(${esc(main?.label || '')})를 쓸 수 있어요.` : `열쇠는 넣었지만 아직 쓸 모델을 고르지 않았어요. ⚙ 설정에서 ${esc(main?.label || 'AI')} 의 [모델 불러오기]를 눌러 골라 주세요.`}</p>
       <p class="muted small-note">컴퓨터 화면의 QR 창은 [다 넣었어요 · 닫기]로 닫아 주세요. 열쇠는 이 휴대폰 브라우저의 저장 공간에만 있어요.</p>`, btn('close', '닫기', 'primary'));
   }
 }
@@ -393,5 +404,5 @@ function endRecv() {
   stopCamera();
   recv = null; // 열쇠·잠긴 글을 잊는다
   dropStash();
-  if (recvDlg) recvDlg.innerHTML = '';
+  if (recvDlg) wipe(recvDlg);
 }
