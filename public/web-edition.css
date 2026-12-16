@@ -1,4 +1,4 @@
-/* 🌐 웹판 제작기만 쓰는 화면 조각 (public/web-edition.js): 여는 중 · 다른 탭에서 쓰는 중 · 아래에서 올라오는 알림 */
+/* 🌐 웹판 제작기만 쓰는 화면 조각 (public/web-edition.js): 여는 중 · 다른 탭에서 쓰는 중 · 가운데 뜨는 알림 쪽지 */
 .we-cover {
   position: fixed; inset: 0; z-index: 2147483000;
   display: flex; align-items: center; justify-content: center; padding: 20px;
@@ -29,17 +29,17 @@
 .we-btn.primary { background: var(--accent, #5b5bd6); border-color: var(--accent, #5b5bd6); color: #fff; }
 .we-btn:disabled { opacity: 0.6; cursor: default; }
 
-/* 아래에서 올라오는 알림 쪽지: 휴대폰에서도 엄지로 누르기 쉽게 화면 아래, 단추는 크게 */
+/* 알림 쪽지: 화면 가운데에 뜨고(가림막 없음), 글 부분을 끌어 옮길 수 있음 (float-win.js). 휴대폰에서도 단추는 크게 */
 .we-sheet {
-  position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%);
-  z-index: 2147482000; width: min(560px, calc(100vw - 20px));
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  z-index: 2147482000; width: min(520px, calc(100vw - 20px)); box-sizing: border-box;
   background: var(--panel, #fff); color: var(--text, #1f2430);
   border: 1px solid var(--line, #e3e6eb); border-radius: 14px; padding: 12px 14px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.25);
   font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
-  animation: we-up 0.18s ease-out;
+  animation: we-in 0.18s ease-out;
 }
-@keyframes we-up { from { transform: translate(-50%, 16px); opacity: 0; } }
+@keyframes we-in { from { transform: translate(-50%, -50%) scale(0.96); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .we-sheet { animation: none; } }
 .we-sheet-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 6px; }
 .we-sheet-actions .we-btn { margin: 0; min-height: 40px; font-size: 14px; }

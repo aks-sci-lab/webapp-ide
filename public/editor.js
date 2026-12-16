@@ -30,6 +30,7 @@ import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterE
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { initUpdate, openUpdate } from './update-ui.js';
 import { mountBridgeLink } from './bridge-link-ui.js';
+import { mountAiTransfer, resumeAiReceive } from './ai-transfer-ui.js';
 import { screenIcon, setTeacherPin, pinButtonHtml } from './teacher-ui.js';
 import { screenWhoButtonHtml, editScreenWho } from './screen-devices-ui.js'; // 📱💻 화면마다 누가·어떤 기기
 import { devicesOf, devicesText, wantsBreakpoint } from './screen-devices.js';
@@ -5298,9 +5299,11 @@ $('#btnSettings').addEventListener('click', async () => {
   const s = await api('GET', '/api/settings');
   // 처음 켠 컴퓨터: 아무것도 연결하지 않았는데 "Google Gemini (키 없음)"이 골라져 있던 것 → "아직 고르지 않았어요"로 (2026-12-15 앱 5개 시뮬)
   const firstTime = !s.hasKey && s.provider === 'gemini' && !s.geminiKeySource;
+  let settingsSaved = null; // 📱 휴대폰으로 보내기: 이 창을 저장한 뒤에 QR 을 만든다 (ai-transfer-ui.js)
   const pending = dialog('설정', `
     ${window.__WEB_STANDALONE__ ? '' : '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn small" id="btnUpdateOpen">🆕 제작기 새 판</button><button type="button" class="btn small" id="btnTrainingOpen">🎓 연수 모드 (기간 한정)</button></div>'}
-    ${firstTime ? `<p class="set-first">🔌 <b>아직 연결된 AI 가 없어요.</b> ${window.__WEB_STANDALONE__ ? 'Claude·ChatGPT·Gemini 구독이 있으면 <b>💻 내 컴퓨터의 구독 AI</b>를, AI 회사의 API 키가 있으면 그 회사를 골라 주세요.' : '이 컴퓨터에 Claude Code·Gemini CLI 같은 구독 프로그램이 있으면 <b>💻 로컬 구독 CLI</b>를, AI 회사의 API 키가 있으면 그 회사를 골라 주세요.'}</p>` : ''}
+    ${firstTime ? `<p class="set-first">🔌 <b>아직 연결된 AI 가 없어요.</b> ${window.__WEB_STANDALONE__ ? 'Claude·ChatGPT·Gemini 구독이 있으면 <b>💻 내 컴퓨터의 구독 AI</b>를, AI 회사의 API 키가 있으면 그 회사를 골라 주세요. 다른 기기에 넣어 둔 키는 바로 아래 <b>📷 컴퓨터에서 받기</b>로 옮겨 올 수 있어요.' : '이 컴퓨터에 Claude Code·Gemini CLI 같은 구독 프로그램이 있으면 <b>💻 로컬 구독 CLI</b>를, AI 회사의 API 키가 있으면 그 회사를 골라 주세요.'}</p>` : ''}
+    ${window.__WEB_STANDALONE__ ? '<div id="aiMove"></div>' : ''}
     <label>AI 제공자
       <select id="setProvider">
         ${firstTime ? '<option value="" selected>— 아직 고르지 않았어요 —</option>' : ''}
@@ -5418,7 +5421,7 @@ $('#btnSettings').addEventListener('click', async () => {
       <input type="number" id="setHistory" min="0" max="20" value="${s.historyCount ?? 8}" style="width:60px"><span class="muted">개까지 함께 보냄 (0 = 안 보냄)</span></label>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="setLogging" ${s.logging !== false ? 'checked' : ''}>
       작업·AI 로그 남기기 <span class="muted">(📜 로그, 보관</span><input type="number" id="setLogDays" min="1" max="365" value="${s.logKeepDays || 30}" style="width:60px"><span class="muted">일)</span></label>
-    <p class="muted">${window.__WEB_STANDALONE__ ? '키는 이 브라우저의 저장 공간에만 저장됩니다. 다른 기기나 다른 브라우저에서는 다시 넣어야 해요.' : `키는 이 컴퓨터의 설정 파일(<span class="mono">${esc(s.settingsPath || 'settings.json')}</span>)에만 저장되고 로그에는 남지 않습니다.`}<br>${window.__WEB_STANDALONE__ ? '만든 앱은 이 브라우저 저장 공간에 있어요. 브라우저 기록을 지우면 함께 지워지니 가끔 🗂 프로젝트 → "💾 모두 파일로 저장"으로 백업해 두세요.' : `프로젝트 폴더: <span class="mono">${esc(s.projectDir)}</span>`}</p>`);
+    <p class="muted">${window.__WEB_STANDALONE__ ? '키는 이 브라우저의 저장 공간에만 저장됩니다. 다른 기기·다른 브라우저로는 맨 위 📱 휴대폰으로 보내기로 옮길 수 있어요 (QR, 서버를 거치지 않음).' : `키는 이 컴퓨터의 설정 파일(<span class="mono">${esc(s.settingsPath || 'settings.json')}</span>)에만 저장되고 로그에는 남지 않습니다.`}<br>${window.__WEB_STANDALONE__ ? '만든 앱은 이 브라우저 저장 공간에 있어요. 브라우저 기록을 지우면 함께 지워지니 가끔 🗂 프로젝트 → "💾 모두 파일로 저장"으로 백업해 두세요.' : `프로젝트 폴더: <span class="mono">${esc(s.projectDir)}</span>`}</p>`);
 
   const showSection = () => {
     const p = $('#setProvider').value;
@@ -5438,6 +5441,8 @@ $('#btnSettings').addEventListener('click', async () => {
   let bridgeMounted = false;
   showSection();
   $('#setProvider').addEventListener('change', showSection);
+  // 📱 웹 버전: AI 설정을 QR 로 다른 기기에 보내기(이 창을 먼저 저장)·받기 (ai-transfer-ui.js)
+  if (window.__WEB_STANDALONE__) mountAiTransfer($('#aiMove'), { saved: () => new Promise((ok) => { settingsSaved = ok; }), onApplied: aiSettingsApplied });
   $('#btnTrainingOpen')?.addEventListener('click', () => openTraining()); // [연수 모드]
   $('#btnUpdateOpen')?.addEventListener('click', () => openUpdate());
   if (!window.__WEB_STANDALONE__ && $('#cliDetectList')) {
@@ -5573,7 +5578,7 @@ $('#btnSettings').addEventListener('click', async () => {
     if (ev.target.dataset.preset) $('#setLocalUrl').value = ev.target.dataset.preset;
   });
 
-  if (!(await pending)) return;
+  if (!(await pending)) { settingsSaved?.(false); return; }
   const body = {
     provider: $('#setProvider').value,
     model: $('#setModel').value,
@@ -5608,7 +5613,15 @@ $('#btnSettings').addEventListener('click', async () => {
   refreshQuotaBadge();
   reloadPreview();
   toast('설정을 저장했습니다');
+  settingsSaved?.(true);
 });
+
+// 📱 다른 기기에서 AI 설정을 받아 넣었을 때 (ai-transfer-ui.js): 저장할 때와 같이 위쪽 AI 표시·한 번에 만들 칸 수를 맞춘다
+function aiSettingsApplied(r) {
+  state.aiProvider = r?.provider || ''; state.aiFree = Boolean(r?.freeMode);
+  if (state.aiFree) state.parallelMode = false;
+  refreshQuotaBadge();
+}
 
 async function refreshQuotaBadge() {
   const el = $('#quotaBadge');
@@ -7083,6 +7096,8 @@ async function boot() {
   renderAll();
   fitCanvas();
   startLiveWatch();
+  // 📱 휴대폰 카메라로 컴퓨터의 ① QR 을 찍어 열었으면 받기 창을 바로 연다 (ai-transfer-ui.js)
+  if (window.__WEB_STANDALONE__) resumeAiReceive({ onApplied: aiSettingsApplied });
 }
 
 // ───────────── 개발 단계 전체 행동·오류 자동 로깅 ─────────────

@@ -1,9 +1,10 @@
 // 🆕 제작기 새 판(업데이트) — 윈도우에 설치한 제작기에서만 (서버 쪽: lib/updater.js)
-// - 서버가 새 판을 몰래 받아 두면 아래에서 올라오는 창으로 한 번 알린다: [🔄 지금 바꾸기] [다음에 켤 때 바꾸기]
+// - 서버가 새 판을 몰래 받아 두면 가운데 뜨는 창(제목 줄을 끌어 옮김)으로 한 번 알린다: [🔄 지금 바꾸기] [다음에 켤 때 바꾸기]
 // - 창을 닫으면 위쪽 막대의 🆕 알약으로 다시 연다. ⚙ 설정의 "🆕 제작기 새 판" 단추도 같은 창을 연다 (입구는 이 둘뿐).
 // - "지금 바꾸기"를 누르면 화면을 덮는 "바꾸는 중" 판을 띄우고, 새 판이 켜지면 이 화면을 저절로 다시 읽는다.
 // - 웹에 올리는 판과 다른 기기에서 접속한 화면에서는 알리지 않는다 (그곳에서는 바꿀 수 없음).
 import { $, api, esc, toast } from './ui-core.js';
+import { movable, recenter } from './float-win.js';
 
 const SEEN_KEY = 'ide-update-shown'; // 저절로 한 번 띄운 "새 판 이름:상태" (받아 둠·바꾸지 못함을 판마다 한 번씩만 저절로 띄움)
 let st = null;
@@ -83,19 +84,16 @@ function ensureSheet() {
   root = document.createElement('div');
   root.className = 'upd-root';
   root.innerHTML = `<div class="upd-scrim"></div><div class="upd-sheet" role="dialog" aria-label="제작기 새 판">
-    <div class="upd-grab"></div>
+    <div class="upd-grab" title="끌어서 옮기기 · 두 번 누르면 가운데로"></div>
     <div class="upd-head"><b>🆕 제작기 새 판</b><button type="button" class="btn tiny ghost" data-upd="close">닫기</button></div>
     <div class="upd-body" id="updBody"></div></div>`;
   document.body.append(root);
+  movable(root.querySelector('.upd-sheet'), '.upd-grab, .upd-head'); // 제목 줄을 끌어 옮기기
   root.addEventListener('click', onClick);
   root.addEventListener('change', onChange);
   root.addEventListener('submit', onSubmit);
   root.addEventListener('input', (ev) => { if (ev.target.name === 'updPw') typedPw = ev.target.value; });
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && isOpen() && !document.querySelector('dialog[open]')) closeSheet(); });
-  // 손잡이를 아래로 끌면 닫힘 (휴대폰 시트처럼)
-  let y0 = null;
-  root.querySelector('.upd-grab').addEventListener('pointerdown', (ev) => { y0 = ev.clientY; });
-  window.addEventListener('pointerup', (ev) => { if (y0 !== null && ev.clientY - y0 > 50) closeSheet(); y0 = null; });
   return root;
 }
 
@@ -107,6 +105,7 @@ export async function openUpdate() {
   if (window.__WEB_STANDALONE__) return;
   if ($('#dlg')?.open) $('#dlg').close(); // ⚙ 설정 창에서 눌렀을 때: 창 위에 창을 겹치지 않게
   ensureSheet();
+  if (!isOpen()) recenter(root.querySelector('.upd-sheet'));
   root.classList.add('on');
   draw();
   try {

@@ -1,6 +1,8 @@
 // ⋯ 더 보기: 쉬운 모드 위쪽 막대를 [앱 고르기·＋ 새 앱] [📐 배치·👁 미리보기] [🎨 디자인] [✅ 점검] [💾 저장·내보내기] [⋯ 더 보기] 로 줄이고,
-// 나머지 기능은 휴대폰처럼 아래에서 올라오는 시트에 그림 카드로 모은다. 카드는 원래 버튼을 대신 눌러 줄 뿐이라 기능 코드는 그대로.
+// 나머지 기능은 화면 가운데 뜨는 창(제목 줄을 끌어 옮길 수 있음)에 그림 카드로 모은다. 카드는 원래 버튼을 대신 눌러 줄 뿐이라 기능 코드는 그대로.
 // (처음 쓰는 사람 시뮬레이션 2026-12-09: 위쪽 버튼 17개라 어디서 시작할지 모름 / 제작기 기능 지도 F1·F3·F6)
+
+import { movable, recenter } from './float-win.js';
 
 export const MORE_GROUPS = [
   {
@@ -78,14 +80,17 @@ function init() {
   const root = document.createElement('div');
   root.id = 'moreSheet';
   root.className = 'more-root';
-  root.innerHTML = '<div class="more-scrim"></div><div class="more-sheet" role="dialog" aria-label="더 보기"><div class="more-grab"></div><div class="more-head"><b>무엇을 할까요?</b><button type="button" class="btn tiny ghost" data-more-close>닫기</button></div><div class="more-body"></div></div>';
+  root.innerHTML = '<div class="more-scrim"></div><div class="more-sheet" role="dialog" aria-label="더 보기"><div class="more-grab" title="끌어서 옮기기 · 두 번 누르면 가운데로"></div><div class="more-head"><b>무엇을 할까요?</b><button type="button" class="btn tiny ghost" data-more-close>닫기</button></div><div class="more-body"></div></div>';
   document.body.append(root);
   const body = root.querySelector('.more-body');
+  const sheet = root.querySelector('.more-sheet');
+  movable(sheet, '.more-grab, .more-head'); // 제목 줄을 끌어 옮기기
   const close = () => root.classList.remove('on');
   const open = () => {
     const hiddenBar = BAR_ITEMS.filter((it) => clippedInBar(document.querySelector(it.target), btn))
       .map((it) => (it.target === '#quotaBadge' ? { ...it, desc: document.querySelector(it.target).textContent.trim() || it.desc } : it));
     body.innerHTML = moreSheetHtml([{ title: BAR_GROUP_TITLE, items: hiddenBar }, ...MORE_GROUPS], (sel) => Boolean(document.querySelector(sel)));
+    recenter(sheet);
     root.classList.add('on');
   };
   btn.addEventListener('click', () => (root.classList.contains('on') ? close() : open()));
@@ -98,10 +103,6 @@ function init() {
     setTimeout(() => target?.click(), 30);
   });
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && root.classList.contains('on')) close(); });
-  // 손잡이를 아래로 끌면 닫힘
-  let y0 = null;
-  root.querySelector('.more-grab').addEventListener('pointerdown', (ev) => { y0 = ev.clientY; });
-  window.addEventListener('pointerup', (ev) => { if (y0 !== null && ev.clientY - y0 > 50) close(); y0 = null; });
 }
 
 if (typeof document !== 'undefined') {

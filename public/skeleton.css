@@ -122,12 +122,21 @@
 .sk-ghost { position: fixed; z-index: 2000; pointer-events: none; transform: translate(-50%, -70%) rotate(-2deg); background: var(--panel); border: 2px solid var(--accent); border-radius: 9px; padding: 5px 10px; font-weight: 600; font-size: 12px; box-shadow: 0 10px 26px rgba(0, 0, 0, .22); white-space: nowrap; }
 body.sk-dragging, body.sk-dragging * { cursor: grabbing !important; }
 
-/* 부품 팝업 (아래에서 올라오는 시트) */
+/* 부품 팝업: 화면 가운데에 뜨는 창. 위 손잡이 줄·제목을 끌어 옮김 (skeleton-ui.js · float-win.js) */
 .sk-scrim { position: fixed; inset: 0; background: rgba(18, 22, 32, .32); z-index: 1500; opacity: 0; pointer-events: none; transition: opacity .18s; }
 .sk-scrim.on { opacity: 1; pointer-events: auto; }
-.sk-sheet { position: fixed; z-index: 1501; left: 50%; bottom: 0; width: min(540px, 100%); max-height: 82vh; overflow: auto; transform: translate(-50%, 104%); transition: transform .22s ease; background: var(--panel); color: var(--text); border-radius: 16px 16px 0 0; box-shadow: 0 -10px 36px rgba(0, 0, 0, .22); padding: 8px 18px 16px; }
-.sk-sheet.on { transform: translate(-50%, 0); }
-.sk-sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--sk2); margin: 2px auto 10px; }
+.sk-sheet {
+  position: fixed; z-index: 1501; left: 50%; top: 50%; width: min(540px, calc(100vw - 16px)); max-height: 82vh; max-height: 82dvh;
+  display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
+  transform: translate(-50%, -50%) scale(.96); opacity: 0; visibility: hidden;
+  transition: transform .18s ease, opacity .18s ease, visibility 0s linear .18s;
+  background: var(--panel); color: var(--text); border-radius: 16px; box-shadow: 0 18px 50px rgba(0, 0, 0, .25);
+}
+.sk-sheet.on { transform: translate(-50%, -50%); opacity: 1; visibility: visible; transition-delay: 0s; }
+.sk-bar { flex: none; display: flex; justify-content: center; align-items: center; height: 18px; }
+.sk-bar::before { content: ''; width: 40px; height: 4px; border-radius: 3px; background: var(--sk2); }
+.sk-sheet-in { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 18px 16px; }
+@media (prefers-reduced-motion: reduce) { .sk-sheet, .sk-scrim { transition: none; } }
 .sk-sheet h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 7px; }
 .sk-sheet h3 i { width: 11px; height: 11px; border-radius: 3px; background: var(--c); }
 .sk-sheet .sub { color: var(--muted); font-size: 12px; margin: 2px 0 12px; }

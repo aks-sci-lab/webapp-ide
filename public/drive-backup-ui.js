@@ -1,4 +1,4 @@
-// ☁️ 구글 드라이브 백업 창 — 🗂 프로젝트 맨 위 [☁️ 구글 드라이브]를 누르면 아래에서 올라오는 창 (휴대폰) / 가운데 카드 (컴퓨터)
+// ☁️ 구글 드라이브 백업 창 — 🗂 프로젝트 맨 위 [☁️ 구글 드라이브]를 누르면 가운데 뜨는 창 (휴대폰·컴퓨터 같음, 제목을 끌어 옮김)
 // 한 창 안에서 끝냅니다: 구글 계정 연결 → [☁️ 지금 드라이브에 저장] → 드라이브에 있는 백업 목록 → [불러오기] (그 자리에서 한 번 더 확인)
 // 드라이브와 말하는 것은 public/drive-backup.js, 백업 글은 설치판·웹판 같은 주소(/api/backup·/api/projects/restore)
 import { api, toast, esc } from './ui-core.js';
@@ -166,7 +166,6 @@ function build() {
   sheet.className = 'drive-sheet';
   sheet.id = 'driveSheet';
   sheet.innerHTML = `<div class="ds-body">
-    <div class="ds-grab" aria-hidden="true"></div>
     <h3>☁️ 구글 드라이브에 백업</h3>
     <p class="ds-lead">만든 앱을 모두 <b>내 구글 드라이브</b>의 "웹앱제작기 백업" 폴더에 파일로 남겨요. 다른 컴퓨터나 다른 브라우저에서도 여기서 불러올 수 있어요.</p>
     <p class="ds-status" id="dsStatus"></p>

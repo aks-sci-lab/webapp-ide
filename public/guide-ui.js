@@ -1,8 +1,9 @@
-// 🧭 초보 길잡이 화면: 휴대폰 앱처럼 아래에서 올라오는 시트 하나로
+// 🧭 초보 길잡이 화면: 화면 가운데에 뜨는 창 하나로 (제목 줄을 끌어 옮기고, 두 번 누르면 가운데로 — float-win.js)
 //  종류 고르기 → 눌러서 답하는 질문(밀어서 넘기기) → 보고 고르는 디자인 → 요청서(기능 끌어 옮기기) → 만들기 → 원하는 대로 됐나요?
 // 대화창의 막연한 요청도 같은 모양의 작은 팝업으로 구체화한다. 순수 로직은 guide.js.
 import { addMissingToSpec } from './guide-missing.js';
 import { $, api, esc, toast } from './ui-core.js';
+import { movable, recenter } from './float-win.js';
 import { buildStageList, buildStageIndex } from './chatflow.js';
 import {
   APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
@@ -53,7 +54,7 @@ function ensureSheet() {
   wrap.hidden = true;
   wrap.innerHTML = `<div class="gd-scrim" data-gd="close"></div>
     <section class="gd-sheet" role="dialog" aria-modal="true" aria-label="길잡이">
-      <div class="gd-grab" title="아래로 끌면 닫힙니다"><i></i></div>
+      <div class="gd-grab" title="끌어서 옮기기 · 두 번 누르면 가운데로"><i></i></div>
       <header class="gd-head"></header>
       <div class="gd-body"></div>
       <footer class="gd-foot"></footer>
@@ -63,7 +64,7 @@ function ensureSheet() {
   sheet = wrap;
   wrap.addEventListener('click', onClick);
   wrap.addEventListener('input', onInput);
-  bindGrabToClose(wrap.querySelector('.gd-grab'), wrap.querySelector('.gd-sheet'));
+  bindMove(wrap);
   bindSwipe(wrap.querySelector('.gd-body'));
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape' || wrap.hidden) return;
@@ -91,26 +92,19 @@ export function closeSheet() {
   setTimeout(() => hooks.onSheet?.(), 240);
 }
 
-// 손잡이를 아래로 끌면 닫힘 (휴대폰 바텀시트처럼)
-function bindGrabToClose(grab, panel) {
-  let y0 = null;
-  grab.addEventListener('pointerdown', (ev) => { y0 = ev.clientY; grab.setPointerCapture(ev.pointerId); panel.style.transition = 'none'; });
-  grab.addEventListener('pointermove', (ev) => {
-    if (y0 === null) return;
-    panel.style.transform = `translateY(${Math.max(0, ev.clientY - y0)}px)`;
-  });
-  const end = (ev) => {
-    if (y0 === null) return;
-    const dy = ev.clientY - y0;
-    y0 = null;
-    panel.style.transition = '';
-    panel.style.transform = '';
-    // 확인 목록(만든 뒤)은 닫지 않고 작게 접는다: 미리보기를 보다가 다시 펼칠 수 있게
-    if (G.step === 'check' && Math.abs(dy) > 40) { G.mini = dy > 0; render(); return hooks.onSheet?.(); }
-    if (dy > 90 && !G.building) closeSheet();
-  };
-  grab.addEventListener('pointerup', end);
-  grab.addEventListener('pointercancel', end);
+// 제목 줄(손잡이·머리)을 끌면 창이 옮겨지고, 두 번 누르면 가운데로 (주인 말 2026-12-16 "가운데 띄우고 움직일 수 있게").
+// 창 안 작은 팝업도 제목을 끌어 옮김. 창을 다시 열거나 모양(오른쪽에 붙기·작게 접기·대화창 팝업만)이 바뀌면 옮긴 자리를 잊고 제자리로.
+// (예전에는 손잡이를 아래로 당기면 창이 닫히거나 접혔음 → 접기는 머리의 [▾ 접고 앱 보기] 단추로)
+function bindMove(wrap) {
+  const panel = wrap.querySelector('.gd-sheet');
+  movable(panel, '.gd-grab, .gd-head');
+  movable(wrap.querySelector('.gd-pop'), '.gd-pop-title, .gd-pop-sub', { target: (h) => h.closest('.gd-pop-card') });
+  const shape = () => (wrap.hidden ? 'hidden' : ['dock', 'mini', 'pop-only'].filter((c) => wrap.classList.contains(c)).join());
+  let last = shape();
+  new MutationObserver(() => {
+    const now = shape();
+    if (now !== last) { last = now; recenter(panel); }
+  }).observe(wrap, { attributes: true, attributeFilter: ['class', 'hidden'] });
 }
 
 // 질문 화면에서 옆으로 밀면 다음/이전 질문
