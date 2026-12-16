@@ -71,7 +71,7 @@ GitHub **Actions → 설치 파일 릴리스 → Run workflow** 를 누르면 �
 - **한 번에 한 탭**: 두 번째 탭은 "다른 탭에서 쓰고 있어요"로 기다리고, **여기서 쓰기**를 누르면 먼저 탭이 저장을 마치고 쉽니다 (같은 저장 공간을 둘이 동시에 고치지 않게).
 - **홈 화면에 추가**: 휴대폰·컴퓨터에서 앱처럼 열 수 있습니다 (`manifest.webmanifest`, 그림 `public/icons/`). 한 번 연 뒤에는 인터넷이 없어도 열리고(`sw.js`), 새 판이 올라오면 아래에서 "🆕 새 판이 준비됐어요 — 지금 바꾸기"가 올라옵니다.
 - **미리보기 보안**: 미리보기는 엔진이 만든 HTML 을 출처를 떼어 낸 틀(sandbox) 안에서 열어, 미리보기 속 앱 코드가 제작기의 저장 공간(AI 키·앱)을 읽지 못합니다. 미리보기 앱의 "이 기기 저장 공간"은 앱마다 따로 둡니다.
-- **Cloudflare 에 올리기 (처음 한 번)**: Cloudflare 화면 → Workers & Pages → 만들기 → **Git 저장소 가져오기** → `aks-sci-lab/webapp-ide` 고르기. 만들기 명령 `npm run build:web`, 올리기 명령 `npx wrangler deploy`(기본값). 설정은 저장소의 `wrangler.jsonc`(화면 파일 폴더 `dist-web`)와 `.node-version`(22). 그 뒤로는 `main` 에 들어갈 때마다 저절로 만들어 올립니다. 보안·캐시 머리글은 만들 때 `dist-web/_headers` 로 생깁니다.
+- **Cloudflare 에 올리기 (처음 한 번)**: Cloudflare 화면 → Workers & Pages → **Create application** → **Import a repository** → GitHub 앱을 `webapp-ide` 에만 허락 → `aks-sci-lab/webapp-ide` 고르기. 이름은 `webapp-ide` 그대로(`wrangler.jsonc` 의 `name` 과 같아야 함), 올리기 명령 `npx wrangler deploy`(기본값), 만들기 명령은 비워 둬도 되고 `npm run build:web` 을 넣어도 됩니다 (`wrangler.jsonc` 의 `build` 가 올리기 전에 먼저 만듦), 변수는 없음. 설정은 저장소의 `wrangler.jsonc`(화면 파일 폴더 `dist-web`)와 `.node-version`(22). 주소는 `https://webapp-ide.<계정 이름>.workers.dev`. 그 뒤로는 `main` 에 들어갈 때마다 저절로 만들어 올립니다. 보안·캐시 머리글은 만들 때 `dist-web/_headers` 로 생깁니다.
 - 시험: `test/web-edition.test.js` (만들기 명령·만든 폴더·엔진의 바탕 일·화면이 부르는 주소 모두·실제 크로미움에서 새로 고침과 두 번째 탭), `test/backup.test.js`, `test/web-bridge-link.test.js` (짝 맺기 → 가짜 CLI 로 칸 만들기 → 멈춤 → 끊기 → 꺼졌을 때 안내, AI 연결 파일 하나를 제작기 폴더 밖에서 켜고 끄기), `test/ai-bridge-builder.test.js` (허락 창 규칙·열쇠는 허락한 주소에서만·제작용 길의 CLI 옵션·멈춤·시간 한도). 예전 `firebase.json` 도 같은 `dist-web` 을 가리키지만 Cloudflare 가 기본입니다.
 
 ## 3대 세션 개발 방식

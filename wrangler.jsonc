@@ -1,11 +1,15 @@
 // Cloudflare 설정: 웹 버전 제작기를 올립니다 (화면 파일만 — 서버 코드·자료 저장소 없음).
 // Cloudflare 화면에서 이 저장소를 한 번 연결해 두면 main 에 들어갈 때마다 저절로 만들어 올립니다.
-//   만들기 명령: npm run build:web    (→ dist-web/ : 화면 파일 + 브라우저 안에서 도는 엔진 + 홈 화면에 추가)
-//   올리기 명령: npx wrangler deploy  (기본값 그대로)
+//   올리기 명령: npx wrangler deploy  (기본값 그대로) — 올리기 전에 아래 "build" 가 npm run build:web 을 먼저 돌립니다
+//   만들기 명령(Build command): 비워 둬도 됩니다. npm run build:web 을 넣어도 됩니다 (그러면 두 번 만들 뿐)
+//   → dist-web/ : 화면 파일 + 브라우저 안에서 도는 엔진 + 홈 화면에 추가 + 맥·리눅스용 AI 연결 파일
+// Cloudflare 화면의 Worker 이름은 아래 "name"(webapp-ide)과 같아야 합니다.
 // 머리글(보안·캐시)은 dist-web/_headers 에 있습니다 (lib/web-bundle.js 가 만듦). 그 파일은 공개되지 않습니다.
 {
   "name": "webapp-ide",
   "compatibility_date": "2026-12-01",
+  // 만들기 명령을 비워 둔 채 올려도 화면 파일이 빠지지 않게 (wrangler deploy·wrangler dev 가 먼저 돌림)
+  "build": { "command": "npm run build:web" },
   "assets": {
     "directory": "./dist-web",
     // 없는 주소는 그냥 "없음"(404). 화면은 index.html 한 장이라 다른 주소로 열 일이 없습니다.
