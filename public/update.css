@@ -1,22 +1,25 @@
-/* 🆕 제작기 새 판(업데이트) 시트 (public/update-ui.js) — ⋯ 더 보기·교실 모드와 같은 아래에서 올라오는 모양 */
+/* 🆕 제작기 새 판(업데이트) 창 (public/update-ui.js) — ⋯ 더 보기·교실 모드와 같은 모양: 화면 가운데에 뜨고 제목 줄을 끌어 옮김 */
 .update-pill { border-color: color-mix(in srgb, var(--accent, #5b5bd6) 45%, var(--line, #ddd)); color: var(--accent, #5b5bd6); font-weight: 600; }
 .update-pill.ready { background: color-mix(in srgb, var(--accent, #5b5bd6) 12%, var(--panel, #fff)); }
 .upd-root { position: fixed; inset: 0; z-index: 62; pointer-events: none; }
 .upd-scrim { position: absolute; inset: 0; background: rgba(15, 18, 30, .35); opacity: 0; transition: opacity .2s; }
 .upd-sheet {
-  position: absolute; left: 50%; bottom: 0; width: min(560px, 100%); max-height: 86vh; overflow: auto; overscroll-behavior: contain;
-  transform: translate(-50%, 105%); transition: transform .25s ease; box-sizing: border-box;
-  background: var(--panel, #fff); color: inherit; border-radius: 20px 20px 0 0; padding: 6px 18px calc(18px + env(safe-area-inset-bottom, 0px));
-  box-shadow: 0 -10px 40px rgba(0, 0, 0, .18);
+  position: absolute; left: 50%; top: 50%; width: min(560px, calc(100vw - 16px)); max-height: 86vh; max-height: 86dvh;
+  display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
+  transform: translate(-50%, -50%) scale(.96); opacity: 0; visibility: hidden;
+  transition: transform .18s ease, opacity .18s ease, visibility 0s linear .18s;
+  background: var(--panel, #fff); color: inherit; border-radius: 16px; padding: 0 18px 16px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .25);
 }
 .upd-root.on { pointer-events: auto; }
 .upd-root.on .upd-scrim { opacity: 1; }
-.upd-root.on .upd-sheet { transform: translate(-50%, 0); }
-.upd-grab { width: 44px; height: 5px; border-radius: 3px; background: var(--line, #ddd); margin: 6px auto 10px; cursor: grab; touch-action: none; }
-.upd-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.upd-root.on .upd-sheet { transform: translate(-50%, -50%); opacity: 1; visibility: visible; transition-delay: 0s; }
+.upd-grab { flex: none; display: flex; justify-content: center; align-items: center; height: 16px; margin: 0 -18px; }
+.upd-grab::before { content: ''; width: 40px; height: 4px; border-radius: 3px; background: var(--line, #ddd); }
+.upd-head { flex: none; display: flex; align-items: center; gap: 10px; margin: 0 -18px 6px; padding: 0 18px 4px; }
 .upd-head b { font-size: 16px; }
 .upd-head .btn { margin-left: auto; }
-.upd-body { display: grid; gap: 10px; font-size: 14px; }
+.upd-body { display: grid; gap: 10px; font-size: 14px; flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; margin: 0 -18px; padding: 0 18px 2px; }
 .upd-body p { margin: 0; line-height: 1.55; }
 .upd-lead { font-size: 14.5px; }
 .upd-now { color: var(--muted, #666); }

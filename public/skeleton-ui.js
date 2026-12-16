@@ -6,6 +6,7 @@ import {
 } from './skeleton.js';
 import { flatten, getScreens, isContainer } from './tree.js';
 import { josa } from './easy-words.js';
+import { movable, recenter } from './float-win.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let H = null; // editor.js 가 넘겨 주는 연결 고리
@@ -477,12 +478,19 @@ function tap(d) {
   openPartSheet(d.rid, d.pk);
 }
 
-// ── 부품 팝업 ──
+// ── 부품 팝업: 화면 가운데에 뜨는 창 (win). 위 손잡이 줄과 제목을 끌어 옮기고, 두 번 누르면 가운데로 ──
+// sheet 는 창 안의 내용 칸 (넘치면 이 칸만 굴러서 손잡이 줄은 늘 보임)
+let win;
 let sheet;
 let scrim;
 function closeSheet() {
-  sheet?.classList.remove('on');
+  win?.classList.remove('on');
   scrim?.classList.remove('on');
+}
+function showSheet() {
+  if (!win.classList.contains('on')) recenter(win);
+  win.classList.add('on');
+  scrim.classList.add('on');
 }
 function openPartSheet(rid, pk) {
   const r = H.getRegion(rid);
@@ -503,12 +511,11 @@ function openPartSheet(rid, pk) {
   };
   const render = () => {
     sheet.style.setProperty('--c', r.color || '#5b5bd6');
-    sheet.innerHTML = `<div class="grab"></div>
-      <h3><i></i>🦴 ${esc(partName(p))}</h3>
+    sheet.innerHTML = `<h3><i></i>🦴 ${esc(partName(p))}</h3>
       <div class="sub">${esc(r.title || r.id)} 영역 · ${PART_SOURCES[p.src] || ''}${editable ? '' : ' · 태블릿·모바일 배치에서는 보기만 됩니다'}</div>
       <label class="sk-fld"><span>부품 종류</span><div class="sk-kindpick">${DRAWER_KINDS.map((t) => `<button type="button" data-skkindset="${t}" class="${t === p.t ? 'on' : ''}">${esc(PART_KINDS[t].name)}</button>`).join('')}</div></label>
       ${PART_KINDS[p.t].fields.map(fieldHtml).join('')}
-      <label class="sk-fld"><span>AI 에게 덧붙일 말 <span class="muted">(선택)</span></span><textarea data-skf="note" placeholder="예: 누르면 아래에서 팝업이 올라와 출결을 고름">${esc(p.note || '')}</textarea></label>
+      <label class="sk-fld"><span>AI 에게 덧붙일 말 <span class="muted">(선택)</span></span><textarea data-skf="note" placeholder="예: 누르면 가운데에 작은 창이 떠서 출결을 고름">${esc(p.note || '')}</textarea></label>
       <div class="sk-acts">
         <button type="button" class="btn small" data-skact="up">↑ 위로</button>
         <button type="button" class="btn small" data-skact="down">↓ 아래로</button>
@@ -581,8 +588,7 @@ function openPartSheet(rid, pk) {
     commit();
   };
   render();
-  sheet.classList.add('on');
-  scrim.classList.add('on');
+  showSheet();
 }
 
 // ───────────── ⭐ 공통 부품 (피그마 컴포넌트처럼: 원본 한 곳 → 여러 영역·화면에서 가져다 씀) ─────────────
@@ -628,8 +634,7 @@ function askComponentName(r, p) {
   const guess = String(p.text || '').slice(0, 20) || (/상단|헤더|머리/.test(r.title || '') ? '머리글' : partName(p));
   sheet.style.setProperty('--c', r.color || '#5b5bd6');
   const draw = () => {
-    sheet.innerHTML = `<div class="grab"></div>
-      <h3><i></i>⭐ 공통 부품 만들기</h3>
+    sheet.innerHTML = `<h3><i></i>⭐ 공통 부품 만들기</h3>
       <div class="sub">원본을 한 곳에 두고 여러 영역·화면에 똑같이 넣어요. 원본을 고치면 쓰는 곳이 모두 바뀌어요.</div>
       <label class="sk-fld"><span>이름</span><input type="text" id="skCompName" value="${esc(guess)}" maxlength="30" placeholder="예: 머리글, 학생 카드"></label>
       <label class="sk-fld"><span>무엇을 묶을까요?</span><div class="sk-kindpick">
@@ -686,7 +691,7 @@ function openInstanceSheet(rid, pk) {
   let remembered = false;
   const draw = () => {
     if (!c) {
-      sheet.innerHTML = `<div class="grab"></div><h3><i></i>⭐ 지운 공통 부품</h3><div class="sub">원본이 지워졌어요. 이 자리는 빼 주세요.</div>
+      sheet.innerHTML = `<h3><i></i>⭐ 지운 공통 부품</h3><div class="sub">원본이 지워졌어요. 이 자리는 빼 주세요.</div>
         <div class="sk-acts"><span class="spacer"></span><button type="button" class="btn small danger" data-skact="del">🗑 빼기</button><button type="button" class="btn small primary" data-skact="close">닫기</button></div>`;
       return;
     }
@@ -696,8 +701,7 @@ function openInstanceSheet(rid, pk) {
       const ov = p.over?.[x.k]?.[f];
       return `<label class="sk-fld"><span>${esc(partName(x))} · ${FIELD_LABEL[f] || f}</span><input type="text" data-ovk="${esc(x.k)}" data-ovf="${f}" value="${esc(valueOf(ov))}" placeholder="${esc(valueOf(x[f]))} (원본 그대로)"></label>`;
     }));
-    sheet.innerHTML = `<div class="grab"></div>
-      <h3><i></i>⭐ ${esc(c.name)}</h3>
+    sheet.innerHTML = `<h3><i></i>⭐ ${esc(c.name)}</h3>
       <div class="sub">${esc(r.title || r.id)} 영역 · 공통 부품 · ${n}곳에서 씀${stale ? ' · <b>🔄 원본을 고친 뒤 아직 코드에 반영 안 됨</b>' : ''}</div>
       <div class="sk-comp-pre" id="skInstPre"><div class="sk-parts">${partsHtml(instanceParts(c, p.over))}</div></div>
       ${rows.length ? `<div class="sk-sub-h">이 곳만 글자 바꾸기 <span class="muted">(비우면 원본 글자)</span></div>${rows.join('')}` : ''}
@@ -754,8 +758,7 @@ function openInstanceSheet(rid, pk) {
     }
     commit();
   };
-  sheet.classList.add('on');
-  scrim.classList.add('on');
+  showSheet();
 }
 
 // 공통 부품 원본 고치기: 여기서 고치면 쓰는 곳이 모두 바뀐다
@@ -788,8 +791,7 @@ function openComponentSheet(cid) {
   };
   const draw = () => {
     const uses = usagesOf(c.id);
-    sheet.innerHTML = `<div class="grab"></div>
-      <h3><i></i>⭐ 원본: ${esc(c.name)}</h3>
+    sheet.innerHTML = `<h3><i></i>⭐ 원본: ${esc(c.name)}</h3>
       <div class="sub">여기서 고치면 쓰는 곳 <b>${uses.length}곳</b>이 모두 함께 바뀌어요</div>
       <label class="sk-fld"><span>이름</span><input type="text" data-skc-name value="${esc(c.name)}" maxlength="30"></label>
       <div class="sk-comp-pre" id="skCompPre"><div class="sk-parts">${partsHtml(c.parts)}</div></div>
@@ -880,8 +882,7 @@ function openComponentSheet(cid) {
     if (a === 'remove') return removeComponent(c);
     if (a === 'sync') return syncComponent(c, staleList());
   };
-  sheet.classList.add('on');
-  scrim.classList.add('on');
+  showSheet();
 }
 
 // 화면마다 맨 위 영역(아래 탭 바면 맨 아래 영역)에 넣는다. 이미 쓰는 화면은 건너뜀
@@ -985,8 +986,12 @@ export function initSkeletonUi(hooks) {
   }
   mountToolbar();
   scrim = Object.assign(document.createElement('div'), { className: 'sk-scrim' });
-  sheet = Object.assign(document.createElement('div'), { className: 'sk-sheet' });
-  document.body.append(scrim, sheet);
+  win = Object.assign(document.createElement('div'), { className: 'sk-sheet' });
+  win.innerHTML = '<div class="sk-bar" title="끌어서 옮기기 · 두 번 누르면 가운데로"></div>';
+  sheet = Object.assign(document.createElement('div'), { className: 'sk-sheet-in' });
+  win.append(sheet);
+  document.body.append(scrim, win);
+  movable(win, '.sk-bar, .sk-sheet-in > h3');
   scrim.addEventListener('click', closeSheet);
   document.addEventListener('pointerdown', onDown, true);
   document.addEventListener('pointermove', onMove);
@@ -1012,7 +1017,7 @@ export function initSkeletonUi(hooks) {
     if (ev.target.closest('[data-skfill-all]')) return fillAll();
   });
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && sheet.classList.contains('on')) return closeSheet();
+    if (ev.key === 'Escape' && win.classList.contains('on')) return closeSheet();
     if (!(ev.ctrlKey || ev.metaKey) || ev.key.toLowerCase() !== 'z' || ev.shiftKey) return;
     if (ev.target.closest?.('input, textarea, [contenteditable], .CodeMirror')) return;
     const v = document.querySelector('#stage')?.dataset.view;

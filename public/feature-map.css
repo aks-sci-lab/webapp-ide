@@ -1,6 +1,6 @@
-/* 🗺 기능 지도 — 길잡이 시트(guide.css)와 같은 모양, 더 넓게 */
+/* 🗺 기능 지도 — 길잡이 창(guide.css)과 같은 모양(가운데에 뜨고 제목 줄을 끌어 옮김), 더 넓게 */
 .fm-root { z-index: 905; }
-.fm-sheet { width: min(1120px, 100vw); height: min(90vh, 900px); max-height: none; }
+.fm-sheet { width: min(1120px, calc(100vw - 16px)); height: min(90vh, 900px); height: min(90dvh, 900px); max-height: none; }
 .fm-body { position: relative; padding-left: 22px; }
 .fm-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 10px; scrollbar-width: none; }
 .fm-tab { flex: none; min-height: 38px; padding: 0 14px; border-radius: 19px; border: 1.5px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
@@ -48,7 +48,6 @@
 .fm-dragging { cursor: grabbing; }
 .fm-ghost { position: fixed; z-index: 2000; pointer-events: none; transform: translate(-50%, -120%) rotate(-2deg); box-shadow: 0 10px 24px rgba(0, 0, 0, .22); background: var(--panel); border-color: var(--accent); }
 @media (max-width: 600px) {
-  .fm-sheet { height: 92vh; border-radius: 20px 20px 0 0; }
   .fm-cards { grid-template-columns: 1fr; }
   .fm-picked { flex-basis: 100%; }
   .fm-foot .gd-btn { flex: 1 1 0; }

@@ -1,10 +1,12 @@
 // 🎨 디자인 창: 색·글씨·모서리·간격·그림자를 한곳에서 고르면 앱 전체(공통 CSS)가 바뀐다.
-// 휴대폰 설정 화면처럼: 큰 색 동그라미를 누르고, 밀대를 밀고, 분위기 카드를 고른다. 미리보기를 가리지 않게 옆(좁으면 아래)에 붙는다.
+// 휴대폰 설정 화면처럼: 큰 색 동그라미를 누르고, 밀대를 밀고, 분위기 카드를 고른다. 미리보기를 가리지 않게 옆에 붙고(좁으면 가운데 작은 창),
+// 제목 줄을 끌어 다른 곳으로 옮길 수 있다 (두 번 누르면 제자리로).
 import {
   TOKEN_DEFS, readDesign, writeDesign, applyPreset, designWarnings, pxOf, choiceOf,
   tokenizeCss, onColor,
 } from './design-tokens.js';
 import { DESIGN_MOODS } from './guide.js';
+import { movable, recenter } from './float-win.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let H = null;
@@ -59,7 +61,7 @@ function render() {
   const loose = S.loose ?? 0;
   const scroll = sheet.querySelector('.ds-body')?.scrollTop || 0;
   sheet.innerHTML = `
-    <div class="ds-grab"><i></i></div>
+    <div class="ds-grab" title="끌어서 옮기기 · 두 번 누르면 제자리로"><i></i></div>
     <div class="ds-head"><b>🎨 디자인</b><span class="ds-saved" id="dsSaved">${S.saving ? '저장 중…' : S.dirty ? '✓ 앱에 반영됨' : '고르면 앱 전체가 바로 바뀌어요'}</span><button type="button" class="ds-x" data-ds="close" aria-label="닫기">✕</button></div>
     <div class="ds-body">
       <div class="ds-live" id="dsLive">${sampleHtml(S.values)}</div>
@@ -156,6 +158,7 @@ export async function openDesign() {
   S = { css: text || '', original: text || '', kind: 'light', dirty: false, saving: false, loose: 0 };
   Object.assign(S, readDesign(S.css, S.kind));
   S.openValues = { ...S.values };
+  if (root.hidden) recenter(root.querySelector('.ds-sheet'));
   root.hidden = false;
   render();
   requestAnimationFrame(() => root.classList.add('on'));
@@ -182,6 +185,7 @@ export function initDesignUi(hooks) {
   root = Object.assign(document.createElement('div'), { className: 'ds-root', hidden: true });
   root.innerHTML = '<div class="ds-sheet" role="dialog" aria-label="디자인"></div>';
   document.body.appendChild(root);
+  movable(root.querySelector('.ds-sheet'), '.ds-grab, .ds-head'); // 제목 줄을 끌어 옮기기
   root.addEventListener('input', (ev) => {
     const el = ev.target;
     const name = el.dataset.tok;

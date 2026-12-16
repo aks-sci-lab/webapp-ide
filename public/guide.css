@@ -1,29 +1,32 @@
-/* 🧭 초보 길잡이 — 휴대폰 바텀시트 모양 (guide-ui.js 가 link 로 넣음) */
+/* 🧭 초보 길잡이 — 화면 가운데에 뜨는 창. 제목 줄을 끌어 옮기고, 두 번 누르면 가운데로 (guide-ui.js 가 link 로 넣음 · float-win.js) */
 .gd-root { position: fixed; inset: 0; z-index: 900; pointer-events: none; }
 .gd-root[hidden] { display: none; }
 .gd-scrim { position: absolute; inset: 0; background: rgba(15, 18, 28, .42); opacity: 0; transition: opacity .2s; pointer-events: auto; }
 .gd-root.on .gd-scrim { opacity: 1; }
+/* 단계마다 글 양이 달라도 창이 커졌다 작아졌다 튀지 않게 높이를 정해 둠 (안쪽 .gd-body 가 넘치면 굴림) */
 .gd-sheet {
-  position: absolute; left: 50%; bottom: 0; width: min(640px, 100vw); max-height: min(88vh, 860px);
-  transform: translate(-50%, 100%); transition: transform .22s ease;
-  display: flex; flex-direction: column; pointer-events: auto;
-  background: var(--panel); color: var(--text); border-radius: 22px 22px 0 0;
-  box-shadow: 0 -12px 40px rgba(0, 0, 0, .22); font-size: 15px;
+  position: absolute; left: 50%; top: 50%; width: min(640px, calc(100vw - 16px)); height: min(88vh, 760px); height: min(88dvh, 760px);
+  transform: translate(-50%, -50%) scale(.96); opacity: 0; transition: transform .2s ease, opacity .2s ease;
+  display: flex; flex-direction: column; pointer-events: auto; box-sizing: border-box;
+  background: var(--panel); color: var(--text); border-radius: 20px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .28); font-size: 15px;
 }
-.gd-root.on .gd-sheet { transform: translate(-50%, 0); }
-/* 만든 뒤 확인: 미리보기를 누르면서 볼 수 있게 가림막 없이 오른쪽(좁으면 아래 절반)에 붙는다 */
+.gd-root.on .gd-sheet { transform: translate(-50%, -50%); opacity: 1; }
+/* 만든 뒤 확인(·만드는 중): 미리보기를 누르면서 볼 수 있게 가림막 없이. 넓은 화면은 오른쪽에 붙고, 좁으면 가운데 작은 창.
+   어느 쪽이든 제목 줄을 끌어 다른 곳으로 옮길 수 있음 */
 .gd-root.dock .gd-scrim { display: none; }
+.gd-root.dock .gd-sheet { height: auto; max-height: min(60vh, 560px); }
 @media (min-width: 900px) {
-  .gd-root.dock .gd-sheet { left: auto; right: 12px; bottom: 12px; top: 64px; max-height: none; width: 400px; border-radius: 20px; transform: translateX(110%); }
-  .gd-root.dock.on .gd-sheet { transform: translateX(0); }
+  .gd-root.dock .gd-sheet { left: auto; right: 12px; bottom: 12px; top: 64px; max-height: none; width: 400px; transform: translateX(24px); }
+  .gd-root.dock.on .gd-sheet { transform: none; }
 }
-@media (max-width: 899px) { .gd-root.dock .gd-sheet { max-height: 55vh; } }
-/* 대화창 팝업만 쓸 때: 시트는 숨기고 팝업만 */
-.gd-root.pop-only .gd-sheet { transform: none; left: 0; bottom: 0; width: 100vw; height: 100vh; max-height: none; background: transparent; box-shadow: none; border-radius: 0; pointer-events: none; }
+/* 대화창 팝업만 쓸 때: 창은 숨기고 팝업만 */
+.gd-root.pop-only .gd-sheet { transform: none; opacity: 1; left: 0; top: 0; width: 100vw; height: 100vh; max-height: none; background: transparent; box-shadow: none; border-radius: 0; pointer-events: none; }
 .gd-root.pop-only .gd-sheet > :not(.gd-pop) { display: none; }
 .gd-root.pop-only .gd-pop { pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { .gd-sheet, .gd-scrim { transition: none; } }
 
-.gd-grab { display: flex; justify-content: center; padding: 8px 0 2px; cursor: grab; touch-action: none; }
+.gd-grab { flex: none; display: flex; justify-content: center; padding: 8px 0 2px; cursor: grab; touch-action: none; }
 .gd-grab i { width: 42px; height: 5px; border-radius: 3px; background: var(--line); }
 .gd-head { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; padding: 2px 10px 8px; gap: 4px; }
 .gd-title { text-align: center; font-size: 16px; }
@@ -33,7 +36,7 @@
 .gd-progress i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .25s; }
 .gd-progress.big { height: 8px; width: 100%; margin: 10px 0 4px; }
 .gd-body { flex: 1; overflow: auto; padding: 4px 18px 18px; overscroll-behavior: contain; }
-.gd-foot { display: flex; gap: 8px; align-items: center; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.gd-foot { display: flex; gap: 8px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); }
 .gd-foot[hidden] { display: none; }
 .gd-foot-note { color: var(--muted); font-size: 13px; flex: 1; }
 .gd-btn { min-height: 48px; padding: 0 18px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
@@ -184,8 +187,8 @@ details.gd-quote p { margin: 8px 0 0; white-space: pre-wrap; max-height: 40vh; o
 .gd-tool { display: grid; justify-items: center; gap: 4px; min-height: 68px; padding: 8px 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .gd-tool span { font-size: 22px; }
 
-/* 시트 안 작은 팝업 */
-.gd-pop { position: absolute; inset: 0; z-index: 5; display: grid; align-items: end; background: rgba(15, 18, 28, .38); border-radius: inherit; }
+/* 창 안 작은 팝업: 창 가운데에 뜨고, 제목을 끌어 옮길 수 있음 */
+.gd-pop { position: absolute; inset: 0; z-index: 5; display: grid; align-items: center; background: rgba(15, 18, 28, .38); border-radius: inherit; }
 .gd-root.pop-only .gd-pop { position: fixed; align-items: center; justify-items: center; }
 .gd-root.pop-only .gd-pop-card { width: min(460px, calc(100vw - 24px)); }
 .gd-pop[hidden] { display: none; }
@@ -290,7 +293,7 @@ details.gd-quote p { margin: 8px 0 0; white-space: pre-wrap; max-height: 40vh; o
 .gd-spin.sm { width: 14px; height: 14px; border-width: 2px; margin: 0; display: block; }
 .gd-wait .gd-left { color: var(--text); }
 
-/* 만든 뒤 확인 목록: 접어서 앱을 보고, 다시 펼친다 (한 시트 안에서) */
+/* 만든 뒤 확인 목록: 접어서 앱을 보고, 다시 펼친다 (한 창 안에서) */
 .gd-mini-btn { grid-column: 1 / -1; justify-self: center; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 999px; padding: 5px 14px; font-size: 13px; cursor: pointer; }
 .gd-mini-btn:hover { border-color: var(--accent); }
 .gd-root.dock.mini .gd-body, .gd-root.dock.mini .gd-foot, .gd-root.dock.mini .gd-grab, .gd-root.dock.mini .gd-head > .gd-icon-sp { display: none; }
@@ -299,11 +302,15 @@ details.gd-quote p { margin: 8px 0 0; white-space: pre-wrap; max-height: 40vh; o
 .gd-root.dock.mini .gd-title { text-align: left; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gd-root.dock.mini .gd-mini-btn { grid-column: auto; order: 2; }
 .gd-root.dock.mini .gd-icon-btn { order: 3; }
-@media (max-width: 899px) { .gd-root.dock.mini .gd-sheet { bottom: 76px; width: calc(100vw - 20px); border-radius: 18px; } }
+@media (max-width: 899px) {
+  .gd-root.dock.mini .gd-sheet { top: auto; bottom: 76px; width: calc(100vw - 20px); border-radius: 18px; transform: translate(-50%, 8px); }
+  .gd-root.dock.mini.on .gd-sheet { transform: translate(-50%, 0); }
+}
 @media (min-width: 900px) {
   .gd-root.dock.mini .gd-sheet { top: auto; width: 360px; bottom: 84px; } /* 아래 입력창·보내기 버튼을 가리지 않게 */
-  /* 넓은 화면: 확인 목록 옆에 편집 화면을 좁혀 미리보기가 덮이지 않게 */
+  /* 넓은 화면: 확인 목록 옆에 편집 화면을 좁혀 미리보기가 덮이지 않게. 목록 창을 끌어 다른 곳에 두면 다시 넓게 */
   body.gd-docked .workspace { margin-right: 424px; }
+  body.gd-docked:has(.gd-root.dock .gd-sheet.fw-moved) .workspace { margin-right: 0; }
 }
 
 /* 🧪 실험 틀 미리보기 단계 (시트 안) · ✅ 알아들은 것 칩 */

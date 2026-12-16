@@ -73,7 +73,7 @@ test('짝 맺을 수 있는 주소·열쇠 찾기 (순수 함수)', () => {
   assert.equal(findPairing([pairing], token, IDE), pairing);
   assert.equal(findPairing([pairing], token, 'https://evil.example'), null, '다른 주소에서는 같은 열쇠가 통하지 않음');
   assert.equal(findPairing([pairing], token, undefined), null);
-  assert.equal(findPairing([pairing], token.slice(0, -1) + 'A', IDE), null);
+  assert.equal(findPairing([pairing], token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A'), IDE), null, '한 글자 틀린 열쇠'); // 끝 글자가 원래 A 면(16번에 1번) 같은 열쇠가 되던 것
   assert.equal(findPairing([pairing], 'ABCD-EFGH', IDE), null);
 });
 

@@ -283,14 +283,29 @@ test('브라우저: 계획 카드는 실행한 뒤 "✓ 실행했어요"로 바�
     assert.ok(frame.x + frame.width <= sheet.x + 1, `미리보기(${Math.round(frame.x + frame.width)})가 확인 목록(${Math.round(sheet.x)}) 왼쪽에서 끝난다`);
     assert.ok(frame.width > 400, '미리보기가 쓸 만한 너비');
     assert.ok(!(await page.locator('#previewScreenBar').isVisible()), '앱에 탭이 있어 제작기의 화면 줄은 숨김');
-    // 손잡이를 아래로 끌면 닫히지 않고 접힌다 → 펼치기 단추로 다시 펼침
+    // 손잡이를 끌면 닫히거나 접히지 않고 창이 따라 옮겨진다 (주인 말 2026-12-16 "가운데 띄우고 움직일 수 있게").
+    // 옮겨 두면 편집 화면이 다시 넓어지고, 제목을 두 번 누르면 오른쪽 제자리로 돌아온다
     const grab = await page.locator('.gd-grab').boundingBox();
-    await page.mouse.move(grab.x + grab.width / 2, grab.y + grab.height / 2);
+    const gx = grab.x + grab.width / 2;
+    const gy = grab.y + grab.height / 2;
+    await page.mouse.move(gx, gy);
     await page.mouse.down();
-    await page.mouse.move(grab.x + grab.width / 2, grab.y + 90, { steps: 4 });
+    await page.mouse.move(gx - 300, gy + 80, { steps: 6 });
     await page.mouse.up();
+    const moved = await page.locator('.gd-sheet').boundingBox();
+    assert.ok(Math.abs(moved.x - (sheet.x - 300)) <= 2 && Math.abs(moved.y - (sheet.y + 80)) <= 2, `창이 손을 따라 옮겨진다 (${Math.round(moved.x)},${Math.round(moved.y)})`);
+    assert.ok(await page.locator('.gd-root.dock.on:not(.mini)').count(), '끌어도 닫히거나 접히지 않는다');
+    await page.waitForTimeout(300);
+    const wide = await page.locator('#preview').boundingBox();
+    assert.ok(wide.width > frame.width + 200, `옮겨 두면 미리보기가 다시 넓어진다 (${Math.round(frame.width)} → ${Math.round(wide.width)})`);
+    await page.dblclick('.gd-head .gd-title');
+    await page.waitForTimeout(300);
+    const back = await page.locator('.gd-sheet').boundingBox();
+    assert.ok(Math.abs(back.x - sheet.x) <= 2 && Math.abs(back.y - sheet.y) <= 2, '제목을 두 번 누르면 제자리');
+    // 접기는 머리의 단추로 → 다시 펼침
+    await page.click('[data-gd="mini"]');
     await page.waitForSelector('.gd-root.dock.mini');
-    assert.ok(await page.locator('.gd-sheet').isVisible(), '끌어도 닫히지 않는다');
+    assert.ok(await page.locator('.gd-sheet').isVisible(), '접어도 닫히지 않는다');
     await page.click('[data-gd="mini"]');
     await page.waitForSelector('.gd-root.dock:not(.mini)');
     await page.click('[data-gd="mini"]');

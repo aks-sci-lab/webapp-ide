@@ -3,7 +3,7 @@
 // 교실 한 공유기에 기기 30대가 붙으면 Wi-Fi 가 자주 끊긴다 → 학생이 쓴 것이 사라지지 않게.
 //  - 보관: localStorage '__ideOutbox:<앱 이름>' (💾 백업 파일에도 함께 들어감)
 //  - 다시 보내기: 연결이 돌아올 때(online)·앱으로 돌아올 때·시간 간격(5초→15초→…→5분)마다, 같은 종류는 들어온 차례대로
-//  - 화면: 보관된 것이 있을 때만 위쪽 가운데 작은 알림(📮 못 보낸 것 N개) → 누르면 아래에서 올라오는 시트
+//  - 화면: 보관된 것이 있을 때만 위쪽 가운데 작은 알림(📮 못 보낸 것 N개) → 누르면 화면 가운데 뜨는 창(제목 줄을 끌어 옮김)
 //    (지금 다시 보내기 · 파일로 저장 · 빼기(한 번 더 확인))
 // 보내는 방법(함수)은 저장할 수 없으므로 앱이 열릴 때마다 app.outbox.register(종류, { send, done }) 로 다시 알려 준다.
 // 서버의 조립기(lib/build.js)가 붙이는 순수 글자 (node 전용 모듈 없음 — 웹 버전도 같은 서버 코드를 브라우저 안에서 돌림)
@@ -177,12 +177,12 @@ export const OUTBOX_RUNTIME = String.raw`/* 📮 보낼 것 대기함 */
   };
   A.outbox = O;
 
-  // ── 화면: 위쪽 가운데 작은 알림 + 아래에서 올라오는 시트 ──
+  // ── 화면: 위쪽 가운데 작은 알림 + 가운데 뜨는 창 (손잡이·제목 줄을 끌어 옮기고, 두 번 누르면 가운데로 — float-win.js 의 A.__movable) ──
   const css = '#__ideOutbox{position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top, 0px));transform:translateX(-50%);z-index:2147483100;max-width:calc(100% - 24px);display:flex;align-items:center;gap:6px;border:0;border-radius:999px;padding:8px 14px;min-height:40px;background:#fff7e6;color:#7a4b00;box-shadow:0 3px 14px rgba(0,0,0,.18);font:600 14px/1.2 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
     + '#__ideOutbox.off{background:#fdecec;color:#9b1c1c}#__ideOutbox.ok{background:#e9f8ef;color:#1f7a4d}#__ideOutbox small{font-weight:400;opacity:.85}'
-    + '#__ideOutboxSheet{position:fixed;inset:0;z-index:2147483300;background:rgba(20,22,30,.38);display:flex;align-items:flex-end;justify-content:center;font:14px/1.45 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif}'
-    + '#__ideOutboxSheet .ob-card{background:#fff;color:#222;width:100%;max-width:560px;max-height:80vh;display:flex;flex-direction:column;border-radius:18px 18px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.25);padding:0 14px calc(14px + env(safe-area-inset-bottom, 0px));animation:ide-ob-up .18s ease-out}'
-    + '@keyframes ide-ob-up{from{transform:translateY(40px);opacity:.4}}'
+    + '#__ideOutboxSheet{position:fixed;inset:0;z-index:2147483300;background:rgba(20,22,30,.38);display:flex;align-items:center;justify-content:center;padding:8px;box-sizing:border-box;font:14px/1.45 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif}'
+    + '#__ideOutboxSheet .ob-card{background:#fff;color:#222;width:100%;max-width:560px;max-height:80vh;display:flex;flex-direction:column;box-sizing:border-box;border-radius:18px;box-shadow:0 18px 50px rgba(0,0,0,.28);padding:0 14px 14px;animation:ide-ob-in .18s ease-out}'
+    + '@keyframes ide-ob-in{from{transform:scale(.96);opacity:.4}}'
     + '#__ideOutboxSheet .ob-grip{display:flex;justify-content:center;padding:8px 0 4px;cursor:grab;touch-action:none}#__ideOutboxSheet .ob-grip i{width:44px;height:5px;border-radius:999px;background:#c5cad6}'
     + '#__ideOutboxSheet .ob-head{display:flex;align-items:center;justify-content:space-between;gap:8px}#__ideOutboxSheet h3{margin:4px 0;font-size:17px}'
     + '#__ideOutboxSheet .ob-note{color:#5b6270;margin:2px 0 10px;font-size:13px}#__ideOutboxSheet ul{list-style:none;margin:0;padding:0;overflow-y:auto;display:grid;gap:8px}'
@@ -192,6 +192,7 @@ export const OUTBOX_RUNTIME = String.raw`/* 📮 보낼 것 대기함 */
     + '@media (prefers-color-scheme: dark){#__ideOutboxSheet .ob-card{background:#1d2027;color:#e6e8ee}#__ideOutboxSheet li{border-color:#2d313b}#__ideOutboxSheet button{background:#15171c;border-color:#2d313b}}'
     + '@media print{#__ideOutbox,#__ideOutboxSheet{display:none!important}}';
   let styled = false;
+  let movableOn = false;
   const style = () => { if (styled) return; styled = true; const s = document.createElement('style'); s.textContent = css; document.head.appendChild(s); };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   let chip = null;
@@ -269,7 +270,7 @@ export const OUTBOX_RUNTIME = String.raw`/* 📮 보낼 것 대기함 */
     sheet.setAttribute('role', 'dialog');
     sheet.setAttribute('aria-label', '아직 못 보낸 것');
     const card = el('div', 'ob-card');
-    const grip = el('div', 'ob-grip'); grip.title = '아래로 끌면 닫혀요'; grip.appendChild(el('i'));
+    const grip = el('div', 'ob-grip'); grip.title = '끌어서 옮기기 · 두 번 누르면 가운데로'; grip.appendChild(el('i'));
     const head = el('div', 'ob-head');
     head.appendChild(el('h3', '', '📮 아직 못 보낸 것'));
     const x = el('button', '', '✕'); x.type = 'button'; x.setAttribute('aria-label', '닫기'); x.onclick = closeSheet;
@@ -284,11 +285,8 @@ export const OUTBOX_RUNTIME = String.raw`/* 📮 보낼 것 대기함 */
     sheet.appendChild(card);
     sheet.addEventListener('click', (e) => { if (e.target === sheet) closeSheet(); });
     sheet.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
-    // 손잡이를 아래로 끌면 닫기 (휴대폰처럼)
-    let drag = null;
-    grip.addEventListener('pointerdown', (e) => { drag = e.clientY; try { grip.setPointerCapture(e.pointerId); } catch (er) {} });
-    grip.addEventListener('pointermove', (e) => { if (drag != null) card.style.transform = 'translateY(' + Math.max(0, e.clientY - drag) + 'px)'; });
-    grip.addEventListener('pointerup', (e) => { if (drag != null && e.clientY - drag > 80) closeSheet(); else card.style.transform = ''; drag = null; });
+    // 손잡이·제목 줄을 끌면 창이 따라옴 (한 번만 맡겨 둠 — 창은 열 때마다 새로 만들어 늘 가운데에서 시작)
+    if (!movableOn && A.__movable) { movableOn = true; A.__movable(document, '#__ideOutboxSheet .ob-grip, #__ideOutboxSheet .ob-head', (h) => h.closest('.ob-card')); }
     document.body.appendChild(sheet);
     renderSheet();
     x.focus();
