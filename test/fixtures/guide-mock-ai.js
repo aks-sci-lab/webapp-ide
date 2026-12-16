@@ -15,7 +15,8 @@ function regionCode(id) {
 }
 
 // hook(kind): 시험이 답을 늦추거나('drop' 을 돌려주면) 연결을 끊게 할 때 씀 — 만들다가 멈춘 상황 흉내
-export function startGuideMockAi({ jargonFirst = true, hook = null } = {}) {
+// cors: 웹 버전(브라우저 안 엔진)이 다른 출처에서 부를 수 있게 CORS 머리글을 붙임
+export function startGuideMockAi({ jargonFirst = true, hook = null, cors = false } = {}) {
   const calls = [];
   const prompts = [];
   let guideAsked = 0;
@@ -23,6 +24,12 @@ export function startGuideMockAi({ jargonFirst = true, hook = null } = {}) {
   let missingAsked = 0;
   let reviewAsked = 0;
   const server = http.createServer(async (req, res) => {
+    if (cors) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', req.headers['access-control-request-headers'] || '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    }
     if (req.method === 'GET' && req.url.endsWith('/models')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ data: [{ id: 'sim-guide' }] }));

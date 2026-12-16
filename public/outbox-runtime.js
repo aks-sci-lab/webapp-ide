@@ -6,7 +6,7 @@
 //  - 화면: 보관된 것이 있을 때만 위쪽 가운데 작은 알림(📮 못 보낸 것 N개) → 누르면 아래에서 올라오는 시트
 //    (지금 다시 보내기 · 파일로 저장 · 빼기(한 번 더 확인))
 // 보내는 방법(함수)은 저장할 수 없으므로 앱이 열릴 때마다 app.outbox.register(종류, { send, done }) 로 다시 알려 준다.
-// 서버(lib/build.js)·브라우저(public/browser-backend.js) 조립기가 함께 쓰는 순수 글자 (node 전용 모듈 없음)
+// 서버의 조립기(lib/build.js)가 붙이는 순수 글자 (node 전용 모듈 없음 — 웹 버전도 같은 서버 코드를 브라우저 안에서 돌림)
 
 export const OUTBOX_RUNTIME = String.raw`/* 📮 보낼 것 대기함 */
 (() => {

@@ -1137,3 +1137,7 @@ dialog#dlg #dlgContent { overflow: auto; min-height: 0; overscroll-behavior: con
 .multi-bar[hidden], body.pro-mode .multi-bar { display: none; }
 .multi-bar .muted { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
 .multi-bar .multi-why { flex-basis: 100%; font-size: 12px; color: var(--danger, #c0392b); }
+
+/* 📦 앱 목록 맨 위: 파일로 저장·불러오기 (public/backup-ui.js) */
+.backup-bar { margin-bottom: 8px; }
+.backup-note { margin: 0 0 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); font-size: 13px; }

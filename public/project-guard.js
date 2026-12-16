@@ -35,6 +35,10 @@ const FREE_ROUTES = [
   ['POST', /^\/api\/projects\/?$/],
   ['POST', /^\/api\/projects\/open\/?$/],
   ['POST', /^\/api\/import\/?$/],
+  // 📦 앱을 파일로 저장·불러오기: 이름을 콕 집어 읽거나 새 앱을 만든다 (lib/backup.js)
+  ['GET', /^\/api\/projects\/[^/]+\/backup\/?$/],
+  ['GET', /^\/api\/backup\/?$/],
+  ['POST', /^\/api\/projects\/restore\/?$/],
   ['POST', /^\/api\/log\/?$/],
   ['POST', /^\/api\/stop\/?$/],
   // 🆕 제작기 새 판은 열린 프로젝트와 상관없다 (lib/updater.js)
@@ -141,9 +145,10 @@ function askWhichProject({ mine, current }) {
   });
 }
 
-// 편집기 화면에서 한 번 부른다. 인터넷판(서버 없이 브라우저만)에서는 프로젝트가 창마다 따로라 필요 없다
+// 편집기 화면에서 한 번 부른다. 웹판(public/web-edition.js)은 한 번에 한 탭에서만 열리지만,
+// ⏹ 멈춤 이름표를 엔진(server.js)까지 보내야 하므로 똑같이 감싼다
 export function installProjectGuard() {
-  if (typeof window === 'undefined' || window.__WEB_STANDALONE__) return null;
+  if (typeof window === 'undefined') return null;
   if (window.__ideProjectGuard) return window.__ideProjectGuard;
   const guard = createProjectGuard({ fetch: window.fetch.bind(window), ask: askWhichProject, reload: () => location.reload(), origin: location.origin });
   window.fetch = guard.fetch;

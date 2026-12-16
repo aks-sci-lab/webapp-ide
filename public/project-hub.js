@@ -21,12 +21,13 @@ function fmtDate(iso) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-export function renderProjectHub({ current, details = [], query = '', esc }) {
+// top: 목록 맨 위에 붙일 줄 (📦 파일로 저장·불러오기 — public/backup-ui.js 의 backupBarHtml)
+export function renderProjectHub({ current, details = [], query = '', esc, top = '' }) {
   const q = String(query || '').trim().toLowerCase();
   const list = details.filter((p) => !q || p.name.toLowerCase().includes(q) || (p.title || '').toLowerCase().includes(q));
   const stepLabel = (n) => WF_STEPS.find((s) => s.n === n)?.short || '① 워크로드';
 
-  return `
+  return `${top}
     <div class="actions" style="margin-bottom:8px">
       <input type="text" id="hubSearch" value="${esc(query)}" placeholder="프로젝트 이름·제목 검색…" style="flex:1;min-width:180px" autocomplete="off">
       <button type="button" class="btn primary small" id="hubNewProj">＋ 새 프로젝트</button>
@@ -49,6 +50,7 @@ export function renderProjectHub({ current, details = [], query = '', esc }) {
             <button type="button" class="btn small ${isCur ? 'ghost' : 'primary'}" data-hub-open="${esc(p.name)}" ${isCur ? 'disabled' : ''}>${isCur ? '열려 있음' : '열기'}</button>
             <a href="/preview?project=${encodeURIComponent(p.name)}" target="_blank" class="btn small ghost" title="현재 작업을 바꾸지 않고 새 창에서 이 프로젝트 미리보기">👁 미리보기 ↗</a>
             <span class="spacer"></span>
+            <button type="button" class="btn small ghost" data-hub-backup="${esc(p.name)}" data-hub-title="${esc(p.title || p.name)}" title="이 앱을 파일 하나로 저장 (다른 컴퓨터·브라우저로 옮기거나 남겨 두기)">💾 파일로</button>
             <button type="button" class="btn small ghost" data-hub-clone="${esc(p.name)}" title="이 프로젝트 복제">복제</button>
             <button type="button" class="btn small ghost danger" data-hub-del="${esc(p.name)}" title="이 프로젝트 삭제 (.trash 이동)">삭제</button>
           </div>

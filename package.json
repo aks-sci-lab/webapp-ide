@@ -17,5 +17,9 @@
     "codemirror": "^5.65.21",
     "express": "^4.21.2",
     "parse5": "^8.0.1"
+  },
+  "devDependencies": {
+    "buffer": "^6.0.3",
+    "esbuild": "^0.28.2"
   }
 }

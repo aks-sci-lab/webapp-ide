@@ -150,12 +150,11 @@ test('레이아웃: 여러 칸 고르기 막대·꾹 누르기, 되돌리기 이
   assert.doesNotMatch(server, /합치기 전: \$\{\(req\.body\.ids/);
 });
 
-test('이 앱 관리: 쉬운 말, 이름 바꾸기는 앱 제목도 함께 (서버·웹 판 모두)', () => {
+test('이 앱 관리: 쉬운 말, 이름 바꾸기는 앱 제목도 함께 (웹 버전도 같은 서버 코드)', () => {
   const editor = read('public/editor.js');
   assert.doesNotMatch(editor, /프로젝트 복제|프로젝트 초기화|\.trash 이동/);
   assert.match(editor, /title: next \}/);
   assert.match(read('server.js'), /const title = typeof req\.body\.title === 'string'/);
-  assert.match(read('public/browser-backend.js'), /const title = typeof body\.title === 'string'/);
 });
 
 test('시험: 서버를 띄우는 시험은 빈 포트를 얻어 쓴다 (무작위 포트끼리 겹치지 않게)', () => {
