@@ -10,6 +10,8 @@
   "compatibility_date": "2026-12-01",
   // 만들기 명령을 비워 둔 채 올려도 화면 파일이 빠지지 않게 (wrangler deploy·wrangler dev 가 먼저 돌림)
   "build": { "command": "npm run build:web" },
+  // PR·다른 브랜치를 미리 올려 보는 명령(npx wrangler preview)은 이 칸이 꼭 있어야 합니다. 화면 파일만 올리니 비워 둡니다.
+  "previews": {},
   "assets": {
     "directory": "./dist-web",
     // 없는 주소는 그냥 "없음"(404). 화면은 index.html 한 장이라 다른 주소로 열 일이 없습니다.
