@@ -1,0 +1,74 @@
+/* 🔭 만드는 중간 과정 보기 — 🧭 길잡이 "만드는 중" 창 안 진행판 (build-live-ui.js) */
+.bl-live { display: grid; gap: 10px; padding: 4px 0 6px; }
+.bl-head { display: flex; align-items: center; gap: 8px; }
+.bl-head b { font-size: 16px; line-height: 1.35; }
+.bl-head .gd-spin.sm { flex: none; }
+.bl-live .gd-progress.big { margin: 0; }
+.bl-live [hidden] { display: none !important; }
+.bl-time { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+
+/* 단계: 한 줄 막대 (요청서 · 설계 · 배치 · 만들기 · 점검 · 다듬기) — 좁은 창에서도 줄이 넘어가지 않게 칸을 똑같이 나눔 */
+.bl-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+.bl-steps li { padding-top: 5px; border-top: 4px solid var(--line); color: var(--muted); font-size: 12px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bl-steps li.done { border-top-color: var(--ok); color: var(--ok); }
+.bl-steps li.on { border-top-color: var(--accent); color: var(--text); font-weight: 700; }
+.bl-card.idle { border-style: dashed; color: var(--muted); }
+.bl-card.idle .bl-card-s { line-height: 1.5; }
+
+/* 지금 하는 일 */
+.bl-now { display: grid; gap: 8px; }
+.bl-now:empty { display: none; }
+.bl-card { border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 12px; background: var(--panel); display: grid; gap: 4px; min-width: 0; }
+.bl-card.write, .bl-card.think { border-color: var(--accent); background: var(--accent-soft); }
+.bl-card.fix { border-color: #d97706; background: rgba(217, 119, 6, .08); }
+.bl-card.check { border-color: #0284c7; border-style: dashed; }
+.bl-card.ai { border-color: var(--accent); border-style: dashed; }
+.bl-card-h { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.bl-card-h b { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bl-card-h b small { font-weight: 400; color: var(--muted); }
+.bl-card-h > span { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.bl-card-s { font-size: 13px; }
+.bl-say { font-size: 13px; color: var(--muted); line-height: 1.45; }
+.bl-note { font-size: 12px; color: #b45309; line-height: 1.45; }
+.bl-task { font-size: 12px; color: var(--muted); line-height: 1.45; }
+.bl-code { margin: 2px 0 0; padding: 7px 9px; border-radius: 9px; background: #1d2030; color: #e6e8f5; font: 11.5px/1.5 ui-monospace, Consolas, "D2Coding", monospace;
+  white-space: pre; overflow: hidden; text-overflow: ellipsis; max-height: 5.2em; }
+.bl-caret { display: inline-block; width: .5em; height: 1.05em; margin-left: 1px; vertical-align: text-bottom; background: #a5b4fc; animation: bl-caret 1s steps(1) infinite; }
+@keyframes bl-caret { 50% { opacity: 0; } }
+.bl-more { font-size: 12px; color: var(--muted); padding-left: 4px; }
+.bl-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.bl-chips span { padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); font-size: 12px; animation: bl-pop .25s ease-out; }
+@keyframes bl-pop { from { transform: scale(.85); opacity: 0; } }
+
+/* 칸 지도: 화면마다 칸 알약 (눌러서 미리보기에서 보기) */
+.bl-sub { display: block; font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+.bl-board:empty, .bl-news:empty { display: none; }
+.bl-scr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 4px; }
+.bl-scr-t { width: 100%; font-size: 12px; color: var(--muted); }
+.bl-pill { min-height: 30px; max-width: 100%; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+  font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bl-pill:hover { border-color: var(--accent); }
+.bl-pill.done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.bl-pill.run, .bl-pill.check { color: var(--text); border-color: var(--accent); background: var(--accent-soft); font-weight: 700; animation: bl-glow 1.4s ease-in-out infinite; }
+.bl-pill.fix { color: var(--text); border-color: #d97706; background: rgba(217, 119, 6, .1); font-weight: 700; }
+.bl-pill.fail { color: var(--danger); border-color: var(--danger); }
+@keyframes bl-glow { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); } }
+
+/* 방금 한 일 */
+.bl-news ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.bl-news li { display: flex; gap: 8px; font-size: 13px; line-height: 1.45; }
+.bl-news li.err { color: var(--danger); }
+.bl-ago { flex: none; width: 3.6em; color: var(--muted); font-size: 12px; }
+.bl-code-toggle { justify-self: start; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.bl-code-toggle:hover { border-color: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) { .bl-caret, .bl-pill.run, .bl-pill.check, .bl-chips span { animation: none; } }
+
+/* 만드는 동안 편집 화면은 보기만 (build-live-ui.js setWatchOnly): 막아 둔 곳은 흐리게, 빈 앱의 "어떤 앱을 만들까요?" 카드는 숨김 */
+body.ide-watch-only .topbar,
+body.ide-watch-only #btnInspect,
+body.ide-watch-only #previewPromptBar,
+body.ide-watch-only .sidebar,
+body.ide-watch-only #inspector { opacity: .55; transition: opacity .2s; }
+body.ide-watch-only .gd-start { display: none !important; }
+

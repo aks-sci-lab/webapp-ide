@@ -13,6 +13,7 @@ import { LAB_TEMPLATES, labTemplate, detectTemplate, shapeSvg, graphCaption, tem
 import { understood, understoodInSpec } from './guide-understood.js';
 import { SKILLS, recommendSkills } from './skills.js';
 import { qualityOn, setQualityOn, qualitySummaryHtml } from './quality-ui.js';
+import { buildLive, liveBoardHtml, paintLiveBoard, liveMiniText, liveCodeOn, setLiveCodeOn, onLiveChange, noteManualScreen } from './build-live-ui.js';
 
 let hooks = {};
 const G = {
@@ -198,21 +199,28 @@ function render() {
   const head = sheet.querySelector('.gd-head');
   const body = sheet.querySelector('.gd-body');
   const foot = sheet.querySelector('.gd-foot');
-  sheet.classList.toggle('dock', G.step === 'check');
-  if (G.step !== 'check') G.mini = false;
+  // 만드는 중·만든 뒤 확인은 가림막 없이 옆(좁으면 아래)에 붙는다: 뒤의 미리보기에서 칸이 채워지는 모습을 보고 눌러 볼 수 있게
+  sheet.classList.toggle('dock', docked());
+  sheet.classList.toggle('building', G.step === 'build');
+  if (!docked()) G.mini = false;
   sheet.classList.toggle('mini', Boolean(G.mini));
   // 넓은 화면: 확인 목록이 미리보기를 덮지 않게 편집 화면을 그만큼 좁힌다 (guide.css body.gd-docked)
-  document.body.classList.toggle('gd-docked', G.step === 'check' && !G.mini);
+  document.body.classList.toggle('gd-docked', docked() && !G.mini);
   const canBack = !G.building && !['kind', 'check'].includes(G.step) && !(G.designOnly && G.step === 'design');
   const titles = { kind: '무엇을 만들까요?', tpl: '어떤 실험인가요?', tplv: '이 실험으로 시작할까요?', q: '골라 주세요', modules: '이런 기능도 넣을까요?', design: G.designOnly ? '디자인 바꾸기' : '어떤 모습이 좋아요?', spec: '이렇게 만들까요?', build: G.buildErr ? '잠깐 멈췄어요' : '만드는 중', check: '원하는 대로 됐나요?' };
+  // 접은 만드는 중 띠: 칸 몇 개 · 지금 만드는 칸 · 지난 시간
+  const title = G.mini && G.step === 'build' && !G.buildErr ? `${titles.build} · ${liveMiniText()}` : titles[G.step] || '';
+  const miniLabel = G.step === 'build' ? (G.mini ? '▴ 진행판 펼치기' : '▾ 접고 지켜보기') : G.mini ? '▴ 확인 목록 펼치기' : '▾ 접고 앱 보기';
   head.innerHTML = `${canBack ? '<button type="button" class="gd-icon-btn" data-gd="back" aria-label="뒤로">‹</button>' : '<span class="gd-icon-sp"></span>'}
-    <b class="gd-title">🧭 ${esc(titles[G.step] || '')}</b>
+    <b class="gd-title">🧭 ${esc(title)}</b>
     ${G.building ? '<span class="gd-icon-sp"></span>' : '<button type="button" class="gd-icon-btn" data-gd="close" aria-label="닫기">✕</button>'}
-    ${G.step === 'check' ? `<button type="button" class="gd-mini-btn" data-gd="mini" aria-expanded="${!G.mini}">${G.mini ? '▴ 확인 목록 펼치기' : '▾ 접고 앱 보기'}</button>` : ''}
+    ${docked() ? `<button type="button" class="gd-mini-btn" data-gd="mini" aria-expanded="${!G.mini}">${miniLabel}</button>` : ''}
     ${dots()}`;
   // 같은 단계를 다시 그릴 때(요청서 카드 글 고치기·빼기·옮기기)는 보던 자리를 지킨다. 예전에는 늘 맨 위로 튀어
   // 긴 요청서에서 고친 카드를 다시 찾아 내려가야 했다 (2026-12-14 시뮬레이션)
-  const key = `${G.step}:${G.qi}`;
+  const key = `${G.step}:${G.qi}${G.step === 'build' ? `:${G.buildErr ? 'err' : 'live'}` : ''}`;
+  // 만드는 중 진행판은 뼈대를 한 번만 그리고 바뀐 곳만 고친다 (0.8초마다 통째로 다시 그리면 도는 표시·스크롤이 튐)
+  if (key === lastRenderKey && G.step === 'build' && !G.buildErr && body.querySelector('.bl-live')) return paintBuild();
   const keep = key === lastRenderKey ? body.scrollTop : 0;
   lastRenderKey = key;
   const r = { kind: renderKind, tpl: renderTpl, tplv: renderTplView, q: renderQuestion, modules: renderModules, design: renderDesign, spec: renderSpec, build: renderBuild, check: renderCheck }[G.step];
@@ -222,7 +230,9 @@ function render() {
   foot.innerHTML = out.foot || '';
   foot.hidden = !out.foot;
   if (G.step === 'spec') bindSortable(body);
+  if (G.step === 'build' && !G.buildErr) paintBuild();
 }
+const docked = () => G.step === 'check' || G.step === 'build';
 
 function renderKind() {
   if (G.loading) {
@@ -476,21 +486,35 @@ function renderBuild() {
         : '<button type="button" class="gd-btn primary" data-gd="build">다시 해 보기</button>'}`,
     };
   }
+  // 🔭 진행판: 지금 AI 가 하는 일 · 칸 지도 · 방금 한 일 (build-live-ui.js). 뼈대만 여기서, 채우기는 paintBuild
+  return {
+    body: liveBoardHtml(),
+    foot: '<button type="button" class="gd-btn ghost wide" data-gd="abort">⏹ 그만 만들기</button>',
+  };
+}
+
+// 진행판 채우기: 단계 글·단계 줄은 여기서(만들기 흐름의 진행 글), 칸·AI 소식은 build-live-ui.js 가
+function paintBuild() {
+  if (!sheet || G.step !== 'build' || G.buildErr) return;
   const p = hooks.progress?.() || {};
-  const pct = p.total ? Math.round((p.current / p.total) * 100) : null;
-  // 끝난 단계 ✓ · 지금 단계 (돌아가는 표시) · 남은 단계 ○ — 단계는 뒤로 가지 않는다 (chatflow.js)
+  // 끝난 단계 ✓ · 지금 단계 ● · 남은 단계 ○ — 단계는 뒤로 가지 않는다 (chatflow.js)
   const list = buildStageList({ label: p.label || G.stage || '', prevAt: G.stageAt || 0, quality: G.quality, polishing: G.polishing, current: p.current, total: p.total });
   G.stageAt = list.at;
   // 다듬기·점검 단계에서 칸을 다시 고칠 때 머리 글이 "제작 중 · 칸" 으로 돌아가 "만들기 끝" 과 어긋나던 것 (2026-12-14 시뮬레이션):
   // 지금 단계 이름을 앞에 붙인다
   const rawLabel = String(p.label || G.stage || '준비 중…').replace(/^\d\/\d\s*/, '');
   const li = buildStageIndex(rawLabel);
-  const head = li >= 0 && li < list.at ? `${list.items[list.at].text.replace(/ · 칸.*$/, '')} · ${rawLabel.replace(/^(제작 중|만드는 중|만들기)\s*[·:]?\s*/, '')}` : rawLabel;
-  return {
-    body: `<div class="gd-wait"><span class="gd-spin"></span><b>${esc(head)}</b>${pct !== null ? `<div class="gd-progress big"><i style="width:${pct}%"></i></div>` : ''}<p>${p.elapsedSec ? `${p.elapsedSec < 60 ? `${p.elapsedSec}초` : `${Math.floor(p.elapsedSec / 60)}분 ${p.elapsedSec % 60}초`} 지났어요. ` : ''}몇 분 걸려요. 창을 닫지 말고 기다려 주세요.</p></div>
-      <ol class="gd-stages">${list.items.map((it) => `<li class="${it.state === 'todo' ? '' : it.state}">${it.state === 'done' ? '<span class="gd-st">✓</span>' : it.state === 'on' ? '<span class="gd-st"><i class="gd-spin sm"></i></span>' : '<span class="gd-st">○</span>'} ${esc(it.text)}${it.state === 'done' ? '<small>끝</small>' : it.state === 'on' ? '<small>하는 중</small>' : ''}</li>`).join('')}</ol>`,
-    foot: '<button type="button" class="gd-btn ghost wide" data-gd="abort">⏹ 그만 만들기</button>',
-  };
+  let head = li >= 0 && li < list.at ? `${list.items[list.at].text.replace(/ · 칸.*$/, '')} · ${rawLabel.replace(/^(제작 중|만드는 중|만들기)\s*[·:]?\s*/, '')}` : rawLabel;
+  // 칸 만들기 단계: 마지막에 시작한 칸 이름("제작 중 · 모아 보기")보다 몇 칸 됐는지가 맞다 (지금 만드는 칸은 아래 카드에)
+  const c = buildLive.snapshot().counts;
+  if (list.at === 3 && c.total) head = `칸을 하나씩 만드는 중이에요 (${c.done}/${c.total})`;
+  if (G.mini) {
+    const t = sheet.querySelector('.gd-title');
+    const want = `🧭 만드는 중 · ${liveMiniText()}`;
+    if (t && t.textContent !== want) t.textContent = want;
+    return;
+  }
+  paintLiveBoard(sheet.querySelector('.gd-body'), { head, steps: list.items, at: list.at });
 }
 
 function renderCheck() {
@@ -628,6 +652,7 @@ async function startBuild() {
   G.stageAt = 0;
   G.polishing = false;
   G.stage = '요청서를 저장하는 중…';
+  buildLive.begin({ title: '앱 만들기' });
   render();
   clearInterval(progTimer);
   progTimer = setInterval(() => G.step === 'build' && !G.buildErr && render(), 800);
@@ -641,7 +666,9 @@ async function startBuild() {
     await hooks.build(r.workload, (label) => { G.stage = label; }, { quality: G.quality });
     G.building = false;
     clearInterval(progTimer);
+    buildLive.end({ ok: true });
     G.step = 'check';
+    G.mini = false; // 접어 두고 지켜봤어도, 다 만들면 "원하는 대로 됐나요?" 를 펼쳐 보여 준다
     await refreshQuality();
     render();
     toast(hooks.checking?.() ? '✨ 다 만들었어요! 고친 곳을 한 번 더 확인하는 중이에요 — 끝나면 대화칸에 알려 드려요. 그동안 미리보기를 눌러 봐도 돼요' : '✨ 다 만들었어요! 미리보기에서 눌러 보고 원하는 대로 됐는지 알려 주세요');
@@ -649,6 +676,8 @@ async function startBuild() {
     clearInterval(progTimer);
     G.building = false;
     G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
+    G.mini = false;
+    buildLive.end({ ok: false, aborted: e.name === 'AbortError', error: e.message });
     // 진행 목록이 오류 글로 바뀌기만 해서, 다른 곳을 보던 선생님이 한참 뒤에 알던 것: 알림도 함께 띄운다
     if (e.name !== 'AbortError') toast('😥 만들다가 멈췄어요. 아래 창의 "이어서 만들기"로 계속할 수 있어요', true);
     render();
@@ -669,6 +698,7 @@ async function startPolish() {
   G.buildErr = '';
   G.stageAt = 5;
   G.stage = '🔍 앱 전체를 살펴보는 중…';
+  buildLive.begin({ title: '한 번 더 다듬기' });
   render();
   clearInterval(progTimer);
   progTimer = setInterval(() => G.step === 'build' && !G.buildErr && render(), 800);
@@ -676,18 +706,22 @@ async function startPolish() {
     await hooks.polish((label) => { G.stage = label; });
     G.step = 'check';
     await refreshQuality();
+    buildLive.end({ ok: true });
     toast('✨ 다듬었어요. 미리보기에서 확인해 보세요');
   } catch (e) {
     G.buildErr = e.message;
+    buildLive.end({ ok: false, error: e.message });
   }
   clearInterval(progTimer);
   G.building = false;
   G.polishing = false;
+  G.mini = false;
   render();
 }
 
 // ▶ 멈춘 곳부터 이어서 만들기: 같은 "만드는 중" 화면에서 남은 칸만 만들고 점검까지 (run 은 editor.js 가 줌)
-// opts: { stage: 만드는 동안 보일 글, done: 다 만든 뒤 알림 } (＋ 새 앱의 칸 모양 그대로 채우기도 이 창을 씁니다)
+// opts: { stage: 만드는 동안 보일 글, done: 다 만든 뒤 알림, stageAt: 진행 단계 줄의 시작 칸, closeAfter: 끝나면 확인 목록 대신 닫기 }
+// (＋ 새 앱의 칸 모양 그대로 채우기 · 💬 대화로 잡은 배치로 만들기도 이 창을 씁니다)
 export async function guideResume(run, opts = {}) {
   if (G.building) return;
   ensureSheet();
@@ -699,8 +733,9 @@ export async function guideResume(run, opts = {}) {
   G.building = true;
   G.polishing = false;
   G.buildErr = '';
-  G.stageAt = 3;
+  G.stageAt = opts.stageAt ?? 3;
   G.stage = opts.stage || '멈춘 곳부터 이어서 만드는 중…';
+  buildLive.begin({ title: opts.stage || '이어서 만들기' });
   if (sheet.hidden) openSheet(); else render();
   clearInterval(progTimer);
   progTimer = setInterval(() => G.step === 'build' && !G.buildErr && render(), 800);
@@ -708,7 +743,10 @@ export async function guideResume(run, opts = {}) {
     await run();
     G.building = false;
     clearInterval(progTimer);
-    if (!G.spec) { closeSheet(); return toast(opts.done || '✨ 남은 칸을 다 만들었어요! 미리보기에서 눌러 보세요'); }
+    buildLive.end({ ok: true });
+    G.mini = false;
+    // closeAfter: 길잡이 요청서와 상관없는 만들기(💬 대화로 잡은 배치로 만들기)는 다 만들면 진행판만 닫는다
+    if (!G.spec || opts.closeAfter) { closeSheet(); return toast(opts.done || '✨ 남은 칸을 다 만들었어요! 미리보기에서 눌러 보세요'); }
     G.step = 'check';
     await refreshQuality();
     render();
@@ -717,6 +755,8 @@ export async function guideResume(run, opts = {}) {
     clearInterval(progTimer);
     G.building = false;
     G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
+    G.mini = false;
+    buildLive.end({ ok: false, aborted: e.name === 'AbortError', error: e.message });
     if (e.name !== 'AbortError') toast('😥 또 멈췄어요. 아래 창에서 다시 이어서 만들 수 있어요', true);
     render();
   }
@@ -733,6 +773,12 @@ async function onClick(ev) {
   }
   const tb = ev.target.closest('[data-tpl]');
   if (tb && !ev.target.closest('.gd-pop')) return pickTemplate(tb.dataset.tpl);
+  // 🔭 진행판의 칸 알약: 미리보기에서 그 칸을 보여 준다 (만드는 동안 화면을 따라가는 것은 잠시 멈춤)
+  const lp = ev.target.closest('[data-live-region]');
+  if (lp) {
+    noteManualScreen();
+    return hooks.showRegion?.(lp.dataset.liveRegion, lp.dataset.liveScreen || '');
+  }
   const b = ev.target.closest('[data-gd], [data-kind], [data-opt], [data-mod], [data-design], [data-vote], [data-item]');
   if (!b || ev.target.closest('.gd-pop')) return;
   if (b.dataset.item && !b.dataset.vote) return itemMenu(b.dataset.item);
@@ -839,6 +885,7 @@ async function onClick(ev) {
   if (a === 'polish') return startPolish();
   if (a === 'abort') { hooks.abort?.(); return; }
   if (a === 'mini') { G.mini = !G.mini; render(); return hooks.onSheet?.(); }
+  if (a === 'liveCode') { setLiveCodeOn(!liveCodeOn()); return render(); }
   if (a === 'resumeBuild') return hooks.resume?.();
   if (a === 'openSettings') { closeSheet(); return $('#btnSettings')?.click(); }
   if (a === 'backToSpec') { G.step = 'spec'; G.buildErr = ''; return render(); }
@@ -1249,6 +1296,8 @@ export function initGuide(h = {}) {
   hooks = h;
   ensureSheet();
   updateStartCard();
+  // 🔭 진행판: 칸·AI 소식이 바뀌면 바로 고친다 (0.3초에 한 번까지 — build-live-ui.js). 지난 시간은 progTimer 가
+  onLiveChange(() => { if (sheet && !sheet.hidden && G.step === 'build' && !G.buildErr) paintBuild(); });
 }
 
 export const guideState = () => ({ step: G.step, building: G.building, spec: G.spec, open: Boolean(sheet && !sheet.hidden), mini: Boolean(G.mini) });

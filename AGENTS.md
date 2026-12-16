@@ -26,6 +26,7 @@
 | `lib/chat-harness.js` | 제작기 AI 대화 하네스: 프롬프트 조립(`<자료>` 울타리·글자 예산) + 답 검사(JSON·답 종류·위험한 실행 확인·문법·비밀값) + 다시 묻기 |
 | `lib/module-edit.js` | 모듈 자체 고치기 하네스: 찾아 바꾸기만, 가드·사용법·문법·새 주소·비밀값 검사 → `module-overrides/` |
 | `lib/feature-map.js` | 만든 앱의 🗺 기능 지도 (AI 없이 코드에서). 대화·계획·영역 AI 에게 요약이 갑니다 |
+| `public/build-live.js` `build-live-ui.js` + `lib/ai-activity.js` | 🔭 만드는 중간 과정 보기: 만드는 동안 🧭 "만드는 중" 창(가림막 없이 옆에 — 대신 만들기와 엇갈리는 위 막대·대화 입력 등은 `setWatchOnly` 가 inert 로 잠깐 막음)의 진행판과 미리보기 칸 위 표시(`lib/build.js` PREVIEW_HELPER 의 `ide-build-live`, 칸 밖에 뜬 층·글자로만). 칸 AI 글은 화면이 직접 받고(`generateRegion` → `liveRegion*`), 계획·나누기·점검 AI 글은 `runProvider` 가 골라 `/api/watch` 의 `{ type: 'ai' }` 로 (칸 만들기·대화·교실 모드는 빼고, 듣는 곳 없으면 아무것도 안 함). 만들기 흐름 함수 안에서는 `live*` 작은 함수만 부르세요 (`test/editor-stop.test.js` 가 흐름 함수만 떼어 돌림) |
 | `lib/agents-md.js` | 만든 앱 폴더의 AGENTS.md / CLAUDE.md / GEMINI.md (아래) |
 | `lib/app-verify.js` `explore*.js` `app-screens.js` `viewport-check.js` | ✅ 전체 자동 점검: 정적 검사·실제 브라우저로 누르기·계산 점검·화면 크기별 점검 |
 | `lib/security.js` + `public/security-check.js` | 🛡 보안 점검 (innerHTML·백업 불러오기·바깥 전송·비밀값) |

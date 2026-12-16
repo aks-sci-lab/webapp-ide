@@ -148,6 +148,38 @@
       ]
     },
     {
+      "id": "build-live",
+      "group": "start",
+      "icon": "🔭",
+      "title": "만드는 중간 과정 보기",
+      "what": "만드는 동안 🧭 \"만드는 중\" 창이 가림막 없이 옆에 붙어(접으면 한 줄 띠) 지금 AI 가 하는 일(칸마다 생각 중·쓰는 부분·줄 수·AI 설명·코드 몇 줄, 계획·점검 AI 가 쓰는 칸·기능 이름)·칸 지도(화면마다, 누르면 미리보기에서 그 칸)·방금 한 일·지난 시간과 남은 시간 어림을 보여 주고, 미리보기 칸 위에 ✍️ 쓰는 중·⏳ 차례·✓ 표시와 AI 가 쓰는 코드 줄을 얹는다. 만드는 칸의 화면을 따라간다. 💬 대화로 칸을 고칠 때도 그 칸 위에 🩺 표시",
+      "ui": [
+        "🧭 길잡이 만드는 중 창 (진행판)",
+        "미리보기 칸 위 표시",
+        "💻 AI 가 쓰는 글자도 보기"
+      ],
+      "client": [
+        "public/build-live.js",
+        "public/build-live-ui.js",
+        "public/build-live.css"
+      ],
+      "routes": [],
+      "lib": [
+        "lib/ai-activity.js"
+      ],
+      "ai": [],
+      "data": [],
+      "next": [],
+      "uses": [
+        "guide",
+        "workflow",
+        "region-build",
+        "verify",
+        "quality",
+        "core"
+      ]
+    },
+    {
       "id": "project-plan",
       "group": "edit",
       "icon": "🧭",

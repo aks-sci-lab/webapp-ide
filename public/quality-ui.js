@@ -20,7 +20,8 @@ export async function qualityBrief(api, workload, onStage = () => {}) {
 }
 
 // 다듬기 바퀴: 검토 → 고칠 곳이 있으면 runSteps(steps, request) → 다음 바퀴. 점수가 더 오르지 않거나 다 되면 멈춘다.
-export async function qualityPolish({ api, rounds = DEFAULT_ROUNDS, runSteps, onStage = () => {}, aborted = () => false, startRound = 1 }) {
+// onReview(review, round): 살펴본 결과가 올 때마다 (🔭 만드는 중 진행판의 "방금 한 일")
+export async function qualityPolish({ api, rounds = DEFAULT_ROUNDS, runSteps, onStage = () => {}, aborted = () => false, startRound = 1, onReview = () => {} }) {
   const reviews = [];
   // rounds 번 고치고, 마지막에 한 번 더 살펴 점수만 남긴다 (고친 결과를 재려고)
   for (let round = startRound; round <= startRound + rounds; round++) {
@@ -34,6 +35,7 @@ export async function qualityPolish({ api, rounds = DEFAULT_ROUNDS, runSteps, on
       break;
     }
     reviews.push(r.review);
+    try { onReview(r.review, round); } catch {}
     const prev = reviews.at(-2);
     if (r.review.done || !r.steps.length || round === startRound + rounds) break;
     // 앞 바퀴보다 점수가 떨어졌으면 더 돌리지 않는다 (고칠수록 나빠지는 것을 막음 — 되돌리기는 🕘 백업에 있음)
