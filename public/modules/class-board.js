@@ -207,7 +207,7 @@ const RUNTIME = String.raw`(() => {
       return { cleared: true, onlyHere: true };
     },
     refresh(name) { for (const w of watchers) if (!name || w.name === name) w.tick(); },
-    // 수업 코드 넣는 작은 창 (아래에서 올라옴). → 정해진 길('teacher' | 'sheets' | '')
+    // 수업 코드 넣는 작은 창 (화면 가운데에 뜨고 제목을 끌어 옮김). → 정해진 길('teacher' | 'sheets' | '')
     setup() {
       return new Promise((resolve) => {
         const old = document.querySelector('dialog.ide-board-dlg'); if (old) old.remove();
@@ -256,7 +256,7 @@ const RUNTIME = String.raw`(() => {
   A.board = B;
 })();`;
 
-const CSS = `dialog.ide-board-dlg { color-scheme: light; background: #fff; color: #1f2330; box-sizing: border-box; margin: auto auto 0; width: min(520px, 100%); max-width: 100%; border: 0; border-radius: 16px 16px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -8px 30px rgba(0,0,0,.25); }
+const CSS = `dialog.ide-board-dlg { color-scheme: light; background: #fff; color: #1f2330; box-sizing: border-box; margin: auto; width: min(520px, calc(100vw - 16px)); max-width: calc(100vw - 16px); border: 0; border-radius: 16px; padding: 18px; box-shadow: 0 18px 50px rgba(0,0,0,.3); }
 dialog.ide-board-dlg::backdrop { background: rgba(0,0,0,.35); }
 dialog.ide-board-dlg h3 { margin: 0 0 6px; font-size: 18px; }
 dialog.ide-board-dlg p { margin: 6px 0; font-size: 14px; line-height: 1.5; }

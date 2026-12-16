@@ -1,7 +1,12 @@
 // 편집기 공용 UI 도구: 서버 호출, 알림(toast), 대화상자, 로그 전송.
 // editor.js 와 분리된 패널 모듈(history-panels.js, skills-panel.js 등)이 함께 쓴다.
 
+import { movableDialogs } from './float-win.js';
+
 export const $ = (sel) => document.querySelector(sel);
+
+// 🪟 모든 확인·설정 창(<dialog>)은 화면 가운데 뜨고, 제목 줄을 끌어 옮길 수 있음 (주인 말 2026-12-16)
+if (typeof document !== 'undefined') movableDialogs(document);
 
 // ───────────── 서버 통신 ─────────────
 export function friendlyError(msg) {

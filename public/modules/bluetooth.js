@@ -563,7 +563,7 @@ const RUNTIME = String.raw`(() => {
       const r = devs.get(id);
       if (!r) return;
       const d = sheet('<form method="dialog" class="ide-ble-dev">' +
-        '<div class="ide-ble-devhead"><span class="ide-ble-dot"></span><input class="ide-ble-nick" maxlength="40" aria-label="장치 이름"></div>' +
+        '<header class="ide-ble-devhead"><span class="ide-ble-dot"></span><input class="ide-ble-nick" maxlength="40" aria-label="장치 이름"></header>' +
         '<p class="ide-ble-devstate"></p><p class="ide-ble-err" hidden></p>' +
         '<div class="ide-ble-btns"><button type="button" data-d="reconnect">↻ 다시 연결</button><button type="button" data-d="disconnect">연결 끊기</button><button type="button" data-d="remove" class="danger">목록에서 빼기</button></div>' +
         '<pre class="ide-ble-log" aria-label="받은 글"></pre>' +
@@ -727,7 +727,6 @@ const CSS = `.ide-ble { position: relative; display: flex; flex-direction: colum
 .ide-ble-send { display: flex; gap: 6px; }
 .ide-ble-send input { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid #ced4da; border-radius: 10px; font: inherit; }
 @media (max-width: 600px) {
-  .ide-ble-sheet { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: 18px 18px 0 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
   .ide-ble-list { grid-template-columns: 1fr; }
 }
 @media print { .ide-ble-add, .ide-ble-again, .ide-ble-quick, .ide-ble-grip, .ide-ble-toast { display: none !important; } }`;

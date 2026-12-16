@@ -1,11 +1,12 @@
 // 🧑‍🏫 교실 모드: 학생 기기의 💬 AI 질문을 이 컴퓨터가 대신 AI 에게 물어 답을 돌려주고, 모둠이 📋 칠판에 낸 결과를 받아 전자칠판 화면에 돌려준다.
 // 학생 기기에는 AI 키가 가지 않는다. 학생은 여기 보이는 수업 코드만 넣는다. 서버 쪽은 lib/class-relay.js
 //
-// 입구는 하나의 시트(아래에서 올라옴)로 모은다 (센서 실험 수업 시뮬레이션 2026-12-15: ⋯ → 기능 넣고 빼기 → 카드 안 단추 → [켜기] 까지 4~5번,
+// 입구는 하나의 창(가운데 뜨고 제목 줄을 끌어 옮김)으로 모은다 (센서 실험 수업 시뮬레이션 2026-12-15: ⋯ → 기능 넣고 빼기 → 카드 안 단추 → [켜기] 까지 4~5번,
 // 켠 뒤에는 제작기 어디에도 켜짐이 안 보임, 질문 목록이 몇 초마다 접힘·잘림, 끄면 기록이 확인 없이 사라짐, 선생님이 낸 보고서를 볼 길 없음):
 //  - 위쪽 막대 [🧑‍🏫 교실 모드] : 앱이 💬 AI 채팅이나 📋 칠판에 모으기를 쓰거나, 켜져 있을 때 보인다. 켜지면 초록 표시와 끌 시각.
 //  - ⋯ 더 보기의 카드, 🧩 기능 넣고 빼기의 카드 단추도 같은 시트를 연다 (카드 단추는 바로 켠다).
 import { $, api, esc, toast } from './ui-core.js';
+import { movable, recenter } from './float-win.js';
 import { dataLines, classRecordText } from './class-record.js';
 
 let st = null; // 마지막으로 읽은 상태
@@ -104,10 +105,11 @@ function ensureSheet() {
   root.id = 'classSheet';
   root.className = 'class-root';
   root.innerHTML = `<div class="class-scrim"></div><div class="class-sheet" role="dialog" aria-label="교실 모드">
-    <div class="class-grab"></div>
+    <div class="class-grab" title="끌어서 옮기기 · 두 번 누르면 가운데로"></div>
     <div class="class-head"><b>🧑‍🏫 교실 모드</b><span class="class-pill"></span><button type="button" class="btn tiny ghost" data-class-close>닫기</button></div>
     <div class="class-body" id="classPanel"></div></div>`;
   document.body.append(root);
+  movable(root.querySelector('.class-sheet'), '.class-grab, .class-head'); // 제목 줄을 끌어 옮기기
   root.addEventListener('click', onClick);
   root.addEventListener('toggle', (ev) => {
     const d = ev.target;
@@ -116,9 +118,6 @@ function ensureSheet() {
     else if (d.dataset?.ans) { if (d.open) view.answers.add(d.dataset.ans); else view.answers.delete(d.dataset.ans); }
   }, true);
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && isOpen() && !document.querySelector('dialog[open]')) closeSheet(); });
-  let y0 = null;
-  root.querySelector('.class-grab').addEventListener('pointerdown', (ev) => { y0 = ev.clientY; });
-  window.addEventListener('pointerup', (ev) => { if (y0 !== null && ev.clientY - y0 > 50) closeSheet(); y0 = null; });
   return root;
 }
 function closeSheet() { root?.classList.remove('on'); view.confirmOff = false; tick(); }
@@ -126,6 +125,7 @@ function closeSheet() { root?.classList.remove('on'); view.confirmOff = false; t
 // start: true 면 열면서 바로 켠다 (AI 연결·교실 Wi-Fi 가 준비됐을 때)
 export async function openClassMode({ start = false } = {}) {
   ensureSheet();
+  if (!isOpen()) recenter(root.querySelector('.class-sheet'));
   root.classList.add('on');
   lastKey = '';
   draw();
@@ -170,7 +170,7 @@ function draw() {
   if (pill) { pill.textContent = st?.running ? '● 켜짐' : st && !st.unavailable ? '○ 꺼짐' : ''; pill.classList.toggle('on', Boolean(st?.running)); }
   if (!st) { box.innerHTML = '<p class="muted">교실 모드 상태를 읽는 중…</p>'; return; }
   if (st.unavailable) { box.innerHTML = '<p class="muted">이 웹 버전 제작기에서는 켤 수 없습니다. 컴퓨터에 설치한 제작기에서 켜 주세요.</p>'; return; }
-  const scrollEl = root.querySelector('.class-sheet');
+  const scrollEl = root.querySelector('.class-body');
   const keepScroll = scrollEl ? scrollEl.scrollTop : 0;
   const none = !st.addresses.length;
   const many = st.addresses.length > 1;

@@ -7,6 +7,7 @@
 // - 저장: 엔진이 이 브라우저 저장 공간(IndexedDB)에 씁니다. 창을 숨기거나 닫을 때 바로 씁니다
 // - 홈 화면에 추가(PWA) · 새 판이 올라오면 알림
 import { PROJECT_HEADER, decodeProjectName } from './project-guard.js';
+import { movable } from './float-win.js';
 import { keyFromHash, RECEIVE_STASH } from './ai-transfer.js';
 
 const LOCK_NAME = 'webapp-ide-editor';
@@ -51,9 +52,11 @@ function cover(html) {
   return el;
 }
 const uncover = () => document.getElementById('weCover')?.remove();
-// 아래에서 올라오는 알림 쪽지 (단추 몇 개). 같은 이름은 하나만
+// 화면 가운데 뜨는 알림 쪽지 (단추 몇 개, 글 부분을 끌어 옮김). 같은 이름은 하나만
+let sheetMovable = false;
 export function sheet(id, html, buttons = []) {
   document.getElementById(id)?.remove();
+  if (!sheetMovable) { sheetMovable = true; movable(document, '.we-sheet-body', { target: (h) => h.closest('.we-sheet') }); }
   const el = document.createElement('div');
   el.id = id;
   el.className = 'we-sheet';

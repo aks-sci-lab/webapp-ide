@@ -1,10 +1,11 @@
-/* ☁ 구글 드라이브 백업 창 (public/drive-backup-ui.js) — 컴퓨터는 가운데 카드, 휴대폰은 아래에서 올라오는 창 */
+/* ☁ 구글 드라이브 백업 창 (public/drive-backup-ui.js) — 컴퓨터·휴대폰 모두 가운데 카드. 제목을 끌어 옮김 (ui-core.js → float-win.js) */
 dialog.drive-sheet { width: min(560px, 94vw); max-height: min(88vh, 760px); overflow: auto; overscroll-behavior: contain; }
-.drive-sheet .ds-body { padding: 18px; display: grid; gap: 10px; }
+.drive-sheet .ds-body { padding: 18px; display: grid; gap: 10px; overflow: visible; } /* 🎨 디자인 창의 .ds-body 규칙이 섞이지 않게 (굴리는 것은 창 자신) */
 .drive-sheet h3, .drive-sheet h4 { margin: 0; }
+/* 창이 길어 굴려도 제목(끌어 옮기는 곳)은 위에 남게 */
+.drive-sheet h3 { position: sticky; top: 0; z-index: 1; margin: -18px -18px 0; padding: 18px 18px 8px; background: var(--panel); }
 .drive-sheet h4 { font-size: 14px; margin-top: 4px; }
 .drive-sheet .ds-lead { margin: 0; font-size: 13.5px; line-height: 1.5; }
-.ds-grab { display: none; }
 .ds-status { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); font-size: 13px; line-height: 1.45; }
 .ds-status.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .ds-status.err { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
@@ -24,12 +25,7 @@ dialog.drive-sheet { width: min(560px, 94vw); max-height: min(88vh, 760px); over
 .ds-bottom [data-ds="close"] { margin-left: auto; }
 
 @media (max-width: 700px) {
-  dialog.drive-sheet {
-    margin: auto 0 0; width: 100vw; max-width: 100vw; max-height: 90vh;
-    border-radius: 16px 16px 0 0; border-bottom: 0;
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  .ds-grab { display: block; width: 40px; height: 4px; border-radius: 2px; background: var(--line); margin: -8px auto 2px; }
+  dialog.drive-sheet { width: calc(100vw - 16px); max-width: calc(100vw - 16px); max-height: 88vh; max-height: 88dvh; }
   .drive-sheet .ds-actions .btn { flex: 1 1 100%; min-height: 44px; }
   .drive-sheet .ds-row .btn, .drive-sheet .ds-confirm .btn, .drive-sheet .ds-bottom .btn { min-height: 40px; }
 }

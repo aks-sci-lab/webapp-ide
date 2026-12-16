@@ -2,6 +2,7 @@
 // 누르면 이어진 곳이 선으로 보이고, "✏️ 이거 고쳐 줘"로 그 곳만 제작기 AI 에게 맡긴다.
 // 작은 기능 칩은 끌어서 다른 영역 카드에 놓으면 그 영역으로 옮긴다 (AI 없이 코드 이동).
 import { FIX_REASONS, fixPromptFor } from './guide.js';
+import { movable, recenter } from './float-win.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const KIND = { event: { icon: '📣', word: '알림' }, state: { icon: '🔄', word: '함께 쓰는 값' }, store: { icon: '💾', word: '저장' }, module: { icon: '🧩', word: '같은 넣은 기능' } };
@@ -31,7 +32,7 @@ function ensure() {
   root.hidden = true;
   root.innerHTML = `<div class="gd-scrim" data-fm="close"></div>
     <section class="gd-sheet fm-sheet" role="dialog" aria-modal="true" aria-label="기능 지도">
-      <div class="gd-grab" title="아래로 끌면 닫힙니다"><i></i></div>
+      <div class="gd-grab" title="끌어서 옮기기 · 두 번 누르면 가운데로"><i></i></div>
       <header class="gd-head"><span></span><b class="gd-title">🗺 기능 지도</b><button type="button" class="gd-icon-btn" data-fm="close" aria-label="닫기">✕</button></header>
       <div class="gd-body fm-body"></div>
       <footer class="gd-foot fm-foot"></footer>
@@ -39,7 +40,9 @@ function ensure() {
     </section>`;
   document.body.appendChild(root);
   root.addEventListener('click', onClick);
-  bindGrab(root.querySelector('.gd-grab'), root.querySelector('.fm-sheet'));
+  // 제목 줄을 끌어 옮기기 (창 안 작은 팝업은 제목을 끌어서)
+  movable(root.querySelector('.fm-sheet'), '.gd-grab, .gd-head');
+  movable(root.querySelector('.gd-pop'), '.gd-pop-title, .gd-pop-sub', { target: (h) => h.closest('.gd-pop-card') });
   bindChipDrag(root.querySelector('.fm-body'));
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape' || root.hidden) return;
@@ -53,6 +56,7 @@ function ensure() {
 
 export async function openFeatureMap({ select = null } = {}) {
   ensure();
+  if (root.hidden) recenter(root.querySelector('.fm-sheet'));
   root.hidden = false;
   requestAnimationFrame(() => root.classList.add('on'));
   M.loading = true;
@@ -326,23 +330,6 @@ function closePop(result = null) {
   r?.(result);
 }
 
-function bindGrab(grab, panel) {
-  let y0 = null;
-  grab.addEventListener('pointerdown', (ev) => { y0 = ev.clientY; grab.setPointerCapture(ev.pointerId); panel.style.transition = 'none'; });
-  grab.addEventListener('pointermove', (ev) => {
-    if (y0 !== null) panel.style.transform = `translate(-50%, ${Math.max(0, ev.clientY - y0)}px)`;
-  });
-  const end = (ev) => {
-    if (y0 === null) return;
-    const dy = ev.clientY - y0;
-    y0 = null;
-    panel.style.transition = '';
-    panel.style.transform = '';
-    if (dy > 90) closeFeatureMap();
-  };
-  grab.addEventListener('pointerup', end);
-  grab.addEventListener('pointercancel', end);
-}
 
 // ── 작은 기능 끌어서 다른 칸으로 옮기기 (마우스: 바로, 손가락: 꾹 누르고) ──
 let dragJustEnded = false;

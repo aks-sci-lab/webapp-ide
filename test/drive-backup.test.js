@@ -2,7 +2,7 @@
 // 웹 버전은 만든 앱이 그 브라우저에만 있어서, 선생님 구글 드라이브에 남겨 두면 다른 컴퓨터·다른 브라우저에서도 되살릴 수 있습니다.
 // 진짜 구글에는 닿지 않습니다: 브라우저 시험은 구글 로그인 도구(GIS)와 Drive API 를 가짜로 바꿔 끼워
 // ① 연결 → 저장 → 목록 → 불러오기가 한 창 안에서 이어지는지 ② 열쇠가 저장 공간에 남지 않는지
-// ③ 구글 창을 닫거나 연결이 끝났을 때 쉬운 말로 알려 주는지 ④ 휴대폰에서는 아래에서 올라오는지를 봅니다.
+// ③ 구글 창을 닫거나 연결이 끝났을 때 쉬운 말로 알려 주는지 ④ 휴대폰에서도 가운데 뜨고 제목을 끌어 옮기는지를 봅니다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -233,7 +233,7 @@ test('브라우저: ☁ 구글 드라이브 — 연결 → 저장 → 목록 →
   }
 });
 
-test('브라우저: ☁ 구글 드라이브 — 구글 창을 닫거나 연결이 끝나면 쉬운 말로 알리고, 다시 누르면 된다 · 휴대폰은 아래에서 올라온다', async (t) => {
+test('브라우저: ☁ 구글 드라이브 — 구글 창을 닫거나 연결이 끝나면 쉬운 말로 알리고, 다시 누르면 된다 · 휴대폰도 가운데에 뜨고 제목을 끌어 옮긴다', async (t) => {
   if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
   const srv = await startServer();
   let browser;
@@ -251,11 +251,22 @@ test('브라우저: ☁ 구글 드라이브 — 구글 창을 닫거나 연결�
     await openHub(page);
     await page.click('#hubDrive');
     await page.waitForFunction(() => /아직 연결되지 않았어요/.test(document.querySelector('#dsStatus')?.textContent || ''));
-    // 휴대폰: 화면 아래에 붙어 올라오는 창, 손가락으로 누르기 좋은 큰 단추
+    // 휴대폰: 화면 가운데에 뜨는 창(아래에 붙지 않음, 주인 말 2026-12-16), 손가락으로 누르기 좋은 큰 단추
     const box = await page.locator('#driveSheet').boundingBox();
-    assert.ok(Math.abs(box.y + box.height - 844) <= 2, `아래에 붙는다 (${box.y}+${box.height})`);
-    assert.ok(box.width >= 388, '화면 너비 가득');
+    assert.ok(Math.abs(box.y + box.height / 2 - 844 / 2) <= 3, `세로 가운데 (${box.y}+${box.height})`);
+    assert.ok(Math.abs(box.x + box.width / 2 - 390 / 2) <= 3, `가로 가운데 (${box.x}+${box.width})`);
+    assert.ok(box.y + box.height < 844 - 8, '아래에 붙지 않는다');
+    assert.ok(box.width >= 360 && box.width <= 390, '휴대폰 너비에 맞게');
     assert.ok((await page.locator('[data-ds="save"]').boundingBox()).height >= 44);
+    // 제목을 손가락으로 끌면 창이 따라온다
+    const h = await page.locator('#driveSheet h3').boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    await touch('touchStart', h.x + 40, h.y + h.height / 2);
+    for (let i = 1; i <= 5; i++) await touch('touchMove', h.x + 40, h.y + h.height / 2 - i * 20);
+    await touch('touchEnd');
+    const up = await page.locator('#driveSheet').boundingBox();
+    assert.ok(box.y > 20 && Math.abs(up.y - Math.max(0, box.y - 100)) <= 3, `제목을 끌어 위로 옮겼다 (화면 위 끝까지만, ${Math.round(box.y)} → ${Math.round(up.y)})`);
 
     // 사람이 구글 창을 닫음
     await page.evaluate(() => { window.__gisMode = 'closed'; });
