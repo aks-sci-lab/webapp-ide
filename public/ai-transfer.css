@@ -1,0 +1,47 @@
+/* 📱 AI 설정을 QR 로 다른 기기에 (public/ai-transfer-ui.js) — 컴퓨터·휴대폰 모두 화면 가운데 창. 제목 줄(header.ait-head)을 끌어 옮깁니다 */
+.ait-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--accent-soft); }
+.ait-row-text { font-size: 13px; line-height: 1.45; }
+.ait-row-text .muted { display: block; font-size: 12px; }
+.ait-row-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+
+dialog.ait-sheet { width: min(520px, calc(100vw - 16px)); max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow: auto; overscroll-behavior: contain; padding: 0; }
+.ait-sheet [hidden] { display: none !important; }
+/* 제목 줄: 안쪽이 길어 굴려도 위에 붙어 있고, ✕ 는 손가락으로 누르기 쉬운 크기 */
+.ait-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.ait-title { flex: 1; min-width: 0; font-size: 15.5px; }
+.ait-x { flex: none; width: 44px; height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: 18px; cursor: pointer; }
+.ait-x:hover, .ait-x:focus-visible { background: var(--accent-soft); color: var(--text); }
+.ait-body { padding: 16px 18px; display: grid; gap: 10px; }
+.ait-lead, .ait-say { margin: 0; font-size: 13.5px; line-height: 1.5; }
+.ait-warn { margin: 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--danger) 10%, transparent); font-size: 13px; line-height: 1.45; }
+.ait-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; }
+.ait-steps li { flex: 1; text-align: center; padding: 5px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+.ait-steps li.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.ait-steps li.done { border-color: var(--ok); color: var(--ok); }
+/* QR 은 늘 흰 바탕에 검은 무늬 (어두운 화면에서도 카메라가 읽게) */
+.ait-qr { margin: 0 auto; width: min(66vw, 250px); background: #fff; border-radius: 8px; line-height: 0; }
+.ait-qr.big { width: min(78vw, 400px); }
+.ait-qr svg { width: 100%; height: auto; display: block; }
+.ait-what { font-size: 12.5px; }
+.ait-what .ait-sum { margin-top: 4px; }
+.ait-timer { margin: 0; font-size: 12.5px; color: var(--muted); }
+.ait-status { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); font-size: 13px; line-height: 1.45; }
+.ait-status.err { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.ait-status:empty { display: none; }
+.ait-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.ait-chips span { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+.ait-chips span.ok { border-color: var(--ok); color: var(--ok); font-weight: 600; }
+.ait-cam { position: relative; width: 100%; max-width: 420px; margin: 0 auto; aspect-ratio: 1; max-height: 50vh; background: #111; border-radius: 12px; overflow: hidden; }
+.ait-cam video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ait-aim { position: absolute; inset: 12%; border: 3px solid rgba(255, 255, 255, 0.85); border-radius: 14px; box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.22); pointer-events: none; }
+.ait-sum { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.ait-sum .muted { font-size: 12.5px; }
+.ait-main { font-size: 11.5px; font-weight: 600; color: var(--ok); margin-left: 4px; }
+.ait-bottom { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+
+@media (max-width: 700px) {
+  .ait-body { padding: 14px; }
+  .ait-bottom .btn { flex: 1 1 0; min-height: 44px; }
+  .ait-row-btns { width: 100%; }
+  .ait-row-btns .btn { flex: 1 1 0; min-height: 40px; }
+}
