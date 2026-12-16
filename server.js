@@ -50,6 +50,7 @@ import { apiRequestAllowed } from './lib/access.js';
 import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, STOP_HEADER, STOP_ID_RE, projectMismatch, encodeProjectName } from './public/project-guard.js';
 import { createTraining } from './lib/training.js'; // [연수 모드] 연수 뒤 지울 줄
 import { Updater } from './lib/updater.js';
+import { makeBackup, restoreApps, backupFileName } from './lib/backup.js';
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
 import { buildFeatureMap, relatedRegions, regionLinksText, linkShapesText, mapText } from './lib/feature-map.js';
@@ -835,6 +836,34 @@ app.delete('/api/projects/:name', wrap(async (req, res) => {
     await openProject(rest[0] || 'my-app');
   }
   res.json({ ok: true, current: path.basename(project.root) });
+}));
+
+// ── 📦 앱을 파일 하나로 저장(백업)·불러오기 (lib/backup.js) ──
+// 웹판은 앱이 그 브라우저 저장 공간에만 있어서 꼭 필요하고, 설치판↔웹판·다른 컴퓨터로 옮길 때도 씁니다.
+// 지금 열린 앱과 상관없는 일이라 창 지킴이가 막지 않습니다 (public/project-guard.js 의 FREE_ROUTES).
+function sendBackup(res, data, file) {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="webapp-backup.json"; filename*=UTF-8''${encodeURIComponent(file)}`);
+  res.send(JSON.stringify(data));
+}
+app.get('/api/projects/:name/backup', wrap(async (req, res) => {
+  const name = String(req.params.name || '');
+  if (!(await listProjects()).includes(name)) throw new Error('없는 앱이에요');
+  const data = await makeBackup({ projectsDir: PROJECTS_DIR, names: [name] });
+  logger.event('project-backup', { name, files: Object.keys(data.apps[0].files).length });
+  sendBackup(res, data, backupFileName(data.apps[0].title || name));
+}));
+app.get('/api/backup', wrap(async (req, res) => {
+  const names = await listProjects();
+  if (!names.length) throw new Error('저장할 앱이 없어요');
+  const data = await makeBackup({ projectsDir: PROJECTS_DIR, names });
+  logger.event('project-backup', { all: true, count: names.length });
+  sendBackup(res, data, backupFileName(`웹앱제작기 앱 ${names.length}개`));
+}));
+app.post('/api/projects/restore', wrap(async (req, res) => {
+  const restored = await restoreApps({ projectsDir: PROJECTS_DIR, data: req.body?.backup, existing: await listProjects() });
+  logger.event('project-restore', { count: restored.length });
+  res.json({ ok: true, restored });
 }));
 
 // ── 3대 세션 (통합 · 다중 영역별 · 검증) ──

@@ -49,4 +49,10 @@ export function createHash(alg) {
   };
 }
 export const webcrypto = globalThis.crypto;
-export default { randomBytes, randomUUID, timingSafeEqual, createHash, webcrypto };
+// 웹판에 없는 것(설치판 새 판 받기의 암호 풀기 등): 불러오기만으로는 멈추지 않고, 부르면 알린다
+const notHere = (name) => () => { throw new Error(`웹 버전 제작기에서는 쓸 수 없는 기능이에요 (${name})`); };
+export const pbkdf2 = (...a) => { const cb = a.find((x) => typeof x === 'function'); setTimeout(() => cb?.(new Error('웹 버전 제작기에서는 쓸 수 없는 기능이에요 (pbkdf2)')), 0); };
+export const createDecipheriv = notHere('createDecipheriv');
+export const createCipheriv = notHere('createCipheriv');
+export const createHmac = notHere('createHmac');
+export default { randomBytes, randomUUID, timingSafeEqual, createHash, webcrypto, pbkdf2, createDecipheriv, createCipheriv, createHmac };

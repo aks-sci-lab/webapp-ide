@@ -76,6 +76,10 @@ export class EngineResponse extends EventEmitter {
   attachment(name) { this.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name || '')}`); return this; }
 }
 
+const listening = new Map();
+// 엔진(server.js)이 열려고 한 포트 → 그 앱 (일꾼 입구 worker.js 가 요청을 어느 앱에 넘길지 고를 때 씀)
+export const listeningApps = () => listening;
+
 function makeApp() {
   const stack = [];
   const add = (method, path, fns, end) => {
@@ -90,11 +94,14 @@ function makeApp() {
   app.disable = () => app;
   app.enable = () => app;
   app.locals = {};
+  // 진짜로 포트를 열지는 않고, 어느 포트로 열려고 했는지만 적어 둔다 (본 서버 5180 · 미리보기 5181 을 이것으로 알아봄)
   app.listen = (...a) => {
     const s = new EventEmitter();
+    const port = Number(a[0]) || 0;
     s.close = (cb) => { cb?.(); return s; };
-    s.address = () => ({ port: 0 });
+    s.address = () => ({ port, address: '127.0.0.1' });
     s.closeAllConnections = () => {};
+    if (port && !listening.has(port)) listening.set(port, app);
     const cb = a.find((x) => typeof x === 'function');
     if (cb) setTimeout(cb, 0);
     return s;
@@ -165,7 +172,7 @@ export function makeRequest({ method = 'GET', url, headers = {}, body }) {
   return req;
 }
 
-export default function express() { const a = makeApp(); (globalThis.__engineApps ||= []).push(a); return a; }
+export default function express() { return makeApp(); }
 express.json = () => (req, res, next) => next();
 express.urlencoded = () => (req, res, next) => next();
 express.static = () => (req, res, next) => next();

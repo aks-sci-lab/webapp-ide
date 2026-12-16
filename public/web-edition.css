@@ -1,0 +1,45 @@
+/* 🌐 웹판 제작기만 쓰는 화면 조각 (public/web-edition.js): 여는 중 · 다른 탭에서 쓰는 중 · 아래에서 올라오는 알림 */
+.we-cover {
+  position: fixed; inset: 0; z-index: 2147483000;
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: var(--bg, #f6f7f9); color: var(--text, #1f2430);
+  font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
+}
+.we-card {
+  max-width: 420px; width: 100%; text-align: center;
+  background: var(--panel, #fff); border: 1px solid var(--line, #e3e6eb); border-radius: 16px;
+  padding: 24px 20px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+}
+.we-card h2 { margin: 0 0 8px; font-size: 19px; }
+.we-card p { margin: 8px 0; }
+.we-small { color: var(--muted, #7a8291); font-size: 13px; }
+.we-spin {
+  width: 34px; height: 34px; margin: 4px auto 10px; border-radius: 50%;
+  border: 3px solid var(--accent-soft, #ecebff); border-top-color: var(--accent, #5b5bd6);
+  animation: we-spin 0.9s linear infinite;
+}
+@keyframes we-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .we-spin { animation: none; } }
+
+.we-btn {
+  font: inherit; font-size: 15px; min-height: 44px; padding: 8px 18px; margin: 6px 4px 0;
+  border-radius: 10px; border: 1px solid var(--line, #e3e6eb);
+  background: var(--panel, #fff); color: var(--text, #1f2430); cursor: pointer;
+}
+.we-btn.primary { background: var(--accent, #5b5bd6); border-color: var(--accent, #5b5bd6); color: #fff; }
+.we-btn:disabled { opacity: 0.6; cursor: default; }
+
+/* 아래에서 올라오는 알림 쪽지: 휴대폰에서도 엄지로 누르기 쉽게 화면 아래, 단추는 크게 */
+.we-sheet {
+  position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  z-index: 2147482000; width: min(560px, calc(100vw - 20px));
+  background: var(--panel, #fff); color: var(--text, #1f2430);
+  border: 1px solid var(--line, #e3e6eb); border-radius: 14px; padding: 12px 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
+  animation: we-up 0.18s ease-out;
+}
+@keyframes we-up { from { transform: translate(-50%, 16px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .we-sheet { animation: none; } }
+.we-sheet-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.we-sheet-actions .we-btn { margin: 0; min-height: 40px; font-size: 14px; }

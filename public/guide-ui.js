@@ -1088,7 +1088,7 @@ export function updateStartCard() {
   let card = col.querySelector('.gd-start');
   const sheetOpen = Boolean(sheet && !sheet.hidden);
   // 칸 모양만 있고 아직 하나도 만들지 않은 앱(＋ 새 앱에서 처음 화면 모양을 고른 것): 빈 미리보기만 보여 다음에 할 일을 몰랐다 (2026-12-15 MCP 전체 검사)
-  const shapeOnly = !sheetOpen && !window.__WEB_STANDALONE__ && hooks.hasRegions?.() && hooks.hasAnyCode && !hooks.hasAnyCode()
+  const shapeOnly = !sheetOpen && hooks.hasRegions?.() && hooks.hasAnyCode && !hooks.hasAnyCode()
     && !G.building && !hooks.interrupted?.() && !hooks.busy?.();
   const show = (!hooks.hasRegions?.() && !sheetOpen) || shapeOnly;
   if (!show) { if (card) card.hidden = true; return; }

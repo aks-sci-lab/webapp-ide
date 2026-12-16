@@ -9,6 +9,7 @@ import { renderVerifyReport, buildVerifyFixPrompt, buildVerifyFailureBriefing, c
 import { extractFailingRegions, softenRepeatedFindings, codeSig, renderSessionBar, renderVerifySessionPanel } from './session-panel.js';
 import { renderWorkflowPanel, WORKLOAD_EXAMPLES } from './workflow-panel.js';
 import { renderProjectHub } from './project-hub.js';
+import { backupBarHtml, handleHubBackupClick, saveAppBackup } from './backup-ui.js';
 import { LAYOUT_PRESETS, applyLayoutPreset, findSwapTarget, swapRegionGeometry, findSplitters, applySplitterMove } from './layout-magic.js';
 import { classifySmartRequest } from './smart-router.js';
 import { $, api, esc, toast, clientLog, setToastContext, dialog, confirmBox, promptBox } from './ui-core.js';
@@ -4799,7 +4800,7 @@ $('#btnProjectHub')?.addEventListener('click', async () => {
     const box = $('#hubBody');
     if (!box) return;
     const details = data.details?.length ? data.details : (data.list || []).map((name) => ({ name, title: name, regionsCount: 0, grid: { cols: 12, rows: 12 }, regions: [], workflowStep: 1 }));
-    box.innerHTML = renderProjectHub({ current: data.current, details, query, esc });
+    box.innerHTML = renderProjectHub({ current: data.current, details, query, esc, top: backupBarHtml() });
   };
 
   $('#hubBody').addEventListener('input', (ev) => {
@@ -4815,6 +4816,8 @@ $('#btnProjectHub')?.addEventListener('click', async () => {
   $('#hubBody').addEventListener('click', async (ev) => {
     const b = ev.target.closest('button');
     if (!b) return;
+    // 📦 파일로 저장·불러오기 (public/backup-ui.js)
+    if (await handleHubBackupClick(b, { after: async () => { data = await api('GET', '/api/projects'); draw(); renderProjects(); } })) return;
     if (b.id === 'hubNewProj') {
       $('#dlg').close();
       return $('#btnNewProject')?.click();
@@ -4865,11 +4868,12 @@ $('#btnManageProject')?.addEventListener('click', async () => {
   const curName = $('#projectSel').value;
   const appTitle = String(state.layout?.name || '').trim() || curName;
   const pending = dialog(`이 앱 관리 — ${appTitle}`, `
-    <p class="muted small-note">지금 열린 앱(<b>${esc(appTitle)}</b>)을 저장하거나, 이름을 바꾸고, 복사본을 만들거나, 처음 상태로 되돌리거나, 지울 수 있어요.</p>
+    <p class="muted small-note">지금 열린 앱(<b>${esc(appTitle)}</b>)을 저장하거나, 이름을 바꾸고, 복사본을 만들거나, 파일 하나로 저장하거나, 처음 상태로 되돌리거나, 지울 수 있어요.</p>
     <div class="actions" style="flex-wrap:wrap">
       <button type="button" class="btn primary" id="pmSaveNow">💾 지금 모두 저장</button>
       <button type="button" class="btn" id="pmRename">✏️ 이름 바꾸기</button>
       <button type="button" class="btn" id="pmClone">📄 복사본 만들기</button>
+      <button type="button" class="btn" id="pmBackup" title="다른 컴퓨터·브라우저로 옮기거나 남겨 둘 때">📦 파일로 저장 (백업)</button>
       <button type="button" class="btn" id="pmReset">🧹 처음 상태로 되돌리기</button>
       <button type="button" class="btn danger" id="pmDelete">🗑 이 앱 지우기 (휴지통으로)</button>
     </div>`, '닫기');
@@ -4883,6 +4887,7 @@ $('#btnManageProject')?.addEventListener('click', async () => {
       toast(`${josa(`"${appTitle}"`, '을/를')} 저장했어요`);
     } catch (e) { toast(e.message, true); }
   });
+  $('#pmBackup')?.addEventListener('click', () => saveAppBackup(curName, appTitle));
   $('#pmReset')?.addEventListener('click', async () => {
     $('#dlg').close();
     if (!(await confirmBox(`"${appTitle}" 앱의 칸 배치와 요청을 처음 상태로 되돌릴까요?\n(되돌리기 전 모습은 🕘 스냅샷에 저절로 남아요)`, '처음 상태로'))) return;
@@ -5401,7 +5406,7 @@ $('#btnSettings').addEventListener('click', async () => {
       <input type="number" id="setHistory" min="0" max="20" value="${s.historyCount ?? 8}" style="width:60px"><span class="muted">개까지 함께 보냄 (0 = 안 보냄)</span></label>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="setLogging" ${s.logging !== false ? 'checked' : ''}>
       작업·AI 로그 남기기 <span class="muted">(📜 로그, 보관</span><input type="number" id="setLogDays" min="1" max="365" value="${s.logKeepDays || 30}" style="width:60px"><span class="muted">일)</span></label>
-    <p class="muted">${window.__WEB_STANDALONE__ ? '키는 이 브라우저의 저장 공간에만 저장됩니다. 다른 기기나 다른 브라우저에서는 다시 넣어야 해요.' : `키는 이 컴퓨터의 설정 파일(<span class="mono">${esc(s.settingsPath || 'settings.json')}</span>)에만 저장되고 로그에는 남지 않습니다.`}<br>프로젝트 폴더: <span class="mono">${esc(s.projectDir)}</span></p>`);
+    <p class="muted">${window.__WEB_STANDALONE__ ? '키는 이 브라우저의 저장 공간에만 저장됩니다. 다른 기기나 다른 브라우저에서는 다시 넣어야 해요.' : `키는 이 컴퓨터의 설정 파일(<span class="mono">${esc(s.settingsPath || 'settings.json')}</span>)에만 저장되고 로그에는 남지 않습니다.`}<br>${window.__WEB_STANDALONE__ ? '만든 앱은 이 브라우저 저장 공간에 있어요. 브라우저 기록을 지우면 함께 지워지니 가끔 🗂 프로젝트 → "💾 모두 파일로 저장"으로 백업해 두세요.' : `프로젝트 폴더: <span class="mono">${esc(s.projectDir)}</span>`}</p>`);
 
   const showSection = () => {
     const p = $('#setProvider').value;
@@ -5906,7 +5911,6 @@ function applyChatMemory(mem) {
   renderLivePanel();
 }
 async function loadChatMemory() {
-  if (window.__WEB_STANDALONE__) return;
   try {
     const mem = await api('GET', '/api/chat/memory');
     applyChatMemory(mem);
@@ -6035,7 +6039,7 @@ function pushLiveActivity(kind, text, extra = {}) {
   liveActivities.push({ kind, ts, text, ...extra });
   if (liveActivities.length > 50) liveActivities.shift();
   renderLivePanel();
-  if (!extra.skipPersist && !window.__WEB_STANDALONE__) {
+  if (!extra.skipPersist) {
     const screen = state.activeScreenId || '';
     api('POST', '/api/chat/memory', {
       kind,
@@ -6793,7 +6797,7 @@ $('#btnPreviewPromptCopy')?.addEventListener('click', async () => {
 const isAppFile = (f) => /^(?:layout\.json|skills\.json|regions\/[^/]+\/(?:view\.html|style\.css|script\.js)|shared\/|module-overrides\/)/.test(String(f || ''));
 let liveWatchSrc = null;
 function startLiveWatch() {
-  if (window.__WEB_STANDALONE__ || typeof EventSource === 'undefined') return;
+  if (typeof EventSource === 'undefined') return;
   try { liveWatchSrc?.close(); } catch {}
   liveWatchSrc = new EventSource('/api/watch');
   liveWatchSrc.onmessage = async (ev) => {
@@ -6992,7 +6996,7 @@ async function boot() {
   state.activeScreenId = activeScreenOf(state.layout).id;
   await Promise.all([...allRegions().map((r) => loadRegion(r.id)), refreshSessions(), loadChatMemory()]);
   // 만들다가 멈춘 앱인지 알 수 있게 제작 흐름 상태를 먼저 읽어 둔다 (안내 카드는 renderAll 이 그림)
-  if (!proj.loaded && !window.__WEB_STANDALONE__) proj.wf = await api('GET', '/api/workflow').catch(() => proj.wf);
+  if (!proj.loaded) proj.wf = await api('GET', '/api/workflow').catch(() => proj.wf);
   wfReady = true;
   // 화면 뼈대: 영역 안에 실제로 보일 부품을 그리고 끌어 놓는다 (skeleton-ui.js)
   initSkeletonUi({
