@@ -1,7 +1,8 @@
-// 🧠 큰 AI 에게 통째로 맡기기: 아래에서 올라오는 시트 하나 (서버 쪽: lib/agent-mode.js · /api/agent/*)
+// 🧠 큰 AI 에게 통째로 맡기기: 가운데 뜨는 창 하나 (제목 줄을 끌어 옮김 · 서버 쪽: lib/agent-mode.js · /api/agent/*)
 // 입구: 위 막대 #btnAgent (쉬운 모드에서는 ⋯ 더 보기 카드). 무엇을 더 좋게 할지 적거나 보기를 누르고 [맡기기] →
 // 진행 줄이 흐르고 → 바뀐 곳 목록 + ↩ 되돌리기 (시작 전 자동 저장으로)
 import { $, esc, toast } from './ui-core.js';
+import { movable, recenter } from './float-win.js';
 
 export const AGENT_EXAMPLES = [
   '요청서에 있는 기능을 모두 갖추고 휴대폰에서 보기 좋게 다듬어 줘',
@@ -16,7 +17,7 @@ let busy = false;
 function sheetHtml() {
   return `<div class="agent-scrim"></div>
   <div class="agent-sheet" role="dialog" aria-label="큰 AI 에게 통째로 맡기기">
-    <div class="agent-grab"></div>
+    <div class="agent-grab" title="끌어서 옮기기 · 두 번 누르면 가운데로"></div>
     <div class="agent-head"><b>🧠 큰 AI 에게 통째로 맡기기</b><button type="button" class="btn tiny ghost" data-agent-close>닫기</button></div>
     <div class="agent-body"></div>
   </div>`;
@@ -129,6 +130,7 @@ function close() {
 
 export async function openAgent() {
   if (!root) return;
+  if (!root.classList.contains('on')) recenter(root.querySelector('.agent-sheet'));
   root.classList.add('on');
   if (busy) return; // 일하는 중이면 진행 화면을 그대로 보여 줌
   const body = root.querySelector('.agent-body');
@@ -151,6 +153,7 @@ export function initAgent(h = {}) {
   root.className = 'agent-root';
   root.innerHTML = sheetHtml();
   document.body.append(root);
+  movable(root.querySelector('.agent-sheet'), '.agent-grab, .agent-head'); // 제목 줄을 끌어 옮기기
   $('#btnAgent')?.addEventListener('click', () => openAgent());
   root.addEventListener('click', (ev) => {
     if (ev.target.closest('.agent-scrim, [data-agent-close]')) return close();
@@ -162,7 +165,4 @@ export function initAgent(h = {}) {
     if (u) return undo(u.dataset.agentUndo);
   });
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && root.classList.contains('on')) close(); });
-  let y0 = null;
-  root.querySelector('.agent-grab').addEventListener('pointerdown', (ev) => { y0 = ev.clientY; });
-  window.addEventListener('pointerup', (ev) => { if (y0 !== null && ev.clientY - y0 > 50) close(); y0 = null; });
 }

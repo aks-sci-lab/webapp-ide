@@ -115,7 +115,7 @@ test('앱(진짜 브라우저): 학생 둘이 내면 칠판 화면에 모이고,
     const [s1, s2, tv] = [await open(), await open(), await open()];
     const url = `http://127.0.0.1:${port}`;
 
-    // 학생 1: 수업 코드가 없으면 아래에서 창이 올라온다. 틀린 코드는 안내, 맞는 코드는 연결
+    // 학생 1: 수업 코드가 없으면 화면 가운데 창이 뜬다. 틀린 코드는 안내, 맞는 코드는 연결
     assert.equal(await s1.evaluate(() => app.board.via()), '');
     const sending = s1.evaluate(() => app.board.send('results', { 평균: 3.2 }, { who: '1모둠' }).then((x) => x, (e) => ({ error: e.message })));
     await s1.waitForSelector('dialog.ide-board-dlg[open] input');

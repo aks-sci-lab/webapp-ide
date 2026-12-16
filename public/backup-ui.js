@@ -99,7 +99,7 @@ export function backupBarHtml() {
 // 앱 목록 안 단추를 눌렀을 때: 처리했으면 true. after(restored) 는 불러온 뒤 목록을 다시 그리게
 export async function handleHubBackupClick(b, { after } = {}) {
   if (b.id === 'hubBackupAll') { await saveAllBackup(); return true; }
-  // ☁️ 구글 드라이브: 아래에서 올라오는 창 하나에서 저장·목록·불러오기 (public/drive-backup-ui.js)
+  // ☁️ 구글 드라이브: 가운데 뜨는 창 하나에서 저장·목록·불러오기 (public/drive-backup-ui.js)
   if (b.id === 'hubDrive') { openDriveSheet({ after, onSaved: rememberBackup }); return true; }
   if (b.dataset.hubBackup) { await saveAppBackup(b.dataset.hubBackup, b.dataset.hubTitle || b.dataset.hubBackup); return true; }
   if (b.id === 'hubRestore') {

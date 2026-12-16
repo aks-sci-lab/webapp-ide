@@ -505,7 +505,7 @@ test('서버 /api/update: 확인 → 받기 → 다음에 켤 때, 리눅스에�
 
 const chromium = await findChromium();
 
-test('화면: 새 판을 받아 두면 아래에서 올라오는 창이 한 번 뜨고, 🆕 알약·⚙ 설정으로 다시 열고, "지금 바꾸기" 뒤 새 판이 켜지면 다시 읽는다', { timeout: 120000 }, async (t) => {
+test('화면: 새 판을 받아 두면 화면 가운데 창이 한 번 뜨고, 🆕 알약·⚙ 설정으로 다시 열고, "지금 바꾸기" 뒤 새 판이 켜지면 다시 읽는다', { timeout: 120000 }, async (t) => {
   if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
   const { page: fake, srv } = await updateSetup();
   const shots = process.env.UPDATE_SHOTS || '';
@@ -534,7 +534,8 @@ test('화면: 새 판을 받아 두면 아래에서 올라오는 창이 한 번 
       assert.doesNotMatch(text, /#58|옛 고침/);
       assert.match(text, /윈도우에 설치한 제작기에서만 바꿀 수 있어요/, '리눅스 서버라 지금 바꾸기 대신 까닭');
       const box = await sheet.boundingBox();
-      assert.ok(box.width <= vp.width + 1 && box.y + box.height <= vp.height + 1, `${vp.tag}: 시트가 화면 안에`);
+      assert.ok(box.width <= vp.width + 1 && box.y + box.height <= vp.height + 1, `${vp.tag}: 창이 화면 안에`);
+      assert.ok(Math.abs(box.x + box.width / 2 - vp.width / 2) <= 2 && Math.abs(box.y + box.height / 2 - vp.height / 2) <= 2, `${vp.tag}: 창이 화면 가운데 (휴대폰도 아래에 붙지 않음)`);
       if (shots) await page.screenshot({ path: path.join(shots, `${vp.tag}-1-리눅스서버.png`) });
       assert.equal(await page.locator('#updatePill').isHidden(), false, '알약도 보인다');
 

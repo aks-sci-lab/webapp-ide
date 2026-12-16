@@ -91,13 +91,27 @@ test('끊겼을 때 보관 → 새로고침해도 남음 → 연결되면 들어
     assert.deepEqual(await page.evaluate(() => app.outbox.list().map((x) => x.label)), ['2모둠 결과', '3모둠 결과']);
     await page.locator('#__ideOutbox').waitFor({ state: 'visible' });
 
-    // 시트: 알림을 누르면 아래에서 올라오는 목록
+    // 창: 알림을 누르면 화면 가운데 뜨는 목록 (아래에 붙지 않음, 제목 줄을 끌어 옮김 — 주인 말 2026-12-16)
     await page.locator('#__ideOutbox').click();
     const sheet = page.locator('#__ideOutboxSheet');
     await sheet.waitFor({ state: 'visible' });
     assert.equal(await sheet.locator('li').count(), 2);
     assert.match(await sheet.textContent(), /이 기기에 그대로 저장/);
+    await page.waitForTimeout(250); // 열리는 움직임
+    const card = sheet.locator('.ob-card');
+    const c0 = await card.boundingBox();
+    const vp = page.viewportSize();
+    assert.ok(Math.abs(c0.y + c0.height / 2 - vp.height / 2) <= 2, `세로 가운데 (${Math.round(c0.y)}+${Math.round(c0.height)} / ${vp.height})`);
+    const h = await sheet.locator('h3').boundingBox();
+    await page.mouse.move(h.x + 10, h.y + h.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(h.x - 30, h.y + h.height / 2 + 60, { steps: 5 });
+    await page.mouse.up();
+    const c1 = await card.boundingBox();
+    assert.ok(Math.abs(c1.x - (c0.x - 40)) <= 2 && Math.abs(c1.y - (c0.y + 60)) <= 2, `제목을 끌면 창이 따라온다 (${Math.round(c1.x - c0.x)}, ${Math.round(c1.y - c0.y)})`);
+    assert.ok(await sheet.isVisible(), '끌어도 닫히지 않는다');
     await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'detached' });
 
     // 연결이 돌아오면(online) 저절로 차례대로 보냄
     await page.evaluate(() => { sessionStorage.setItem('net', 'on'); dispatchEvent(new Event('online')); });
