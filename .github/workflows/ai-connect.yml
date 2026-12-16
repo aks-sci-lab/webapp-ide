@@ -84,7 +84,7 @@ jobs:
             echo
             echo "인터넷 주소로 쓰는 웹앱제작기(웹 버전)가 이 컴퓨터에 로그인한 구독 AI(Claude Code · Codex · Gemini CLI)를 쓰게 이어 주는 작은 프로그램입니다."
             echo
-            echo "- 🪟 윈도우: 아래 Assets 의 \`WebappIDE-ai-connect.exe\` 를 받아 설치 → 바탕화면의 **AI 연결 켜기** → 웹앱제작기 ⚙ 설정 → 💻 내 컴퓨터 AI → **연결하기**"
+            echo "- 🪟 윈도우: 아래 Assets 의 \`WebappIDE-ai-connect.exe\` 를 받아 설치 (파란 창 \"Windows의 PC 보호\"가 뜨면 **추가 정보** → **실행**) → 바탕화면의 **AI 연결 켜기** → 웹앱제작기 ⚙ 설정 → 💻 내 컴퓨터 AI → **연결하기**"
             echo "- 🍎 맥·리눅스: 웹앱제작기 ⚙ 설정 → 💻 내 컴퓨터 AI 에서 파일 하나(\`webapp-ide-ai-connect.mjs\`)를 받아 \`node webapp-ide-ai-connect.mjs --open\`"
             echo "- 설치한 웹앱제작기(설치판)를 쓰시면 필요 없습니다 (이미 들어 있어요)."
             echo "- 이 컴퓨터 안(127.0.0.1)에서만 열리고, AI 는 대화만 합니다 (파일·명령·웹 도구 꺼짐)."

@@ -180,7 +180,7 @@ export function mountBridgeLink(box, { getPreset = () => '', setPreset = () => {
     if (b) {
       const what = b.dataset.bl;
       if (what === 'phone-anyway') { phoneHold = false; draw(); load({ login: true }); return; }
-      if (what === 'download') { note = { t: '받은 파일을 열어 설치한 뒤, 바탕화면의 "AI 연결 켜기"를 눌러 주세요. 켜지면 여기가 저절로 바뀌어요.' }; startPoll(); setTimeout(draw, 0); return; }
+      if (what === 'download') { note = { t: '받은 파일을 열어 설치해 주세요. 파란 창 "Windows의 PC 보호"가 뜨면 [추가 정보] → [실행]을 누르세요 (서명 없는 파일이라 뜨는 창이에요). 설치한 뒤 바탕화면의 "AI 연결 켜기"를 누르면 여기가 저절로 바뀌어요.' }; startPoll(); setTimeout(draw, 0); return; }
       if (what === 'find') { busy = 'find'; draw(); await load({ login: true }); busy = ''; draw(); if (!st.running) startPoll(); return; }
       if (what === 'pair') { openPair(); return; }
       if (what === 'unpair') {
