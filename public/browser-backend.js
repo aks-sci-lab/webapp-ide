@@ -571,6 +571,7 @@ const WEB_EDITION_MISSING = [
   ['/api/share', '📲 학생에게 나눠 주기'],
   ['/api/teacher-lock', '🧑‍🏫 선생님 화면 잠금'],
   ['/api/training', '🎓 연수 모드'],
+  ['/api/update', '🆕 제작기 새 판 받기', '웹 버전은 열 때마다 저절로 새 판이에요.'],
   ['/api/field-errors', '🐞 실사용 오류 모아 보기'],
   ['/api/import', '📥 기존 HTML 가져오기'],
   ['/api/export/', '📦 내보내기의 이 부분(호환성 점검·폴더 고르기·실행 파일 만들기)'],

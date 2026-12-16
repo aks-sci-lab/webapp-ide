@@ -9,6 +9,12 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 STAMP="$(date +%Y%m%d)"
+# 🆕 새 판(업데이트)용 판 정보 (lib/updater.js): 릴리스 흐름이 RELEASE_TAG(v0.1.0-20261216-0930 모양)와 UPDATE_CHANNEL(training 연수용 | dist 배포용)을 준다.
+# 갈래 없이 직접 만든 설치 파일은 새 판을 찾지 않는다 (UPDATE_CHANNEL=training 처럼 직접 줄 수는 있음)
+TAG="${RELEASE_TAG:-v$VERSION-$(TZ=Asia/Seoul date +%Y%m%d-%H%M)}"
+CHANNEL="${UPDATE_CHANNEL:-}"
+[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}-[0-9]{4}$ ]] || { echo "판 이름 모양이 틀렸어요: $TAG (v0.1.0-20261216-0930 모양)" >&2; exit 2; }
+case "$CHANNEL" in ""|training|dist) ;; *) echo "UPDATE_CHANNEL 은 training 또는 dist 여야 해요: $CHANNEL" >&2; exit 2 ;; esac
 mkdir -p "$OUT"
 
 # 1) 윈도우용 Node (공식 zip, SHA256 확인)
@@ -27,6 +33,10 @@ git -C "$ROOT" archive HEAD server.js package.json package-lock.json README.md l
 (cd "$STAGE" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error)
 rm -f "$STAGE/package-lock.json"
 
+# 판 정보: 이 판의 이름·갈래·커밋 (제작기가 새 판을 찾을 때 씀. 받은 사람 컴퓨터의 다른 정보는 들어 있지 않음)
+TAG="$TAG" CHANNEL="$CHANNEL" COMMIT="$(git -C "$ROOT" rev-parse HEAD)" COMMIT_DATE="$(git -C "$ROOT" log -1 --format=%cI HEAD)" \
+  node -e 'const e = process.env; require("fs").writeFileSync(process.argv[1], JSON.stringify({ tag: e.TAG, channel: e.CHANNEL, commit: e.COMMIT, commitDate: e.COMMIT_DATE, builtAt: new Date().toISOString() }, null, 2) + "\n")' "$STAGE/build-info.json"
+
 # 3) 실행·끄기 스크립트 (VBScript 는 한글을 위해 UTF-16), 아이콘
 iconv -f UTF-8 -t UTF-16 "$ROOT/installer/launcher.vbs" > "$STAGE/웹앱제작기 실행.vbs"
 cp "$ROOT/웹앱제작기 종료.vbs" "$STAGE/웹앱제작기 종료.vbs"
@@ -36,6 +46,6 @@ rm -f "$STAGE/app.png"
 # 4) 설치 파일
 OUTFILE="$OUT/웹앱제작기-설치-$VERSION-$STAMP.exe"
 LANG=C.UTF-8 LC_ALL=C.UTF-8 makensis -V2 -INPUTCHARSET UTF8 \
-  -DSTAGE="$STAGE" -DVERSION="$VERSION ($STAMP)" -DVIVERSION="$VERSION.0" -DOUTFILE="$OUTFILE" \
+  -DSTAGE="$STAGE" -DVERSION="$TAG" -DVIVERSION="$VERSION.0" -DOUTFILE="$OUTFILE" \
   "$ROOT/installer/webapp-ide.nsi"
 echo "$OUTFILE"

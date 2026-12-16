@@ -1,7 +1,7 @@
 import { looseJson } from './lib/loose-json.js';
 import express from 'express';
 import fs from 'node:fs/promises';
-import { watch as fsWatch, statSync } from 'node:fs';
+import { watch as fsWatch, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Project, FILES, PROJECT_RE, ID_RE } from './lib/project.js';
@@ -49,6 +49,7 @@ import crypto from 'node:crypto';
 import { apiRequestAllowed } from './lib/access.js';
 import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, STOP_HEADER, STOP_ID_RE, projectMismatch, encodeProjectName } from './public/project-guard.js';
 import { createTraining } from './lib/training.js'; // [연수 모드] 연수 뒤 지울 줄
+import { Updater } from './lib/updater.js';
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
 import { buildFeatureMap, relatedRegions, regionLinksText, linkShapesText, mapText } from './lib/feature-map.js';
@@ -170,8 +171,22 @@ app.use('/api', (req, res, next) => {
   // opened = 이 요청이 시작될 때 열려 있던 프로젝트. AI 가 답하는 사이 다른 프로젝트가 열리면 그 답을 저장하지 않는다
   const stop = new AbortController();
   watchStop(String(req.headers[STOP_HEADER] || ''), stop, res);
+  noteWorking(req, res);
   requestContext.run({ via, project: projectName, signal: stop.signal, opened: project, res }, next);
 });
+
+// 🆕 아직 답을 다 만들지 않은 쓰기 요청 (AI 작업 등). 새 판으로 바꾸려고 제작기를 끄기 전에 본다 (lib/updater.js)
+// 연결이 끊겨도 서버는 하던 일을 끝내므로 "끊김"이 아니라 "답을 끝냈는지(writableEnded)"로 센다
+const working = new Set();
+function noteWorking(req, res) {
+  if (req.method === 'GET' || /^\/api\/(update|log|stop)(\/|$)/.test(req.originalUrl.split('?')[0])) return;
+  working.add(res);
+  res.on('finish', () => working.delete(res));
+}
+function workingCount() {
+  for (const r of working) if (r.writableEnded) working.delete(r);
+  return working.size;
+}
 
 // ⏹ 멈춤 이름표 → 그 이름표로 들어와 아직 일하고 있는 요청들. 이름표는 화면이 멈춤 신호마다 하나씩 만든다 (public/project-guard.js)
 const stoppable = new Map(); // 이름표 → Set<{ ctrl, res, at }>
@@ -277,6 +292,43 @@ async function saveSettings(s) {
 const training = createTraining({ file: path.resolve(process.env.TRAINING_PATH || path.join(path.dirname(SETTINGS_PATH), 'training.json')), port: PORT, hostMode: allowAnyHost, generate });
 await training.load();
 training.startTimer();
+
+// 🆕 새 판 받기 (윈도우 설치판): 설치 폴더의 build-info.json 에 갈래(연수용·배포용)가 적힌 판에서만 켜진다 (lib/updater.js)
+// 저장소에서 바로 켠 제작기·시험에는 build-info.json 이 없어서 바깥에 묻지 않는다. 시험은 IDE_BUILD_INFO·IDE_UPDATE_DIR·IDE_UPDATE_URL 로 가짜를 준다
+const LAUNCHER_PATH = path.join(here, '웹앱제작기 실행.vbs');
+const updater = new Updater({
+  infoFile: path.resolve(process.env.IDE_BUILD_INFO || path.join(here, 'build-info.json')),
+  dir: path.resolve(process.env.IDE_UPDATE_DIR || path.join(here, 'update')),
+  manifestUrl: process.env.IDE_UPDATE_URL || undefined,
+  launcher: LAUNCHER_PATH,
+  // 실행 스크립트가 제작기가 꺼지기를 기다렸다가 받아 둔 설치 파일을 /update 로 돌리고 다시 켠다 (제작기 자식이지만 제작기가 꺼져도 남음)
+  runLauncher: (args) => new Promise((resolve, reject) => {
+    const wscript = path.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'wscript.exe');
+    const child = spawn(wscript, ['//nologo', LAUNCHER_PATH, ...args], { cwd: here, detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolve(); });
+  }),
+  // 잠금 파일을 먼저 지우고 끈다 (설치 파일이 남은 잠금 파일의 번호로 다른 프로그램을 끄지 않게)
+  quit: () => {
+    try { unlinkSync(LOCK_PATH); } catch {}
+    process.exit(0);
+  },
+  busyReason: () => {
+    if (allowAnyHost) return '다른 기기에서 접속하게 켠 제작기예요. 지금 바꾸면 접속한 기기가 끊겨요. 끄고 다시 켤 때 바뀌어요.';
+    if (workingCount() || isAgentRunning()) return 'AI 가 아직 일하는 중이에요. 끝난 뒤에 다시 눌러 주세요.';
+    if (classRoom && !classRoom.closed) return '🧑‍🏫 교실 모드가 켜져 있어요. 수업이 끝나고 교실 모드를 끈 뒤에 바꿔 주세요.';
+    return '';
+  },
+  getSettings,
+  saveSettings: async (patch) => {
+    const s = await getSettings();
+    Object.assign(s, patch);
+    if (!s.updatePassword) delete s.updatePassword;
+    await saveSettings(s);
+  },
+  log: (kind, data) => logger.event(kind, data),
+});
+await updater.init();
 
 // ── 프로젝트 (projects/<이름>/ 하나가 앱 하나) ──
 let project;
@@ -608,6 +660,30 @@ app.post('/api/stop', wrap(async (req, res) => {
   const id = String(req.body?.id || '');
   if (!STOP_ID_RE.test(id)) return res.status(400).json({ error: '멈출 작업을 알 수 없어요' });
   res.json({ ok: true, stopped: stopById(id) });
+}));
+
+// 🆕 새 판(업데이트): 상태 보기 · 확인 · 받기 · 다음에 켤 때 바꾸기 · 지금 바꾸기 · 저절로 받기 켜고 끄기 (lib/updater.js, public/update-ui.js)
+// "지금 바꾸기"는 제작기를 끄므로 이 컴퓨터에서 연 화면만 (다른 기기 접속은 보기만)
+const localRequest = (req) => isLoopback(req) && LOCAL_HOSTS.includes(hostName(req));
+app.get('/api/update', wrap(async (req, res) => {
+  res.json(await updater.status({ local: localRequest(req) }));
+}));
+app.post('/api/update', wrap(async (req, res) => {
+  const action = String(req.body?.action || '');
+  const local = localRequest(req);
+  if (action === 'check') await updater.check();
+  else if (action === 'download') {
+    // 받기는 몇 분 걸릴 수 있어 기다리지 않고 답한다 (화면이 상태를 다시 읽어 얼마나 받았는지 보여 줌)
+    if (!local) throw new Error('제작기를 켠 컴퓨터에서 눌러 주세요.');
+    updater.download({ password: typeof req.body?.password === 'string' ? req.body.password : undefined }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 50));
+  } else if (action === 'later') await updater.later();
+  else if (action === 'apply') await updater.apply({ local });
+  else if (action === 'auto') {
+    if (!local) throw new Error('제작기를 켠 컴퓨터에서 바꿔 주세요.');
+    await updater.setAuto(Boolean(req.body?.on));
+  } else throw new Error('모르는 일이에요');
+  res.json(await updater.status({ local }));
 }));
 
 async function projectSummary(name) {
@@ -3789,7 +3865,9 @@ async function acquireSingleInstanceLock() {
     }
   } catch {}
   await fs.writeFile(LOCK_PATH, String(process.pid), 'utf8').catch(() => {});
-  const cleanup = () => { fs.unlink(LOCK_PATH).catch(() => {}); };
+  // 끝날 때는 바로(동기로) 지운다: 'exit' 에서는 비동기 일이 끝나지 않아 잠금 파일이 남고,
+  // 남은 번호를 윈도우가 다른 프로그램에 다시 주면 설치 파일·끄기 스크립트가 그 번호를 끌 수 있었다
+  const cleanup = () => { try { unlinkSync(LOCK_PATH); } catch {} };
   process.on('exit', cleanup);
   process.on('SIGINT', () => { cleanup(); process.exit(0); });
   process.on('SIGTERM', () => { cleanup(); process.exit(0); });
@@ -3828,3 +3906,5 @@ for (const [i, host] of HOSTS.entries()) {
     if (i === 0) process.exit(1);
   });
 }
+// 🆕 켜 둔 동안 새 판을 찾아 몰래 받아 둔다 (설치판에서만, ⚙ 설정의 🆕 새 판에서 끌 수 있음)
+updater.start();

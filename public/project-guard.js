@@ -37,6 +37,9 @@ const FREE_ROUTES = [
   ['POST', /^\/api\/import\/?$/],
   ['POST', /^\/api\/log\/?$/],
   ['POST', /^\/api\/stop\/?$/],
+  // 🆕 제작기 새 판은 열린 프로젝트와 상관없다 (lib/updater.js)
+  ['GET', /^\/api\/update\/?$/],
+  ['POST', /^\/api\/update\/?$/],
 ];
 
 // 서버용: 이 요청을 돌려보내야 하면 { yours, current }, 받아도 되면 null.

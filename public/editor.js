@@ -27,6 +27,7 @@ import { initAgent } from './agent-ui.js';
 import { appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError } from './chatflow.js';
 import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo } from './chatflow-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
+import { initUpdate, openUpdate } from './update-ui.js';
 import { screenIcon, audienceButtonHtml, toggleAudience, setTeacherPin, pinButtonHtml } from './teacher-ui.js';
 import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
@@ -5281,7 +5282,7 @@ $('#btnSettings').addEventListener('click', async () => {
   // 처음 켠 컴퓨터: 아무것도 연결하지 않았는데 "Google Gemini (키 없음)"이 골라져 있던 것 → "아직 고르지 않았어요"로 (2026-12-15 앱 5개 시뮬)
   const firstTime = !s.hasKey && s.provider === 'gemini' && !s.geminiKeySource;
   const pending = dialog('설정', `
-    ${window.__WEB_STANDALONE__ ? '' : '<button type="button" class="btn small" id="btnTrainingOpen" style="justify-self:start">🎓 연수 모드 (기간 한정)</button>'}
+    ${window.__WEB_STANDALONE__ ? '' : '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn small" id="btnUpdateOpen">🆕 제작기 새 판</button><button type="button" class="btn small" id="btnTrainingOpen">🎓 연수 모드 (기간 한정)</button></div>'}
     ${firstTime ? `<p class="set-first">🔌 <b>아직 연결된 AI 가 없어요.</b> ${window.__WEB_STANDALONE__ ? 'AI 회사의 API 키가 있으면 그 회사를 골라 키를 넣어 주세요.' : '이 컴퓨터에 Claude Code·Gemini CLI 같은 구독 프로그램이 있으면 <b>💻 로컬 구독 CLI</b>를, AI 회사의 API 키가 있으면 그 회사를 골라 주세요.'}</p>` : ''}
     <label>AI 제공자
       <select id="setProvider">
@@ -5415,6 +5416,7 @@ $('#btnSettings').addEventListener('click', async () => {
   showSection();
   $('#setProvider').addEventListener('change', showSection);
   $('#btnTrainingOpen')?.addEventListener('click', () => openTraining()); // [연수 모드]
+  $('#btnUpdateOpen')?.addEventListener('click', () => openUpdate());
   if (!window.__WEB_STANDALONE__ && $('#cliDetectList')) {
     // 💻 구독 CLI 준비: Gemini CLI · Claude Code · Codex 는 ① 설치 → ② 로그인 → ③ 시험 을 버튼으로 (lib/cli-setup.js, /api/ai-bridge 와 같은 동작)
     // 설치는 관리자 권한 없이 사용자 폴더(.webapp-ide)에, 로그인은 공식 로그인 창 + 브라우저. 줄을 누르면 그 CLI 를 고른다.
@@ -6953,6 +6955,8 @@ async function boot() {
     },
   });
   initTraining(); // [연수 모드]
+  // 🆕 설치한 제작기의 새 판: 받아 두면 아래에서 올라오는 창으로 알리고 위쪽에 🆕 알약 (update-ui.js)
+  initUpdate();
   initHistoryPanels();
   initFieldErrorsPanel({
     // 실사용 오류 → 검증 세션에서 다시 검증(오류 목록 포함) → 실패 영역 자동 수정 루프

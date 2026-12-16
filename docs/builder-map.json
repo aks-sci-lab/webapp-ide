@@ -1192,6 +1192,38 @@
       ]
     },
     {
+      "id": "update",
+      "group": "core",
+      "icon": "🆕",
+      "title": "제작기 새 판 받기 (설치판 자동 업데이트)",
+      "what": "윈도우 설치판만: 켤 때와 6시간마다 내려받기 페이지의 release.json 을 보고, 같은 종류(연수용·배포용 — 서로 건너가지 않음)의 새 판이 있으면 뒤에서 받아 크기·SHA-256 을 확인해 둔다(배포용은 암호를 한 번 물어 그 기기에서 풀어 둠). 다음에 켤 때 실행 파일(launcher.vbs)이 설치 파일을 /update 로 돌려 바꾸고, '지금 바꾸기'를 누르면 서버가 실행 파일을 띄우고 꺼진 뒤 화면이 저절로 다시 열린다. 다른 기기 접속·AI 작업 중·교실 모드일 때는 지금 바꾸기를 막는다. 판 정보는 설치 파일을 만들 때 넣는 build-info.json.",
+      "ui": [
+        "⚙ 설정 → 🆕 제작기 새 판 → 아래에서 올라오는 시트",
+        "위쪽 🆕 알약 (새 판이 있거나 받는 중일 때)"
+      ],
+      "client": [
+        "public/update-ui.js",
+        "public/update.css"
+      ],
+      "routes": [
+        "GET /api/update",
+        "POST /api/update"
+      ],
+      "lib": [
+        "lib/updater.js"
+      ],
+      "ai": [],
+      "data": [
+        "설치 폴더의 build-info.json (판·종류)",
+        "설치 폴더의 update/ (받아 둔 설치 파일·state.json·ready.txt)",
+        "settings.json (autoUpdate·updatePassword)"
+      ],
+      "next": [],
+      "uses": [
+        "settings"
+      ]
+    },
+    {
       "id": "core",
       "group": "core",
       "icon": "⚙",

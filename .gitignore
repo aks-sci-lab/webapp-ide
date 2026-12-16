@@ -12,3 +12,6 @@ Thumbs.db
 dist-installer/
 training.json
 class-relay.json
+# 🆕 설치판 새 판 받기: 설치 파일을 만들 때 넣는 판 정보와 받아 둔 새 판
+/build-info.json
+/update/

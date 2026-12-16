@@ -39,6 +39,7 @@
 | `public/tree.js` `skeleton.js` `tokens.js` | 서버·브라우저 공용 순수 함수 (레이아웃 트리·뼈대 부품·디자인 토큰) |
 | `scripts/` | 시뮬레이션·점검 명령 (`sim-*.js`, `check-imported.js`, `ai-relay.js`, `ai-bridge.js`, `build-web.js`) |
 | `installer/` + `.github/workflows/release.yml` | 🪟 윈도우 설치 파일. Node(npm 포함)를 함께 넣고 `launcher.vbs` 가 `node.exe server.js` 를 창 없이 띄웁니다 (`--host` 없이 → 이 컴퓨터에서만). 프로젝트·설정·기록은 `문서\웹앱제작기` 에 둡니다 (`PROJECTS_DIR`·`SETTINGS_PATH`·`LOGS_DIR`) |
+| `lib/updater.js` + `public/update-ui.js` | 🆕 설치판 새 판 받기: 켤 때·6시간마다 내려받기 페이지의 `release.json` 을 보고 **같은 종류**(연수용·배포용 — 서로 건너가지 않음)의 새 판을 받아 크기·SHA-256 을 확인해 설치 폴더 `update\` 에 둡니다(배포용은 암호를 한 번 물어 풂). 다음에 켤 때 `launcher.vbs` 가 설치 파일을 `/update` 로 돌리고, "지금 바꾸기"는 서버가 실행 파일을 띄우고 꺼집니다(다른 기기 접속·AI 작업 중·교실 모드면 막음). 판 정보는 설치 파일을 만들 때 넣는 `build-info.json`(`build.sh` 의 `RELEASE_TAG`·`UPDATE_CHANNEL`) |
 | `public/browser-backend.js` + `lib/web-bundle.js` (명령은 `scripts/build-web.js`) | 🌐 웹에 올리는 판(Firebase Hosting, `npm run build:web` → `dist-web/`). 서버 없이 브라우저만으로 돕니다: 화면의 `/api` 요청을 `browser-backend.js` 가 가로채 브라우저 저장 공간으로 답하고, AI 도 브라우저에서 바로 부릅니다. **서버 쪽과 따로 쓴 두 번째 구현**입니다 (아래 "나눠 주는 길 셋") |
 | `docs/builder-map.json` (있으면) | 제작기 자체 기능 지도. 기능을 더하거나 옮기기 전에 먼저 보고, 새 `/api` 주소·lib/public 파일·AI purpose 를 더하면 여기에도 적기 (`node scripts/builder-map.js` 로 검사) |
 
@@ -48,9 +49,9 @@
 
 제작기는 주인 혼자 쓰는 도구가 아니라 **다른 선생님에게 나눠 주는 것**을 바탕으로 합니다. 고칠 때 "받은 사람의 컴퓨터에서도 되는가"를 함께 보세요.
 
-1. **윈도우 설치 파일** (`installer/`): 받은 사람 컴퓨터에 설치해 그 컴퓨터에서만 씁니다. 윈도우에서만 달라지는 곳(`.cmd` 부르기·경로·함께 넣은 Node 판)은 윈도우에서 따로 확인해야 하고, 어디서 시험했는지 PR 에 적으세요. 배포용 판은 `release.yml` 의 `dist_ref` 로 정한 커밋에서 만듭니다 — 그 뒤에 `main` 에 들어간 고침은 `dist_ref` 를 옮겨야 실립니다.
+1. **윈도우 설치 파일** (`installer/`): 받은 사람 컴퓨터에 설치해 그 컴퓨터에서만 씁니다. 윈도우에서만 달라지는 곳(`.cmd` 부르기·경로·함께 넣은 Node 판)은 윈도우에서 따로 확인해야 하고, 어디서 시험했는지 PR 에 적으세요. 배포용 판은 `release.yml` 의 `dist_ref` 로 정한 커밋에서 만듭니다 — 그 뒤에 `main` 에 들어간 고침은 `dist_ref` 를 옮겨야 실립니다. 2026-12-16 판부터 깔린 제작기는 🆕 새 판을 스스로 받아 바꿉니다(`lib/updater.js`) — 그래서 **`release.json` 의 모양(`training`·`dist` 아래 `tag`·`sha256`·`size`·`url`/`file`)은 이미 깔린 제작기와의 약속**입니다. 이름을 바꾸거나 빼지 말고 더하기만 하세요. 실행 파일(`launcher.vbs`)·설치 파일(`webapp-ide.nsi` 의 `/update`)을 고치면 "예전 판 → 새 판"으로 바꾸는 길이 그대로 되는지도 보세요 (바꿀 때 도는 것은 **새** 설치 파일이고, 그 앞의 실행 파일은 **예전** 판입니다).
 2. **다른 기기에서 접속** (`node server.js --host 0.0.0.0`): 한 컴퓨터에서 켜고 휴대폰·태블릿·다른 PC 가 접속 코드로 들어옵니다 (4절의 예외). 접속한 기기는 모두 **그 컴퓨터 한 대의 프로젝트·설정·AI 연결을 함께** 씁니다.
-3. **웹에 올리는 판** (`public/browser-backend.js`): 서버가 없어서 서버 쪽 기능의 일부만 됩니다. 화면 코드에 적힌 `/api` 주소 가운데 이 판이 답하는 것은 절반이 안 됩니다 (2026-12-14 에 잰 값: 136개 중 61개). 길잡이·제작기 AI 대화(대화칸의 "자동"·"💬 질문")·한 번에 자동으로 만들기·칸 나누기/합치기·눌러 보는 자동 점검이 안 됩니다. **모르는 주소에는 빈 "됐어요"가 아니라 "아직 안 돼요"로 답합니다** (`501`, `code: 'web-edition'`, 기능 이름이 든 쉬운 글 — `webEditionMissing`). 화면의 `api()` 가 그 글을 알림으로 보여 주므로, 화면 쪽에서 따로 막지 않아도 됩니다. 서버 쪽에 기능을 더해도 이 판에는 저절로 생기지 않습니다: 새 주소는 이 판에서 "아직 안 돼요"가 되고, 이 판에도 만들었으면 `test/web-edition.test.js` 의 `WEB_ANSWERS` 에 더하세요. 새 기능의 이름은 `WEB_EDITION_MISSING` 에 한 줄 더하면 알림에 나옵니다. 화면이 주소를 직접 여는 링크(`<a href="/api/…">`)는 이 파일이 가로채지 못하니, 이 판에서 보이는 곳에는 쓰지 마세요.
+3. **웹에 올리는 판** (`public/browser-backend.js`): 서버가 없어서 서버 쪽 기능의 일부만 됩니다. 화면 코드에 적힌 `/api` 주소 가운데 이 판이 답하는 것은 절반이 안 됩니다 (2026-12-16 에 잰 값: 138개 중 61개). 길잡이·제작기 AI 대화(대화칸의 "자동"·"💬 질문")·한 번에 자동으로 만들기·칸 나누기/합치기·눌러 보는 자동 점검이 안 됩니다. **모르는 주소에는 빈 "됐어요"가 아니라 "아직 안 돼요"로 답합니다** (`501`, `code: 'web-edition'`, 기능 이름이 든 쉬운 글 — `webEditionMissing`). 화면의 `api()` 가 그 글을 알림으로 보여 주므로, 화면 쪽에서 따로 막지 않아도 됩니다. 서버 쪽에 기능을 더해도 이 판에는 저절로 생기지 않습니다: 새 주소는 이 판에서 "아직 안 돼요"가 되고, 이 판에도 만들었으면 `test/web-edition.test.js` 의 `WEB_ANSWERS` 에 더하세요. 새 기능의 이름은 `WEB_EDITION_MISSING` 에 한 줄 더하면 알림에 나옵니다. 화면이 주소를 직접 여는 링크(`<a href="/api/…">`)는 이 파일이 가로채지 못하니, 이 판에서 보이는 곳에는 쓰지 마세요.
 
 **AI 는 받은 사람이 각자 연결합니다.** 주인의 키·계정을 함께 넣어 나눠 주지 않습니다. 설정은 설치한 곳마다 따로 있고(`SETTINGS_PATH`, 웹에 올리는 판은 그 브라우저 저장 공간), 처음에는 연결된 AI 가 없습니다. 그래서:
 - "연결됨"은 **정말 쓸 수 있을 때만** 보여 주세요 (`PROVIDER_READY`). 구독 CLI 는 프로그램이 이 컴퓨터에 있을 때만 연결된 것입니다 (`lib/cli.js` `cliPresent`).
@@ -142,7 +143,8 @@ Gemini CLI 0.73 은 믿는 폴더에서만 GEMINI.md 를 읽고 믿지 않는 �
    - `aiConnectionStatus` 의 `training.applySettings` 한 줄과 `training:` 이름표, 길잡이의 `aiReady`·`ready` 두 곳은 `PROVIDER_READY[s.provider]?.(s)` 로 되돌리기
    - `── [연수 모드] … ──` 부터 `── [연수 모드] 끝 ──` 까지 주소 묶음
    - `PROVIDER_READY.training`, `callSingleProvider` 의 `training:` 두 곳, `runProvider` 첫 두 줄은 `async function* runProvider(settings0, ctx, meta = {}) { const settings = routeSettings(settings0, meta.purpose);` 로
-3. `public/editor.js` 의 `[연수 모드]` 세 줄(가져오기·`initTraining()`·설정 창 버튼 연결)과 설정 창 맨 위 `btnTrainingOpen` 버튼 한 줄, `public/index.html` 의 `training.css` 한 줄
+3. `public/editor.js` 의 `[연수 모드]` 세 줄(가져오기·`initTraining()`·설정 창 버튼 연결)과 설정 창 맨 위 줄의 `btnTrainingOpen` 버튼(같은 줄의 🆕 `btnUpdateOpen` 은 남기기), `public/index.html` 의 `training.css` 한 줄
 4. `docs/builder-map.json` 의 `training` 기능, README 의 "🎓 기간 한정 연수 모드" 절, 이 9절
 5. `npm test` 로 확인 (`test/builder-map.test.js` 가 남은 주소·파일을 잡아 줍니다)
+6. 연수 코드를 뺀 main 이 생기면 `release.yml` 의 `dist_ref` 기본값을 그 커밋(또는 `main`)으로 옮기세요. 그래야 📦 배포용 설치 파일에도 🆕 새 판 받기가 실립니다 (`31c0435` 에는 없어서, 그 판으로 깐 분은 한 번 다시 깔아야 합니다).
 
