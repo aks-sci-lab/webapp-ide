@@ -1,0 +1,37 @@
+/* 📱💻 화면마다 누가·어떤 기기 (screen-devices-ui.js) — 길잡이 요청서 칩 · 편집기 화면 줄 단추 · 고르기 팝업 */
+
+/* 길잡이 요청서 화면 카드의 한 줄 칩 */
+.sd-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; margin: 0 0 8px; padding: 4px 12px; border: 1px solid var(--line, #d8dce5); border-radius: 999px; background: var(--panel, #fff); color: var(--text, #1c2333); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; max-width: 100%; text-align: left; }
+.sd-chip i { font-style: normal; font-size: 11px; opacity: .55; }
+.sd-chip:hover { border-color: var(--accent, #5b5bd6); }
+.sd-chip.teacher { background: var(--accent-soft, #ecebff); color: var(--accent, #5b5bd6); border-color: transparent; }
+.sd-chip.none { border-style: dashed; color: var(--muted, #7a8291); }
+
+/* 편집기 화면 줄: 기기를 정한 화면은 아이콘을 또렷하게 (teacher.css 의 .sc-aud 모양을 이어 씀) */
+.screen-tab .sc-aud.sd-who:not(.none) { opacity: .9; filter: none; }
+.screen-tab .sc-aud.sd-who { white-space: nowrap; }
+
+/* 고르기 칸 (팝업 안) */
+.sd-picker { display: grid; gap: 8px; text-align: left; }
+.sd-q { margin: 4px 0 0; font-weight: 700; font-size: 14px; }
+.sd-q small { font-weight: 400; color: var(--muted, #7a8291); margin-left: 4px; }
+.sd-help { margin: 0; font-size: 12px; color: var(--muted, #7a8291); line-height: 1.5; }
+.sd-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.sd-devs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 420px) { .sd-devs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.sd-opt { position: relative; display: block; cursor: pointer; }
+.sd-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.sd-opt span { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 48px; padding: 6px 4px; border: 1.5px solid var(--line, #d8dce5); border-radius: 14px; background: var(--panel, #fff); font-size: 14px; font-weight: 600; text-align: center; }
+.sd-seg .sd-opt span { flex-direction: row; gap: 6px; }
+.sd-opt.dev b { font-size: 22px; line-height: 1.1; }
+.sd-opt small { font-size: 11px; font-weight: 400; color: var(--muted, #7a8291); }
+.sd-opt input:checked + span { border-color: var(--accent, #5b5bd6); background: var(--accent-soft, #ecebff); color: var(--accent, #5b5bd6); }
+.sd-opt input:focus-visible + span { outline: 2px solid var(--accent, #5b5bd6); outline-offset: 2px; }
+
+/* 미리보기 크기 단추: 지금 화면이 쓰지 않는 기기는 흐리게 (누를 수는 있음) */
+.pv-size-btn.sd-unused { opacity: .45; }
+
+/* 길잡이 요청서: 휴대폰에서 잰 값을 넘기는 길 안내 */
+.sd-handoff { margin: 8px 0 0; }
+/* 화면 이름이 단추에 밀려 한두 글자만 남지 않게 (자리가 모자라면 단추가 다음 줄로) */
+.screen-tab .sc-name { min-width: 4.5em; }

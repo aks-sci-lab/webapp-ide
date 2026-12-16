@@ -22,7 +22,8 @@ const chromium = await findChromium();
 export const ONE_LINERS = [
   { tpl: 'cooling', use: ['tablet', 'board'], text: '뜨거운 물이 식는 온도를 블루투스 온도 센서로 재서 보온병·종이컵·뚜껑 컵 3가지를 비교하는 실험 수업 앱. 전자칠판에 띄울 수업 화면, 학생은 태블릿으로 측정하고 결과 보고서를 쓰는데 AI 채팅 도움을 받고, 붙여넣기 한 부분은 찾아서 감점, 질문(프롬프트) 평가, 마지막에 결론에 대한 논문 디펜스식 평가' },
   { tpl: 'cart', use: ['tablet', 'board'], text: '초음파 거리 센서(블루투스)로 빗면을 내려가는 수레의 운동을 재는 실험 앱. 전자칠판 수업 화면 + 학생 노트북 측정 + AI 와 보고서 쓰기(붙여넣기 감점·프롬프트 평가·디펜스 평가)' },
-  { tpl: 'led', use: ['groupPhone', 'board'], text: 'LED 를 이용한 플랑크 상수 측정 실험 앱. 전자칠판 수업 화면, 학생은 블루투스 전압 센서로 재고 보고서를 AI 채팅으로 도움받아 쓰고 붙여넣기 감점, 프롬프트 평가, 결론 디펜스 평가' },
+  // 기기를 적지 않고 센서 장치(블루투스)로 재면: 학생은 노트북·태블릿 (주인 기준 2026-12-16)
+  { tpl: 'led', use: ['tablet', 'board'], text: 'LED 를 이용한 플랑크 상수 측정 실험 앱. 전자칠판 수업 화면, 학생은 블루투스 전압 센서로 재고 보고서를 AI 채팅으로 도움받아 쓰고 붙여넣기 감점, 프롬프트 평가, 결론 디펜스 평가' },
 ];
 
 // 길잡이 화면이 하는 것과 같은 차례: 틀 고르기 → 질문은 추천 그대로 → 기능 추천 그대로 → 요청서
@@ -40,7 +41,7 @@ test('알아들은 것: 세 요청 모두 전자칠판·블루투스·AI 보고�
   for (const o of ONE_LINERS) {
     const ids = understood(o.text).map((u) => u.id);
     for (const id of ['board', 'sensor', 'aiReport', 'paste', 'prompt', 'defence']) assert.ok(ids.includes(id), `${o.tpl}: ${id} — ${ids}`);
-    assert.equal(ids.includes('tablet'), o.use.includes('tablet'), `${o.tpl}: 태블릿·노트북`);
+    assert.equal(ids.includes('tablet'), /노트북|태블릿/.test(o.text), `${o.tpl}: 태블릿·노트북`);
     assert.ok(detectLab(o.text));
     assert.equal(detectTemplate(o.text)?.id, o.tpl, '적어 준 말에 맞는 실험 틀');
   }
@@ -89,13 +90,14 @@ test('요청서까지: 수업 화면(칠판)·보고서 쓰기 화면·AI 도우
     assert.match(prep, /센서/);
     const w = specToWorkload(spec);
     assert.match(w, /1\. 수업 화면\(칠판\) — 🧑‍🏫 선생님 화면/);
-    assert.match(w, /\d\. 보고서 쓰기\n/);
+    assert.match(w, /\d\. 보고서 쓰기( — [^\n]*)?\n/);
   }
   // 🎲 모둠·자리 나누기를 고르면: 선생님 수업 화면이 있으면 거기에, 없으면 예전처럼 첫 화면
   const { spec } = specFor(ONE_LINERS[0].text);
   applyModulesToSpec(spec, [...spec.skills, 'groups']);
   assert.equal(spec.screens.find((s) => s.items.some((it) => it.module === 'groups')).id, 'board');
-  const plain = buildSpec({ kind: 'lab', template: 'pendulum', answers: {} });
+  // 실험 수업은 처음부터 선생님 수업 화면(전자칠판)을 따로 만들므로(주인 기준 2026-12-16), 없는 경우는 '모둠 태블릿·노트북'만 고른 것으로
+  const plain = buildSpec({ kind: 'lab', template: 'pendulum', answers: { use: ['tablet'] } });
   applyModulesToSpec(plain, [...plain.skills, 'groups']);
   assert.equal(plain.screens.find((s) => s.items.some((it) => it.module === 'groups')).id, 'prep');
   assert.equal(plain.screens.find((s) => s.id === 'report').title, '결과 정리', 'AI 와 보고서 쓰기를 고르지 않으면 이름 그대로');
@@ -211,13 +213,13 @@ test('브라우저: 긴 요청을 입력창에 적으면 미리보기가 시트 
       const mods = await page.locator('.gd-mod.on').evaluateAll((els) => els.map((e) => e.dataset.mod));
       for (const id of ['bluetooth', 'aiChat']) assert.ok(mods.includes(id), `${id} 추천`);
       await page.click('[data-gd="toDesign"]');
-      // 디자인: 미리보기 탭에 수업 화면·보고서 쓰기 화면이 보이고, 글씨는 학생 화면에 쓰인다는 안내
+      // 디자인: 미리보기 탭에 수업 화면·보고서 쓰기 화면이 보이고, 고르는 글씨는 휴대폰·태블릿·노트북 화면에 쓰인다는 안내
       await page.waitForSelector('.gd-mock');
       const tabs = await page.locator('.gd-mock-wrap .gd-mock-tabs span, .gd-mock-wrap .gd-mock-side span').allInnerTexts();
       assert.equal(tabs.length, 5, `디자인 미리보기 탭에 화면 5개 모두 ${tabs}`);
       const names = await page.locator('.gd-mock-screens span').allInnerTexts();
       assert.ok(names.some((x) => /🧑‍🏫 수업 화면\(칠판\)/.test(x)) && names.some((x) => /보고서 쓰기/.test(x)), `화면 이름 ${names}`);
-      assert.match(await page.locator('.gd-dnote').innerText(), /저절로 아주 크게[\s\S]*학생 화면/);
+      assert.match(await page.locator('.gd-dnote').innerText(), /저절로 아주 크게[\s\S]*노트북 화면/);
       await shot('3-design');
       await page.click('[data-gd="toSpec"]');
       await page.waitForSelector('.gd-screens');

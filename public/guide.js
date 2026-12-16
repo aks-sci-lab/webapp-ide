@@ -7,6 +7,7 @@
 
 import { LAB_TEMPLATES, labTemplate, detectTemplate, templateItems, templateShare, TEMPLATE_KEEP } from './lab-templates.js';
 import { understood, SERIAL_SAID } from './guide-understood.js';
+import { planScreens, labUseDefault, labHandoff, handoffLines, screenPlanSuffix, deviceRuleLine, normalizeDevices, isSchoolSpec, phoneOnly } from './screen-devices.js';
 
 export { LAB_TEMPLATES, labTemplate, detectTemplate };
 
@@ -250,7 +251,8 @@ export const KIND_QUESTIONS = {
       { id: 'safety', label: '안전 점검', icon: '🦺', feature: '실험 전 안전 수칙 체크(그 실험에 맞는 항목으로: 불·약품은 보안경·장갑, 운동·몸 재기는 몸 상태·넓은 자리 등, 실험마다 고치기)', screen: 'prep' },
       { id: 'steps', label: '단계 안내', icon: '🪜', feature: '실험 순서를 한 단계씩 크게 보여 주기(지금 단계 표시)', screen: 'prep' },
       { id: 'groups', label: '모둠 나누기', icon: '🎲', feature: '명단으로 실험 모둠 편성(역할: 측정·기록·발표)', screen: 'prep', skills: ['groups', 'roster'] },
-      { id: 'board', label: '모둠 진행판', icon: '📺', feature: '모둠마다 지금 몇 단계인지 교사 화면에 한눈에', screen: 'report', design: 'big' },
+      // 선생님이 보는 것이라 학생 화면(결과 정리)이 아니라 따로 생기는 선생님 수업 화면(칠판)에 (주인 말 2026-12-16 "학생용 화면과 교사용 화면을 따로")
+      { id: 'board', label: '모둠 진행판', icon: '📺', feature: '모둠마다 지금 몇 단계인지 선생님 화면에 한눈에', screen: 'board', screenAdd: 'board', skills: ['timer', 'classBoard'] },
     ], ['safety', 'steps']),
     Q('result', '결과는 어떻게 남길까요?', 'many', [
       { id: 'report', label: '보고서 인쇄', icon: '🖨', feature: '가설·측정값 표·그래프·결론이 들어간 A4 실험 보고서 인쇄', screen: 'report', skills: ['print'] },
@@ -298,14 +300,28 @@ export const COMMON_QUESTIONS = [
 
 export const DONT_KNOW = { id: '__auto', label: '잘 모르겠어요', icon: '🤷', desc: '추천대로 할게요' };
 
+// 학생이 쓰는 화면과 선생님이 쓰는 화면이 함께 있는 종류 (퀴즈 풀기·투표하기 ↔ 문제·질문 만들기)
+const STUDENT_KINDS = new Set(['quiz', 'poll']);
+// 질문의 처음 고른 값(추천). 몇몇은 앞의 답·앱 종류를 보고 정한다 (주인 기준 2026-12-16)
+//  - 실험 수업 '누가 어디서': 학생은 노트북·태블릿 + 선생님 큰 화면 화면을 따로, 휴대폰 센서로 재면 모둠 휴대폰도
+//  - 퀴즈·설문의 '누가 쓰나요': 관리자(선생님)와 쓰는 사람(학생) — 학생 화면과 선생님 화면을 따로 만들게
+export function defaultFor(q, answers = {}, kind = '') {
+  if (!q) return [];
+  if (q.id === 'use' && (q.options || []).some((o) => o.id === 'groupPhone')) return labUseDefault(answers);
+  if (q.id === 'who' && STUDENT_KINDS.has(kind) && (q.options || []).some((o) => o.id === 'both')) return ['both'];
+  return [...(q.default || [])];
+}
+
 // 실험 수업은 "누가·어느 기기" 두 질문 대신 하나로 묻는다 (질문 수를 줄이려고). 저장은 묻지 않고 자동 저장(실험실은 인터넷이 끊길 수 있음)
+// 처음 고른 값은 측정 방법을 보고 정한다(defaultFor → screen-devices.js labUseDefault, 주인 기준 2026-12-16):
+// 학생은 노트북·태블릿 + 선생님 큰 화면(전자칠판) 화면을 따로, 휴대폰 센서로 재면 모둠 휴대폰도 (그 휴대폰은 측정 화면에만)
 export const LAB_USE = Q('use', '누가 어디서 쓰나요? (여러 개 골라도 돼요)', 'many', [
-  { id: 'groupPhone', label: '모둠이 휴대폰으로', icon: '📱', desc: '학생이 직접 재고 적어요', text: '모둠 학생이 휴대폰 세로 화면에서 직접 측정·기록(버튼 크게, 한 손으로, 옆으로 밀리는 화면 없이)', design: 'phone' },
-  { id: 'tablet', label: '모둠마다 태블릿·노트북', icon: '💻', desc: '넓은 화면에서 표와 그래프를 함께', text: '모둠마다 태블릿·노트북 한 대로, 가로 화면에서 표와 그래프를 나란히' },
+  { id: 'groupPhone', label: '모둠이 휴대폰으로', icon: '📱', desc: '학생이 직접 재고 적어요', text: '모둠 학생이 휴대폰으로 직접 측정·기록 — 휴대폰에서 쓰는 화면만 휴대폰 세로 화면에 맞춰 한 손으로(버튼 크게, 옆으로 밀리는 화면 없이)', design: 'phone' },
+  { id: 'tablet', label: '모둠마다 태블릿·노트북', icon: '💻', desc: '넓은 화면에서 표와 그래프를 함께', text: '모둠마다 태블릿·노트북 한 대로 — 그 기기에서 쓰는 화면은 가로 화면에서 표와 그래프를 나란히' },
   // 예전에는 '모둠 휴대폰 + 선생님 큰 화면' 한 칸이라 태블릿과 칠판을 함께 고를 수 없었다 (LED 실험 시뮬, 2026-12-09) → 여러 개 고르기로
   { id: 'board', label: '선생님 큰 화면(전자칠판)도', icon: '📺', desc: '칠판에 식·단계·모둠 결과', text: '선생님은 전자칠판·TV 에 실험 식과 단계, 모둠 결과를 크게 모아 보여 주기(멀리서 보이는 글씨, 모둠 값은 📋 칠판에 모으기로 수업 코드만 넣고 바로 모으고, Wi-Fi 가 막힌 교실을 위해 결과 파일로 모으는 길도 함께). 학생 화면과 같은 앱이면 선생님 화면에는 모둠 고르기·입력 칸을 숨기기', screenAdd: 'board', skills: ['timer', 'classBoard'] },
   { id: 'teacher', label: '선생님 혼자', icon: '🧑‍🏫', desc: '시연·모둠 값 받아 적기', text: '선생님이 컴퓨터에서 모둠 값을 받아 적고 칠판에 크게 띄우기(글씨 크게)', design: 'big' },
-], ['groupPhone']);
+], ['tablet', 'board']);
 const LAB_SAVE = Q('save', '적은 자료는 어떻게 남길까요?', 'one', [
   { id: 'local', label: '이 기기에 자동 저장', icon: '💾', text: '측정값은 적는 즉시 이 기기에 자동 저장하고, 백업 파일로 내려받기·불러오기', skills: ['backup'] },
 ], ['local']);
@@ -367,11 +383,13 @@ export function suggestDesign(answers = {}, kind = '') {
     }
   }
   const phoneOnly = (answers.device || []).length === 1 && hints.has('phone');
+  // 실험 수업에서 모둠 태블릿·노트북도 쓰면 휴대폰은 측정 화면에만 쓰이므로 위쪽 탭 (휴대폰에서는 제작기가 탭을 아래로 옮겨 붙임)
+  const labWide = kind === 'lab' && (answers.use || []).includes('tablet');
   return {
     mood: kind === 'quiz' || kind === 'classtools' || kind === 'lab' ? 'fresh' : kind === 'poll' ? 'warm' : 'calm',
     size: hints.has('big') ? 'big' : 'normal',
     corner: kind === 'quiz' || answers.who?.includes('students') ? 'round' : 'soft',
-    nav: hints.has('phone') && !hints.has('big') ? 'bottom' : phoneOnly ? 'bottom' : 'top',
+    nav: labWide ? 'top' : hints.has('phone') && !hints.has('big') ? 'bottom' : phoneOnly ? 'bottom' : 'top',
   };
 }
 
@@ -500,11 +518,14 @@ export function labAnswersFor(text) {
   if (got.has('aiReport')) out.result = ['report', 'csv', 'aiReport'];
   else if (/보고서/.test(t)) out.result = ['report', 'csv'];
   // 누가 어디서: 적어 준 말에 기기·큰 화면이 있으면 그 보기를 미리 고른다
+  // (주인 기준 2026-12-16: 센서 장치로 재면 노트북·태블릿, 휴대폰으로 재면 측정만 휴대폰이고 분석·보고서는 노트북·태블릿)
   const big = got.has('board');
   const wide = /노트북|태블릿|크롬북|패드/.test(t);
-  if (wide) out.use = big ? ['tablet', 'board'] : ['tablet'];
-  // 큰 화면 + 학생·모둠(기기는 안 적음) → 학생 기기와 선생님 큰 화면을 함께. 학생 이야기가 없을 때만 '선생님 혼자'
-  else if (big) out.use = /휴대폰|폰|학생|모둠/.test(t) ? ['groupPhone', 'board'] : ['teacher'];
+  const phoneWord = /휴대폰|스마트폰|핸드폰/.test(t);
+  if (wide) out.use = [...(phoneWord ? ['groupPhone'] : []), 'tablet', ...(big ? ['board'] : [])];
+  // 큰 화면 + 학생·모둠(기기는 안 적음) → 학생 기기(재는 방법에 맞는 처음 값)와 선생님 큰 화면을 함께. 학생 이야기가 없을 때만 '선생님 혼자'
+  else if (big) out.use = phoneWord ? ['groupPhone', 'tablet', 'board'] : /폰|학생|모둠/.test(t) ? labUseDefault(out) : ['teacher'];
+  else if (phoneWord) out.use = ['groupPhone', 'tablet', 'board'];
   return out;
 }
 
@@ -605,9 +626,13 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
   const notes = [];
   const skills = new Set();
   const chosen = [];
+  const eff = {}; // 추천 값까지 채운 답 (화면마다 누가·어디서를 정하는 데 씀)
+  const big = new Set(); // 큰 화면(칠판·TV)에 띄우는 보기를 고른 화면
   for (const q of qs) {
-    const ids = answers[q.id]?.length ? answers[q.id] : q.default || [];
+    const ids = answers[q.id]?.length ? answers[q.id] : defaultFor(q, answers, k.id);
+    eff[q.id] = ids;
     const opts = ids.map((id) => q.options.find((o) => o.id === id)).filter(Boolean);
+    for (const o of opts) if (o.design === 'big' && o.screen) big.add(o.screen);
     if (opts.length) chosen.push({ q: q.q, a: opts.map((o) => o.label) });
     if (q.merge && opts.length) {
       const sc = screens.find((x) => x.id === q.screen) || screens[0];
@@ -642,6 +667,17 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
   if (k.id === 'lab' && repScreen && screens.some((x) => x.id === 'board') && !repScreen.items.some((it) => it.text === REPORT_SUBMIT_LINE)) {
     repScreen.items.push({ id: fid(), text: REPORT_SUBMIT_LINE });
   }
+  // 화면마다 누가(학생·선생님)·어떤 기기(휴대폰·태블릿·노트북·전자칠판) — 요청서에서 눌러 바꿀 수 있다 (screen-devices.js)
+  const plan = planScreens({ kind: k.id, screens: screens.map((sc) => ({ id: sc.id, title: sc.title, teacher: Boolean(EXTRA_SCREENS[sc.id]?.teacher) })), answers: eff, big: [...big] });
+  screens.forEach((sc, i) => Object.assign(sc, plan[i]));
+  // 휴대폰에서만 재고 분석은 노트북·태블릿에서 하면: 재는 동안 그려지는 그래프는 측정 화면에 (분석 화면에는 그때 값이 아직 없음)
+  const meas = screens.find((x) => x.id === 'measure');
+  const ana = screens.find((x) => x.id === 'analysis');
+  if (k.id === 'lab' && meas && ana && phoneOnly(meas.devices) && !ana.devices.includes('phone')) {
+    const live = KIND_QUESTIONS.lab.find((q) => q.id === 'graph').options.find((o) => o.id === 'live').feature;
+    const i = ana.items.findIndex((it) => it.text === live);
+    if (i >= 0) meas.items.push(...ana.items.splice(i, 1));
+  }
   return {
     kind: k.id,
     ...(tpl ? { template: tpl.id } : {}),
@@ -661,6 +697,8 @@ export function normalizeSpec(raw) {
   const screens = (Array.isArray(s.screens) ? s.screens : []).slice(0, 6).map((sc, i) => ({
     id: String(sc?.id || `s${i + 1}`).replace(/[^a-z0-9-]/gi, '').slice(0, 30) || `s${i + 1}`,
     title: String(sc?.title || `화면 ${i + 1}`).slice(0, 30),
+    ...(sc?.audience === 'teacher' || sc?.audience === 'student' ? { audience: sc.audience } : {}),
+    ...(normalizeDevices(sc?.devices).length ? { devices: normalizeDevices(sc.devices) } : {}),
     items: (Array.isArray(sc?.items) ? sc.items : []).slice(0, 20).map((it) => ({
       id: String(it?.id || fid()).slice(0, 40),
       text: String(it?.text ?? it ?? '').trim().slice(0, 400),
@@ -704,11 +742,19 @@ export function specTemplateView(spec) {
   return { tpl: on ? t : null, purpose, safety };
 }
 
+// 학생에게 숨기는 선생님 화면인지: 요청서에 누가 쓰는지 적혀 있으면 그것으로(모든 화면이 선생님 화면이면 숨길 것이 없음),
+// 예전 요청서는 따로 생기는 선생님 수업 화면(칠판)만
+export function hiddenTeacherScreen(spec, sc) {
+  const list = spec?.screens || [];
+  if (list.some((x) => x.audience)) return sc?.audience === 'teacher' && list.some((x) => x.audience !== 'teacher');
+  return Boolean(EXTRA_SCREENS[sc?.id]?.teacher);
+}
+
 // 요청서의 화면 수를 AI 에게 말하는 줄. 화면 이동을 "한 화면에 모두"로 골랐으면 선생님 화면만 빼고 한 페이지로
 export function oneScreenLine(s) {
   const n = s.screens.length;
   if (normalizeDesign(s.design).nav !== 'one' || n < 2) return `화면 ${n}개 (이 순서·이 이름 그대로):`;
-  const teacher = s.screens.filter((sc) => EXTRA_SCREENS[sc.id]?.teacher).length;
+  const teacher = s.screens.filter((sc) => hiddenTeacherScreen(s, sc)).length;
   return teacher && teacher < n
     ? `화면 2개: 🧑‍🏫 선생님 화면은 따로, 나머지 ${n - teacher}묶음은 한 페이지에 이 차례로 놓고 스크롤로 봄 (탭 없이). 묶음 이름은 칸 머리글로:`
     : `화면 1개 — 아래 ${n}묶음을 한 페이지에 이 차례로 놓고 스크롤로 봄 (탭·화면 나누기 없이). 묶음 이름은 칸 머리글로:`;
@@ -729,6 +775,10 @@ export function specToWorkload(spec) {
   const s = normalizeSpec(spec);
   const d = s.design;
   const tv = specTemplateView(s);
+  // 화면마다 누가·어디서를 정한 요청서인지 (예전에 저장한 요청서는 없음 → 예전 글 그대로)
+  const planned = s.screens.some((sc) => sc.audience || sc.devices?.length);
+  const mixed = s.screens.some((sc) => hiddenTeacherScreen(s, sc));
+  const school = isSchoolSpec(s);
   const lines = [
     `앱 이름: ${s.title}`,
     s.oneLiner ? `만들고 싶은 것(사용자가 직접 쓴 말): ${s.oneLiner}` : '',
@@ -737,7 +787,11 @@ export function specToWorkload(spec) {
     '',
     // "한 화면에 모두"를 골랐으면 화면을 나누지 않게 (예전에는 디자인 규칙 한 줄만 바뀌고 '화면 2개'가 그대로 갔다 — 2026-12-15 앱 5개 시뮬)
     oneScreenLine(s),
-    ...s.screens.map((sc, i) => `${i + 1}. ${sc.title}${EXTRA_SCREENS[sc.id]?.teacher ? ' — 🧑‍🏫 선생님 화면(학생에게는 숨김, 전자칠판에 띄움)' : ''}\n${sc.items.map((it) => `   - ${it.text}`).join('\n') || '   - (자유롭게)'}`),
+    ...s.screens.map((sc, i) => `${i + 1}. ${sc.title}${planned ? screenPlanSuffix(sc, { school, mixed }) : EXTRA_SCREENS[sc.id]?.teacher ? ' — 🧑‍🏫 선생님 화면(학생에게는 숨김, 전자칠판에 띄움)' : ''}\n${sc.items.map((it) => `   - ${it.text}`).join('\n') || '   - (자유롭게)'}`),
+    '',
+    // 화면마다 쓰는 기기 → 그 기기에 맞춰서만 (주인 요청 2026-12-16 "태블릿 노트북 전자칠판 휴대폰 화면중 필요한 것만")
+    planned ? deviceRuleLine(s.screens, { mixed }) : '',
+    ...handoffLines(s.screens, { lab: isLabSpec(s), board: s.skills.includes('classBoard'), safety: tv.safety }),
     '',
     s.notes.length ? `알아 둘 점:\n${s.notes.map((n) => `- ${n}`).join('\n')}` : '',
     `디자인: 분위기 "${pick(DESIGN_MOODS, d.mood).label}", 글씨 ${pick(DESIGN_SIZES, d.size).label}, 모서리 ${pick(DESIGN_CORNERS, d.corner).label}, ${pick(DESIGN_NAVS, d.nav).rule}.`,
@@ -1042,8 +1096,10 @@ export function recommendModules({ kind = 'custom', answers = {}, questions = nu
   // 보기로 고르는 기능(⏱ 타이머·🔳 QR …)은 그 보기를 골랐을 때만 — 종류의 기본 추천이 고르지 않은 QR 을 넣던 것 (2026-12-15 앱 5개 시뮬)
   const offered = new Set();
   const picked = new Set();
+  const eff = {};
   for (const q of qs) {
-    const ids = answers[q.id]?.length ? answers[q.id] : q.default || [];
+    const ids = answers[q.id]?.length ? answers[q.id] : defaultFor(q, answers, kind);
+    eff[q.id] = ids;
     for (const o of q.options || []) for (const s of o.skills || []) { offered.add(s); if (ids.includes(o.id)) picked.add(s); }
   }
   const out = new Set((KIND_MODULES[kind] || KIND_MODULES.custom).filter((s) => !offered.has(s) || picked.has(s)));
@@ -1051,6 +1107,8 @@ export function recommendModules({ kind = 'custom', answers = {}, questions = nu
   // 실험 수업에서 '측정값은 어떻게 얻나요?'에 답했으면 그 답이 센서 모듈을 정한다 (한 줄 설명의 '가속도' 같은 낱말로 끈 센서가 다시 켜지지 않게)
   const measured = kind === 'lab' && Array.isArray(answers.measure);
   for (const s of kw) if (!(measured && SENSOR_MODULES.has(s))) out.add(s);
+  // 휴대폰으로 잰 값을 노트북·태블릿의 분석·보고서 화면으로 넘기려면 📋 칠판에 모으기 (주인 기준 2026-12-16: 측정만 휴대폰)
+  if (kind === 'lab' && labHandoff(eff)) out.add('classBoard');
   const list = [...out];
   return known ? list.filter((id) => known.includes(id)) : list;
 }

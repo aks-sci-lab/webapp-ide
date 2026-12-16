@@ -1,5 +1,7 @@
 // 🧭 길잡이: 처음 적은 긴 요청에 있는데 요청서(기능 카드)에 빠진 것을 찾아 "넣을까요?" 로 제안한다.
 // 질문·틀이 요청서를 채우다 보니, 사용자가 직접 적은 기능(전자칠판 화면·붙여넣기 감점·디펜스 평가…)이 인용 글로만 남던 문제.
+import { guessScreenPlan } from './screen-devices.js';
+
 export const MISSING_SYSTEM = `당신은 학교용 웹앱 기획 도우미입니다. 사용자가 처음 적은 요청과, 그것으로 만든 요청서(화면마다 기능 카드)를 맞대어
 "요청에는 분명히 있는데 요청서에 빠진 기능"만 찾습니다.
 
@@ -49,7 +51,8 @@ export function addMissingToSpec(spec, items, stamp = Date.now()) {
   for (const m of items || []) {
     let sc = spec.screens.find((x) => x.title === m.screen);
     if (!sc && m.newScreen && spec.screens.length < 6) {
-      sc = { id: `s${stamp.toString(36)}${k}`, title: String(m.screen).slice(0, 30), items: [] };
+      // 새 화면도 누가·어떤 기기를 정해 둔다 (선생님 전자칠판 화면이면 선생님 화면 · 노트북·전자칠판)
+      sc = { id: `s${stamp.toString(36)}${k}`, title: String(m.screen).slice(0, 30), ...guessScreenPlan(spec.screens, m.screen), items: [] };
       spec.screens.push(sc);
     }
     sc = sc || spec.screens.at(-1);

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   APP_KINDS, KIND_QUESTIONS, questionsFor, buildSpec, normalizeSpec, specToWorkload, suggestDesign, normalizeDesign,
   designTokens, upsertDesignCss, upsertDesignDecisions, detectVague, plainWords, checkGuideQuestions, fixPromptFor, FIX_REASONS,
+  EXTRA_SCREENS,
 } from '../public/guide.js';
 import { checkChatResponse, runChatHarness } from '../lib/chat-harness.js';
 import { SKILLS } from '../public/skills.js';
@@ -28,7 +29,8 @@ test('질문 모음: 종류마다 질문이 있고, 보기 id 가 겹치지 않�
       assert.ok(q.default.every((d) => ids.includes(d)), `${k.id}/${q.id} 기본값`);
       assert.ok(q.options.every((o) => o.label.length <= 18), `${k.id}/${q.id} 보기가 너무 김`);
       for (const o of q.options) for (const s of o.skills || []) assert.ok(skillIds.has(s), `없는 스킬 ${s}`);
-      for (const o of q.options) if (o.screen) assert.ok(k.screens.some((s) => s.id === o.screen), `${k.id}/${q.id}/${o.id} 없는 화면 ${o.screen}`);
+      // 보기가 따로 더하는 화면(screenAdd, 예: 선생님 수업 화면)에 기능을 넣어도 된다
+      for (const o of q.options) if (o.screen) assert.ok(k.screens.some((s) => s.id === o.screen) || EXTRA_SCREENS[o.screenAdd]?.id === o.screen, `${k.id}/${q.id}/${o.id} 없는 화면 ${o.screen}`);
     }
   }
 });
@@ -44,7 +46,7 @@ test('요청서: 답하지 않으면 추천값, 고른 보기는 화면에 기�
   assert.equal(s.design.nav, 'bottom', '휴대폰만 고르면 아래 탭');
   const w = specToWorkload(s);
   assert.match(w, /화면 3개/);
-  assert.match(w, /1\. 오늘 출결\n {3}- /);
+  assert.match(w, /1\. 오늘 출결 — 쓰는 기기: 📱 휴대폰\n {3}- /, '화면마다 쓰는 기기(휴대폰만 골랐으면 휴대폰)');
   assert.match(w, /분위기 "차분한 파랑"/);
   assert.match(w, /아래쪽에 고정된 탭 막대/);
 });

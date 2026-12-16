@@ -13,6 +13,7 @@ export function getScreens(layout) {
     title: '메인 화면',
     grid: layout?.grid || { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 },
     regions: layout?.regions || [],
+    ...(Array.isArray(layout?.devices) && layout.devices.length ? { devices: layout.devices } : {}), // 📱💻 한 화면 앱의 쓰는 기기
   }];
 }
 

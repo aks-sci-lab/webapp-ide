@@ -12,8 +12,8 @@ const AI = /\bAI\b|에이아이|인공지능|챗봇|\bGPT\b|클로드|제미나�
 // 차례는 늘 같게 (화면·시험이 흔들리지 않게)
 export const UNDERSTOOD = [
   { id: 'board', icon: '📺', label: '전자칠판에 띄울 수업 화면', into: '선생님 화면을 따로 만들어요', test: (t) => /전자\s*칠판|칠판|큰\s*화면|tv|티비|프로젝터|빔/i.test(t), inSpec: (s) => s.screens.some((sc) => sc.id === 'board' || /칠판|수업 화면/.test(sc.title)) },
-  { id: 'tablet', icon: '💻', label: '학생은 태블릿·노트북으로', into: '넓은 화면에 맞춰요', test: (t) => /노트북|태블릿|크롬북|패드/.test(t), inSpec: (s) => s.notes.some((n) => /태블릿|노트북/.test(n)) },
-  { id: 'phone', icon: '📱', label: '학생은 휴대폰으로', into: '한 손으로 쓰기 쉽게', test: (t) => /휴대폰|스마트폰|핸드폰/.test(t) && !/노트북|태블릿|크롬북|패드/.test(t), inSpec: (s) => s.notes.some((n) => /휴대폰/.test(n)) },
+  { id: 'tablet', icon: '💻', label: '학생은 태블릿·노트북으로', into: '넓은 화면에 맞춰요', test: (t) => /노트북|태블릿|크롬북|패드/.test(t), inSpec: (s) => s.notes.some((n) => /태블릿|노트북/.test(n)) || s.screens.some((sc) => (sc.devices || []).some((d) => d === 'tablet' || d === 'laptop') && sc.audience !== 'teacher') },
+  { id: 'phone', icon: '📱', label: '학생은 휴대폰으로', into: '한 손으로 쓰기 쉽게', test: (t) => /휴대폰|스마트폰|핸드폰/.test(t) && !/노트북|태블릿|크롬북|패드/.test(t), inSpec: (s) => s.notes.some((n) => /휴대폰/.test(n)) || s.screens.some((sc) => (sc.devices || []).includes('phone')) },
   { id: 'sensor', icon: '📶', label: '센서 장치(블루투스·USB)로 재기', into: '값이 저절로 들어와요', test: (t) => OUTSIDE.test(t) || SERIAL_SAID.test(t), inSpec: (s) => s.skills.includes('bluetooth') },
   { id: 'aiReport', icon: '💬', label: 'AI 도우미와 보고서 쓰기', into: '보고서 쓰는 화면에', test: (t) => (AI.test(t) && /보고서/.test(t)) || PASTE.test(t) || PROMPT.test(t) || DEFENCE.test(t), inSpec: (s) => s.skills.includes('aiChat') && has(s, /보고서/) },
   { id: 'paste', icon: '📋', label: '붙여넣은 글 찾아 감점', into: '보고서 쓰는 화면에', test: (t) => PASTE.test(t), inSpec: (s) => has(s, /붙여\s*넣/) },

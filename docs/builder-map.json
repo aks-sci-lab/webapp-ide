@@ -1073,15 +1073,18 @@
       "id": "teacher-mode",
       "group": "layout",
       "icon": "🧑‍🏫",
-      "title": "선생님 모드",
-      "what": "화면마다 선생님 화면 표시(layout.screens[].audience = teacher). 만든 앱에서 선생님 화면과 그 화면으로 가는 탭은 학생에게 숨기고, 선생님은 🧑‍🏫 단추 → 숫자 4개(그 기기에 소금 친 해시로만 저장)로 연다. data-teacher-only·data-student-only, app.isTeacher()·app.teacher.open()/lock()·role:changed. 미리보기·자동 점검은 선생님으로 시작. 화면 크기 점검은 선생님 화면을 노트북·전자칠판 크기로만. 교실용 편의 잠금(진짜 보안 아님). 잠금 숫자는 내보내기·나눠 주기 전에 선생님이 정하고(화면 줄 🔑), 앱에는 지문만 들어간다.",
+      "title": "선생님 모드 · 화면마다 누가·어떤 기기",
+      "what": "화면마다 누가(학생·선생님 화면: layout.screens[].audience = teacher)와 어떤 기기(📱 휴대폰·📟 태블릿·💻 노트북·📺 전자칠판: screens[].devices, 한 화면 앱은 layout.devices)를 정한다. 길잡이가 답·화면 이름으로 먼저 정하고(실험 수업 기준 2026-12-16: 학생·선생님 화면 따로, 센서 장치 측정은 노트북·태블릿, 휴대폰 측정은 측정 화면만 휴대폰·분석과 보고서는 노트북·태블릿, 휴대폰에서 잰 값은 📋 칠판에 모으기 + 손으로 옮기기로 넘김), 요청서 글·배치 추천(요청서대로 다시 붙임)·휴대폰 화면 쌓기·영역 AI 한 줄·화면 크기 점검·품질 검토 그림·큰 글씨가 고른 기기만 다룬다. 기기를 안 정한 화면은 예전처럼 모든 기기. 만든 앱에서 선생님 화면과 그 화면으로 가는 탭은 학생에게 숨기고, 선생님은 🧑‍🏫 단추 → 숫자 4개(그 기기에 소금 친 해시로만 저장)로 연다. data-teacher-only·data-student-only, app.isTeacher()·app.teacher.open()/lock()·role:changed. 미리보기·자동 점검은 선생님으로 시작. 교실용 편의 잠금(진짜 보안 아님). 잠금 숫자는 내보내기·나눠 주기 전에 선생님이 정하고(화면 줄 🔑), 앱에는 지문만 들어간다.",
       "ui": [
-        "화면 목록의 🧑‍🏫 단추 (선생님 화면 ↔ 학생 화면)",
-        "만든 앱 왼쪽 아래 🧑‍🏫 단추 → 아래에서 올라오는 숫자 시트"
+        "화면 목록의 기기 단추(예: 🧑‍🏫💻📺)·길잡이 요청서 화면 카드의 칩(🧒 학생 · 📱 휴대폰) → 가운데 팝업(누가·어떤 기기)",
+        "만든 앱 왼쪽 아래 🧑‍🏫 단추 → 숫자 창"
       ],
       "client": [
         "public/teacher-ui.js",
-        "public/teacher.css"
+        "public/teacher.css",
+        "public/screen-devices.js",
+        "public/screen-devices-ui.js",
+        "public/screen-devices.css"
       ],
       "routes": [
         "GET /api/teacher-lock",
@@ -1093,10 +1096,14 @@
       "ai": [],
       "data": [
         ".sessions/teacher-lock.json",
-        "layout.json 의 screens[].audience"
+        "layout.json 의 screens[].audience",
+        "layout.json 의 screens[].devices (한 화면 앱은 devices)"
       ],
       "next": [],
-      "uses": []
+      "uses": [
+        "guide",
+        "verify"
+      ]
     },
     {
       "id": "training",

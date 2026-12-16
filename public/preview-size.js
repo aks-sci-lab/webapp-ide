@@ -76,3 +76,17 @@ export function initPreviewSize({ bar, frame, col, before = null, onChange = nul
 export function reapplyPreviewSize() {
   if (previewSizeActive()) apply();
 }
+
+// 📱💻 지금 화면이 쓰는 기기(screen-devices.js)를 단추에 표시: 그 화면이 쓰지 않는 기기 크기는 흐리게 (눌러 볼 수는 있음)
+const SIZE_DEVICE = { phone: 'phone', tablet: 'tablet', board: 'board' };
+export function markPreviewSizes(devices = []) {
+  if (!els) return;
+  const set = new Set(Array.isArray(devices) ? devices : []);
+  els.seg.querySelectorAll('[data-pv-size]').forEach((b) => {
+    const dev = SIZE_DEVICE[b.dataset.pvSize];
+    const off = Boolean(dev && set.size && !set.has(dev));
+    const base = PREVIEW_SIZES.find((x) => x.id === b.dataset.pvSize)?.title || '';
+    b.classList.toggle('sd-unused', off);
+    b.title = off ? `${base} — 이 화면은 이 기기에서 쓰지 않아요` : base;
+  });
+}

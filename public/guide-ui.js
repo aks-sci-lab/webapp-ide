@@ -7,8 +7,11 @@ import { buildStageList, buildStageIndex } from './chatflow.js';
 import {
   APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
   buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
-  recommendModules, applyModulesToSpec, detectLab, labAnswersFor, labStartAnswers, labUsesSensor, EXTRA_SCREENS, deviceNotices, ONE_LINER_MAX, detailedRequest, commonAnswersFor,
+  recommendModules, applyModulesToSpec, detectLab, labAnswersFor, labStartAnswers, labUsesSensor, deviceNotices, ONE_LINER_MAX, detailedRequest, commonAnswersFor,
+  defaultFor, hiddenTeacherScreen, isLabSpec,
 } from './guide.js';
+import { handoffOf, guessScreenPlan, isSchoolSpec, normalizeDevices } from './screen-devices.js';
+import { screenChipHtml, pickerHtml, readPicker } from './screen-devices-ui.js';
 import { LAB_TEMPLATES, labTemplate, detectTemplate, shapeSvg, graphCaption, templateFor } from './lab-templates.js';
 import { understood, understoodInSpec } from './guide-understood.js';
 import { SKILLS, recommendSkills } from './skills.js';
@@ -136,7 +139,8 @@ function bindSwipe(body) {
 const ITEM_MAX = 400;
 let popResolve = null;
 // html: 이 파일이 만든(esc 한) 글만 — 실험 틀 미리보기처럼 그림이 든 팝업
-function pop({ title, sub = '', html = '', options = [], input = null, okLabel = '', cancelLabel = '취소' }) {
+// read: 확인을 누를 때 팝업 안 고르기 칸의 값을 읽는 함수 (팝업을 닫기 전에 부름) → 결과의 value
+function pop({ title, sub = '', html = '', options = [], input = null, okLabel = '', cancelLabel = '취소', read = null }) {
   ensureSheet();
   const box = sheet.querySelector('.gd-pop');
   box.innerHTML = `<div class="gd-pop-card">
@@ -169,7 +173,7 @@ function pop({ title, sub = '', html = '', options = [], input = null, okLabel =
       const k = b.dataset.pop;
       const text = (inp?.value || '').trim();
       if (k === 'cancel') return closePop();
-      if (k === 'ok') return closePop({ ok: true, text });
+      if (k === 'ok') return closePop({ ok: true, text, ...(read ? { value: read(box) } : {}) });
       closePop({ index: Number(k), option: options[Number(k)], text });
     };
   });
@@ -350,7 +354,7 @@ function renderQuestion() {
   const q = G.questions[G.qi];
   if (!q) return { body: '' };
   // 여러 개 고르는 질문은 추천을 미리 켜 둔다 (하나만 눌러 추천이 모두 빠지는 일이 없게)
-  if (q.type === 'many' && !G.answers[q.id]) G.answers[q.id] = [...(q.default || [])];
+  if (q.type === 'many' && !G.answers[q.id]) G.answers[q.id] = defaultFor(q, G.answers, G.kind);
   const sel = new Set(G.answers[q.id] || []);
   const many = q.type === 'many';
   return {
@@ -395,10 +399,11 @@ function mockHtml(design, spec, wide = false) {
   const style = Object.entries(t).map(([k, v]) => `${k}:${v}`).join(';');
   // 탭은 모든 화면을 보여 준다 (전자칠판 수업 화면·보고서 쓰기 화면이 빠져 보이지 않게). 선생님 화면에는 🧑‍🏫, 본보기 내용은 학생 첫 화면으로
   const all = (spec?.screens?.length ? spec.screens : [{ title: '첫 화면', items: [{ text: '기능 1' }, { text: '기능 2' }] }]).slice(0, 6);
-  const first = Math.max(0, all.findIndex((s) => !EXTRA_SCREENS[s.id]?.teacher));
+  const teacherOf = (sc) => hiddenTeacherScreen(spec?.screens?.length ? spec : { screens: all }, sc);
+  const first = Math.max(0, all.findIndex((s) => !teacherOf(s)));
   const screens = [all[first], ...all.filter((_, i) => i !== first)];
   const items = (screens[0].items || []).slice(0, 3);
-  const tabs = all.map((s, i) => `<span class="${i === first ? 'on' : ''}">${EXTRA_SCREENS[s.id]?.teacher ? '🧑‍🏫 ' : ''}${esc(s.title)}</span>`).join('');
+  const tabs = all.map((s, i) => `<span class="${i === first ? 'on' : ''}">${teacherOf(s) ? '🧑‍🏫 ' : ''}${esc(s.title)}</span>`).join('');
   return `<div class="gd-mock nav-${d.nav}${wide ? ' wide' : ''}" style="${esc(style)}" ${wide ? 'title="컴퓨터·전자칠판 화면 모양"' : ''}>
     <div class="gd-mock-top">${esc(spec?.title || '내 앱')}</div>
     ${d.nav === 'top' ? `<div class="gd-mock-tabs">${tabs}</div>` : ''}
@@ -422,10 +427,10 @@ function renderDesign() {
   return {
     body: `<p class="gd-lead">${G.designOnly ? '고르면 바로 아래 그림이 바뀌어요. "바로 적용"을 누르면 앱에도 바로 바뀌어요(AI 없이).' : '눌러 보면 아래 그림이 바로 바뀌어요. 마음에 드는 걸로 골라 주세요.'}</p>
       <div class="gd-mock-wrap">${mockHtml(d, specForMock, bigScreenApp())}</div>
-      ${specForMock.screens.length > 1 ? `<p class="gd-mock-screens"><b>${d.nav === 'one' ? `한 화면에 ${specForMock.screens.length}묶음` : `화면 ${specForMock.screens.length}개`}</b>${specForMock.screens.map((sc) => `<span>${EXTRA_SCREENS[sc.id]?.teacher ? '🧑‍🏫 ' : ''}${esc(sc.title)}</span>`).join('')}</p>` : ''}
+      ${specForMock.screens.length > 1 ? `<p class="gd-mock-screens"><b>${d.nav === 'one' ? `한 화면에 ${specForMock.screens.length}묶음` : `화면 ${specForMock.screens.length}개`}</b>${specForMock.screens.map((sc) => `<span>${hiddenTeacherScreen(specForMock, sc) ? '🧑‍🏫 ' : ''}${esc(sc.title)}</span>`).join('')}</p>` : ''}
       ${row('mood', '분위기', DESIGN_MOODS, (x) => `<span class="gd-sw" style="background:${x.tokens['--bg']};border-color:${x.tokens['--border']}"><i style="background:${x.tokens['--primary']}"></i></span>${esc(x.label)}`)}
       ${row('size', '글씨', DESIGN_SIZES, (x) => `<span class="gd-aa" style="font-size:${Math.round(x.px * 0.9)}px">가</span>${esc(x.label)}`)}
-      ${specForMock.screens.some((sc) => EXTRA_SCREENS[sc.id]?.teacher) ? '<p class="gd-dnote">🧑‍🏫 전자칠판에 띄우는 수업 화면은 큰 화면에 맞춰 저절로 아주 크게 보여요. 여기서 고르는 글씨는 <b>학생 화면</b>에 쓰여요.</p>' : ''}
+      ${specForMock.screens.some((sc) => hiddenTeacherScreen(specForMock, sc) || (sc.devices || []).includes('board')) ? '<p class="gd-dnote">📺 전자칠판에서 쓰는 화면은 큰 화면에 맞춰 저절로 아주 크게 보여요. 여기서 고르는 글씨는 <b>휴대폰·태블릿·노트북 화면</b>에 쓰여요.</p>' : ''}
       ${row('corner', '모서리', DESIGN_CORNERS, (x) => `<span class="gd-corner" style="border-radius:${Math.min(x.px, 12)}px"></span>${esc(x.label)}`)}
       ${row('nav', '화면 이동', DESIGN_NAVS, (x) => `<span class="gd-navic n-${x.id}"><i></i></span>${esc(x.label)}`)}`,
     foot: G.designOnly
@@ -437,6 +442,10 @@ function renderDesign() {
 function renderSpec() {
   const s = G.spec;
   const total = s.screens.reduce((n, sc) => n + sc.items.length, 0);
+  // 화면마다 누가·어떤 기기 (주인 요청 2026-12-16): 학생·선생님 화면이 함께 있을 때만 누가 쓰는지를 칩에 보인다
+  const school = isSchoolSpec(s);
+  const showWho = s.screens.length > 1;
+  const hand = handoffOf(s.screens);
   return {
     body: `<p class="gd-lead">고른 내용을 쉬운 말 요청서로 정리했어요. 기능 카드를 <b>꾹 눌러 끌면</b> 순서나 화면을 옮길 수 있고, <b>누르면</b> 고치거나 뺄 수 있어요.</p>
       <button type="button" class="gd-spec-title" data-gd="renameApp"><span>앱 이름</span><b>${esc(s.title)}</b><i>✏️</i></button>
@@ -454,10 +463,12 @@ function renderSpec() {
           ${si > 0 ? `<button type="button" class="gd-mini" data-gd="screenUp" data-si="${si}" aria-label="화면 위로">▲</button>` : ''}
           ${s.screens.length > 1 ? `<button type="button" class="gd-mini" data-gd="screenDel" data-si="${si}" aria-label="화면 빼기">🗑</button>` : ''}
         </div>
+        ${screenChipHtml(sc, { school, showAudience: showWho, attrs: `data-gd="screenWho" data-si="${si}"` })}
         <div class="gd-items" data-si="${si}">${sc.items.map((it) => `<div class="gd-item" data-item="${esc(it.id)}" tabindex="0"><span class="gd-grip">⠿</span><span class="gd-item-t">${esc(it.text)}</span></div>`).join('') || '<p class="gd-empty">여기로 기능을 끌어 놓을 수 있어요</p>'}</div>
         <button type="button" class="gd-add" data-gd="addItem" data-si="${si}">＋ 기능 더하기</button>
       </div>`).join('')}</div>
       ${s.screens.length < 6 ? '<button type="button" class="gd-add screen" data-gd="addScreen">＋ 화면 더하기</button>' : ''}
+      ${hand ? `<div class="gd-dnote sd-handoff"><p>📲 ${esc(hand.from.map((sc) => `“${sc.title}”`).join('·'))} 화면은 휴대폰에서, ${esc(hand.to.map((sc) => `“${sc.title}”`).join('·'))} 화면은 노트북·태블릿에서 써요. 휴대폰에서 ${isLabSpec(s) ? '잰 값' : '적은 자료'}은 ${s.skills.includes('classBoard') ? '📋 칠판에 모으기로 노트북·태블릿에 넘기고, 칠판이 연결되지 않으면 손으로 옮겨 적는 칸도 함께 만들어요' : '손으로 옮겨 적는 칸을 함께 만들어요 (📋 칠판에 모으기를 넣으면 단추 하나로 넘길 수 있어요)'}.</p></div>` : ''}
       ${deviceNoticeHtml('spec')}
       ${s.notes.length ? `<div class="gd-notes"><b>알아 둘 점</b>${s.notes.map((n, i) => `<div class="gd-note"><span>${esc(n)}</span><button type="button" class="gd-mini" data-gd="noteDel" data-i="${i}" aria-label="빼기">✕</button></div>`).join('')}</div>` : ''}
       <div class="gd-design-sum" data-gd="editDesign" role="button" tabindex="0">${mockHtml(s.design, s)}<span>🎨 디자인 다시 고르기</span></div>`,
@@ -536,7 +547,7 @@ function back() {
 function nextQuestion() {
   const q = G.questions[G.qi];
   if (!q) return;
-  if (!G.answers[q.id]?.length) G.answers[q.id] = [...(q.default || [])];
+  if (!G.answers[q.id]?.length) G.answers[q.id] = defaultFor(q, G.answers, G.kind);
   if (G.qi < G.questions.length - 1) { G.qi++; return render(); }
   if (!G.design) G.design = suggestDesign(G.answers, G.kind);
   // 넣을 기능 추천: 앱 종류 + 고른 답 + 적어 준 말의 낱말. 사용자가 한 번 고친 뒤에는 그대로 둔다
@@ -746,7 +757,7 @@ async function onClick(ev) {
     const q = G.questions[G.qi];
     if (!q) return;
     if (b.dataset.opt === DONT_KNOW.id) {
-      G.answers[q.id] = [...(q.default || [])];
+      G.answers[q.id] = defaultFor(q, G.answers, G.kind);
       return setTimeout(nextQuestion, 120);
     }
     const cur = new Set(G.answers[q.id] || []);
@@ -880,8 +891,27 @@ async function onClick(ev) {
   if (a === 'addItem') return addItemTo(si);
   if (a === 'addScreen') {
     const r = await pop({ title: '새 화면 이름', input: { placeholder: '예) 설정' }, okLabel: '더하기' });
-    if (r?.ok && r.text) { G.spec.screens.push({ id: `s${Date.now().toString(36)}`, title: r.text.slice(0, 30), items: [] }); saveSpec(); render(); }
+    if (r?.ok && r.text) { G.spec.screens.push({ id: `s${Date.now().toString(36)}`, title: r.text.slice(0, 30), ...guessScreenPlan(G.spec.screens, r.text), items: [] }); saveSpec(); render(); }
     return;
+  }
+  // 화면마다 누가·어떤 기기: 가운데 팝업에서 고르기 → 그 기기 크기에 맞춰 만들고 그 크기에서만 점검
+  if (a === 'screenWho') {
+    const sc = G.spec.screens[si];
+    if (!sc) return;
+    const multi = G.spec.screens.length > 1;
+    const school = isSchoolSpec(G.spec);
+    const r = await pop({ title: `“${sc.title}” 화면`, html: pickerHtml({ audience: sc.audience === 'teacher' ? 'teacher' : 'student', devices: sc.devices || [], showAudience: multi, school }), okLabel: '바꾸기', read: (box) => readPicker(box) });
+    if (!r?.ok || !r.value) return;
+    const v = r.value;
+    if (multi && v.audience) {
+      // 학생(쓰는 사람)이 볼 화면이 하나는 있어야 한다 (모두 선생님 화면이면 잠글 까닭이 없음)
+      if (v.audience === 'teacher' && !G.spec.screens.some((x) => x !== sc && x.audience !== 'teacher')) toast(school ? '학생이 볼 화면이 하나는 있어야 해요. 다른 화면을 먼저 학생 화면으로 바꿔 주세요' : '쓰는 사람이 볼 화면이 하나는 있어야 해요', true);
+      else sc.audience = v.audience;
+    }
+    const devs = normalizeDevices(v.devices);
+    if (devs.length) sc.devices = devs; else delete sc.devices;
+    saveSpec();
+    return render();
   }
   if (a === 'noteDel') { G.spec.notes.splice(Number(b.dataset.i), 1); saveSpec(); return render(); }
   // 만든 뒤
