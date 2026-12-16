@@ -54,6 +54,7 @@ import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, STOP_HEADER, STOP_ID
 import { createTraining } from './lib/training.js'; // [연수 모드] 연수 뒤 지울 줄
 import { Updater } from './lib/updater.js';
 import { makeBackup, restoreApps, backupFileName } from './lib/backup.js';
+import { createAiActivity } from './lib/ai-activity.js';
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
 import { buildFeatureMap, relatedRegions, regionLinksText, linkShapesText, mapText } from './lib/feature-map.js';
@@ -85,6 +86,8 @@ const PROJECTS_DIR = path.resolve(process.env.PROJECTS_DIR || path.join(here, 'p
 const LOGS_DIR = path.resolve(process.env.LOGS_DIR || path.join(here, 'logs'));
 const logger = new Logger(LOGS_DIR);
 const quotaGuard = new QuotaGuard();
+// 🔭 만드는 중간 과정 보기: 계획·나누기·점검 AI 가 지금 쓰는 글을 /api/watch 로 (lib/ai-activity.js)
+const aiActivity = createAiActivity();
 
 const app = express();
 
@@ -2223,26 +2226,37 @@ async function* runProvider(settings00, ctx, meta = {}) {
   }
   const chain = [settings.provider, ...(fm.autoFallback ? buildFallbackOrder(settings0, settings.provider, PROVIDER_READY) : [])];
   let lastErr = null;
-  for (let i = 0; i < chain.length; i++) {
-    const prov = chain[i];
-    const active = i === 0 ? settings : { ...settings0, provider: prov, tier: 'fallback' };
-    if (fm.enabled && fm.minIntervalSec > 0) {
-      const waited = await quotaGuard.waitCooldown(prov, fm.minIntervalSec * 1000);
-      if (waited > 500) yield { type: 'delta', text: `🍃 무료 RPM 보호 대기 ${(waited / 1000).toFixed(1)}초…\n` };
+  // 🔭 계획·나누기·점검 AI 가 쓰는 글을 편집기의 "만드는 중" 창에 (칸 만들기·대화·교실 모드는 빼고, 듣는 곳이 없으면 null — lib/ai-activity.js)
+  const live = aiActivity.begin(meta);
+  let liveOk = false;
+  try {
+    for (let i = 0; i < chain.length; i++) {
+      const prov = chain[i];
+      const active = i === 0 ? settings : { ...settings0, provider: prov, tier: 'fallback' };
+      if (fm.enabled && fm.minIntervalSec > 0) {
+        const waited = await quotaGuard.waitCooldown(prov, fm.minIntervalSec * 1000);
+        if (waited > 500) yield { type: 'delta', text: `🍃 무료 RPM 보호 대기 ${(waited / 1000).toFixed(1)}초…\n` };
+      }
+      if (i > 0) {
+        yield { type: 'delta', text: `\n🔄 이전 제공자 한도/혼잡으로 ${prov} 제공자로 자동 전환합니다…\n\n` };
+      }
+      try {
+        for await (const ev of callSingleProvider(active, ctx, meta)) {
+          if (live && ev.type === 'delta') live.push(ev.text);
+          yield ev;
+        }
+        liveOk = true;
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (i < chain.length - 1 && isRateOrOverloadError(err)) continue;
+        throw plainNetError(err);
+      }
     }
-    if (i > 0) {
-      yield { type: 'delta', text: `\n🔄 이전 제공자 한도/혼잡으로 ${prov} 제공자로 자동 전환합니다…\n\n` };
-    }
-    try {
-      for await (const ev of callSingleProvider(active, ctx, meta)) yield ev;
-      return;
-    } catch (err) {
-      lastErr = err;
-      if (i < chain.length - 1 && isRateOrOverloadError(err)) continue;
-      throw plainNetError(err);
-    }
+    throw lastErr || new Error('사용 가능한 AI 제공자가 없습니다');
+  } finally {
+    live?.end(liveOk);
   }
-  throw lastErr || new Error('사용 가능한 AI 제공자가 없습니다');
 }
 
 // ── 기능 목록 (영역 마크업의 최상위 블록) ──
@@ -2643,7 +2657,11 @@ app.post('/api/regions/:id/generate', async (req, res) => {
     for (let attempt = 1; attempt <= GENERATE_ATTEMPTS && !result; attempt++) {
       const req2 = feedback.length ? `${request}\n\n# 고쳐야 할 문제 (자동 검사 결과)\n${feedback.map((f) => `- ${f}`).join('\n')}` : request;
       const { prompt, stable } = await regionPrompt(id, req2, projectRequest, base, measured);
-      if (attempt > 1) send({ type: 'delta', text: `\n\n🔁 자동 검사에서 문제를 찾아 다시 요청합니다 (${attempt}/${GENERATE_ATTEMPTS}): ${feedback.join(' / ')}\n\n` });
+      if (attempt > 1) {
+        // 🔭 "만드는 중" 창이 그 칸의 글을 처음부터 다시 받게 (예전 화면은 아래 delta 만 받음)
+        send({ type: 'retry', attempt, of: GENERATE_ATTEMPTS, problems: feedback.slice(0, 3) });
+        send({ type: 'delta', text: `\n\n🔁 자동 검사에서 문제를 찾아 다시 요청합니다 (${attempt}/${GENERATE_ATTEMPTS}): ${feedback.join(' / ')}\n\n` });
+      }
       let text = '';
       let usage;
       // 그림은 첫 시도에만 (다시 시도할 때는 글로 된 검사 결과로 충분)
@@ -3689,9 +3707,12 @@ app.get('/api/watch', (req, res) => {
     });
   } catch {}
   const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 25000);
+  // 🔭 만드는 중간 과정 보기: 계획·나누기·점검 AI 가 지금 쓰는 글 ({ type: 'ai', … } — lib/ai-activity.js)
+  const offAi = aiActivity.subscribe((ev) => { try { res.write(`data: ${JSON.stringify(ev)}\n\n`); } catch {} });
   req.on('close', () => {
     clearTimeout(timer);
     clearInterval(ping);
+    offAi();
     try { watcher?.close(); } catch {}
   });
 });
