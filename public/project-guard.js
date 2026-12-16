@@ -47,6 +47,9 @@ const FREE_ROUTES = [
   // 🌐 웹 버전의 💻 내 컴퓨터 AI 짝 맺기도 (lib/bridge-client.js)
   ['GET', /^\/api\/bridge-link\/?$/],
   ['POST', /^\/api\/bridge-link\/?$/],
+  // 📱 AI 설정을 QR 로 다른 기기에 보내기·받기 (public/ai-transfer.js)
+  ['POST', /^\/api\/settings\/transfer\/?$/],
+  ['POST', /^\/api\/settings\/receive\/?$/],
 ];
 
 // 서버용: 이 요청을 돌려보내야 하면 { yours, current }, 받아도 되면 null.

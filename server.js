@@ -41,6 +41,7 @@ import { shareSlug, readShare, writeShare, shareSafety, checkToken, publishNetli
 import { exportElectronProject, buildElectronExe } from './lib/electron-export.js';
 import { shoot, onlyRegionStyle, findBrowser, isWebEdition } from './lib/shot.js';
 import * as bridgeClient from './lib/bridge-client.js';
+import { newTransferKey, buildPack, sealPack, openSealed, packSummary, applyPack } from './public/ai-transfer.js';
 import { verifyProject, generateAutoTests, checkLocalCompatibility } from './lib/app-verify.js';
 import { SessionStore } from './lib/sessions.js';
 import { ChatMemoryStore } from './lib/chat-memory.js';
@@ -524,6 +525,42 @@ app.put('/api/settings', wrap(async (req, res) => {
   logger.enabled = s.logging !== false;
   await saveSettings(s);
   res.json({ ok: true });
+}));
+
+// ── 📱 AI 설정을 QR 로 다른 기기에 (웹 버전에서만 — public/ai-transfer.js, 화면은 public/ai-transfer-ui.js) ──
+// 키를 화면 밖으로 내보내는 유일한 길이라 웹 버전에서만 엽니다: 설치판은 다른 기기에서 접속(--host)한 사람도
+// 이 주소를 부를 수 있어서, 거기서 열면 접속 코드만 알면 키를 가져갈 수 있게 됩니다.
+// 엔진은 묶음을 잠가 열쇠·잠긴 글만 화면에 주고(키 원문은 주지 않음), 받을 때도 엔진이 풀고 검사해 저장합니다.
+// 요청 기록(logger)에는 key·packToken 이 이름 때문에 [숨김] 으로 남습니다 (lib/logger.js redact).
+const transferOnlyWeb = (res) => {
+  if (isWebEdition()) return false;
+  res.status(404).json({ error: '이 기능은 웹 버전 웹앱제작기에서만 쓸 수 있어요.', code: 'web-only' });
+  return true;
+};
+app.post('/api/settings/transfer', wrap(async (req, res) => {
+  if (transferOnlyWeb(res)) return;
+  const s = await getSettings();
+  const { pack, summary } = buildPack(s, { keys: { gemini: geminiKey(s), claude: claudeKey(s), local: localKey(s) } });
+  const key = newTransferKey();
+  const packToken = await sealPack(pack, key);
+  logger.event('ai-transfer', { action: 'send', providers: summary.items.map((x) => x.provider) });
+  res.json({ key, packToken, expiresAt: pack.exp, summary });
+}));
+app.post('/api/settings/receive', wrap(async (req, res) => {
+  if (transferOnlyWeb(res)) return;
+  const b = req.body || {};
+  const pack = await openSealed(String(b.packToken || ''), String(b.key || ''));
+  if (b.apply !== true) {
+    // 먼저 무엇이 들어오는지만 (화면이 보여 주고 [네, 넣기] 를 받은 뒤 apply: true 로 다시)
+    applyPack(await getSettings(), pack, { claudeModels: MODELS });
+    res.json({ ok: true, summary: packSummary(pack) });
+    return;
+  }
+  const { settings: next, got } = applyPack(await getSettings(), pack, { claudeModels: MODELS });
+  next.freeMode = normalizeFreeMode(next.freeMode);
+  await saveSettings(next);
+  logger.event('ai-transfer', { action: 'receive', providers: got });
+  res.json({ ok: true, provider: next.provider, freeMode: Boolean(next.freeMode.enabled), ready: Boolean(PROVIDER_READY[next.provider]?.(next)), summary: packSummary(pack) });
 }));
 
 // ── 로그 보기 ──

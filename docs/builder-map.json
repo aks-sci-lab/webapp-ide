@@ -1037,21 +1037,28 @@
       "group": "ai",
       "icon": "⚙",
       "title": "AI 설정",
-      "what": "제공자(Claude·Gemini·OpenAI 호환·구독 CLI), 모델, 가벼운 모델 길, 세션별 모델, 무료 한도, 그림 보내기. AI 는 쓰는 사람이 각자 연결하고(설정은 설치한 곳마다 따로), 구독 CLI 는 프로그램이 이 컴퓨터에 있을 때만 '연결됨'.",
+      "what": "제공자(Claude·Gemini·OpenAI 호환·구독 CLI), 모델, 가벼운 모델 길, 세션별 모델, 무료 한도, 그림 보내기. AI 는 쓰는 사람이 각자 연결하고(설정은 설치한 곳마다 따로), 구독 CLI 는 프로그램이 이 컴퓨터에 있을 때만 '연결됨'. 📱 웹 버전: 다른 기기와 AI 설정 주고받기 — 엔진이 잠근 AI 설정을 QR 두 장(① 웹 주소#열쇠, ② 잠긴 글)으로 나눠 휴대폰이 찍어 넣음(확인 뒤에만). 서버·로그인 없음, 설치판에서는 닫힘.",
       "ui": [
         "상단 ⚙ 설정",
-        "🤖 AI 상태 배지"
+        "🤖 AI 상태 배지",
+        "⚙ 설정 맨 위 📲 다른 기기와 AI 설정 주고받기: 📱 휴대폰으로 보내기(① → 다음 → ② QR, 5분) · 📷 컴퓨터에서 받기(제작기 안 카메라 → 확인 → 네, 넣기)"
       ],
       "client": [
         "public/editor.js#btnSettings",
-        "public/model-picker.js"
+        "public/model-picker.js",
+        "public/ai-transfer.js",
+        "public/ai-transfer-ui.js",
+        "public/ai-transfer.css",
+        "public/web-edition.js#takeReceiveKey"
       ],
       "routes": [
         "GET /api/settings",
         "PUT /api/settings",
         "POST /api/gemini/models",
         "POST /api/local/models",
-        "GET /api/cli/detect"
+        "GET /api/cli/detect",
+        "POST /api/settings/transfer",
+        "POST /api/settings/receive"
       ],
       "lib": [
         "lib/ai.js",

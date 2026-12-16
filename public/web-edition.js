@@ -8,6 +8,7 @@
 // - 홈 화면에 추가(PWA) · 새 판이 올라오면 알림
 import { PROJECT_HEADER, decodeProjectName } from './project-guard.js';
 import { movable } from './float-win.js';
+import { keyFromHash, RECEIVE_STASH } from './ai-transfer.js';
 
 const LOCK_NAME = 'webapp-ide-editor';
 const TAB_CHANNEL = 'webapp-ide-tabs';
@@ -20,6 +21,20 @@ let engineDead = '';
 const live = new Set(); // 답을 기다리는 요청들 (엔진이 멈추면 모두 알려 줌)
 let currentProject = '';
 let buildInfo = { version: '', engine: '' };
+
+// ───────────── 📱 AI 설정 받기: 주소 끝의 열쇠 떼어 두기 ─────────────
+// 휴대폰 카메라로 컴퓨터의 ① QR 을 찍어 열면 주소 끝에 #ai-receive=<열쇠> 가 붙어 옵니다 (# 뒤는 서버로 가지 않음).
+// 무엇보다 먼저 주소에서 떼어(이 탭의 주소·화면·로그에 남지 않게) 이 탭에만 잠깐 둡니다 → 편집기가 켜지면
+// public/ai-transfer-ui.js 가 받기 창을 엽니다. 열쇠만으로는 아무것도 못 합니다 (잠긴 설정은 ② QR 에 따로).
+function takeReceiveKey() {
+  const key = keyFromHash(location.hash);
+  if (!key) return;
+  try { history.replaceState(history.state, '', location.pathname + location.search); } catch { /* 주소를 못 바꿔도 받기는 됨 */ }
+  const it = { key, at: Date.now() };
+  window.__aiReceiveKey = it;
+  try { sessionStorage.setItem(RECEIVE_STASH, JSON.stringify(it)); } catch { /* 새로 고치면 ① 을 다시 찍으면 됨 */ }
+}
+takeReceiveKey();
 
 // ───────────── 작은 화면 조각 (편집기보다 먼저 뜨므로 따로) ─────────────
 const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
