@@ -169,7 +169,8 @@ test('학생은 선생님 화면을 못 보고, 숫자를 정한 뒤 맞게 눌�
 
     // 새로고침해도 이 탭에서는 선생님 그대로
     await page.reload();
-    await page.waitForTimeout(400);
+    // 정해 둔 시간(0.4초)만 기다리면 바쁠 때(전체 시험) 앱이 역할을 되살리기 전에 읽어 가끔 student 였다 → 될 때까지(최대 5초) 기다린 뒤 확인
+    await page.waitForFunction(() => window.app?.role === 'teacher', null, { timeout: 5000 }).catch(() => {});
     assert.equal(await page.evaluate(() => window.app.role), 'teacher');
 
     // 잠그기: 🧑‍🏫 단추 → 학생으로, 선생님 화면을 보고 있었으면 학생 화면으로

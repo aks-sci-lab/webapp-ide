@@ -222,6 +222,9 @@ test('E2E Vibe Coding Simulation: template → OpenAI API → self-healing retry
     const done1 = events1.find((e) => e.type === 'done');
     assert.ok(done1, 'header generate should emit done');
     assert.equal(done1.attempt, 2, '1차 문법 오류 후 2차 시도에 통과해야 함');
+    // 🔭 "만드는 중" 창이 그 칸의 글을 처음부터 다시 받게: 다시 쓰기 소식 (몇 번째인지·찾은 문제)
+    const retry1 = events1.find((e) => e.type === 'retry');
+    assert.ok(retry1 && retry1.attempt === 2 && retry1.of >= 2 && retry1.problems.length > 0, '다시 쓰기 소식');
     assert.ok(done1.memo.includes('모든 입력창은 둥근 모서리(--radius)를 사용한다'));
     assert.match(done1.files.js, /app\.emit\("header:search"/);
 

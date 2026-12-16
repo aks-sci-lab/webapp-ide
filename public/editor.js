@@ -36,6 +36,8 @@ import { normalizeComponents } from './skeleton.js';
 import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
 import { installProjectGuard } from './project-guard.js';
 import { initPreviewSize, previewSizeActive, reapplyPreviewSize } from './preview-size.js';
+import { buildLive, initBuildLive, noteManualScreen } from './build-live-ui.js';
+import { cleanSay } from './build-live.js';
 
 // 🪟 창 지킴이: 다른 창에서 다른 프로젝트를 열었을 때 이 창의 저장이 그 프로젝트를 덮어쓰지 않게 (물어보고 이어 감)
 installProjectGuard();
@@ -981,6 +983,7 @@ function renderScreenBar() {
 $('#previewScreenBar')?.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-preview-screen]');
   if (!b) return;
+  noteManualScreen(); // 🔭 만드는 동안 사람이 화면을 바꾸면 한동안 따라가지 않는다
   const sid = b.dataset.previewScreen;
   state.activeScreenId = sid;
   state.layout.activeScreen = sid;
@@ -2060,7 +2063,8 @@ async function runPlan() {
     pushLiveActivity('run', `🔧 ${stepNo}/${regionSteps.length} "${where}" 고치는 중… (한 곳에 1~3분쯤 걸려요)`, { session: 'integrated' });
     proj.status[i] = 'running';
     projLog(`⏳ [영역 세션] ${esc(stepTarget(s))} …\n`);
-    const res = await generateRegion(s.target, s.prompt, projectRequest);
+    // why: 🔭 진행판 카드에 "고칠 점: …" 으로만 보임 (서버로 가지 않음)
+    const res = await generateRegion(s.target, s.prompt, projectRequest, { why: liveStepWhy(s) });
     // AI 가 코드를 그대로 돌려줬으면 고친 것으로 세지 않는다 (앱 5개 시뮬레이션: "✓ 계획대로 고쳤어요"인데 분석 칸 0줄 바뀜)
     const same = res.ok && res.same && !res.pending;
     proj.status[i] = res.ok && !same ? 'done' : 'error';
@@ -2207,6 +2211,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
       vr = await api('POST', '/api/workflow/verify-features', { runBrowser: true });
       proj.wf = vr.workflow;
       state.verify.report = vr.report; state.verify.at = Date.now();
+      liveVerifyNews(vr.report, q > 1 ? '고친 뒤 다시 빠르게 본 결과' : '빠르게 본 결과');
       if (vr.report.ok || q >= 2 || proj.wfAborted) break;
       const failing = guard(extractFailingRegions(vr.report, leafIds, state.files));
       if (!failing.size) break;
@@ -2214,7 +2219,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
       for (const [rid, issues] of failing.entries()) {
         if (proj.wfAborted) break;
         const fixReq = `1단계 빠른 검증에서 이 영역(${rid})에 기본 오류가 발견되었습니다. 로컬 단독 실행이 가능하도록 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
-        await generateRegion(rid, fixReq, originalRequest(), { review: false });
+        await generateRegion(rid, fixReq, originalRequest(), { review: false, why: issues[0] });
       }
     }
     // 1단계에서 ⏹ 멈춤을 눌렀으면 여기서 끝낸다. 아래 startWfProgress 는 멈춤 표시를 지우므로,
@@ -2229,6 +2234,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
   try {
     const gen = await api('POST', '/api/tests/generate', { depth: 'deep' });
     onLog(`✓ 심층 시나리오 ${gen.tests?.length || 0}개 생성 완료\n`);
+    if (gen.tests?.length) liveTestsNews(gen.tests);
   } catch {
     await api('POST', '/api/tests/auto', { append: false }).catch(() => {});
   }
@@ -2241,6 +2247,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
     vr = await api('POST', '/api/workflow/verify-features', { runBrowser: true });
     proj.wf = vr.workflow;
     state.verify.report = vr.report; state.verify.at = Date.now();
+    liveVerifyNews(vr.report, `${round}번째로 눌러 본 결과`);
     if (proj.wf.deployReady || round >= VERIFY_MAX_ROUNDS || proj.wfAborted) break;
 
     const failing = guard(extractFailingRegions(vr.report, leafIds, state.files));
@@ -2251,7 +2258,7 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
     for (const [rid, issues] of failing.entries()) {
       if (proj.wfAborted) break;
       const fixReq = `2단계 심층 검증(${round}/${VERIFY_MAX_ROUNDS}차)에서 이 영역(${rid})에 다음 문제가 발견되었습니다. 기존 기능을 유지하며 정확히 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
-      const fr = await generateRegion(rid, fixReq, originalRequest(), { review: false });
+      const fr = await generateRegion(rid, fixReq, originalRequest(), { review: false, why: issues[0] });
       onLog(fr.ok
         ? `<span class="ok">✓ [${esc(region(rid)?.title || rid)}] 자동 수정 완료</span>\n`
         : `<span class="err">✗ [${esc(rid)}] 자동 수정 실패: ${esc(fr.error)}</span>\n`);
@@ -2302,6 +2309,7 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
       proj.wf.step = 5;
       await Promise.all(allRegions().map((x) => loadRegion(x.id, true)));
       proj.wfBuildLog += `<span class="ok">✓ ${(proj.wf.distributed || []).length}개 영역 지시 분배 완료</span>\n`;
+      liveNews('🧭', `칸 ${(proj.wf.distributed || []).length}개에 할 일을 하나씩 나눴어요`);
       // 🔎 계획 점검: 빠진 자료 입력·짝 안 맞는 이벤트를 주 모델이 찾아 칸 지시에 덧붙인 결과
       const pc = dr.planCheck;
       if (pc?.review?.fixes?.length) {
@@ -2327,6 +2335,10 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
     let lostError = '';
     // 여기까지 오는 동안 ⏹ 멈춤을 눌렀으면 칸을 만들기 전에 끝낸다 (아래 startWfProgress 가 멈춤 표시를 지우기 전에)
     if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
+    // 🔭 진행판·미리보기에 칸 지도 (이어서 만들 때는 이미 만든 칸을 ✓ 로) + 칸마다 할 일 + 한 번에 만드는 칸 수 (남은 시간 어림)
+    livePlan(fullList.map((d) => d.region), { built: resumeOnly });
+    liveTasks(fullList, proj.wf.checklist);
+    liveParallel(buildConcurrency());
     startWfProgress(`3/4 앱 제작 중 (${already}/${fullList.length})`, fullList.length);
     tickWfProgress(already);
     const runOne = async (d) => {
@@ -2353,9 +2365,10 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
     if (lostError && !proj.wfAborted) throw new Error(isConnectionError(lostError) ? `AI 와 연결이 끊겨서 멈췄어요. (${lostError})` : `칸을 만들다가 문제가 생겨 멈췄어요. (${lostError})`);
 
     if (!proj.wfAborted) {
+      if (resumeMade) liveNews('🧱', `칸 ${resumeMade}개를 다 만들었어요. 이제 잘 되는지 눌러 볼게요`);
       setBuildMarker('check');
       await runTwoRoundVerify({ forceRegenTests: false, onLog: (msg) => { proj.wfBuildLog += msg; } });
-      setView('split');
+      if (!liveKeepsPreview()) setView('split');
     }
   } catch (e) {
     if (e.name !== 'AbortError') {
@@ -3640,6 +3653,9 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
   if (!opts.runtimeError) state.logs[id] = '';
   state.files[id].prompt = request; // 서버가 prompt.md 에 바로 저장함
   if (state.drafts[id]) delete state.drafts[id].prompt;
+  // 🔭 만드는 중간 과정 보기: 이 칸을 쓰기 시작 (이미 내용이 있으면 고치기)
+  liveRegionStart(id, { fix: hasCode(id) || Boolean(opts.runtimeError), why: opts.runtimeError ? '미리보기에서 오류가 나서 고치는 중이에요' : opts.why });
+  let aborted = false;
   renderAll();
   const appendLog = (html) => {
     state.logs[id] = (state.logs[id] || '') + html;
@@ -3676,13 +3692,17 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
         buf = buf.slice(nl + 1);
         if (!line.trim()) continue;
         const ev = JSON.parse(line);
-        if (ev.type === 'delta') appendLog(esc(ev.text));
+        if (ev.type === 'delta') {
+          appendLog(esc(ev.text));
+          liveRegionDelta(id, ev.text);
+        } else if (ev.type === 'retry') liveRegionRetry(id, ev);
         else if (ev.type === 'error') {
           appendLog(`\n<span class="err">✗ ${esc(ev.message)}</span>`);
           result = { ok: false, error: ev.message };
         } else if (ev.type === 'done') {
           // same: AI 가 코드를 그대로 돌려줌(주석·빈칸만 다름) — "고쳤어요"로 세지 않는다
           result = { ok: true, pending: Boolean(ev.pending), same: Boolean(ev.same) };
+          liveRegionSaved(id);
           if (ev.memo?.length) {
             state.memoSuggest[id] = ev.memo;
             appendLog(`\n<div class="memo-suggest">📌 AI 가 결정 메모에 넣을 규칙을 제안했습니다:<ul>${ev.memo.map((m) => `<li>${esc(m)}</li>`).join('')}</ul><button class="btn tiny" data-add-memo="${esc(id)}">결정 메모에 추가</button></div>`);
@@ -3711,6 +3731,7 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
     }
   } catch (e) {
     const msg = e.name === 'AbortError' ? '멈췄어요. 이 칸은 저장하지 않았습니다' : e.message;
+    aborted = e.name === 'AbortError';
     appendLog(`\n<span class="err">✗ ${esc(msg)}</span>`);
     result = { ok: false, error: msg };
   } finally {
@@ -3744,7 +3765,115 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
     }
     renderInspector();
   }
+  liveRegionEnd(id, { ok: result.ok, error: result.error, same: result.same, aborted });
   return result;
+}
+
+// ───────────── 🔭 만드는 중간 과정 보기 (build-live-ui.js · 2026-12-16 주인 "만드는 과정이 너무 숨겨져 있는거 같아") ─────────────
+// 만들기 흐름(runWfAutopilot·runTwoRoundVerify·guideBuild)은 아래 작은 함수만 부른다. 흐름 함수만 떼어 돌리는 시험(test/editor-stop.test.js)에서는
+// 이 이름들이 아무 일도 하지 않는 함수가 되므로, 흐름 안에서는 돌려받는 값을 쓰지 않는다.
+function liveRegionMeta(id) {
+  const out = { title: region(id)?.title || id, screen: '', screenTitle: '' };
+  for (const sc of state.layout ? getScreens(state.layout) : []) {
+    if (flatten(sc).some((e) => e.region.id === id)) return { ...out, screen: sc.id, screenTitle: sc.title || '' };
+  }
+  return out;
+}
+function liveRegionStart(id, { fix = false, why = '' } = {}) {
+  const note = why ? cleanSay(stripCodeTokens(String(why))).slice(0, 110) : '';
+  buildLive.regionStart(id, { ...liveRegionMeta(id), fix, why: note && !/고치는 중이에요$/.test(note) ? `고칠 점: ${note}` : note });
+}
+function liveRegionDelta(id, text) { buildLive.regionDelta(id, text); }
+function liveRegionRetry(id, ev) { buildLive.regionRetry(id, { attempt: ev.attempt, of: ev.of, problems: (ev.problems || []).map((p) => stripCodeTokens(String(p))) }); }
+function liveRegionSaved(id) { buildLive.regionSaved(id); }
+function liveRegionEnd(id, o) { buildLive.regionEnd(id, o); }
+function liveNews(icon, text) { buildLive.news(icon, text); }
+// 써 볼 순서를 만들었다 (순서 이름 속 칸 ID 는 칸 이름으로)
+function liveTestsNews(tests) {
+  const names = tests.map((t) => easyLine(String(t?.name || '')).trim()).filter(Boolean);
+  liveNews('📝', `실제로 써 볼 순서 ${tests.length}가지를 만들었어요${names.length ? ` (${names.slice(0, 3).join(' / ').slice(0, 90)})` : ''}`);
+}
+// 길잡이로 만드는 동안(진행판이 떠 있는 동안)에는 미리보기 화면을 그대로 둔다 — 칸 상세 칸이 열리면 진행판 옆 미리보기가 좁아져 사라짐
+function liveKeepsPreview() { return buildLive.active; }
+// 계획 한 단계에서 진행판 카드의 "고칠 점" 한 줄: "- [꼭] 문제 → 고칠 것" 목록이면 문제만 (다듬기 검토), 아니면 요점
+function liveStepWhy(s) {
+  const text = String(s?.why || s?.summary || s?.prompt || '');
+  const items = text.split('\n').filter((l) => /^\s*[-•]\s+/.test(l)).map((l) => l.replace(/^\s*[-•]\s+(\[[^\]]*\]\s*)?/, '').split(' → ')[0].trim()).filter(Boolean);
+  return easyLine(items.length ? items.slice(0, 3).join(' · ') : stepGist(text));
+}
+// 칸 지도: 만들 칸 (ids 가 없으면 내용이 들어갈 칸 모두). built: 이미 만든 칸은 ✓ 로 (이어서 만들기)
+function livePlan(ids = null, { built = false } = {}) {
+  if (!state.layout) return;
+  const screens = getScreens(state.layout);
+  const entries = [];
+  for (const sc of screens) {
+    for (const e of flatten(sc)) {
+      const r = e.region;
+      if (isContainer(r) || (ids && !ids.includes(r.id))) continue;
+      entries.push({ id: r.id, title: r.title || r.id, screen: sc.id, screenTitle: sc.title || '', built: built && hasCode(r.id) });
+    }
+  }
+  buildLive.plan(entries, screens.length > 1 ? screens.map((sc) => ({ id: sc.id, title: sc.title || sc.id })) : []);
+}
+// 칸마다 할 일 한 줄 (지시 분배 결과 — 생각하는 동안 카드에 보임). 기능 목록(checklist)의 이름이 있으면 그것으로
+function liveTasks(list = [], checklist = []) {
+  const names = new Map();
+  for (const f of checklist || []) {
+    const n = f?.region && cleanSay(String(f.name || ''));
+    if (n) names.set(f.region, [...(names.get(f.region) || []), n]);
+  }
+  const map = {};
+  for (const d of list || []) {
+    if (!d?.region) continue;
+    // 코드 낱말(<nav>, data-go, app.navigate …)과 앞머리 '"칸 이름" 칸:' 은 빼고 사람이 읽을 한 줄만
+    map[d.region] = (names.get(d.region) || []).slice(0, 4).join(' · ')
+      || cleanSay(stripCodeTokens(stepGist(String(d.prompt || '')))).replace(/^["“][^"”]{1,40}["”]\s*칸\s*[:：]\s*/, '').slice(0, 120);
+  }
+  buildLive.tasks(map);
+}
+function liveParallel(n) { buildLive.setParallel(n); }
+function liveLayoutNews() {
+  if (!state.layout) return;
+  const screens = getScreens(state.layout);
+  const leaves = allRegions().filter((r) => !isContainer(r)).length;
+  liveNews('📐', `${screens.length > 1 ? `화면 ${screens.length}개 · ` : ''}칸 ${leaves}개로 나눴어요${screens.length > 1 ? `: ${screens.map((sc) => sc.title || sc.id).slice(0, 4).join(' · ')}` : ''}`);
+}
+function liveBriefNews(brief) {
+  const must = (brief?.mustHave || []).map((m) => m.what).filter(Boolean);
+  if (must.length) liveNews('📋', `전문가 설계서: 꼭 갖출 것 ${must.length}가지 (${must.slice(0, 3).join(' / ').slice(0, 90)})`);
+}
+// 점검 결과 한 줄: 써 볼 순서 몇 가지 중 몇 가지 됐는지 · 고칠 곳
+function liveVerifyNews(report, label) {
+  if (!report) return;
+  const c = countVerifyIssues(report);
+  const tests = c.testsTotal ? `써 볼 순서 ${c.testsTotal}가지 중 ${c.testPass}가지가 잘 돼요` : '';
+  const fix = c.totalErrors ? `고칠 곳 ${c.totalErrors}군데` : '고칠 곳이 없어요';
+  liveNews(c.totalErrors ? '🔎' : '✅', `${label}: ${[tests, fix].filter(Boolean).join(' · ')}`);
+}
+function liveReviewNews(review, round) {
+  if (!review) return;
+  const issues = (review.issues || []).map((i) => i.problem).filter(Boolean);
+  liveNews('🔍', `다듬기 ${round}번째 살펴보기${review.avg != null ? `: 점수 ${review.avg}/10` : ''}${issues.length ? ` · 고칠 곳 ${issues.length}곳 (${issues.slice(0, 2).join(' / ').slice(0, 80)})` : ' · 더 고칠 곳이 없어요'}`);
+}
+// 미리보기에서 그 칸 보여 주기 (🗺 기능 지도·진행판 칸 알약)
+function showRegionInPreview(rid, sid) {
+  setView('preview');
+  if (sid && sid !== state.activeScreenId) $(`#previewScreenBar [data-preview-screen="${CSS.escape(sid)}"]`)?.click();
+  setTimeout(() => preview.contentWindow?.postMessage({ type: 'highlight', region: rid }, '*'), 350);
+}
+// 만드는 동안 미리보기가 지금 만드는 칸의 화면을 따라간다 (사람이 누른 것으로 세지 않게 단추를 거치지 않음)
+function switchPreviewScreen(sid) {
+  if (!state.layout || sid === state.activeScreenId || !getScreens(state.layout).some((sc) => sc.id === sid)) return;
+  state.activeScreenId = sid;
+  state.layout.activeScreen = sid;
+  state.path = [];
+  state.multi.clear();
+  renderScreenBar();
+  renderList();
+  renderCanvas();
+  const link = $('#previewNewTab');
+  if (link && !window.__WEB_STANDALONE__) link.href = `${PREVIEW_BASE}/preview?screen=${encodeURIComponent(sid)}`;
+  preview.contentWindow?.postMessage({ type: 'switch-screen', screen: sid }, '*');
 }
 
 // 숨은 iframe 으로 미리보기를 열어 2.5초 동안 이 영역에서 난 스크립트 오류를 모은다
@@ -3950,6 +4079,7 @@ window.addEventListener('message', async (ev) => {
     // 앱 안 단추로 화면을 옮겼으면 미리보기 위 "화면:" 단추와 편집 중인 화면도 따라간다 (다시 불러오지는 않음)
     const sid = ev.data.screen;
     if (!state.layout || sid === state.activeScreenId || !getScreens(state.layout).some((sc) => sc.id === sid)) return;
+    noteManualScreen(); // 앱 안 탭을 눌러 옮긴 것 (만드는 동안 화면 따라가기를 잠시 멈춤)
     state.activeScreenId = sid;
     state.layout.activeScreen = sid;
     state.path = [];
@@ -6560,17 +6690,20 @@ async function autoLayoutFromRequest(text, { feedback = '' } = {}) {
 async function buildFromLayout() {
   setLiveState('앱 만드는 중…', true);
   pushLiveActivity('run', '🚀 이 배치로 앱을 만드는 중… (칸마다 만들기 → 점검 → 고치기)', { session: 'integrated' });
-  try {
-    await runWfAutopilot({ skipDistribute: false });
-    if (!proj.wfAborted) {
-      pushLiveActivity('ok', '✓ 앱을 만들었습니다. 미리보기에서 눌러 보세요.', { session: 'integrated' });
-      setView('preview');
-      reloadPreview();
-    }
-  } catch (e) {
-    // 다시 하기 = 멈춘 곳부터 이어서 만들기 (이미 만든 칸은 그대로)
-    pushLiveActivity('err', `✗ 만들기 오류: ${e.message}`, { retry: () => resumeBuild(), retryLabel: '▶ 멈춘 곳부터 이어서 만들기' });
-  }
+  // 🔭 길잡이와 같은 "만드는 중" 진행판을 옆(휴대폰은 아래)에 띄운다: 칸이 채워지는 모습을 보며 기다리게. 다 만들면 진행판은 닫힘
+  let ran = false;
+  let error = '';
+  await guideResume(async () => {
+    ran = true;
+    const out = await runWfAutopilot({ skipDistribute: false });
+    if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
+    if (out?.error) { error = out.error; throw new Error(out.error); }
+    setView('preview');
+    reloadPreview();
+  }, { stage: '이 배치로 앱을 만드는 중…', stageAt: 2, done: '✓ 앱을 만들었어요. 미리보기에서 눌러 보세요', closeAfter: true });
+  if (ran && !error && !proj.wfAborted) pushLiveActivity('ok', '✓ 앱을 만들었습니다. 미리보기에서 눌러 보세요.', { session: 'integrated' });
+  // 다시 하기 = 멈춘 곳부터 이어서 만들기 (이미 만든 칸은 그대로)
+  else if (error) pushLiveActivity('err', `✗ 만들기 오류: ${error}`, { retry: () => resumeBuild(), retryLabel: '▶ 멈춘 곳부터 이어서 만들기' });
   setLiveState('대기 중', false);
 }
 
@@ -6826,6 +6959,8 @@ function startLiveWatch() {
   liveWatchSrc.onmessage = async (ev) => {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
+    // 🔭 계획·나누기·점검 AI 가 지금 쓰는 글 → "만드는 중" 진행판 (칸 id 는 칸 이름으로만 보임)
+    if (msg.type === 'ai') return buildLive.ai(msg, { resolve: (id) => region(id)?.title || '' });
     if (msg.type !== 'change') return;
     // ✅ 점검 창의 "그 뒤로 고친 것은 없어요"가 맞게: AI 로 고친 칸만이 아니라 배치·🎨 디자인·부품·기능 켜기처럼 앱 파일이 바뀐 때를 모두 센다
     // (2026-12-15 MCP 전체 검사: 점검 뒤에 칸을 나누고 색을 모았는데도 "그 뒤로 고친 것은 없어요"라고 했다). 시각은 서버 시각(점검 보고서의 startedAt 과 같은 시계)
@@ -6861,7 +6996,11 @@ $('#btnProMode')?.addEventListener('click', () => setProMode(!document.body.clas
 async function guideBuild(workload, onStage, opts = {}) {
   if (!proj.loaded) await loadProject();
   // ✨ 꼼꼼하게 만들기: 만들기 전에 📋 전문가 설계서를 요청서에 붙인다 (public/quality-ui.js)
-  if (opts.quality) workload = (await qualityBrief(api, workload, onStage)).workload;
+  if (opts.quality) {
+    const qb = await qualityBrief(api, workload, onStage);
+    workload = qb.workload;
+    liveBriefNews(qb.brief);
+  }
   proj.wf.workload = workload;
   proj.wfBusy = true;
   startWfProgress('화면을 설계하는 중… (AI 가 화면과 기능을 나누고 있어요)');
@@ -6870,12 +7009,15 @@ async function guideBuild(workload, onStage, opts = {}) {
     proj.wf = await api('POST', '/api/workflow/propose-layout', { workload }, proj.wfAbortCtrl?.signal);
     if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
     proj.wfProgress.label = '화면을 배치하는 중…';
+    liveNews('🗺', `화면 설계를 받았어요${(proj.wf.proposed?.screens || []).length > 1 ? `: ${proj.wf.proposed.screens.map((x) => x.title).filter(Boolean).slice(0, 4).join(' · ')}` : ''}`);
     const r = await api('POST', '/api/workflow/apply-layout', { proposed: proj.wf.proposed, keepSkills: true }, proj.wfAbortCtrl?.signal);
     state.layout = r.layout;
     state.activeScreenId = activeScreenOf(state.layout).id;
     proj.wf = r.workflow;
     state.path = [];
     await Promise.all([...allRegions().map((x) => loadRegion(x.id, true)), refreshSessions()]);
+    livePlan();
+    liveLayoutNews();
   } finally {
     stopWfProgress();
     proj.wfBusy = false;
@@ -6896,6 +7038,7 @@ async function guideBuild(workload, onStage, opts = {}) {
 async function guidePolish(onStage = () => {}, { rounds = 1, startRound = 1 } = {}) {
   return qualityPolish({
     api, rounds, startRound, onStage, aborted: () => proj.wfAborted,
+    onReview: (review, round) => liveReviewNews(review, round),
     runSteps: async (steps, request, newRegions = []) => {
       // 검토자가 새 칸을 더하라고 하면: 계획의 newRegions → 화면 재구성(그 화면 맨 아래) → 그 칸 만들기
       proj.plan = { request, summary: request, newRegions: newRegions.map((n) => ({ ...n, enabled: true })), steps: steps.map((x) => ({ ...x, enabled: true, valid: true })) };
@@ -6910,7 +7053,10 @@ let wfReady = false; // 제작 흐름 상태(/api/workflow)를 읽었는지
 const ONE_EDIT_QUICK = false;
 async function boot() {
   setToastContext(() => ({ selected: state.selected }));
+  // 🔭 만드는 중간 과정 보기: 미리보기 안 칸 위 표시 · 만드는 칸의 화면 따라가기 (build-live-ui.js)
+  initBuildLive({ preview, activeScreen: () => state.activeScreenId, switchScreen: (sid) => switchPreviewScreen(sid) });
   initGuide({
+    showRegion: (rid, sid) => showRegionInPreview(rid, sid),
     hasRegions: () => allRegions().some((r) => !isContainer(r)),
     hasAnyCode: () => hasAnyCode(),
     busy: () => Boolean(proj.wfBusy || proj.running || state.busy.size > 0),
@@ -6954,11 +7100,7 @@ async function boot() {
   // 🗺 기능 지도: 눌러서 이어진 곳 보기 → "이거 고쳐 줘"는 그 곳만 제작기 AI 에게
   initFeatureMap({
     api,
-    showRegion: (rid, sid) => {
-      setView('preview');
-      if (sid && sid !== state.activeScreenId) $(`#previewScreenBar [data-preview-screen="${CSS.escape(sid)}"]`)?.click();
-      setTimeout(() => preview.contentWindow?.postMessage({ type: 'highlight', region: rid }, '*'), 350);
-    },
+    showRegion: (rid, sid) => showRegionInPreview(rid, sid),
     sendFix: (text, focus) => {
       setView('preview');
       state.mapFocus = focus;
