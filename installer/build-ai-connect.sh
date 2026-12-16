@@ -12,6 +12,9 @@ trap 'rm -rf "$WORK"' EXIT
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 TAG="${RELEASE_TAG:-v$VERSION-$(TZ=Asia/Seoul date +%Y%m%d-%H%M)}"
 mkdir -p "$OUT"
+# makensis 는 .nsi 가 있는 폴더(installer/)로 옮겨 가서 돌므로, 출력 폴더를 상대 경로(out)로 주면
+# "Can't open output file" 로 멈춥니다 → 처음부터 전체 경로로 바꿔 둡니다
+OUT="$(cd "$OUT" && pwd)"
 
 # 1) 윈도우용 Node (공식 zip, SHA256 확인) — build.sh 와 같은 판
 CACHE="${NODE_CACHE:-$HOME/.cache/webapp-ide-installer}"

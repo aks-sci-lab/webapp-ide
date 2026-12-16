@@ -54,14 +54,17 @@ jobs:
         run: npm ci --no-audit --no-fund --loglevel=error
       - name: 설치 파일 도구 깔기 (NSIS · Pillow)
         run: sudo apt-get update -q && sudo apt-get install -y -q nsis python3-pil
+      # `| tail -1` 처럼 파이프로 줄이면 만들기가 실패해도 이 단계는 통과로 보입니다 (기본 셸에 pipefail 이 없음).
+      # 그래서 그대로 돌리고, 파일이 정말 생겼는지 마지막에 한 번 더 봅니다.
       - name: AI 연결 설치 파일 만들기
         run: |
-          bash installer/build-ai-connect.sh out | tail -1
+          bash installer/build-ai-connect.sh out
           ls -la out
+          test -s out/WebappIDE-ai-connect.exe
       - name: 설치 파일 보관
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
-        with: { name: ai-connect-exe, path: out/WebappIDE-ai-connect.exe, retention-days: 3 }
+        with: { name: ai-connect-exe, path: out/WebappIDE-ai-connect.exe, retention-days: 3, if-no-files-found: error }
 
   publish:
     if: github.event_name != 'pull_request'
