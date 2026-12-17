@@ -1,0 +1,1006 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>🔗 도구 잇기 — 흐름 한 줄 시안</title>
+<!--
+  시안(프로토타입) — 제작기에는 아직 없는 화면입니다. 파일 하나로 열립니다 (인터넷 필요 없음).
+  설계 문서: docs/design/도구-잇기.md
+  - 앱이 하는 일을 "위에서 아래로 읽는 흐름 한 줄"로 보여 줍니다 (아이폰 단축어처럼). 도구 하나 = 카드 하나, 사이 화살표 = 주고받는 자료.
+  - 기기(📱 휴대폰·📺 전자칠판·💻 노트북)는 색 띠로 묶어 "휴대폰에서 재고 → 칠판을 거쳐 → 노트북에서 그래프"처럼 읽힙니다.
+  - 이어짐 점검은 도구 표(받는 자료·내보내는 자료·맞는 기기)만 보고 AI 없이 바로 하고, 문제는 그 화살표 자리에 [고치기] 단추와 함께 보여 줍니다.
+  - 도구 표는 제작기의 실제 부품(public/skeleton.js)·기능(public/skills.js)·모듈(public/modules/)을 본떠 줄인 것입니다.
+-->
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--line:#e3e6eb;--text:#1f2430;--muted:#6f7787;--accent:#5b5bd6;--accent-soft:#ecebff;--danger:#d6455b;--danger-soft:#fdecef;--ok:#1f9d61;--warn:#a86400;--warn-soft:#fff5e0;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#15171c;--panel:#1d2027;--line:#2d313b;--text:#e6e8ee;--muted:#8f97a8;--accent:#8b8bff;--accent-soft:#2a2a4a;--danger:#ff6b81;--danger-soft:#3a1d25;--ok:#4ccf8d;--warn:#f0b14a;--warn-soft:#3a2d14;color-scheme:dark}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{font:15px/1.5 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column;overflow:hidden}
+button{font:inherit;color:inherit}
+code{font-size:12px;background:var(--accent-soft);border-radius:4px;padding:0 4px}
+.muted{color:var(--muted)}
+
+/* 위 막대 */
+.top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+.ttl{font-size:17px}
+.tag{font-size:12px;color:var(--muted);border:1px dashed var(--line);border-radius:10px;padding:1px 8px}
+.spacer{flex:1}
+.btn{min-height:36px;padding:0 14px;border-radius:18px;border:1.5px solid var(--line);background:var(--panel);cursor:pointer;font-weight:600;font-size:14px;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn:disabled{opacity:.45;cursor:default;border-color:var(--line)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.small{min-height:30px;padding:0 12px;font-size:13px}
+.chip{display:inline-flex;align-items:center;gap:4px;min-height:32px;padding:0 12px;border-radius:16px;border:1.5px solid var(--line);background:var(--panel);font-size:14px;font-weight:600;white-space:nowrap}
+button.chip{cursor:pointer}
+.chip.err{border-color:var(--danger);color:var(--danger)}
+.chip.warn{border-color:var(--warn);color:var(--warn)}
+.chip.ok{border-color:var(--ok);color:var(--ok)}
+.main{flex:1;min-height:0;display:grid;grid-template-columns:auto 1fr}
+
+/* 도구 서랍: 아이콘 + 짧은 이름 */
+.tray{width:208px;overflow:auto;padding:12px 10px;border-right:1px solid var(--line);background:var(--panel)}
+.tray-tip{margin:0 2px 8px;font-size:13px;color:var(--muted)}
+.sec{margin:14px 2px 6px;font-size:13px;font-weight:700;color:var(--muted)}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:68px;padding:6px 4px;border:1.5px solid var(--line);border-radius:14px;background:var(--panel);cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;text-align:center}
+.tile:hover{border-color:var(--accent)}
+.tile .ic{font-size:24px;line-height:1.1}
+.tile b{font-size:12.5px;font-weight:600;line-height:1.25}
+.tile.recipe{grid-column:1 / -1;flex-direction:row;justify-content:flex-start;gap:8px;min-height:52px;padding:6px 10px;border-style:dashed;background:var(--accent-soft);text-align:left}
+.tile.recipe b{font-size:13px}
+.tile .ai{font-size:10px;font-weight:800;color:#b04a00}
+
+/* 흐름 */
+.stage{overflow:auto;min-width:0;padding:16px 20px 120px}
+.hint{max-width:880px;margin:0 0 16px;padding:12px 44px 12px 14px;border-radius:14px;background:var(--accent-soft);position:relative;font-size:14px}
+.hint ol{margin:4px 0 0;padding-left:20px}
+.hint .x{position:absolute;right:8px;top:6px;border:0;background:none;font-size:20px;cursor:pointer;color:var(--muted)}
+.flows{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start}
+.flow{width:min(420px,100%);background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:12px 14px 14px;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+.flow-head{display:flex;align-items:center;gap:8px;margin:0 0 10px}
+.flow-head b{flex:1;font-size:15px}
+.icon-btn{border:0;background:none;cursor:pointer;font-size:18px;line-height:1;padding:4px 6px;border-radius:8px;color:var(--muted)}
+.icon-btn:hover{background:var(--accent-soft)}
+.sentence{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:14px;cursor:pointer}
+.sentence .g{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.sentence .w{padding:3px 10px;border-radius:12px;background:var(--bg);font-weight:600}
+.sentence .d{font-size:18px}
+.sentence .a{color:var(--muted)}
+.sentence .bad{color:var(--danger);font-weight:800}
+
+/* 기기 띠: 같은 기기에서 하는 일을 한 덩어리로 */
+.band{border-radius:16px;padding:8px 10px 10px;background:color-mix(in srgb,var(--bc) 9%,var(--panel));border:1.5px solid color-mix(in srgb,var(--bc) 35%,transparent)}
+.band-head{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:0 2px 6px;font-weight:700;font-size:14px;color:color-mix(in srgb,var(--bc) 80%,var(--text));cursor:pointer;text-align:left}
+.band-head .dv{font-size:18px}
+.band-head .chg{margin-left:auto;font-size:12px;font-weight:600;opacity:.75}
+
+/* 도구 카드 */
+.row{display:flex;gap:8px}
+.cell{flex:1;min-width:0}
+.block{display:flex;align-items:center;gap:10px;padding:10px 10px 10px 12px;border-radius:14px;background:var(--panel);border:1.5px solid var(--line);cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation;transition:box-shadow .15s,border-color .15s,opacity .15s}
+.block:hover{border-color:color-mix(in srgb,var(--accent) 60%,var(--line))}
+.block .bi{font-size:28px;line-height:1;flex:none}
+.block .bt{flex:1;min-width:0;display:flex;flex-direction:column}
+.block .bt b{font-size:15px;line-height:1.3}
+.block .bt small{font-size:12.5px;color:var(--muted);line-height:1.35}
+.block .ai{font-size:11px;font-weight:800;border-radius:8px;padding:1px 7px;background:#fff1e6;color:#b04a00;white-space:nowrap}
+@media (prefers-color-scheme:dark){.block .ai,.tile .ai{background:#3a2516;color:#ffb27a}}
+.block .res{font-weight:900;font-size:18px}
+.block.pass .res::before{content:'✓';color:var(--ok)}
+.block.fail .res::before{content:'✗';color:var(--danger)}
+.block.warned{border-color:var(--warn)}
+.block.erred{border-color:var(--danger)}
+.block.lifted{opacity:.3}
+.block.hot-swap{border-color:var(--accent);border-style:dashed;box-shadow:0 0 0 4px var(--accent-soft)}
+.flash{animation:flash 1.3s}
+@keyframes flash{0%{box-shadow:0 0 0 8px var(--accent-soft)}100%{box-shadow:0 0 0 0 transparent}}
+.bw{margin:6px 2px 0;padding:6px 8px;border-radius:10px;font-size:13px;line-height:1.4}
+.bw.warn{background:var(--warn-soft);color:var(--warn)}
+.bw.err{background:var(--danger-soft);color:var(--danger)}
+.bw .btn{margin-top:4px;color:var(--text)}
+
+/* 화살표(이어짐): 주고받는 자료 이름 + ＋ 넣기. 문제가 있으면 그 자리에서 빨갛게 + 고치기 */
+.conn{position:relative;display:flex;flex-direction:column;align-items:center;padding:4px 0;min-height:44px;justify-content:center}
+.conn::before{content:'';position:absolute;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--line)}
+.conn .mid{position:relative;display:flex;align-items:center;gap:6px}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 10px;border-radius:12px;background:var(--panel);border:1.5px solid var(--line);font-size:13px;font-weight:600;color:var(--muted)}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.cadd{width:28px;height:28px;border-radius:50%;border:1.5px dashed var(--line);background:var(--panel);color:var(--muted);cursor:pointer;font-size:16px;line-height:1;padding:0}
+.cadd:hover{border-color:var(--accent);color:var(--accent)}
+.conn.ok::before{background:color-mix(in srgb,var(--ok) 45%,var(--line))}
+.conn.bad::before{background:repeating-linear-gradient(180deg,var(--danger) 0 5px,transparent 5px 9px)}
+.conn.bad .pill{border-color:var(--danger);color:var(--danger)}
+.cmsg{position:relative;margin:6px 0 2px;width:100%;padding:8px 10px;border-radius:12px;background:var(--danger-soft);color:var(--danger);font-size:13.5px;line-height:1.45}
+.cmsg.warn{background:var(--warn-soft);color:var(--warn)}
+.cmsg .fx{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.cmsg .btn{color:var(--text)}
+.conn.flowing::after{content:'';position:absolute;left:50%;top:0;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--accent);animation:drop .38s linear forwards}
+.conn.flowing.no::after{background:var(--danger);animation:dropHalf .38s linear forwards}
+@keyframes drop{to{top:calc(100% - 12px)}}
+@keyframes dropHalf{to{top:40%}}
+.conn.pass::before{background:var(--ok)}
+.conn.fail::before{background:var(--danger)}
+/* 끄는 동안: 넣을 수 있는 자리마다 "여기에" (높이는 그대로 — 노리던 자리가 움직이지 않게) */
+body.dragging [data-slot] .cadd{width:auto;height:30px;padding:0 12px;border-radius:15px;font-size:13px;font-weight:700;border-color:var(--accent);color:var(--accent)}
+body.dragging [data-slot] .cadd::after{content:' 여기에'}
+[data-slot].hot .cadd{background:var(--accent);color:#fff!important;border-style:solid}
+.need.hot,.more.hot{outline:3px solid var(--accent)}
+
+/* 자료를 어디서? / 어디에 쓸까요? (빈칸 바로 안에서 고르기) */
+.need,.more{border:2px dashed var(--danger);border-radius:16px;padding:10px 12px;background:var(--danger-soft);margin:0 0 4px}
+.more{border-color:var(--warn);background:var(--warn-soft);margin:0}
+.need p,.more p{margin:0 0 8px;font-weight:700;font-size:14px}
+.need p{color:var(--danger)}
+.more p{color:var(--warn)}
+.picks{display:flex;flex-wrap:wrap;gap:6px}
+.pick{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:4px 12px;border-radius:20px;border:1.5px solid var(--line);background:var(--panel);cursor:pointer;font-weight:600;font-size:14px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.pick:hover{border-color:var(--accent)}
+.pick .ic{font-size:20px}
+.pick small{font-weight:500;color:var(--muted);font-size:12px}
+.pick.rec{border-color:var(--accent)}
+.end{display:flex;justify-content:center;padding:8px 0 0}
+.end .cadd{width:auto;height:36px;border-radius:18px;padding:0 14px;font-size:14px;font-weight:600}
+.newflow{width:min(420px,100%);min-height:120px;display:flex;flex-direction:column;align-items:center;justify-content:center;border:2px dashed var(--line);border-radius:20px;color:var(--muted);font-weight:600;cursor:pointer;background:none;padding:16px;text-align:center}
+.newflow.hot,.newflow:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+
+.ghost{position:fixed;left:0;top:0;z-index:960;pointer-events:none;padding:8px 14px;border-radius:14px;background:var(--panel);border:1.5px solid var(--accent);box-shadow:0 8px 22px rgba(0,0,0,.2);font-weight:700;font-size:14px;max-width:280px}
+.ghost small{display:block;font-weight:600;color:var(--accent);font-size:12.5px}
+.ghost small.no{color:var(--danger)}
+#trash{position:fixed;left:50%;bottom:16px;transform:translateX(-50%) translateY(160%);z-index:940;padding:14px 26px;white-space:nowrap;border-radius:26px;background:var(--panel);border:2px dashed var(--danger);color:var(--danger);font-weight:700;transition:transform .15s}
+#trash.on{transform:translateX(-50%)}
+#trash.hot{background:var(--danger);color:#fff}
+body.dragging,body.dragging *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}
+body.dragging #toast{visibility:hidden}
+
+/* 가운데 뜨는 창 (제목 줄을 끌어 옮김, 두 번 누르면 가운데로) */
+.pop-back{position:fixed;inset:0;background:rgba(15,18,25,.32);z-index:900}
+.pop{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:910;width:min(500px,calc(100vw - 20px));max-height:min(82vh,720px);display:flex;flex-direction:column;background:var(--panel);border-radius:18px;box-shadow:0 18px 50px rgba(0,0,0,.25);border:1px solid var(--line)}
+.pop-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.pop-head h3{margin:0;font-size:16px;flex:1;line-height:1.35}
+.pop-head .x{border:0;background:none;font-size:18px;cursor:pointer;color:var(--muted)}
+.pop-body{overflow:auto;padding:12px 14px 14px;font-size:14px}
+.pop-body p{margin:0 0 8px}
+.pop-foot{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line)}
+.pop.ghosted,.pop-back.ghosted{opacity:.08;pointer-events:none;transition:opacity .15s}
+.opt{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;margin-bottom:6px;border:1.5px solid var(--line);border-radius:14px;background:var(--panel);text-align:left;cursor:pointer;user-select:none;-webkit-user-select:none}
+.opt:hover{border-color:var(--accent)}
+.opt .ic{font-size:24px;width:32px;text-align:center;flex:none}
+.opt .tx{flex:1;display:flex;flex-direction:column;min-width:0}
+.opt small{color:var(--muted);font-size:12.5px}
+.opt .route{font-size:12.5px;color:var(--accent);font-weight:600}
+.psec{font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 6px}
+.psec:first-child{margin-top:0}
+.issue{padding:8px 10px;border-radius:12px;margin-bottom:8px;font-size:14px}
+.issue.err{background:var(--danger-soft);color:var(--danger)}
+.issue.warn{background:var(--warn-soft);color:var(--warn)}
+.issue .btn{margin-top:6px;color:var(--text)}
+.help li{margin-bottom:6px}
+details.dev{margin-top:10px;font-size:12.5px;color:var(--muted)}
+#toast{position:fixed;left:0;right:0;bottom:20px;margin:0 auto;width:max-content;z-index:980;display:none;align-items:center;gap:10px;max-width:calc(100vw - 24px);padding:10px 16px;border-radius:16px;background:#1f2430;color:#fff;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+#toast.on{display:flex}
+#toast button{background:none;border:1px solid rgba(255,255,255,.5);color:#fff;border-radius:12px;padding:2px 10px;cursor:pointer;font-weight:700;white-space:nowrap}
+
+@media (max-width:760px){
+  .main{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+  .tray{width:auto;display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:8px;border-right:0;border-bottom:1px solid var(--line)}
+  .tray-tip,.sec{display:none}
+  .tiles{display:contents}
+  .tile{flex:none;width:76px;min-height:64px}
+  .tile.recipe{width:150px;flex-direction:row}
+  .stage{padding:12px 10px 120px}
+  .flows{gap:16px}
+  .top{gap:4px;padding:6px 8px}
+  .top .tag,.top .lbl,.ttl,#btnReset{display:none}
+  .ttl{font-size:15px}
+  .top .btn{min-height:34px;padding:0 10px}
+  .top .chip{min-height:30px;padding:0 9px;font-size:13px}
+  .hint{font-size:13px}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <b class="ttl">🔗 도구 잇기</b><span class="tag">시안 · 제작기에는 아직 없어요</span>
+  <span class="spacer"></span>
+  <button type="button" id="btnStatus" class="chip"></button>
+  <span id="aiMeter" class="chip"></span>
+  <button type="button" id="btnUndo" class="btn" title="되돌리기">↶<span class="lbl"> 되돌리기</span></button>
+  <button type="button" id="btnRun" class="btn primary" title="연습 값을 위에서 아래로 흘려 보기">▶<span class="lbl"> 흘려 보기</span></button>
+  <button type="button" id="btnFold" class="btn" title="흐름을 한 줄 글로 접기">🗜<span class="lbl"> 한 줄로</span></button>
+  <button type="button" id="btnReset" class="btn" title="처음 상태로">⟲</button>
+  <button type="button" id="btnHelp" class="btn" title="쓰는 법">?</button>
+</header>
+<div class="main">
+  <aside class="tray" id="tray" aria-label="도구 서랍"></aside>
+  <section class="stage" id="stage" aria-label="흐름">
+    <div class="hint" id="hint">
+      <b>해 보세요</b>
+      <ol>
+        <li>빨간 화살표 아래 <b>[🧾 📋 넣어 잇기]</b>를 눌러 보세요. 휴대폰에서 잰 값을 노트북으로 보내는 길을 저절로 넣어요.</li>
+        <li>서랍의 <b>📈 그래프</b>를 끌어 <b>＋ 새 흐름</b> 칸에 놓아 보세요. 놓자마자 "자료를 어디서 받을까요?"가 떠요.</li>
+        <li>서랍 도구를 화살표의 <b>＋</b>에 놓으면 그 사이에 들어가요. 카드를 끌면 순서를 바꾸거나 아래 🗑 에 버려요. 휴대폰에서는 꾹 눌렀다가 끌어요.</li>
+      </ol>
+      <button type="button" class="x" id="hintX" aria-label="안내 닫기">×</button>
+    </div>
+    <div class="flows" id="flows"></div>
+  </section>
+</div>
+<div id="trash">🗑 여기에 놓으면 빼기</div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// 조사: 받침에 따라 은/는·을/를·이/가·으로/로
+function josa(word, pair) {
+  const s = String(word).replace(/[\s)\]'’]+$/, '');
+  const ch = s.charCodeAt(s.length - 1);
+  let bat = false, rieul = false;
+  if (ch >= 0xAC00 && ch <= 0xD7A3) { const f = (ch - 0xAC00) % 28; bat = f > 0; rieul = f === 8; }
+  if (pair === '으로/로') return word + (bat && !rieul ? '으로' : '로');
+  const [a, b] = pair.split('/');
+  return word + (bat ? a : b);
+}
+
+// ── 자료 모양: 도구는 이 모양으로만 주고받습니다 (표로 정해 둠 — AI 가 정하지 않음) ──
+const SHAPES = {
+  stream: { name: '잰 값', color: '#0090ff', tip: '센서가 시간마다 보내는 숫자' },
+  rows: { name: '표 자료', color: '#12a594', tip: '줄과 칸으로 된 기록' },
+  value: { name: '결과 숫자', color: '#f76b15', tip: '평균·기울기 같은 숫자 하나' },
+  names: { name: '명단', color: '#8e4ec6', tip: '학생 이름 목록' },
+  text: { name: '글', color: '#d6409f', tip: '보고서 같은 글' },
+};
+// 기기: 제작기의 layout.screens[].devices 와 같은 뜻 (public/screen-devices.js)
+const LANES = {
+  phone: { icon: '📱', at: '학생 휴대폰에서', short: '휴대폰', color: '#5b5bd6' },
+  board: { icon: '📺', at: '전자칠판(선생님 컴퓨터)에서', via: '선생님 컴퓨터를 거쳐 전자칠판으로', short: '전자칠판', color: '#c27c0e' },
+  laptop: { icon: '💻', at: '모둠 노트북·태블릿에서', short: '노트북', color: '#0f9d6b' },
+};
+const ALL = Object.keys(LANES);
+const GROUPS = [
+  { id: 'measure', name: '📏 재기' },
+  { id: 'input', name: '✋ 넣기' },
+  { id: 'show', name: '👀 보기·계산' },
+  { id: 'link', name: '🔁 잇기' },
+  { id: 'out', name: '📤 내보내기' },
+];
+// 도구 표: in = 받을 수 있는 모양, out = 내보내는 모양(opt: 끝이어도 됨). ok = 잘 맞는 기기, hard = 그 기기가 아니면 값이 안 나옴
+const TOOLS = {
+  motion: { icon: '📱', short: '기울기 재기', act: '휴대폰 기울기로 재기', sub: '진자 주기·흔들림·낙하', group: 'measure', home: 'phone', ok: ['phone'], hard: true, warn: '기울기·가속도 센서는 휴대폰에만 있어요', out: { shape: 'stream' }, ref: '📱 phoneMotion 모듈 (app.motion)', ev: 'motion:data' },
+  sound: { icon: '🎤', short: '소리 재기', act: '마이크로 소리 재기', sub: '크기(dB)·높이(Hz)', group: 'measure', home: 'phone', ok: ['phone', 'laptop'], warn: '큰 화면 마이크는 교실 소리가 다 섞여요', out: { shape: 'stream' }, ref: '🎤 micSound 모듈 (app.sound)', ev: 'sound:data' },
+  light: { icon: '💡', short: '빛 재기', act: '빛 세기 재기', sub: '조도(lx)·카메라 밝기', group: 'measure', home: 'phone', ok: ['phone'], hard: true, warn: '빛 센서·카메라는 휴대폰으로 재요', out: { shape: 'stream' }, ref: '💡 lightMeter 모듈 (app.light)', ev: 'light:data' },
+  pulse: { icon: '❤', short: '맥박 재기', act: '카메라로 맥박 재기', sub: '손가락을 카메라에 대고', group: 'measure', home: 'phone', ok: ['phone'], hard: true, warn: '플래시가 있는 휴대폰에서만 잴 수 있어요', out: { shape: 'stream' }, ref: '❤ cameraPulse 모듈 (app.pulse)', ev: 'pulse:bpm' },
+  ble: { icon: '📶', short: '센서 장치', act: '블루투스 센서로 재기', sub: '아두이노·마이크로비트', group: 'measure', home: 'laptop', ok: ['laptop'], hard: true, warn: { phone: '아이폰에서는 블루투스 장치를 연결할 수 없어요 (안드로이드 크롬은 돼요)', board: '전자칠판에서는 장치 연결이 어려울 수 있어요' }, out: { shape: 'stream' }, ref: '📶 bluetooth 모듈 (app.ble)', ev: 'ble:data' },
+  timer: { icon: '⏱', short: '초시계', act: '초시계로 시간 재기', sub: '잰 시간·횟수 세기', group: 'measure', home: 'phone', ok: ALL, out: { shape: 'value' }, ref: '⏱ timer 기능 (app.timer)', ev: 'timer:stop' },
+  form: { icon: '📝', short: '직접 적기', act: '손으로 직접 적기', sub: '숫자·글 입력칸', group: 'input', home: 'laptop', ok: ALL, out: { shape: 'rows' }, ref: '뼈대 부품: 입력 양식', ev: 'state:entries' },
+  file: { icon: '📂', short: '표 파일', act: '표 파일 불러오기', sub: '엑셀·CSV', group: 'input', home: 'laptop', ok: ['laptop', 'board'], warn: '휴대폰에서는 파일 고르기가 불편해요', out: { shape: 'rows' }, ref: 'app.files', ev: 'state:fileRows' },
+  sheets: { icon: '📄', short: '구글 시트', act: '구글 시트에서 가져오기', sub: '공유한 시트 읽기', group: 'input', home: 'laptop', ok: ['laptop', 'board'], warn: '휴대폰에서는 시트 주소 넣기가 불편해요', out: { shape: 'rows' }, ref: 'sheets 기능', ev: 'state:sheetRows' },
+  roster: { icon: '👥', short: '명단', act: '학생 명단 넣기', sub: '번호·이름', group: 'input', home: 'board', ok: ['laptop', 'board'], warn: '명단은 선생님 기기에서 넣어요', out: { shape: 'names' }, ref: 'roster 기능 (app.roster)', ev: 'state:roster' },
+  record: { icon: '🧾', short: '한 줄씩 적기', act: '정한 시간 평균을 한 줄씩 적기', sub: '잰 값 → 표 한 줄', group: 'link', home: 'phone', ok: ALL, in: ['stream', 'value'], out: { shape: 'rows' }, ref: '센서 measure(초) → 표 한 줄', ev: 'state:trials' },
+  board: { icon: '📋', short: '칠판에 모으기', act: '칠판에 모으기', sub: '선생님 컴퓨터를 거쳐 다른 기기로', group: 'link', home: 'board', ok: ['board'], transport: true, warn: '모으는 곳은 📺 전자칠판이에요', in: ['rows', 'value', 'text', 'names'], out: { shape: 'same', opt: true }, ref: '📋 classBoard 모듈 (app.board)', ev: 'board:items' },
+  table: { icon: '▦', short: '표', act: '표로 보기·고치기', sub: '기록을 줄로', group: 'show', home: 'laptop', ok: ALL, in: ['rows', 'names'], out: { shape: 'rows', opt: true }, ref: '뼈대 부품: 표', ev: 'state:table' },
+  graph: { icon: '📈', short: '그래프', act: '그래프·추세선 그리기', sub: '추세선·기울기·R²', group: 'show', home: 'laptop', ok: ALL, in: ['stream', 'rows'], out: { shape: 'value', opt: true }, ref: '📈 labGraph 모듈 (app.lab)', ev: 'state:lab:result' },
+  stats: { icon: '🔢', short: '숫자 요약', act: '평균·최고·최저 보여 주기', sub: '숫자 카드', group: 'show', home: 'laptop', ok: ALL, in: ['rows', 'stream'], out: { shape: 'value', opt: true }, ref: '뼈대 부품: 숫자 요약', ev: 'state:summary' },
+  groups: { icon: '🎲', short: '모둠', act: '모둠 나누기', sub: '명단을 모둠으로', group: 'show', home: 'board', ok: ALL, in: ['names'], out: { shape: 'names', opt: true }, ref: 'groups 기능 (app.groups)', ev: 'state:groups' },
+  calc: { icon: '✍️', short: '직접 계산', act: '직접 정한 식으로 계산하기', sub: '말로 적은 식을 AI 가 코드로', group: 'show', home: 'laptop', ok: ALL, ai: true, in: ['rows', 'value', 'stream'], out: { shape: 'value', opt: true }, ref: '칸 AI 가 script.js 를 씀', ev: 'state:calc' },
+  report: { icon: '💬', short: '보고서', act: 'AI 와 보고서 쓰기', sub: '학생이 자료를 보며 (앱 안의 AI)', group: 'out', home: 'laptop', ok: ['laptop'], warn: '보고서는 글쓰기 편한 노트북·태블릿에서 써요', in: ['rows', 'value'], out: { shape: 'text', opt: true }, ref: '💬 aiChat 모듈 (app.ai)', ev: 'state:report' },
+  print: { icon: '🖨', short: '인쇄', act: '종이로 인쇄하기', sub: '뽑을 것을 골라', group: 'out', home: 'laptop', ok: ['laptop', 'board'], warn: '휴대폰에서는 인쇄가 어려워요', in: ['rows', 'text', 'names'], ref: 'print 기능 (app.print)' },
+};
+// 🎁 꾸러미: 자주 쓰는 흐름을 한 번에 (실험 틀 카드 public/lab-templates.js 를 흐름으로 바꾼 것)
+const RECIPES = [
+  { id: 'phoneLab', icon: '🧪', name: '휴대폰으로 재고 노트북에서 분석', steps: [['motion', 'phone'], ['record', 'phone'], ['board', 'board'], ['graph', 'laptop'], ['report', 'laptop']] },
+  { id: 'bleLab', icon: '🔌', name: '센서 장치로 재서 바로 그래프', steps: [['ble', 'laptop'], ['graph', 'laptop']] },
+  { id: 'groupsBoard', icon: '🎲', name: '명단으로 모둠 나눠 인쇄', steps: [['roster', 'board'], ['groups', 'board'], ['print', 'board']] },
+];
+const CONVERTERS = ['record', 'board', 'stats'];
+
+// ── 상태: 흐름 여러 개, 흐름 = 위에서 아래로 차례(step), 차례 하나에 도구 1~3개(나란히) ──
+// 처음 화면: 휴대폰에서 잰 값을 노트북 보고서로 바로 보내려는 흔한 실수 (점검이 그 자리에서 잡음)
+const INITIAL = () => ({ seq: 10, flows: [{ id: 'f1', steps: [[{ id: 'i1', tool: 'motion', lane: 'phone' }], [{ id: 'i2', tool: 'report', lane: 'laptop' }]] }] });
+let S = INITIAL();
+const hist = [];
+const UI = { foldAll: false, folded: new Set(), flow: null, running: false, cur: 'f1', issues: [], A: null };
+
+const T = (it) => TOOLS[it.tool];
+const nm = (it) => `${T(it).icon} ${T(it).short}`;
+const shapeNames = (list) => list.map((s) => SHAPES[s].name).join('·');
+const flowOf = (id) => S.flows.find((f) => f.id === id);
+function posOf(itemId) {
+  for (const f of S.flows) for (let k = 0; k < f.steps.length; k++) { const j = f.steps[k].findIndex((x) => x.id === itemId); if (j >= 0) return { f, k, j, it: f.steps[k][j] }; }
+  return null;
+}
+const laneOf = (it) => (T(it).transport ? '*' : it.lane);
+function warnText(t, lane) { return (typeof t.warn === 'object' ? t.warn[lane] : t.warn) || '이 기기에는 잘 맞지 않아요'; }
+const laneWarn = (it) => (T(it).ok.includes(it.lane) ? '' : warnText(T(it), it.lane));
+// 위 차례 가운데 이 도구에 자료를 주는 것: 받을 수 있는 모양을 내보내는 첫 도구 (없으면 첫 도구)
+function srcOf(f, k, it) {
+  const prev = f.steps[k - 1];
+  if (!prev) return null;
+  const outs = prev.filter((p) => T(p).out);
+  return outs.find((p) => (T(it).in || []).includes(outShape(f, k - 1, p))) || outs[0] || prev[0];
+}
+// 📋 칠판에 모으기는 받은 모양을 그대로 내보냄
+function outShape(f, k, it) {
+  const o = T(it).out;
+  if (!o) return null;
+  if (o.shape !== 'same') return o.shape;
+  const s = srcOf(f, k, it);
+  return (s && T(s).out && outShape(f, k - 1, s)) || 'rows';
+}
+function save() { hist.push(JSON.stringify(S)); if (hist.length > 80) hist.shift(); UI.flow = null; }
+function undo() { if (!hist.length) return; S = JSON.parse(hist.pop()); UI.flow = null; render(); toast('되돌렸어요'); }
+const newItem = (tool, lane) => ({ id: `i${S.seq++}`, tool, lane: TOOLS[tool].transport ? 'board' : lane });
+
+// ── 가운데 넣을 도구 찾기 (AI 없이, 도구 표만 보고): 거치는 도구 0~2개, 적은 것부터. 못 찾으면 null ──
+function findChain(shape, lane, target) {
+  const tt = TOOLS[target.tool];
+  const okEnd = (sh, ln) => (tt.in || []).includes(sh) && (ln === '*' || ln === target.lane || tt.transport);
+  if (okEnd(shape, lane)) return [];
+  let frontier = [{ shape, lane, path: [] }];
+  for (let depth = 0; depth < 2; depth++) {
+    const next = [];
+    for (const st of frontier) {
+      for (const c of CONVERTERS) {
+        const ct = TOOLS[c];
+        if (st.path.some((p) => p.tool === c) || !ct.in.includes(st.shape)) continue;
+        const ln = ct.transport ? '*' : (st.lane === '*' ? target.lane : st.lane);
+        const path = [...st.path, { tool: c, lane: ct.transport ? 'board' : ln }];
+        const sh = ct.out.shape === 'same' ? st.shape : ct.out.shape;
+        if (okEnd(sh, ln)) return path;
+        next.push({ shape: sh, lane: ln, path });
+      }
+    }
+    frontier = next;
+  }
+  return null;
+}
+const icons = (chain) => chain.map((c) => TOOLS[c.tool].icon).join(' ');
+const chainNames = (chain) => chain.map((c) => `${TOOLS[c.tool].icon} ${TOOLS[c.tool].short}`).join(' → ');
+
+// ── 이어짐 점검 (AI 없이, 고칠 때마다 바로). 화살표마다·카드마다·흐름 끝마다 ──
+function analyze() {
+  const conn = new Map(), card = new Map(), ends = new Map(), list = [];
+  for (const f of S.flows) {
+    f.steps.forEach((row, k) => {
+      for (const it of row) {
+        const w = laneWarn(it);
+        if (w) {
+          const x = { lv: T(it).hard ? 'err' : 'warn', text: w, fixes: [{ label: `${LANES[T(it).home].icon} ${josa(LANES[T(it).home].short, '으로/로')} 옮기기`, run: () => setLanes([it.id], T(it).home) }], at: `[data-item="${it.id}"]` };
+          card.set(it.id, x);
+          list.push({ ...x, text: `${nm(it)}: ${w}` });
+        }
+      }
+      if (k === 0) {
+        const m = row[0];
+        if (T(m).in) { ends.set(`${f.id}:need`, m); list.push({ lv: 'err', text: `${nm(m)}에 들어갈 자료가 없어요`, fixes: [], at: `[data-flow="${f.id}"] .need` }); }
+        return;
+      }
+      const c = { errs: [], warns: [], shape: null };
+      for (const it of row) {
+        const t = T(it), src = srcOf(f, k, it);
+        if (!t.in) { c.warns.push({ text: `${nm(it)}: 위와 이어지지 않는 새 시작이에요`, fixes: [{ label: '새 흐름으로 빼기', run: () => moveToNewFlow(it.id) }] }); continue; }
+        if (!T(src).out) { c.errs.push({ text: `${nm(src)} 뒤로는 자료가 나오지 않아요`, fixes: [{ label: '새 흐름으로 빼기', run: () => moveToNewFlow(it.id) }] }); continue; }
+        const sh = outShape(f, k - 1, src);
+        c.shape = c.shape || sh;
+        const fit = t.in.includes(sh);
+        const cross = src.lane !== it.lane && !T(src).transport && !t.transport;
+        if (fit && !cross) continue;
+        const ch = findChain(sh, laneOf(src), it);
+        const fixes = [];
+        if (ch) fixes.push({ label: `${icons(ch)} 넣어 잇기`, run: () => insertChain(f.id, k, ch) });
+        if (fit && cross && t.ok.includes(src.lane)) fixes.push({ label: `${t.icon}도 ${LANES[src.lane].icon} ${LANES[src.lane].short}에서`, run: () => setLanes([it.id], src.lane) });
+        const tail = ch ? ` 가운데 ${josa(chainNames(ch), '을/를')} 넣으면 이어져요.` : '';
+        const text = !fit
+          ? `${josa(nm(it), '은/는')} ${josa(shapeNames(t.in), '을/를')} 받아요. 위에서는 ${josa(`'${SHAPES[sh].name}'`, '이/가')} 와요.${tail}`
+          : `${LANES[src.lane].icon} ${LANES[src.lane].short}에서 ${LANES[it.lane].icon} ${josa(LANES[it.lane].short, '으로/로')}는 저절로 가지 않아요.${tail}`;
+        c.errs.push({ text, fixes });
+      }
+      conn.set(`${f.id}:${k}`, c);
+      c.errs.forEach((e) => list.push({ lv: 'err', ...e, at: `[data-slot="${f.id}:${k}"]` }));
+      c.warns.forEach((e) => list.push({ lv: 'warn', ...e, at: `[data-slot="${f.id}:${k}"]` }));
+    });
+    const k = f.steps.length - 1, m = f.steps[k]?.[0];
+    if (m && T(m).out && !T(m).out.opt) {
+      const sh = outShape(f, k, m);
+      ends.set(`${f.id}:more`, { it: m, shape: sh });
+      list.push({ lv: 'warn', text: `${nm(m)}의 ${josa(SHAPES[sh].name, '을/를')} 아무 데도 쓰지 않아요`, fixes: [], at: `[data-flow="${f.id}"] .more` });
+    }
+  }
+  list.sort((a, b) => (a.lv === b.lv ? 0 : a.lv === 'err' ? -1 : 1));
+  return { conn, card, ends, list };
+}
+
+// ── 바꾸는 일 ──
+function insertChain(flowId, k, chain) {
+  const f = flowOf(flowId);
+  save();
+  f.steps.splice(k, 0, ...chain.map((c) => [newItem(c.tool, c.lane)]));
+  UI.cur = flowId;
+  render();
+  toast(`가운데 ${icons(chain)} 넣어 이었어요`, { undo: true });
+}
+// 넣은 도구의 위·아래가 맞지 않으면 가운데 필요한 도구를 저절로 넣음 (적은 단계로). 넣은 것들을 돌려줌
+function autoBridge(f, itemId) {
+  const added = [];
+  for (const side of ['above', 'below']) {
+    const p = posOf(itemId);
+    if (!p) break;
+    const k = side === 'above' ? p.k : p.k + 1;
+    const row = f.steps[k], prevRow = f.steps[k - 1];
+    if (!row || !prevRow) continue;
+    const it = side === 'above' ? p.it : row[0];
+    if (!T(it).in) continue;
+    const src = srcOf(f, k, it);
+    if (!src || !T(src).out) continue;
+    const sh = outShape(f, k - 1, src);
+    const cross = src.lane !== it.lane && !T(src).transport && !T(it).transport;
+    if (T(it).in.includes(sh) && !cross) continue;
+    const ch = findChain(sh, laneOf(src), it);
+    if (!ch || !ch.length) continue;
+    f.steps.splice(k, 0, ...ch.map((c) => [newItem(c.tool, c.lane)]));
+    added.push(...ch);
+  }
+  return added;
+}
+function insertAt(flowId, k, tool) {
+  const f = flowOf(flowId), t = TOOLS[tool];
+  save();
+  const it = newItem(tool, t.home);
+  f.steps.splice(k, 0, [it]);
+  const added = autoBridge(f, it.id);
+  UI.cur = flowId;
+  render();
+  flash(it.id);
+  toast(`${josa(`${t.icon} ${t.short}`, '을/를')} 넣었어요${added.length ? ` · 기기가 달라 ${icons(added)}도 함께 넣었어요` : ''}`, { undo: true });
+}
+function newFlow(tool) {
+  save();
+  const t = TOOLS[tool];
+  const f = { id: `f${S.seq++}`, steps: [[newItem(tool, t.home)]] };
+  S.flows.push(f);
+  UI.cur = f.id;
+  render();
+  flash(f.steps[0][0].id);
+  // 주인 말 2026-12-17: 그래프·표 같은 도구를 넣으면 그 뒤에 바로 센서·입력 도구를 고르게 → 맨 위 "자료를 어디서?"
+  if (t.in) requestAnimationFrame(() => { const n = $(`[data-flow="${f.id}"] .need`); if (n) { n.classList.add('flash'); n.scrollIntoView({ block: 'center', behavior: 'smooth' }); } });
+  toast(t.in ? `${t.icon} ${t.short}에 넣을 자료를 위에서 골라 주세요` : '새 흐름을 시작했어요', { undo: true });
+}
+function addParallel(itemId, tool) {
+  const p = posOf(itemId);
+  save();
+  const it = newItem(tool, p.it.lane);
+  p.f.steps[p.k].push(it);
+  render();
+  flash(it.id);
+  toast(`${nm(p.it)} 옆에 ${josa(`${TOOLS[tool].icon} ${TOOLS[tool].short}`, '을/를')} 나란히 놓았어요 (같은 자료를 함께 받아요)`, { undo: true });
+}
+const canSwap = (it, tool) => it.tool !== tool && T(it).group === TOOLS[tool].group;
+function swapItem(itemId, tool) {
+  const p = posOf(itemId), before = nm(p.it);
+  save();
+  p.it.tool = tool;
+  render();
+  flash(itemId);
+  toast(`${before} → ${TOOLS[tool].icon} ${TOOLS[tool].short} 바꿨어요`, { undo: true });
+}
+function removeItem(itemId) {
+  const p = posOf(itemId);
+  p.f.steps[p.k].splice(p.j, 1);
+  if (!p.f.steps[p.k].length) p.f.steps.splice(p.k, 1);
+  if (!p.f.steps.length) S.flows = S.flows.filter((f) => f !== p.f);
+  return p;
+}
+function deleteItem(itemId) {
+  const p = posOf(itemId);
+  save();
+  removeItem(itemId);
+  render();
+  toast(`${josa(nm(p.it), '을/를')} 뺐어요`, { undo: true });
+}
+function moveItem(itemId, flowId, k) {
+  const p = posOf(itemId), f = flowOf(flowId);
+  if (p.f === f && (k === p.k || k === p.k + 1) && p.f.steps[p.k].length === 1) return;
+  save();
+  const stepsBefore = f.steps.length;
+  removeItem(itemId);
+  if (p.f === f && f.steps.length < stepsBefore && k > p.k) k--;
+  if (!S.flows.includes(f)) S.flows.push(f);
+  f.steps.splice(Math.min(k, f.steps.length), 0, [p.it]);
+  render();
+  flash(itemId);
+  toast(`${josa(nm(p.it), '을/를')} 옮겼어요`, { undo: true });
+}
+function moveToNewFlow(itemId) {
+  const p = posOf(itemId);
+  save();
+  removeItem(itemId);
+  S.flows.push({ id: `f${S.seq++}`, steps: [[p.it]] });
+  render();
+  flash(itemId);
+  toast(`${josa(nm(p.it), '을/를')} 새 흐름으로 뺐어요`, { undo: true });
+}
+function setLanes(itemIds, lane) {
+  save();
+  for (const id of itemIds) { const p = posOf(id); if (p && !T(p.it).transport) p.it.lane = lane; }
+  render();
+  itemIds.forEach(flash);
+  toast(`${LANES[lane].icon} ${josa(LANES[lane].short, '으로/로')} 바꿨어요`, { undo: true });
+}
+function placeRecipe(id) {
+  const r = RECIPES.find((x) => x.id === id);
+  save();
+  const f = { id: `f${S.seq++}`, steps: r.steps.map(([tool, lane]) => [newItem(tool, lane)]) };
+  S.flows.push(f);
+  UI.cur = f.id;
+  render();
+  f.steps.forEach((row) => flash(row[0].id));
+  toast(`🎁 ${r.name}: 도구 ${r.steps.length}개를 한 번에 놓았어요`, { undo: true });
+}
+// 맨 위 "자료를 어디서?"에서 고름 → 맨 위에 넣고, 기기가 다르면 가운데를 저절로
+function pickSource(flowId, tool) {
+  const f = flowOf(flowId), first = f.steps[0][0], t = TOOLS[tool];
+  const lane = t.ok.includes(first.lane) && !T(first).transport ? first.lane : t.home;
+  save();
+  const it = newItem(tool, lane);
+  f.steps.unshift([it]);
+  const added = autoBridge(f, it.id);
+  UI.cur = flowId;
+  render();
+  flash(it.id);
+  toast(`${josa(`${t.icon} ${t.short}`, '을/를')} 넣었어요${added.length ? ` · ${LANES[lane].short}에서 ${josa(LANES[first.lane].short, '으로/로')} 보내려고 ${icons(added)}도 함께 넣었어요` : ''}`, { undo: true });
+}
+const pickNext = (flowId, tool) => insertAt(flowId, flowOf(flowId).steps.length, tool);
+
+// 고를 거리: 맨 위(자료를 어디서?) / 맨 아래(어디에 쓸까요?)
+function sourceChoices(first) {
+  const out = [];
+  for (const [k, t] of Object.entries(TOOLS)) {
+    if (t.in) continue;
+    const lane = t.ok.includes(first.lane) && !T(first).transport ? first.lane : t.home;
+    const ch = findChain(t.out.shape, lane, first);
+    if (!ch) continue;
+    const direct = T(first).in.includes(t.out.shape);
+    const rec = direct && ((t.group === 'measure' && T(first).in.includes('stream')) || k === 'form' || k === 'roster');
+    out.push({ k, t, ch, rec });
+  }
+  return out.sort((a, b) => (b.rec - a.rec) || (a.ch.length - b.ch.length));
+}
+function nextChoices(shape, lane) {
+  const out = [];
+  for (const [k, t] of Object.entries(TOOLS)) {
+    if (!t.in) continue;
+    const ch = findChain(shape, lane, { tool: k, lane: t.transport ? 'board' : t.home });
+    if (!ch) continue;
+    out.push({ k, t, ch, rec: t.in.includes(shape) && t.group !== 'link' });
+  }
+  return out.sort((a, b) => (b.rec - a.rec) || (a.ch.length - b.ch.length));
+}
+
+// ── 그리기 ──
+const pickHtml = (x, flowId, mode) => `<button type="button" class="pick ${x.rec ? 'rec' : ''}" data-pick="${flowId}:${mode}:${x.k}" data-drag="tool" data-tool="${x.k}" title="${esc(x.t.act)}${x.ch.length ? ` — 가운데 ${esc(chainNames(x.ch))} 저절로` : ''}"><span class="ic">${x.t.icon}</span>${esc(x.t.short)}${x.ch.length ? ` <small>+${icons(x.ch)}</small>` : ''}</button>`;
+function blockHtml(it, A) {
+  const t = T(it), w = A.card.get(it.id), res = UI.flow?.items.get(it.id);
+  return `<div class="cell"><div class="block ${w ? (w.lv === 'err' ? 'erred' : 'warned') : ''} ${res === true ? 'pass' : res === false ? 'fail' : ''}" data-item="${it.id}" data-drag="item" role="button" tabindex="0" aria-label="${esc(t.act)}">
+    <span class="bi">${t.icon}</span><span class="bt"><b>${esc(t.act)}</b><small>${esc(t.sub)}</small></span>${t.ai ? '<span class="ai">✍️ AI</span>' : ''}<span class="res"></span>
+  </div>${w ? `<div class="bw ${w.lv}">⚠ ${esc(w.text)} <button type="button" class="btn small" data-cardfix="${it.id}">${esc(w.fixes[0].label)}</button></div>` : ''}</div>`;
+}
+function connHtml(f, k, A) {
+  const c = A.conn.get(`${f.id}:${k}`) || { errs: [], warns: [] };
+  const sh = c.shape ? SHAPES[c.shape] : null;
+  const res = UI.flow?.conns.get(`${f.id}:${k}`);
+  const state = c.errs.length ? 'bad' : sh ? 'ok' : '';
+  const msgs = [...c.errs.map((e) => ({ ...e, lv: 'err' })), ...c.warns.map((e) => ({ ...e, lv: 'warn' }))];
+  return `<div class="conn ${state} ${res === true ? 'pass' : res === false ? 'fail' : ''}" data-slot="${f.id}:${k}">
+    <div class="mid">${sh ? `<span class="pill" style="--c:${sh.color}"><i></i>${esc(sh.name)} ↓</span>` : ''}<button type="button" class="cadd" data-addat="${f.id}:${k}" title="여기에 도구 넣기" aria-label="여기에 도구 넣기">＋</button></div>
+    ${msgs.map((m, i) => `<div class="cmsg ${m.lv}">${m.lv === 'err' ? '⛔' : '⚠'} ${esc(m.text)}${m.fixes.length ? `<div class="fx">${m.fixes.map((x, j) => `<button type="button" class="btn small" data-connfix="${f.id}:${k}:${i}:${j}">${esc(x.label)}</button>`).join('')}</div>` : ''}</div>`).join('')}
+  </div>`;
+}
+const bandKey = (row) => (T(row[0]).transport ? 'via' : row[0].lane);
+function flowHtml(f, idx, A) {
+  const folded = UI.foldAll || UI.folded.has(f.id);
+  const first = f.steps[0][0], last = f.steps.at(-1)[0];
+  const title = f.steps.length > 1 ? `${T(first).short} → ${T(last).short}` : T(first).short;
+  let h = `<div class="flow" data-flow="${f.id}"><div class="flow-head"><b>흐름 ${idx + 1} · ${esc(title)}</b><button type="button" class="icon-btn" data-fold="${f.id}" title="${folded ? '펼치기' : '한 줄로 접기'}" aria-label="${folded ? '펼치기' : '한 줄로 접기'}">${folded ? '▾' : '▴'}</button></div>`;
+  if (folded) return `${h}${sentenceHtml(f, A)}</div>`;
+  const need = A.ends.get(`${f.id}:need`);
+  if (need) {
+    const ch = sourceChoices(need);
+    h += `<div class="need" data-slot="${f.id}:0"><p>${esc(T(need).icon)} ${esc(T(need).short)}에 넣을 자료를 어디서 받을까요?</p><div class="picks">${ch.slice(0, 6).map((x) => pickHtml(x, f.id, 'src')).join('')}<button type="button" class="pick" data-more="${f.id}:src">더 보기…</button></div></div>`;
+  } else h += `<div class="conn" data-slot="${f.id}:0" style="min-height:30px"><div class="mid"><button type="button" class="cadd" data-addat="${f.id}:0" title="맨 위에 도구 넣기" aria-label="맨 위에 도구 넣기">＋</button></div></div>`;
+  let open = null;
+  f.steps.forEach((row, k) => {
+    const key = bandKey(row);
+    if (key !== open) {
+      if (open) h += '</div>';
+      if (k > 0) h += connHtml(f, k, A);
+      const L = LANES[row[0].lane];
+      h += `<div class="band" style="--bc:${L.color}"><button type="button" class="band-head" data-band="${f.id}:${k}"><span class="dv">${L.icon}</span>${esc(key === 'via' ? L.via : L.at)}${key === 'via' ? '' : '<span class="chg">기기 바꾸기 ▾</span>'}</button>`;
+      open = key;
+    } else h += connHtml(f, k, A);
+    h += `<div class="row">${row.map((it) => blockHtml(it, A)).join('')}</div>`;
+  });
+  h += '</div>';
+  const more = A.ends.get(`${f.id}:more`);
+  if (more) {
+    const ch = nextChoices(more.shape, laneOf(more.it));
+    h += `<div class="conn" style="min-height:24px"></div><div class="more" data-slot="${f.id}:${f.steps.length}"><p>${esc(T(more.it).icon)} ${esc(josa(SHAPES[more.shape].name, '을/를'))} 어디에 쓸까요?</p><div class="picks">${ch.slice(0, 6).map((x) => pickHtml(x, f.id, 'next')).join('')}<button type="button" class="pick" data-more="${f.id}:next">더 보기…</button></div></div>`;
+  } else h += `<div class="end" data-slot="${f.id}:${f.steps.length}"><button type="button" class="cadd" data-addat="${f.id}:${f.steps.length}">＋ 다음에 할 일</button></div>`;
+  return `${h}</div>`;
+}
+function sentenceHtml(f, A) {
+  // 화살표·기기·단계를 한 덩어리로 묶어, 줄이 바뀌어도 기기 아이콘과 단계가 떨어지지 않게
+  let h = '', open = null;
+  f.steps.forEach((row, k) => {
+    const key = bandKey(row);
+    const bad = k > 0 && A.conn.get(`${f.id}:${k}`)?.errs.length;
+    let g = k > 0 ? `<span class="a ${bad ? 'bad' : ''}">${bad ? '⛔' : '→'}</span>` : '';
+    if (key !== open) { g += `<span class="d" title="${esc(LANES[row[0].lane].at)}">${LANES[row[0].lane].icon}</span>`; open = key; }
+    g += `<span class="w">${row.map((it) => `${T(it).icon} ${esc(T(it).short)}`).join(' + ')}</span>`;
+    h += `<span class="g">${g}</span>`;
+  });
+  return `<div class="sentence" data-fold="${f.id}" title="눌러서 펼치기">${h}</div>`;
+}
+function trayHtml() {
+  const tile = (k, t) => `<button type="button" class="tile" data-drag="tool" data-tool="${k}" title="${esc(t.act)} — ${esc(t.sub)}"><span class="ic">${t.icon}</span><b>${esc(t.short)}</b>${t.ai ? '<span class="ai">AI 가 씀</span>' : ''}</button>`;
+  return `<p class="tray-tip">끌어서 흐름에 놓기 · 누르면 알맞은 자리에</p>
+    <div class="sec">🎁 꾸러미</div><div class="tiles">${RECIPES.map((r) => `<button type="button" class="tile recipe" data-drag="recipe" data-recipe="${r.id}" title="${esc(r.name)}"><span class="ic">${r.icon}</span><b>${esc(r.name)}</b></button>`).join('')}</div>
+    ${GROUPS.map((g) => `<div class="sec">${g.name}</div><div class="tiles">${Object.entries(TOOLS).filter(([, t]) => t.group === g.id).map(([k, t]) => tile(k, t)).join('')}</div>`).join('')}`;
+}
+function render() {
+  const A = analyze();
+  UI.A = A;
+  UI.issues = A.list;
+  $('#flows').innerHTML = S.flows.map((f, i) => flowHtml(f, i, A)).join('') + '<button type="button" class="newflow" data-newflow>＋ 새 흐름<small class="muted">도구를 여기에 놓으세요</small></button>';
+  const err = A.list.filter((x) => x.lv === 'err').length, warn = A.list.length - err;
+  const st = $('#btnStatus');
+  st.className = `chip ${err ? 'err' : warn ? 'warn' : 'ok'}`;
+  st.textContent = err || warn ? `${err ? `⛔ 고칠 곳 ${err}` : ''}${err && warn ? ' · ' : ''}${warn ? `⚠ ${warn}` : ''}` : '✅ 모두 이어졌어요';
+  const all = S.flows.flatMap((f) => f.steps.flat());
+  const ai = all.filter((it) => T(it).ai).length;
+  $('#aiMeter').innerHTML = `🤖<span class="lbl"> AI 가 코드를 쓸 곳</span> ${ai} / <span class="lbl">도구 </span>${all.length}`;
+  $('#aiMeter').title = '만들 때 AI 가 코드를 처음부터 써야 하는 도구 수 (나머지는 미리 만든 코드로 이어 붙임 — 이 시안의 가정)';
+  $('#btnUndo').disabled = !hist.length;
+  $('#btnFold').innerHTML = UI.foldAll ? '📖<span class="lbl"> 펼치기</span>' : '🗜<span class="lbl"> 한 줄로</span>';
+}
+function flash(id) {
+  requestAnimationFrame(() => {
+    const el = $(`[data-item="${id}"]`);
+    if (!el) return;
+    el.classList.add('flash');
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    setTimeout(() => el.classList.remove('flash'), 1400);
+  });
+}
+
+// ── 가운데 뜨는 창: 한 번에 하나, 제목 줄을 끌어 옮김(두 번 누르면 가운데로), ✕·Esc·바깥 누르기로 닫힘 ──
+function closePop() { $('.pop')?.remove(); $('.pop-back')?.remove(); }
+function openPop({ title, body, foot = [] }) {
+  closePop();
+  const back = document.createElement('div');
+  back.className = 'pop-back';
+  back.onclick = closePop;
+  const pop = document.createElement('div');
+  pop.className = 'pop';
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-label', title);
+  pop.innerHTML = `<div class="pop-head"><h3>${esc(title)}</h3><button type="button" class="x" aria-label="닫기">✕</button></div><div class="pop-body">${body}</div>${foot.length ? `<div class="pop-foot">${foot.map((f, i) => `<button type="button" class="btn ${f.primary ? 'primary' : ''}" data-foot="${i}">${esc(f.label)}</button>`).join('')}</div>` : ''}`;
+  document.body.append(back, pop);
+  $('.x', pop).onclick = closePop;
+  $$('[data-foot]', pop).forEach((b) => { b.onclick = () => { const f = foot[+b.dataset.foot]; closePop(); f.run?.(); }; });
+  movable(pop, $('.pop-head', pop));
+  ($('.pop-foot .primary', pop) || $('.x', pop)).focus({ preventScroll: true });
+  return pop;
+}
+// public/float-win.js 의 movable 을 줄인 것: translate 로만 옮기고, 제목 줄은 늘 화면 안에
+function movable(win, handle) {
+  let st = null;
+  const put = (x, y) => {
+    const r = win.getBoundingClientRect(), cx = r.left - (win._dx || 0), cy = r.top - (win._dy || 0);
+    x = Math.min(Math.max(x, 96 - cx - r.width), innerWidth - 96 - cx);
+    y = Math.min(Math.max(y, -cy), innerHeight - 44 - cy);
+    win._dx = x; win._dy = y; win.style.translate = `${x}px ${y}px`;
+  };
+  handle.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; st = { x: e.clientX, y: e.clientY, ox: win._dx || 0, oy: win._dy || 0 }; handle.setPointerCapture(e.pointerId); });
+  handle.addEventListener('pointermove', (e) => { if (st) put(st.ox + e.clientX - st.x, st.oy + e.clientY - st.y); });
+  const end = () => { st = null; };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  handle.addEventListener('dblclick', () => { win._dx = win._dy = 0; win.style.translate = ''; });
+}
+let toastTimer = 0;
+function toast(text, opts = {}) {
+  const el = $('#toast');
+  const act = opts.undo ? { label: '되돌리기', run: undo } : opts.action;
+  el.innerHTML = `<span>${esc(text)}</span>${act ? `<button type="button">${esc(act.label)}</button>` : ''}`;
+  if (act) $('button', el).onclick = () => { el.classList.remove('on'); act.run(); };
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), act ? 6000 : 3500);
+}
+
+// ── 창들 ──
+function openChoices(flowId, mode) {
+  const f = flowOf(flowId);
+  let list = [], title;
+  if (mode === 'src') { const first = f.steps[0][0]; list = sourceChoices(first); title = `${nm(first)} — 자료를 어디서 받을까요?`; }
+  else { const m = UI.A.ends.get(`${flowId}:more`); if (m) list = nextChoices(m.shape, laneOf(m.it)); title = `${nm(f.steps.at(-1)[0])} 다음에 — 어디에 쓸까요?`; }
+  const body = GROUPS.filter((g) => list.some((x) => x.t.group === g.id)).map((g) => `<div class="psec">${g.name}</div>${list.filter((x) => x.t.group === g.id).map((x) => `<button type="button" class="opt" data-pick="${flowId}:${mode}:${x.k}" data-drag="tool" data-tool="${x.k}"><span class="ic">${x.t.icon}</span><span class="tx"><b>${esc(x.t.act)}</b><small>${esc(x.t.sub)}</small>${x.ch.length ? `<span class="route">가운데 ${esc(chainNames(x.ch))} 저절로 넣음</span>` : ''}</span></button>`).join('')}`).join('');
+  openPop({ title, body: `${body}<p class="muted">끌어서 흐름의 다른 자리에 놓아도 돼요.</p>` });
+}
+function openToolPicker(flowId, k) {
+  const pop = openPop({ title: flowId ? '여기에 넣을 도구' : '새 흐름을 무엇으로 시작할까요?', body: GROUPS.map((g) => `<div class="psec">${g.name}</div>${Object.entries(TOOLS).filter(([, t]) => t.group === g.id).map(([key, t]) => `<button type="button" class="opt" data-k="${key}"><span class="ic">${t.icon}</span><span class="tx"><b>${esc(t.act)}</b><small>${esc(t.sub)}</small></span></button>`).join('')}`).join('') });
+  $$('[data-k]', pop).forEach((b) => { b.onclick = () => { closePop(); if (flowId) insertAt(flowId, k, b.dataset.k); else newFlow(b.dataset.k); }; });
+}
+function openBandPicker(flowId, k) {
+  const f = flowOf(flowId), key = bandKey(f.steps[k]);
+  if (key === 'via') return;
+  const ids = [];
+  for (let i = k; i < f.steps.length && bandKey(f.steps[i]) === key; i++) f.steps[i].forEach((it) => ids.push(it.id));
+  const items = ids.map((id) => posOf(id).it);
+  const pop = openPop({ title: `이 ${items.length}가지는 어느 기기에서 할까요?`, body: `<p class="muted">${items.map((it) => esc(nm(it))).join(' · ')}</p>${ALL.map((L) => { const bad = items.filter((it) => !T(it).ok.includes(L)); return `<button type="button" class="opt" data-lane="${L}"><span class="ic">${LANES[L].icon}</span><span class="tx"><b>${esc(LANES[L].at)}</b>${bad.length ? `<small>⚠ ${esc(bad.map((it) => `${T(it).icon} ${warnText(T(it), L)}`).join(' / '))}</small>` : '<small>모두 잘 맞아요</small>'}</span></button>`; }).join('')}` });
+  $$('[data-lane]', pop).forEach((b) => { b.onclick = () => { closePop(); setLanes(ids, b.dataset.lane); }; });
+}
+function openItemMenu(itemId) {
+  const p = posOf(itemId), t = T(p.it);
+  const pop = openPop({ title: `${t.icon} ${t.act}`, body: `<p class="muted">${esc(t.sub)} · 지금 ${LANES[p.it.lane].icon} ${esc(LANES[p.it.lane].short)}</p>
+    ${t.transport ? '' : `<div class="psec">이 도구만 다른 기기로</div>${ALL.filter((L) => L !== p.it.lane).map((L) => `<button type="button" class="opt" data-mv="${L}"><span class="ic">${LANES[L].icon}</span><span class="tx"><b>${esc(LANES[L].at)}</b>${t.ok.includes(L) ? '' : `<small>⚠ ${esc(warnText(t, L))}</small>`}</span></button>`).join('')}`}
+    <div class="psec">그 밖에</div>
+    <button type="button" class="opt" data-newf><span class="ic">↗</span><span class="tx"><b>새 흐름으로 빼기</b></span></button>
+    <button type="button" class="opt" data-del><span class="ic">🗑</span><span class="tx"><b>빼기</b><small>↶ 되돌리기로 다시 넣을 수 있어요</small></span></button>
+    <details class="dev"><summary>🔧 만드는 사람용</summary><p>쓰는 것: ${esc(t.ref)}<br>내보내는 약속 이름: <code>${esc(t.ev || '없음')}</code> — 제작기가 정하고, 칸을 만드는 AI 는 바꿀 수 없어요. ${t.ai ? '이 도구만 만들 때 AI 가 코드를 써요.' : '미리 만든 코드라 만들 때 AI 를 부르지 않아요.'}</p></details>` });
+  $$('[data-mv]', pop).forEach((b) => { b.onclick = () => { closePop(); setLanes([itemId], b.dataset.mv); }; });
+  $('[data-newf]', pop).onclick = () => { closePop(); moveToNewFlow(itemId); };
+  $('[data-del]', pop).onclick = () => { closePop(); deleteItem(itemId); };
+}
+function openIssues() {
+  if (!UI.issues.length) { toast('✅ 모두 이어졌어요'); return; }
+  const pop = openPop({ title: '고칠 곳', body: UI.issues.map((x, i) => `<div class="issue ${x.lv}">${x.lv === 'err' ? '⛔' : '⚠'} ${esc(x.text)}<br><button type="button" class="btn small" data-go="${i}">그 자리 보기</button></div>`).join('') });
+  $$('[data-go]', pop).forEach((b) => { b.onclick = () => { const x = UI.issues[+b.dataset.go]; closePop(); UI.foldAll = false; UI.folded.clear(); render(); const el = $(x.at); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); } }; });
+}
+function openHelp() {
+  openPop({ title: '쓰는 법', body: `<ul class="help">
+    <li><b>읽는 법</b>: 위에서 아래로 차례대로 해요. 화살표 위 글자는 넘겨주는 자료예요. 색 띠는 그 일을 하는 기기예요.</li>
+    <li><b>넣기</b>: 서랍 도구를 화살표의 <b>＋</b>에 끌어 놓거나, ＋를 눌러 고르세요. 서랍 도구를 누르기만 해도 알맞은 자리에 들어가요.</li>
+    <li><b>바로 고르기</b>: 그래프·표처럼 자료가 필요한 도구를 넣으면 그 위에 "자료를 어디서?"가 바로 나와요. 기기가 달라 그냥은 못 가면 가운데 필요한 도구(🧾 한 줄씩 적기·📋 칠판에 모으기)를 저절로 넣어요.</li>
+    <li><b>바꾸기·나란히</b>: 같은 종류 카드 위에 놓으면 바꾸고(센서 위에 센서), 다른 종류 카드 위에 놓으면 옆에 나란히 놓여 같은 자료를 함께 받아요.</li>
+    <li><b>옮기기·빼기</b>: 카드를 끌어 다른 ＋ 자리로 옮기거나 아래 🗑 에 놓아요. 휴대폰에서는 꾹 눌렀다가 끌어요. 잘못하면 ↶ 되돌리기.</li>
+    <li><b>기기</b>: 색 띠 제목(예: 📱 학생 휴대폰에서)을 누르면 그 묶음을 다른 기기로 바꿔요.</li>
+    <li><b>접기</b>: 🗜 한 줄로 — 흐름마다 한 줄 글로 줄여요.</li>
+    <li><b>점검</b>: AI 없이 도구 표만 보고 고칠 때마다 바로 해요. ▶ 흘려 보기는 연습 값이 위에서 아래로 닿는지 흉내 내요 (실제로는 센서 연습 모드 값을 넣고 브라우저로 확인).</li></ul>
+    <p class="muted">시안이라 진짜로 앱을 만들지는 않아요. 설계는 docs/design/도구-잇기.md</p>` });
+}
+
+// ── 끌어 놓기 (마우스는 바로, 손가락은 꾹 눌렀다가) ──
+let press = null, drag = null, suppressClick = false;
+document.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || UI.running) return;
+  const el = e.target.closest('[data-drag]');
+  if (!el || e.target.closest('.bw button, .cmsg button')) return;
+  press = { el, kind: el.dataset.drag, x: e.clientX, y: e.clientY, id: e.pointerId, touch: e.pointerType !== 'mouse', timer: 0 };
+  if (press.touch) press.timer = setTimeout(() => { if (press) { beginDrag(press, press.x, press.y); navigator.vibrate?.(12); } }, 380);
+});
+document.addEventListener('pointermove', (e) => {
+  if (drag) { e.preventDefault(); moveDrag(e.clientX, e.clientY); return; }
+  if (!press || e.pointerId !== press.id) return;
+  const dist = Math.hypot(e.clientX - press.x, e.clientY - press.y);
+  if (press.touch) { if (dist > 10) { clearTimeout(press.timer); press = null; } return; }
+  if (dist > 6) beginDrag(press, e.clientX, e.clientY);
+}, { passive: false });
+document.addEventListener('pointerup', (e) => {
+  if (press) clearTimeout(press.timer);
+  press = null;
+  if (!drag) return;
+  const d = drag;
+  const tg = d.tg || targetAt(e.clientX, e.clientY);
+  finishDrag();
+  suppressClick = true;
+  setTimeout(() => { suppressClick = false; }, 0);
+  dropOn(d, tg);
+});
+document.addEventListener('pointercancel', () => { if (press) clearTimeout(press.timer); press = null; if (drag) finishDrag(); });
+document.addEventListener('click', (e) => { if (suppressClick) { e.stopPropagation(); e.preventDefault(); suppressClick = false; } }, true);
+document.addEventListener('touchmove', (e) => { if (drag) e.preventDefault(); }, { passive: false });
+document.addEventListener('contextmenu', (e) => { if (drag || press) e.preventDefault(); });
+
+function beginDrag(p, x, y) {
+  clearTimeout(p.timer);
+  press = null;
+  const el = p.el;
+  drag = { kind: p.kind };
+  if (p.kind === 'item') { drag.item = el.dataset.item; el.classList.add('lifted'); $('#trash').classList.add('on'); }
+  else if (p.kind === 'tool') drag.tool = el.dataset.tool;
+  else drag.recipe = el.dataset.recipe;
+  const pop = el.closest('.pop');
+  if (pop) { pop.classList.add('ghosted'); $('.pop-back')?.classList.add('ghosted'); drag.pop = pop; }
+  document.body.classList.add('dragging');
+  const g = document.createElement('div');
+  g.className = 'ghost';
+  g.dataset.label = p.kind === 'item' ? nm(posOf(drag.item).it) : p.kind === 'tool' ? `${TOOLS[drag.tool].icon} ${TOOLS[drag.tool].short}` : (() => { const r = RECIPES.find((x) => x.id === drag.recipe); return `${r.icon} ${r.name}`; })();
+  g.textContent = g.dataset.label;
+  document.body.appendChild(g);
+  drag.ghost = g;
+  moveDrag(x, y);
+}
+function targetAt(x, y) {
+  const el = document.elementFromPoint(x, y), r = {};
+  if (!el) return r;
+  if (el.closest('#trash')) { r.trash = true; return r; }
+  const nf = el.closest('[data-newflow]');
+  if (nf) { r.newflow = nf; return r; }
+  const b = el.closest('.block');
+  if (b) { r.block = { el: b, id: b.dataset.item }; return r; }
+  const s = el.closest('[data-slot]');
+  if (s) { const [f, k] = s.dataset.slot.split(':'); r.slot = { el: s, f, k: +k }; return r; }
+  if (el.closest('#stage')) r.stage = true;
+  return r;
+}
+function say(text, bad) { drag.ghost.innerHTML = `${esc(drag.ghost.dataset.label)}${text ? `<small class="${bad ? 'no' : ''}">${esc(text)}</small>` : ''}`; }
+function clearHot() { $$('.hot,.hot-swap').forEach((e) => e.classList.remove('hot', 'hot-swap')); }
+function moveDrag(x, y) {
+  drag.ghost.style.transform = `translate(${x + 14}px, ${y + 14}px)`;
+  // 흐름 위·아래 끝에 손이 닿으면 굴림 (손이 흐름 위에 있을 때만)
+  const st = $('#stage'), bd = st.getBoundingClientRect();
+  if (x > bd.left && x < bd.right) {
+    if (y > bd.bottom - 40 && y < bd.bottom) st.scrollTop += 14;
+    else if (y < bd.top + 40 && y > bd.top) st.scrollTop -= 14;
+  }
+  clearHot();
+  const tg = targetAt(x, y);
+  drag.tg = tg;
+  $('#trash').classList.toggle('hot', !!tg.trash);
+  if (tg.trash) { say(drag.kind === 'item' ? '놓으면 빼요' : ''); return; }
+  if (drag.kind === 'recipe') { tg.newflow?.classList.add('hot'); say(tg.stage || tg.newflow || tg.slot || tg.block ? '놓으면 새 흐름으로 한꺼번에' : ''); return; }
+  if (tg.newflow) { tg.newflow.classList.add('hot'); say(drag.kind === 'item' ? '놓으면 새 흐름으로 빼요' : '놓으면 새 흐름을 시작해요'); return; }
+  if (tg.slot) { tg.slot.el.classList.add('hot'); say(drag.kind === 'item' ? '놓으면 이 자리로 옮겨요' : '놓으면 이 자리에 넣어요'); return; }
+  if (tg.block) {
+    const p = posOf(tg.block.id);
+    if (drag.kind === 'item') { if (tg.block.id !== drag.item) { tg.block.el.classList.add('hot-swap'); say('놓으면 이 카드 바로 아래로'); } else say(''); return; }
+    tg.block.el.classList.add('hot-swap');
+    if (canSwap(p.it, drag.tool)) say(`놓으면 ${T(p.it).icon} 자리를 이것으로 바꿔요`);
+    else if (p.k > 0 && TOOLS[drag.tool].in && p.f.steps[p.k].length < 3) say(`놓으면 ${T(p.it).icon} 옆에 나란히 (같은 자료를 함께 받음)`);
+    else say('놓으면 이 카드 바로 아래에 넣어요');
+    return;
+  }
+  say('');
+}
+function finishDrag() {
+  drag?.ghost?.remove();
+  document.body.classList.remove('dragging');
+  clearHot();
+  $$('.lifted').forEach((e) => e.classList.remove('lifted'));
+  $('#trash').classList.remove('on', 'hot');
+  if (drag?.pop) { drag.pop.classList.remove('ghosted'); $('.pop-back')?.classList.remove('ghosted'); }
+  drag = null;
+}
+function dropOn(d, tg) {
+  if (d.pop && (tg.slot || tg.block || tg.newflow)) closePop();
+  if (d.kind === 'recipe') { if (tg.stage || tg.newflow || tg.slot || tg.block) placeRecipe(d.recipe); return; }
+  if (d.kind === 'item') {
+    if (tg.trash) return deleteItem(d.item);
+    if (tg.newflow) return moveToNewFlow(d.item);
+    if (tg.slot) return moveItem(d.item, tg.slot.f, tg.slot.k);
+    if (tg.block && tg.block.id !== d.item) { const p = posOf(tg.block.id); return moveItem(d.item, p.f.id, p.k + 1); }
+    return;
+  }
+  if (tg.newflow) return newFlow(d.tool);
+  if (tg.slot) {
+    const f = flowOf(tg.slot.f);
+    if (tg.slot.k === 0 && T(f.steps[0][0]).in && !TOOLS[d.tool].in) return pickSource(f.id, d.tool);
+    return insertAt(tg.slot.f, tg.slot.k, d.tool);
+  }
+  if (tg.block) {
+    const p = posOf(tg.block.id);
+    if (canSwap(p.it, d.tool)) return swapItem(p.it.id, d.tool);
+    if (p.k > 0 && TOOLS[d.tool].in && p.f.steps[p.k].length < 3) return addParallel(p.it.id, d.tool);
+    return insertAt(p.f.id, p.k + 1, d.tool);
+  }
+}
+
+// ── 누르기 (끌기 없이도 모두 됨) ──
+// 서랍 도구를 누르면: 자료를 기다리는 흐름이 있으면 그 맨 위에, 받는 도구는 이어 받을 흐름 끝에, 아니면 새 흐름
+function tapTool(tool) {
+  const t = TOOLS[tool];
+  const flows = [flowOf(UI.cur), ...S.flows].filter(Boolean);
+  if (!t.in) {
+    const f = flows.find((x) => T(x.steps[0][0]).in);
+    return f ? pickSource(f.id, tool) : newFlow(tool);
+  }
+  const f = flows.find((x) => UI.A.ends.has(`${x.id}:more`));
+  return f ? pickNext(f.id, tool) : newFlow(tool);
+}
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  const fx = t.closest('[data-connfix]');
+  if (fx) { const [f, k, i, j] = fx.dataset.connfix.split(':'); const c = UI.A.conn.get(`${f}:${k}`); const m = [...c.errs, ...c.warns][+i]; return m?.fixes[+j]?.run(); }
+  const cf = t.closest('[data-cardfix]');
+  if (cf) return UI.A.card.get(cf.dataset.cardfix)?.fixes[0].run();
+  const pk = t.closest('[data-pick]');
+  if (pk) { const [f, mode, tool] = pk.dataset.pick.split(':'); closePop(); return mode === 'src' ? pickSource(f, tool) : pickNext(f, tool); }
+  const mo = t.closest('[data-more]');
+  if (mo) { const [f, mode] = mo.dataset.more.split(':'); return openChoices(f, mode); }
+  const ad = t.closest('[data-addat]');
+  if (ad) { const [f, k] = ad.dataset.addat.split(':'); return openToolPicker(f, +k); }
+  const bh = t.closest('[data-band]');
+  if (bh) { const [f, k] = bh.dataset.band.split(':'); return openBandPicker(f, +k); }
+  const fo = t.closest('[data-fold]');
+  if (fo) {
+    const id = fo.dataset.fold;
+    if (UI.foldAll) { UI.foldAll = false; S.flows.forEach((f) => { if (f.id !== id) UI.folded.add(f.id); }); UI.folded.delete(id); }
+    else if (UI.folded.has(id)) UI.folded.delete(id); else UI.folded.add(id);
+    return render();
+  }
+  if (t.closest('[data-newflow]')) return openToolPicker(null, 0);
+  const bl = t.closest('.block');
+  if (bl) { UI.cur = posOf(bl.dataset.item).f.id; return openItemMenu(bl.dataset.item); }
+  if (t.closest('.pop')) return;
+  const tile = t.closest('.tile');
+  if (tile?.dataset.tool) return tapTool(tile.dataset.tool);
+  if (tile?.dataset.recipe) return placeRecipe(tile.dataset.recipe);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { if (drag) finishDrag(); else closePop(); }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('block')) { e.preventDefault(); openItemMenu(e.target.dataset.item); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.target.closest('input, textarea')) { e.preventDefault(); undo(); }
+});
+
+// ── ▶ 흘려 보기: 맨 위에서 연습 값을 내보내 화살표마다 닿는지 (시안은 흉내, 실제로는 브라우저로) ──
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function runFlow() {
+  if (UI.running) return;
+  UI.running = true;
+  $('#btnRun').disabled = true;
+  UI.foldAll = false;
+  UI.folded.clear();
+  UI.flow = null;
+  render();
+  const A = UI.A, items = new Map(), conns = new Map(), why = [];
+  let total = 0, pass = 0;
+  for (const f of S.flows) {
+    for (let k = 0; k < f.steps.length; k++) {
+      const c = A.conn.get(`${f.id}:${k}`);
+      let rowOk = true;
+      for (const it of f.steps[k]) {
+        const t = T(it), sensorOff = t.hard && !t.ok.includes(it.lane);
+        let ok;
+        if (!t.in) ok = !sensorOff;
+        else if (k === 0) ok = false;
+        else ok = !!items.get(srcOf(f, k, it).id) && !c?.errs.length;
+        if (sensorOff) why.push(`${nm(it)}: ${laneWarn(it)}`);
+        items.set(it.id, ok);
+        rowOk = rowOk && ok;
+      }
+      if (k > 0) {
+        total++;
+        if (rowOk) pass++; else if (c?.errs.length) why.push(c.errs[0].text);
+        const el = $(`.conn[data-slot="${f.id}:${k}"]`);
+        if (el) { el.classList.add('flowing'); if (!rowOk) el.classList.add('no'); await sleep(420); el.classList.remove('flowing', 'no'); el.classList.add(rowOk ? 'pass' : 'fail'); }
+        conns.set(`${f.id}:${k}`, rowOk);
+      }
+      f.steps[k].forEach((it) => $(`.block[data-item="${it.id}"]`)?.classList.add(items.get(it.id) ? 'pass' : 'fail'));
+    }
+  }
+  UI.flow = { items, conns };
+  render();
+  UI.running = false;
+  $('#btnRun').disabled = false;
+  if (!total) toast('흘려 볼 화살표가 없어요. 도구를 이어 주세요');
+  else toast(pass === total ? `✓ 화살표 ${total}개 모두 연습 값이 닿았어요` : `화살표 ${total}개 중 ${pass}개만 닿았어요 — ${why[0] || '위에서 값이 오지 않았어요'}`);
+}
+
+$('#tray').innerHTML = trayHtml();
+$('#btnUndo').onclick = undo;
+$('#btnRun').onclick = runFlow;
+$('#btnFold').onclick = () => { UI.foldAll = !UI.foldAll; UI.folded.clear(); render(); };
+$('#btnReset').onclick = () => { save(); S = INITIAL(); UI.folded.clear(); UI.foldAll = false; UI.cur = 'f1'; render(); toast('처음 상태로 돌렸어요', { undo: true }); };
+$('#btnHelp').onclick = openHelp;
+$('#btnStatus').onclick = openIssues;
+$('#hintX').onclick = () => { $('#hint').hidden = true; };
+render();
+</script>
+</body>
+</html>
