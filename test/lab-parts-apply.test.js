@@ -17,6 +17,13 @@ import { buildApp } from '../lib/build.js';
 // 학생 태블릿·노트북만 (선생님 칠판 화면 없이) 고른 진자 실험 — 부품이 맡는 요청서
 const okSpec = () => buildSpec({ kind: 'lab', template: 'pendulum', answers: { ...templateAnswers('pendulum'), use: ['tablet'] } });
 
+// 길잡이 처음 값(선생님 칠판 화면 포함) 요청서에서 칠판 화면의 줄 하나를 선생님이 고쳐 쓴 것 — 부품 범위 밖
+function boardEdited() {
+  const spec = buildSpec({ kind: 'lab', template: 'pendulum', answers: templateAnswers('pendulum') });
+  spec.screens.find((x) => x.id === 'board').items[0].text += ' (고침)';
+  return spec;
+}
+
 test('부품 임시본: 맡는 요청서는 ok, 칸 코드는 저장 전 검사를 통과', () => {
   const spec = okSpec();
   const plan = labPartsPlan(spec);
@@ -27,9 +34,11 @@ test('부품 임시본: 맡는 요청서는 ok, 칸 코드는 저장 전 검사�
     assert.deepEqual(checkRegionOutput({ before: {}, parsed: { html: r.html, css: r.css, js: r.js } }), [], id);
     assert.deepEqual(offSkillsUsed(r.js, b.skills), [], id);
   }
-  // 범위 밖: 칠판 화면·고쳐 쓴 줄·틀 없는 실험
+  // 칠판 화면(길잡이 처음 값)은 부품이 맡는다 (D: 약속 10절). 칠판 화면 줄을 고쳐 쓰면 범위 밖
   const board = buildSpec({ kind: 'lab', template: 'pendulum', answers: templateAnswers('pendulum') });
-  assert.equal(labPartsPlan(board).ok, false);
+  assert.equal(labPartsPlan(board).ok, true);
+  assert.equal(labPartsPlan(boardEdited()).ok, false);
+  // 범위 밖: 고쳐 쓴 줄·틀 없는 실험
   const edited = okSpec();
   edited.screens[1].items.push({ id: 'x1', text: '측정값을 소리로 읽어 주기' });
   const p2 = labPartsPlan(edited);
@@ -128,7 +137,7 @@ test('서버: 실험 요청서 → /api/lab-parts/apply → 레이아웃·칸 �
 test('서버: 범위 밖 요청서는 거절하고 레이아웃을 바꾸지 않는다', async () => {
   const s = await startServer();
   try {
-    const spec = buildSpec({ kind: 'lab', template: 'pendulum', answers: templateAnswers('pendulum') }); // 선생님 칠판 화면 포함
+    const spec = boardEdited(); // 선생님 칠판 화면 포함, 그 화면 줄을 선생님이 고쳐 씀
     await s.api('POST', '/api/guide/apply', { spec });
     const before = await s.api('GET', '/api/layout');
     const r = await s.call('POST', '/api/lab-parts/apply', {});
@@ -152,7 +161,7 @@ test('⚡ 빠르게 흐름: 처음엔 꺼짐, AI 없으면 AI 점검을 건너�
   assert.equal(labFastActive(okSpec()), false);
   assert.equal(labFastHtml(buildSpec({ kind: 'quiz' }), String), '', '실험 수업이 아니면 카드 없음');
   assert.match(labFastHtml(okSpec(), String), /data-gd="toggleLabFast"/);
-  assert.match(labFastHtml(buildSpec({ kind: 'lab', template: 'pendulum', answers: templateAnswers('pendulum') }), String), /쓸 수 없어요/);
+  assert.match(labFastHtml(boardEdited(), String), /쓸 수 없어요/);
 
   const world = (onApply) => {
     const calls = [];
