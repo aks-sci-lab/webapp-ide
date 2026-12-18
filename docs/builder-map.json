@@ -112,7 +112,8 @@
       ],
       "client": [
         "public/lab-parts-ui.js",
-        "public/lab-parts.js"
+        "public/lab-parts.js",
+        "public/lab-recipes.js"
       ],
       "routes": [
         "POST /api/lab-parts/apply"
