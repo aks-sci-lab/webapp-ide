@@ -113,7 +113,7 @@ test('탭 방향에 따라 레이아웃이 다르다 (아래·위·왼쪽)', () 
 });
 
 test('화면 쓰는 기기는 요청서 그대로 이어진다', () => {
-  const spec = specFor('pendulum', { use: ['groupPhone', 'tablet'] });
+  const spec = specFor('pendulum', { extra: (s) => { s.screens.forEach((x, i) => { x.devices = i % 2 ? ['phone', 'tablet'] : ['tablet']; }); } });
   const b = build(spec);
   for (const sc of spec.screens) assert.deepEqual(b.proposed.screens.find((x) => x.id === sc.id).devices, sc.devices);
 });
@@ -176,7 +176,7 @@ test('측정 칸 코드: 레시피 식·열·예시 자료가 그대로 들어�
   assert.match(js, /T2: function \(r, c, prev\) \{ return \(\(r\.t10 \/ 10\) \*\* 2\); \}/);
   assert.match(js, /"실 길이"/);
   assert.match(js, /"t10":9/);
-  assert.match(js, /read: 0|READ = \{ motion: function \(res\) \{ return \(res\.period \* 10\); \}/);
+  assert.match(js, /READ = \{ motion: function \(res, c\) \{ return \(res\.period \* 10\); \}/);
   assert.match(b.regions['mea-main'].html, /data-sensor="motion"/);
 });
 
@@ -406,4 +406,41 @@ test('자동 점검: 제작기의 전체 점검(verifyProject)이 부품으로 �
     assert.equal(r.ok, true, `자동 점검 통과: ${why}`);
     assert.ok(r.browser, '실제 브라우저로 점검까지 돌았어야 해요');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('측정은 휴대폰에서만, 분석은 태블릿에서만이면 값이 건너가지 못해 부품으로 못 만든다', () => {
+  const spec = specFor('pendulum');
+  spec.screens.find((x) => x.id === 'measure').devices = ['phone', 'tablet'];
+  spec.screens.find((x) => x.id === 'analysis').devices = ['tablet'];
+  assert.equal(plan(spec).ok, true, '기기가 겹치면 괜찮아요');
+  spec.screens.find((x) => x.id === 'measure').devices = ['phone'];
+  spec.screens.find((x) => x.id === 'analysis').devices = ['tablet'];
+  const p = plan(spec);
+  assert.equal(p.ok, false);
+  assert.ok(p.reasons.some((r) => /태블릿으로 옮기는 부품은 아직 없어요/.test(r)));
+});
+
+test('레시피 확장: read 식이 모둠 상수 c 를 받고, fillNext 는 빈 칸에, 점선 식은 fit 을 받는다', () => {
+  const rec = JSON.parse(JSON.stringify(RECIPES.pendulum));
+  rec.consts = [{ key: 'd0', label: '처음 거리', unit: 'cm', sample: 5 }];
+  rec.cols.push({ key: 'a2', label: '2번째', unit: 's', input: true });
+  Object.assign(rec.sensors.motion, { usesConsts: true, read: 'res.period * 10 - c.d0', fillNext: ['t10', 'a2'] });
+  rec.refs.push({ label: '추세선 절편', slope: 'fit.a', intercept: 'fit.b' });
+  const b = labPartsBuild(specFor('pendulum', { measure: ['type', 'motion'] }), { recipe: rec });
+  assertRegionsOk(b, '확장');
+  const js = b.regions['mea-main'].js;
+  assert.match(js, /motion: function \(res, c\) \{ return \(res\.period \* 10 - c\.d0\); \}/);
+  assert.match(js, /"fill":\["t10","a2"\]/);
+  assert.match(b.regions['ana-main'].js, /function \(c, fit\) \{ return \{ label: "추세선 절편", slope: \(fit\.a\), intercept: \(fit\.b\) \}/);
+});
+
+// 진짜 레시피(public/lab-recipes.js)가 있으면 9개 틀 모두 부품으로 만들어진다 (이 파일이 없는 브랜치에서는 건너뜀)
+const real = await import('../public/lab-recipes.js').catch(() => null);
+test('진짜 레시피 9개 틀: 판정 → 칸 코드 검사', { skip: !real && 'public/lab-recipes.js 없음' }, () => {
+  for (const [id, recipe] of Object.entries(real.LAB_RECIPES)) {
+    const spec = specFor(id);
+    const p = labPartsPlan(spec, { recipe });
+    assert.equal(p.ok, true, `${id}: ${p.reasons.join(' / ')}`);
+    assertRegionsOk(labPartsBuild(spec, { recipe }), id);
+  }
 });

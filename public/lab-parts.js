@@ -56,8 +56,8 @@ function recipeProblem(rec) {
     ...(rec.base ? [[rec.base, ['c']]] : []),
     ...rec.results.map((r) => [r.calc, ['fit', 'c', 'pts', 'rows', 'stats']]),
     ...rec.results.filter((r) => typeof r.theory === 'string').map((r) => [r.theory, ['c']]),
-    ...Object.values(rec.sensors || {}).map((s) => [s.read, ['res']]),
-    ...(rec.refs || []).flatMap((r) => ['y', 'x', 'slope', 'intercept'].filter((k) => r[k] != null).map((k) => [r[k], ['c']])),
+    ...Object.values(rec.sensors || {}).map((s) => [s.read, ['res', 'c']]),
+    ...(rec.refs || []).flatMap((r) => ['y', 'x', 'slope', 'intercept'].filter((k) => r[k] != null).map((k) => [r[k], ['c', 'fit']])),
   ];
   for (const [expr, args] of E) { const m = exprError(expr, args); if (m) return `계산 식 "${String(expr).slice(0, 30)}" — ${m}`; }
   return '';
@@ -121,6 +121,10 @@ function scan(spec, opts = {}) {
   }
   if (flags.theory && !rec.results.some((r) => r.theory != null)) flags.theory = false;
   if (flags.error && rec.results.some((r) => r.theory != null)) flags.theory = true;
+  // 부품은 값을 그 기기 저장 공간에만 둔다: 휴대폰에서만 재고 다른 기기에서 분석하면 값이 건너가지 못한다
+  const dev = (id) => s.screens.find((x) => x.id === id)?.devices || [];
+  const mDev = dev('measure'), aDev = dev('analysis');
+  if (mDev.length && aDev.length && !mDev.some((d) => aDev.includes(d))) reasons.push('휴대폰에서 잰 값을 태블릿으로 옮기는 부품은 아직 없어요');
   out.ok = !reasons.length;
   out.reasons = [...new Set(reasons)];
   return out;
@@ -148,7 +152,7 @@ function configFor(rec, tpl, flags, sensors) {
     conds: rec.chart === 'bars' ? (rec.cols.find((c) => c.key === rec.x)?.options || []) : [],
     results: rec.results.map((r) => ({ key: r.key, label: r.label, unit: r.unit || '', primary: !!r.primary, digits: r.digits || 3, theory: r.theory != null })),
     sample: { rows: rec.sample?.rows || [], consts: rec.sample?.consts || {} },
-    sensors: sensors.map((s) => ({ method: s.method, ns: s.ns, col: s.col, call: s.call, seconds: s.seconds || 10, practice: s.practice || null, blePractice: s.blePractice || '', note: s.note || '' })),
+    sensors: sensors.map((s) => ({ method: s.method, ns: s.ns, col: s.col, fill: Array.isArray(s.fillNext) && s.fillNext.length ? s.fillNext : [s.col], call: s.call, seconds: s.seconds || 10, practice: s.practice || null, blePractice: s.blePractice || '', note: s.note || '' })),
     flags,
   };
   const forms = [
@@ -157,10 +161,10 @@ function configFor(rec, tpl, flags, sensors) {
     `const CCHECK = {${(rec.consts || []).filter((c) => c.check).map((c) => ` ${c.key}: ${fn('v, r, c', c.check)}`).join(',')} };`,
     `const FIT_USE = ${rec.fitUse ? fn('r, c', rec.fitUse) : 'null'};`,
     `const BASE = ${rec.base ? fn('c', rec.base) : 'null'};`,
-    `const REFS = [${(rec.refs || []).map((r) => `function (c) { return { label: ${J(String(r.label || ''))}${['y', 'x', 'slope', 'intercept'].filter((k) => r[k] != null).map((k) => `, ${k}: (${r[k]})`).join('')} }; }`).join(', ')}];`,
+    `const REFS = [${(rec.refs || []).map((r) => `function (c, fit) { return { label: ${J(String(r.label || ''))}${['y', 'x', 'slope', 'intercept'].filter((k) => r[k] != null).map((k) => `, ${k}: (${r[k]})`).join('')} }; }`).join(', ')}];`,
     `const RES = {${rec.results.map((r) => ` ${r.key}: ${fn('fit, c, pts, rows, stats', r.calc)}`).join(',')} };`,
     `const THEORY = {${rec.results.filter((r) => r.theory != null).map((r) => ` ${r.key}: ${NUM_OR_FN(r.theory)}`).join(',')} };`,
-    `const READ = {${sensors.map((s) => ` ${s.method}: ${fn('res', s.read)}`).join(',')} };`,
+    `const READ = {${sensors.map((s) => ` ${s.method}: ${fn('res, c', s.read)}`).join(',')} };`,
   ];
   return `const CFG = ${J(cfg)};\n${forms.join('\n')}\n`;
 }
@@ -265,11 +269,11 @@ function summarize(g) {
 }
 const showValue = function (res, v) { return typeof v === 'string' ? (v || '—') : sig(v, res.digits); };
 
-function refsOf(c) {
+function refsOf(c, fit) {
   const out = [];
   REFS.forEach(function (f) {
     let r = null;
-    try { r = f(c); } catch (e) { r = null; }
+    try { r = f(c, fit || {}); } catch (e) { r = null; }
     if (!r) return;
     const ok = ['y', 'x', 'slope', 'intercept'].every(function (k) { return !(k in r) || Number.isFinite(r[k]); });
     if (ok && ('y' in r || 'x' in r || 'slope' in r)) out.push(r);
@@ -291,15 +295,15 @@ function drawChart(el, names, data, opts) {
     o = { x: CFG.xLabel, y: CFG.yLabel, groups: groups, height: height };
   } else {
     const series = [], offs = [];
-    let c0 = null;
+    let c0 = null, fit0 = null;
     names.forEach(function (n, i) {
       const g = readGroup(data, n), c = constsOf(g);
-      if (i === 0) c0 = c;
       const p = pointsOf(computeRows(usedRows(g), c), c);
+      if (i === 0) { c0 = c; fit0 = app.lab.fit(p.pts, CFG.fit, { base: baseOf(c) }); }
       series.push({ label: n, points: p.pts, color: colorOf(n), base: baseOf(c) });
       if (p.off.length) offs.push({ label: n + ' (추세선에서 뺀 점)', points: p.off, color: 'var(--danger)', fit: 'none', shape: 'diamond' });
     });
-    o = { x: CFG.xLabel, y: CFG.yLabel, fit: CFG.fit, zero: CFG.zero, series: series.concat(offs), refs: refsOf(c0 || {}), height: height };
+    o = { x: CFG.xLabel, y: CFG.yLabel, fit: CFG.fit, zero: CFG.zero, series: series.concat(offs), refs: refsOf(c0 || {}, fit0), height: height };
   }
   if (!el.__lab) el.__lab = CFG.chart === 'bars' ? app.lab.bars(el, o) : app.lab.chart(el, o);
   else el.__lab.update(o);
@@ -771,11 +775,13 @@ function addRow(focus) {
 $('.mea-add').addEventListener('click', function () { addRow(true); });
 
 // 센서나 초시계로 잰 값을 표에 넣기: 고른 줄의 빈 칸 → 그 열의 첫 빈 칸 → 새 줄
-function putValue(col, v) {
+function putValue(cols, v) {
   const g = grp();
-  let row = lastRowId ? g.rows.find(function (r) { return r.id === lastRowId && blankVal(r[col]); }) : null;
-  if (!row) row = g.rows.find(function (r) { return blankVal(r[col]); });
+  const free = function (r) { return cols.find(function (k) { return blankVal(r[k]); }); };
+  let row = lastRowId ? g.rows.find(function (r) { return r.id === lastRowId && free(r); }) : null;
+  if (!row) row = g.rows.find(function (r) { return free(r); });
   if (!row) { row = newRow(); g.rows.push(row); }
+  const col = free(row) || cols[0];
   row[col] = v;
   commit(); renderTable();
   const def = CFG.cols.find(function (x) { return x.key === col; });
@@ -808,9 +814,9 @@ CFG.sensors.forEach(function (s) {
       }
       if (!res || res.ok === false) { say((res && res.message) || '아직 값이 없어요. 센서를 먼저 켜고 다시 눌러 주세요.', true); return; }
       let v = NaN;
-      try { v = READ[s.method](res); } catch (e) { v = NaN; }
+      try { v = READ[s.method](res, constsOf(grp())); } catch (e) { v = NaN; }
       if (!Number.isFinite(v)) { say('값을 읽지 못했어요. 다시 재 주세요.', true); return; }
-      putValue(s.col, v);
+      putValue(s.fill, v);
     } catch (e) {
       say('재지 못했어요: ' + (e && e.message ? e.message : e), true);
     } finally { btn.disabled = false; }
