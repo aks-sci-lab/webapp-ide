@@ -22,6 +22,7 @@ import { buildFeatureMap, mapText } from '../lib/feature-map.js';
 import { buildProjectAgentsMd } from '../lib/agents-md.js';
 import { checkViewports, viewportJobs, pickShots, VIEWPORTS } from '../lib/viewport-check.js';
 import { findChromium } from './fixtures/browser.js';
+import { findBrowser } from '../lib/shot.js';
 import { freePortPair } from './fixtures/free-port.js';
 
 const chromium = await findChromium();
@@ -256,7 +257,10 @@ test('서버: 레이아웃 추천을 적용하면 휴대폰 화면은 한 줄로
   }
 });
 
-test('화면 크기 점검: 화면마다 고른 기기 크기에서만 재고 찍는다', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
+// 화면 크기 점검은 playwright 가 아니라 브라우저 실행 파일을 직접 띄운다 — IDE_BROWSER 가 없으면 제작기와 같은 방법(findBrowser)으로 찾는다
+const viewportBrowser = process.env.IDE_BROWSER || (chromium ? await findBrowser() : null);
+
+test('화면 크기 점검: 화면마다 고른 기기 크기에서만 재고 찍는다', { skip: !viewportBrowser && '띄울 수 있는 브라우저 없음' }, async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'screen-devices-vp-'));
   try {
     const p = new Project(dir);
@@ -278,7 +282,7 @@ test('화면 크기 점검: 화면마다 고른 기기 크기에서만 재고 �
     // 휴대폰·태블릿에서는 넘치는 넓은 표 — 이 화면은 노트북·전자칠판에서만 쓰므로 잡지 않아야 한다
     await p.writeRegion('board-main', { html: '<h1>오늘의 실험</h1><div style="width:1200px;height:40px;background:#def">넓은 칠판 표</div>', css: box }, { backup: false });
     await p.writeRegion('board-tabs', { html: tabs, js: tabsJs, css: box }, { backup: false });
-    const r = await checkViewports(p, process.env.IDE_BROWSER, { shotsDir: path.join(dir, 'shots') });
+    const r = await checkViewports(p, viewportBrowser, { shotsDir: path.join(dir, 'shots') });
     assert.equal(r.error, undefined);
     assert.deepEqual(r.sizes.map((v) => v.id).sort(), ['desktop', 'laptop', 'phone']);
     const shots = (name) => r.shots.filter((s) => s.screen === name).map((s) => s.viewport).sort();
