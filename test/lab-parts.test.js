@@ -14,6 +14,8 @@ import { labTemplate } from '../public/lab-templates.js';
 import { LAB_PARTS_VERSION, LAB_SCREENS, LAB_REGIONS, LAB_TABS, labPartsPlan, labPartsBuild, setLabRecipeLookup } from '../public/lab-parts.js';
 import { LAB_RECIPE_EXAMPLES as RECIPES } from './fixtures/lab-recipe-examples.js';
 import { findChromium } from './fixtures/browser.js';
+import { checkViewports } from '../lib/viewport-check.js';
+import { findBrowser } from '../lib/shot.js';
 
 const chromium = await findChromium();
 
@@ -257,7 +259,7 @@ test('브라우저: 진자 — 안전 점검 → 측정 → 예시 자료 → �
     assert.match(await page.textContent('.mea-hints'), /1번 왕복/, '입력 확인 안내가 지우지 않고 표시됨');
     assert.equal(await page.inputValue('.mea-table tbody tr:first-child input[data-k="t10"]'), '1.4');
     await page.click('.mea-sample');
-    await page.click('.lp-ask [value="yes"]');
+    await page.click('dialog.lp-ask[open] [value="yes"]');
     await page.waitForTimeout(300);
     assert.equal(await page.locator('.mea-table tbody tr').count(), 5);
     assert.equal(await page.evaluate(() => window.app.get('mea-main:data').groups['1모둠'].rows.length), 5);
@@ -448,3 +450,27 @@ test('진짜 레시피 9개 틀: 판정 → 칸 코드 검사', { skip: !real &&
     assertRegionsOk(labPartsBuild(spec, { recipe }), id);
   }
 });
+
+// 화면 크기별 점검: 칸 안 세로 넘침·잘린 그래프·12px 보다 작은 글자·가로 넘침이 없어야 한다 (태블릿만 쓰는 요청서)
+const viewportBrowser = process.env.IDE_BROWSER || (chromium ? await findBrowser() : null);
+for (const id of ['pendulum', 'dissolve', 'cart']) {
+  test(`화면 크기 점검: ${id} 틀은 어느 크기에서도 넘치거나 작은 글자가 없다`, { skip: !viewportBrowser && '띄울 수 있는 브라우저 없음' }, async () => {
+    const spec = specFor(id);
+    const b = labPartsBuild(spec); // 진짜 레시피(public/lab-recipes.js)
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lab-parts-vp-'));
+    const p = new Project(dir);
+    const grid = { cols: 12, rows: 12, gap: 8, fill: true, rowHeight: 60 };
+    const layout = { name: spec.title, mode: 'grid', grid, screens: b.proposed.screens.map((sc) => ({ id: sc.id, title: sc.title, grid, ...(sc.devices ? { devices: sc.devices } : {}), regions: sc.layout.regions.map((r) => ({ ...r, title: r.id })) })) };
+    await p.init(layout);
+    await p.saveLayout(layout);
+    await p.writeSkills({ enabled: b.skills, options: {} });
+    await p.writeShared('css', ensureSemanticTokens(upsertDesignCss(await p.readShared('css'), spec.design)));
+    for (const [rid, f] of Object.entries(b.regions)) await p.writeRegion(rid, { html: f.html, css: f.css, js: f.js, prompt: f.prompt }, { backup: false });
+    try {
+      const r = await checkViewports(p, viewportBrowser, {});
+      assert.ok(!r.error, r.error);
+      const bad = (r.issues || []).filter((i) => ['scroll-y', 'graph-scroll', 'graph-clip', 'small-text', 'hscroll', 'clip-y'].includes(i.kind));
+      assert.deepEqual(bad.map((i) => `${i.viewport}/${i.region}/${i.kind}: ${i.message}`), []);
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  });
+}
