@@ -616,7 +616,7 @@ ${fl.safety && !fl.phoneSafe ? '  <div class="lp-card mea-lock" hidden><b>🦺 �
     <div class="mea-side">
     <div class="lp-card mea-consts" hidden></div>
 ${fl.send ? '    <div class="lp-card mea-handoff"><h3>📲 노트북·태블릿으로 넘기기</h3><p class="lp-muted">잰 값을 분석할 노트북·태블릿으로 보내요. 같은 교실 Wi-Fi 에서 수업 코드를 넣으면 돼요. 연결이 안 되면 값을 크게 띄워 손으로 옮겨 적어도 돼요.</p><div class="lp-bar"><button type="button" class="lp-main mea-send">📤 노트북으로 보내기</button><button type="button" class="mea-bigbtn">🔍 옮겨 적을 값 크게 보기</button></div></div>\n' : ''}${sensors.map((s) => `    <div class="lp-card mea-sensor" data-sensor="${s.method}"><h3>${SENSOR_TITLE[s.method] || '센서'}</h3><p class="lp-muted mea-note"></p><div class="mea-smount"></div><button type="button" class="lp-main mea-sread">📏 재서 표에 넣기</button></div>\n`).join('')}
-${fl.timer ? '    <div class="lp-card"><h3>⏱ 초시계</h3><div class="mea-timer"></div><button type="button" class="mea-puttime">⏱ 잰 시간을 고른 칸에 넣기</button></div>\n' : ''}
+${fl.timer ? '    <div class="lp-card mea-timercard"><h3>⏱ 초시계</h3><div class="mea-timer"></div><button type="button" class="mea-puttime">⏱ 잰 시간을 고른 칸에 넣기</button></div>\n' : ''}
     </div>
     <div class="mea-left">
     <div class="lp-card mea-tbl">
@@ -672,6 +672,17 @@ ${fl.send ? '  <dialog class="mea-big"><div class="mea-big-box"><h3>🔍 옮겨 
   :scope .mea-table input, :scope .mea-table select { padding-top: 0.1em; padding-bottom: 0.1em; }
 }
 :scope .mea-sensor .mea-note { margin-bottom: 0.5em; }
+@media (max-width: 759px) {
+  /* 한 단(휴대폰): 모둠 상수 → 센서 재기 → 측정값 표 → 넘기기 → 초시계 → 작은 그래프 (표를 가장 많이 쓰니 위로) */
+  :scope .mea-cols { display: flex; flex-direction: column; }
+  :scope .mea-side, :scope .mea-left { display: contents; }
+  :scope .mea-consts { order: 1; }
+  :scope .mea-sensor { order: 2; }
+  :scope .mea-tbl { order: 3; }
+  :scope .mea-handoff { order: 4; }
+  :scope .mea-timercard { order: 5; }
+  :scope .mea-livecard { order: 6; }
+}
 `;
   const timerJs = fl.timer ? String.raw`
 const timer = app.timer.mount($('.mea-timer'), { mode: 'stopwatch', precision: 2 });

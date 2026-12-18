@@ -808,3 +808,24 @@ test('자동 점검: 길잡이 처음 값(칠판 화면·휴대폰 → 태블릿
     assert.ok(r.browser, '실제 브라우저로 점검까지 돌았어야 해요');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+test('브라우저: 휴대폰 한 단에서는 센서 → 측정값 표 → 넘기기 → 초시계 순서 (넓은 화면 두 단은 그대로)', { skip: (!chromium || !real) && '띄울 수 있는 브라우저 없음', timeout: 120000 }, async () => {
+  const spec = firstSpec('pendulum');
+  const { p, dir } = await projectWide(spec);
+  let browser;
+  try {
+    const file = path.join(dir, 'app.html');
+    await fs.writeFile(file, await buildApp(p));
+    browser = await chromium.launch(process.env.IDE_BROWSER ? { executablePath: process.env.IDE_BROWSER } : {});
+    const ys = (page) => page.evaluate(() => { app.navigate('measure'); const top = (s) => document.querySelector(s)?.getBoundingClientRect().top ?? -1; return { sensor: top('.mea-sensor'), table: top('.mea-tbl'), send: top('.mea-handoff'), timer: top('.mea-timercard') }; });
+    const ph = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    await ph.goto('file://' + file); await ph.waitForTimeout(400);
+    const a = await ys(ph);
+    assert.ok(a.sensor >= 0 && a.sensor < a.table && a.table < a.send, JSON.stringify(a));
+    if (a.timer >= 0) assert.ok(a.send < a.timer, JSON.stringify(a));
+    const wd = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+    await wd.goto('file://' + file); await wd.waitForTimeout(400);
+    const b = await wd.evaluate(() => { app.navigate('measure'); const r = (s) => document.querySelector(s).getBoundingClientRect(); return { sx: r('.mea-sensor').left, tx: r('.mea-tbl').left }; });
+    assert.ok(b.sx > b.tx, `넓은 화면은 표가 왼쪽 ${JSON.stringify(b)}`);
+  } finally { await browser?.close(); await fs.rm(dir, { recursive: true, force: true }); }
+});
