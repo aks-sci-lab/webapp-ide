@@ -330,6 +330,7 @@ const BASE_CSS = `:scope { display: block; height: 100%; overflow: auto; box-siz
 :scope h3 { margin: 0 0 0.4em; font-size: 1.05em; }
 :scope p { margin: 0 0 0.5em; }
 :scope .lp-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.8em; margin: 0 0 0.8em; }
+:scope small { font-size: 0.9em; }
 :scope .lp-muted { color: var(--muted); font-size: 0.9em; }
 :scope button { min-height: 44px; padding: 0.4em 0.9em; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
 :scope button.lp-main { background: var(--primary); border-color: var(--primary); color: var(--bg); font-weight: 700; }
@@ -344,6 +345,10 @@ const BASE_CSS = `:scope { display: block; height: 100%; overflow: auto; box-siz
 :scope .lp-status { min-height: 1.4em; margin: 0.4em 0; color: var(--muted); }
 :scope .lp-warn { color: var(--danger); }
 :scope .lp-ok { color: var(--ok); }
+:scope .lp-2col > * { min-width: 0; }
+@media (min-width: 760px) {
+  :scope .lp-2col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 0.8em; align-items: start; }
+}
 :scope dialog { max-width: calc(100vw - 2em); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); }
 `;
 
@@ -368,10 +373,12 @@ const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp
 function prepRegion(t, fl) {
   const html = `<div class="pp">
   <h2>${escHtml(t.icon || '🧪')} ${escHtml(t.title)}</h2>
+  <div class="lp-2col"><div>
   <section class="lp-card"><h3>🎯 목표</h3><p>${escHtml(t.goal)}</p></section>
   <section class="lp-card"><h3>🧰 준비물</h3><ul class="pp-list">${t.materials.map((m) => `<li>${escHtml(m)}</li>`).join('')}</ul></section>
   <section class="lp-card"><h3>🔬 변인 (무엇을 바꾸고, 무엇을 재고, 무엇을 같게 하나요)</h3>
     <dl class="pp-vars"><dt>바꾼 것</dt><dd>${escHtml(t.vars.change)}</dd><dt>잰 것</dt><dd>${escHtml(t.vars.measure)}</dd><dt>같게 한 것</dt><dd>${escHtml(t.vars.same)}</dd></dl></section>
+  </div><div>
 ${fl.safety ? `  <section class="lp-card"><h3>🦺 안전 점검</h3><p class="lp-muted">모두 체크해야 측정을 시작할 수 있어요.</p><ul class="pp-safe"></ul><p class="pp-safe-state lp-status" role="status"></p></section>\n` : ''}${fl.steps ? `  <section class="lp-card"><h3>🪜 실험 순서</h3><div class="pp-big" aria-live="polite"></div>
     <div class="lp-bar"><button type="button" class="pp-prev">← 앞 단계</button><button type="button" class="pp-next lp-main">다음 단계 →</button></div><ol class="pp-steps"></ol></section>\n` : ''}${fl.safety || fl.steps ? `  <section class="lp-card pp-edit-card"><button type="button" class="pp-edit-open">✏️ ${fl.safety && fl.steps ? '안전 점검·실험 순서' : fl.safety ? '안전 점검' : '실험 순서'} 글 고치기</button>
     <div class="pp-edit" hidden>
@@ -379,6 +386,7 @@ ${fl.safety ? `  <section class="lp-card"><h3>🦺 안전 점검</h3><p class="l
       ${fl.steps ? '<label>실험 순서 (한 줄에 한 단계)<textarea class="pp-e-steps" rows="6"></textarea></label>' : ''}
       <div class="lp-bar"><button type="button" class="pp-e-save lp-main">저장하기</button><button type="button" class="pp-e-reset">처음 글로 되돌리기</button><button type="button" class="pp-e-cancel">닫기</button></div>
     </div></section>\n` : ''}  <div class="lp-bar"><button type="button" class="pp-go lp-main">📏 측정하러 가기 →</button></div>
+  </div></div>
 </div>`;
   const css = `${BASE_CSS}
 :scope .pp-list { margin: 0; padding-left: 1.3em; }
@@ -533,15 +541,21 @@ function meaRegion(cfgJs, fl, sensors) {
   <h2>📏 측정 기록</h2>
   <div class="lp-chips mea-chips" role="group" aria-label="모둠 고르기"></div>
   <div class="lp-row"><span class="lp-muted">모둠 수</span><button type="button" class="mea-gminus" aria-label="모둠 하나 줄이기">−</button><b class="mea-gn"></b><button type="button" class="mea-gplus" aria-label="모둠 하나 늘리기">＋</button></div>
-${fl.safety ? '  <div class="lp-card mea-lock" hidden><b>🦺 안전 점검을 먼저 해 주세요.</b> <button type="button" class="lp-main mea-go-prep">준비로 가기 →</button></div>\n' : ''}  <fieldset class="mea-work">
+${fl.safety ? '  <div class="lp-card mea-lock" hidden><b>🦺 안전 점검을 먼저 해 주세요.</b> <button type="button" class="lp-main mea-go-prep">준비로 가기 →</button></div>\n' : ''}  <fieldset class="mea-work"><div class="lp-2col mea-cols">
+    <div class="mea-side">
     <div class="lp-card mea-consts" hidden></div>
-${fl.timer ? '    <div class="lp-card"><h3>⏱ 초시계</h3><div class="mea-timer"></div><button type="button" class="mea-puttime">⏱ 잰 시간을 고른 칸에 넣기</button></div>\n' : ''}${sensors.map((s) => `    <div class="lp-card mea-sensor" data-sensor="${s.method}"><h3>${SENSOR_TITLE[s.method] || '센서'}</h3><p class="lp-muted mea-note"></p><div class="mea-smount"></div><button type="button" class="lp-main mea-sread">📏 재서 표에 넣기</button></div>\n`).join('')}    <div class="lp-card">
+${sensors.map((s) => `    <div class="lp-card mea-sensor" data-sensor="${s.method}"><h3>${SENSOR_TITLE[s.method] || '센서'}</h3><p class="lp-muted mea-note"></p><div class="mea-smount"></div><button type="button" class="lp-main mea-sread">📏 재서 표에 넣기</button></div>\n`).join('')}
+${fl.timer ? '    <div class="lp-card"><h3>⏱ 초시계</h3><div class="mea-timer"></div><button type="button" class="mea-puttime">⏱ 잰 시간을 고른 칸에 넣기</button></div>\n' : ''}
+    </div>
+    <div class="mea-left">
+    <div class="lp-card mea-tbl">
       <div class="mea-wrap"><table class="mea-table"><thead></thead><tbody></tbody></table></div>
       <div class="lp-bar"><button type="button" class="mea-add">＋ 줄 더하기</button></div>
       <ul class="mea-hints lp-warn"></ul>
     </div>
-  </fieldset>
-${fl.live ? '  <div class="lp-card"><h3>📉 실시간 그래프</h3><div class="mea-live"></div></div>\n' : ''}  <p class="lp-status mea-status" role="status"></p>
+${fl.live ? '    <div class="lp-card mea-livecard"><h3>📉 실시간 그래프</h3><div class="mea-live"></div></div>\n' : ''}    </div>
+  </div></fieldset>
+  <p class="lp-status mea-status" role="status"></p>
   <p class="mea-undo" hidden><span class="mea-undo-text"></span> <button type="button" class="mea-undo-btn">↩ 되돌리기</button></p>
   <div class="lp-bar"><button type="button" class="mea-sample">📋 예시 자료 넣기</button><button type="button" class="mea-clear">이 모둠 값 지우기</button></div>
   ${dialogHtml}
@@ -549,8 +563,8 @@ ${fl.live ? '  <div class="lp-card"><h3>📉 실시간 그래프</h3><div class=
   const css = `${BASE_CSS}
 :scope .mea-work { border: 0; padding: 0; margin: 0; min-width: 0; }
 :scope .mea-wrap { overflow-x: auto; }
-:scope .mea-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 0.88em; }
-:scope .mea-table th { padding: 0.2em 0.1em; font-size: 0.8em; color: var(--muted); font-weight: 700; word-break: keep-all; overflow-wrap: anywhere; vertical-align: bottom; }
+:scope .mea-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 0.9em; }
+:scope .mea-table th { padding: 0.2em 0.1em; font-size: 0.9em; color: var(--muted); font-weight: 700; word-break: keep-all; overflow-wrap: anywhere; vertical-align: bottom; }
 :scope .mea-table td { padding: 0.15em; vertical-align: middle; }
 :scope .mea-table input, :scope .mea-table select { width: 100%; min-width: 0; padding: 0.2em 0.25em; }
 :scope .mea-table .calc { text-align: center; color: var(--muted); background: var(--bg); border-radius: var(--radius); font-variant-numeric: tabular-nums; }
@@ -562,7 +576,22 @@ ${fl.live ? '  <div class="lp-card"><h3>📉 실시간 그래프</h3><div class=
 :scope .mea-consts label { display: inline-flex; flex-wrap: wrap; gap: 0.4em; align-items: center; margin: 0 1em 0.4em 0; }
 :scope .mea-consts input { width: 6em; }
 :scope .mea-undo { margin: 0.4em 0; padding: 0.4em 0.6em; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); }
+:scope .mea-left { display: flex; flex-direction: column; min-width: 0; }
 :scope .mea-live { min-height: 8em; }
+@media (min-width: 760px) {
+  :scope .mea-side { order: 2; }
+  :scope .mea-livecard { order: -1; }
+  :scope .mea-table input, :scope .mea-table select { min-height: 36px; }
+  :scope .mea-table .del button { min-height: 36px; }
+  :scope .mea-live { min-height: 0; }
+  :scope .lp-card { padding: 0.6em; margin-bottom: 0.6em; }
+  :scope .mea-side button, :scope .mea-tbl button { min-height: 38px; }
+  :scope .mea-side .mea-sread { margin-top: 0.3em; }
+  :scope .mea-timer .ide-timer-face { font-size: clamp(26px, 8cqi, 56px); }
+  :scope .mea-livecard h3 { margin-bottom: 0.2em; }
+  :scope .lp-status { margin: 0.2em 0; }
+  :scope .mea-table input, :scope .mea-table select { padding-top: 0.1em; padding-bottom: 0.1em; }
+}
 :scope .mea-sensor .mea-note { margin-bottom: 0.5em; }
 `;
   const timerJs = fl.timer ? String.raw`
@@ -737,7 +766,7 @@ function refresh() {
     ch.textContent = m.join(' / ');
   }
   const live = $('.mea-live');
-  if (live) { try { drawChart(live, [cur], data, { height: 170 }); } catch (e) {} }
+  if (live) { try { drawChart(live, [cur], data, { height: 150 }); } catch (e) {} }
   $('.mea-chips').querySelectorAll('[data-g]').forEach(function (b) { b.textContent = b.dataset.g + (usedRows(readGroup(data, b.dataset.g)).length ? ' ●' : ''); });
 }
 
@@ -886,7 +915,7 @@ function anaRegion(cfgJs, fl) {
 :scope .ana-card .val { font-size: 1.6em; font-variant-numeric: tabular-nums; }
 :scope .ana-card.primary .val { font-size: 2.2em; color: var(--primary); }
 :scope .ana-card .unit { margin-left: 0.3em; color: var(--muted); }
-:scope .ana-card small { display: block; color: var(--muted); }
+:scope .ana-card small { display: block; color: var(--muted); font-size: 0.9em; }
 :scope .ana-tbl-wrap { overflow-x: auto; }
 :scope .ana-tbl { width: 100%; border-collapse: collapse; font-size: 0.9em; }
 :scope .ana-tbl th, :scope .ana-tbl td { padding: 0.3em 0.4em; border-bottom: 1px solid var(--border); text-align: left; overflow-wrap: anywhere; }
@@ -1000,6 +1029,7 @@ function repRegion(cfgJs, t, fl) {
   <div class="rep-screen no-print">
   <h2>📝 결과 정리</h2>
   <div class="lp-chips rep-chips" role="group" aria-label="보고서를 쓸 모둠 고르기"></div>
+  <div class="lp-2col"><div>
   <section class="lp-card"><h3>🔬 변인 정리</h3>
     <label>바꾼 것<input class="rep-var" data-v="change" placeholder="${escHtml(t.vars.change)}"></label>
     <label>잰 것<input class="rep-var" data-v="measure" placeholder="${escHtml(t.vars.measure)}"></label>
@@ -1007,6 +1037,7 @@ function repRegion(cfgJs, t, fl) {
   </section>
   <section class="lp-card rep-mine"><h3>🧮 내 결과</h3><div class="rep-mine-body"></div></section>
   <section class="lp-card"><h3>💭 생각해 볼 질문</h3>${t.questions.map((q, i) => `<div class="rep-q"><label>${i + 1}. ${escHtml(q)}<textarea class="rep-qa" data-i="${i}" placeholder="내 생각을 적어 보세요"></textarea></label>${t.hints?.[i] ? `<details><summary>💡 도움말</summary><p class="lp-muted">${escHtml(t.hints[i])}</p></details>` : ''}</div>`).join('')}</section>
+  </div><div>
   <section class="lp-card"><h3>✍️ 결론과 오차의 까닭</h3>
     <p class="lp-muted">결론은 직접 써 보세요. "무엇을 바꾸니 무엇이 어떻게 되었나요?" 를 위의 내 결과 숫자로 말해 보면 좋아요.</p>
     <label>결론<textarea class="rep-conc" placeholder="내 결과로 알게 된 것을 적어 보세요"></textarea></label>
@@ -1015,6 +1046,7 @@ function repRegion(cfgJs, t, fl) {
   <section class="lp-card rep-all" hidden><h3>👥 모둠 결과 한눈에</h3><div class="rep-all-body"></div></section>
   <div class="lp-bar">${fl.report ? '<button type="button" class="rep-print-btn lp-main">🖨 보고서 인쇄</button>' : ''}${fl.csv ? '<button type="button" class="rep-csv">📄 엑셀 파일로 저장</button>' : ''}</div>
   <p class="lp-status rep-status" role="status"></p>
+  </div></div>
   </div>
   ${fl.report ? '<div class="print-only rep-print"></div>\n' : ''}</div>`;
   const css = `${BASE_CSS}
