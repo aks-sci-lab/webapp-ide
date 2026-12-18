@@ -102,6 +102,42 @@
       ]
     },
     {
+      "id": "lab-parts",
+      "group": "start",
+      "icon": "⚡",
+      "title": "빠르게 (미리 만든 실험 부품)",
+      "what": "🧪 실험 틀 요청서가 부품만으로 되면 화면 설계·칸 나누기·칸 코드를 AI 없이 바로 쓰고 자동 점검만 (AI 연결 없이도). 길잡이 요청서 화면의 ⚡ 빠르게 켜고 끄기(처음엔 꺼짐), 범위 밖이면 왜 안 되는지 한 줄",
+      "ui": [
+        "🧭 길잡이 → 요청서 화면의 ⚡ 빠르게 카드"
+      ],
+      "client": [
+        "public/lab-parts-ui.js",
+        "public/lab-parts.js",
+        "public/lab-recipes.js"
+      ],
+      "routes": [
+        "POST /api/lab-parts/apply"
+      ],
+      "lib": [],
+      "ai": [],
+      "data": [
+        ".sessions/guide.json",
+        "layout.json",
+        "regions/<id>/",
+        "skills.json",
+        "decisions.md ([미리 만든 부품])",
+        "workflow.json (labParts)"
+      ],
+      "next": [
+        "verify"
+      ],
+      "uses": [
+        "guide",
+        "workflow",
+        "skills"
+      ]
+    },
+    {
       "id": "workflow",
       "group": "start",
       "icon": "🚀",

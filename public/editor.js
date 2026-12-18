@@ -21,6 +21,7 @@ import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-pan
 import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat, guideResume, guideState } from './guide-ui.js';
 import { stepGist, stripCodeTokens, josa } from './easy-words.js';
 import { qualityBrief, qualityPolish, DEFAULT_ROUNDS } from './quality-ui.js';
+import { runLabPartsBuild } from './lab-parts-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { initShare, openShare, shareLine } from './share-ui.js';
 import { initClassMode, refreshClassChip } from './class-relay-ui.js';
@@ -7008,6 +7009,8 @@ $('#btnProMode')?.addEventListener('click', () => setProMode(!document.body.clas
 // 🧭 길잡이 요청서로 만들기: ② 레이아웃 추천 → 캔버스 반영 → 원클릭 자동 제작(분배·제작·점검·고치기)
 async function guideBuild(workload, onStage, opts = {}) {
   if (!proj.loaded) await loadProject();
+  // ⚡ 빠르게: 미리 만든 실험 부품으로 AI 없이 칸을 놓고 점검만 (public/lab-parts-ui.js)
+  if (opts.labParts) return guideBuildLabParts(onStage, opts);
   // ✨ 꼼꼼하게 만들기: 만들기 전에 📋 전문가 설계서를 요청서에 붙인다 (public/quality-ui.js)
   if (opts.quality) {
     const qb = await qualityBrief(api, workload, onStage);
@@ -7043,6 +7046,33 @@ async function guideBuild(workload, onStage, opts = {}) {
   if (proj.wfAborted) throw Object.assign(new Error('중단됨'), { name: 'AbortError' });
   if (built?.error) throw new Error(built.error); // 길잡이가 "만들다가 멈췄어요 · 이어서 만들기"를 보여 준다
   if (opts.quality) await guidePolish(onStage, { rounds: DEFAULT_ROUNDS });
+  setView('preview');
+  reloadPreview();
+}
+
+// ⚡ 미리 만든 실험 부품 길: 흐름은 lab-parts-ui.js 에, 여기서는 편집기 상태를 잇는 작은 함수만 넘긴다
+async function guideBuildLabParts(onStage, opts = {}) {
+  await runLabPartsBuild({
+    proj, api, startWfProgress, stopWfProgress, liveNews,
+    afterLayout: (r) => {
+      setBuildMarker('check'); // 칸은 다 놓았으니, 점검 도중에 꺼지면 다시 열 때 "이어서 점검"으로
+      state.layout = r.layout;
+      state.activeScreenId = activeScreenOf(state.layout).id;
+      proj.wf = r.workflow;
+      state.path = [];
+      livePlan(r.regions, { built: true });
+    },
+    loadAll: () => Promise.all([...allRegions().map((x) => loadRegion(x.id, true)), refreshSessions()]),
+    renderAll: () => { renderAll(); refreshClassChip(); },
+    verifyWithAi: () => runTwoRoundVerify({ forceRegenTests: false, onLog: (msg) => { proj.wfBuildLog += msg; } }),
+    afterVerify: (vr) => {
+      proj.wf = vr.workflow;
+      state.verify.report = vr.report; state.verify.at = Date.now();
+      liveVerifyNews(vr.report, '빠르게 본 결과');
+    },
+    notify: (text) => pushLiveActivity('ok', `⚡ ${text}`, { session: 'integrated' }),
+  }, onStage, { aiReady: opts.aiReady });
+  setBuildMarker(null);
   setView('preview');
   reloadPreview();
 }

@@ -36,6 +36,7 @@ import {
   GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API, labQuestions, ONE_LINER_MAX,
 } from './public/guide.js';
 import { upsertTemplateDecisions } from './public/lab-templates.js';
+import { labPartsPlan, labPartsBuild, LAB_PARTS_VERSION } from './public/lab-parts.js';
 import { makeOffline } from './lib/offline.js';
 import { shareSlug, readShare, writeShare, shareSafety, checkToken, publishNetlify, publishGithub, normalizeManualUrl, zipOne } from './lib/share.js';
 import { exportElectronProject, buildElectronExe } from './lib/electron-export.js';
@@ -1109,9 +1110,11 @@ app.post('/api/workflow/propose-layout', wrap(async (req, res) => {
 }));
 
 // Step 2 → 3: 추천된(또는 사용자가 수정한) 멀티 화면 레이아웃을 실제 캔버스(layout.json)에 반영
-app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
+// 추천(또는 ⚡ 미리 만든 실험 부품이 만든) 레이아웃을 layout.json 에 쓰는 핵심. apply-layout 과 /api/lab-parts/apply 가 함께 씁니다.
+// keepSkills: 요구사항 낱말로 기능을 더 켜지 않기 · wfExtra: workflow.json 에 함께 적을 것
+async function applyProposedLayout(proposed, { keepSkills = false, wfExtra = {} } = {}) {
   const wf = await workflowStore().read();
-  const prop = (req.body?.proposed && typeof req.body.proposed === 'object') ? req.body.proposed : wf.proposed;
+  const prop = (proposed && typeof proposed === 'object') ? proposed : wf.proposed;
   if (!prop?.regions?.length) throw new Error('적용할 추천 레이아웃이 없습니다');
   const propScreens = Array.isArray(prop.screens) && prop.screens.length
     ? prop.screens.filter((sc) => sc && sc.enabled !== false)
@@ -1198,12 +1201,17 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
   // 요구사항에 명단·양식·저장·인쇄 같은 말이 있으면 맞는 스킬을 켜 둔다 (🧩 스킬에서 끌 수 있음)
   // 🧭 길잡이에서 사용자가 넣을 기능을 직접 고른 경우(keepSkills)에는 낱말로 더 켜지 않는다 ("합계"·"이름" 만으로 성적·명단이 켜지던 문제)
   const skillsNow = await project.readSkills();
-  const addSkills = req.body?.keepSkills ? [] : recommendSkills(wf.workload).filter((id) => !skillsNow.enabled.includes(id));
+  const addSkills = keepSkills ? [] : recommendSkills(wf.workload).filter((id) => !skillsNow.enabled.includes(id));
   if (addSkills.length) await project.writeSkills({ ...skillsNow, enabled: [...skillsNow.enabled, ...addSkills] });
-  const updated = await workflowStore().write({ step: 3, proposed: prop, checklist: nextChecklist, deployReady: false });
+  const updated = await workflowStore().write({ step: 3, proposed: prop, checklist: nextChecklist, deployReady: false, ...wfExtra });
   await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `③ 추천 레이아웃을 캔버스에 반영 (${builtScreens.length}개 화면, ${activeRegions.length}개 영역, 기능 ${nextChecklist.length}개)` }).catch(() => {});
   if (addSkills.length) await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `🧩 요구사항에 맞는 스킬을 켰습니다: ${addSkills.map((id) => SKILLS.find((k) => k.id === id)?.title || id).join(', ')}` }).catch(() => {});
-  res.json({ layout: nextLayout, workflow: updated, skillsAdded: addSkills });
+  return { layout: nextLayout, workflow: updated, skillsAdded: addSkills, activeRegions, checklist: nextChecklist };
+}
+
+app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
+  const { layout, workflow, skillsAdded } = await applyProposedLayout(req.body?.proposed, { keepSkills: Boolean(req.body?.keepSkills) });
+  res.json({ layout, workflow, skillsAdded });
 }));
 
 // 계획(지시 분배·수정 계획)이 꺼진 모듈의 app.* 를 쓰라고 하면 그 모듈을 켠다.
@@ -3275,6 +3283,54 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
   await writeProjectJson(GUIDE_FILE, { ...cur, spec, ...(designOnly ? {} : { startedAt: new Date().toISOString() }), updatedAt: new Date().toISOString() });
   logger.event('guide-apply', { designOnly, kind: spec.kind, screens: spec.screens.length, items: spec.screens.reduce((n, s) => n + s.items.length, 0), skills, design: spec.design });
   res.json({ spec, workload, decisions, skillsAdded: skills || [] });
+}));
+
+// ── ⚡ 빠르게: 미리 만든 실험 부품 (public/lab-parts.js, docs/design/실험-부품-약속.md) ──
+// 🧪 실험 틀 요청서가 부품만으로 되면 화면 설계·칸 나누기·칸 코드를 AI 없이 바로 씁니다. AI 연결이 없어도 됩니다.
+// 먼저 /api/guide/apply 로 요청서를 저장한 뒤 부릅니다 (그 요청서를 읽음). 범위 밖이면 저장하지 않고 쉬운 말로 거절합니다.
+const LAB_PARTS_MEMO = '[미리 만든 부품]';
+function upsertLabPartsDecisions(decisions, version) {
+  const kept = String(decisions || '').split('\n').filter((l) => !l.includes(LAB_PARTS_MEMO)).join('\n').trim();
+  const lines = [
+    `- ${LAB_PARTS_MEMO} 이 앱의 칸은 ⚡ 미리 만든 실험 부품 v${version} 로 만들었습니다 (AI 가 처음부터 쓰지 않음). 고칠 때는 고칠 곳만 바꾸고 나머지 부품 코드는 그대로 두세요`,
+    `- ${LAB_PARTS_MEMO} 칸끼리 주고받는 이름은 바꾸지 마세요: lab:safetyOk(안전 점검 다 했는지) · mea-main:data(모둠별 측정값) · mea-main:group(고른 모둠) · lab:result(분석 결과, 그래프 분석 칸 한 곳에서만 넣고 다른 칸은 읽기만)`,
+  ];
+  return `${kept ? `${kept}\n` : ''}${lines.join('\n')}\n`;
+}
+app.post('/api/lab-parts/apply', wrap(async (req, res) => {
+  const t0 = Date.now();
+  const { spec } = await readGuide();
+  if (!spec) return res.status(400).json({ error: '길잡이 요청서가 없어요. 🧭 길잡이에서 실험을 먼저 골라 주세요.', code: 'lab-parts-no-spec' });
+  const plan = labPartsPlan(spec);
+  if (!plan.ok) {
+    logger.event('lab-parts-apply', { ok: false, template: spec.template || '', reasons: plan.reasons, uncovered: plan.uncovered.length });
+    return res.status(400).json({ error: `⚡ 빠르게 만들 수 없어요. ${plan.reasons.join(' ')}`, code: 'lab-parts-out', reasons: plan.reasons, uncovered: plan.uncovered });
+  }
+  const built = labPartsBuild(spec);
+  // 부품 코드도 AI 가 쓴 칸과 같은 검사를 거친다 (부품이 틀렸으면 아무것도 쓰지 않고 AI 길로 가게)
+  const broken = Object.entries(built.regions).filter(([id, r]) => !ID_RE.test(id) || checkRegionOutput({ before: {}, parsed: { html: r.html, css: r.css, js: r.js } }).some((p) => !p.soft));
+  if (broken.length) {
+    logger.event('lab-parts-apply', { ok: false, template: spec.template, broken: broken.map(([id]) => id) });
+    return res.status(500).json({ error: '미리 만든 부품에 문제가 있어 ⚡ 빠르게 만들지 못했어요. ⚡ 빠르게를 끄고 다시 만들어 주세요.', code: 'lab-parts-broken' });
+  }
+  stillHere(); // ⏹ 멈췄거나 다른 프로젝트가 열렸으면 아무것도 쓰지 않는다
+  const regionIds = Object.keys(built.regions).filter((id) => ID_RE.test(id));
+  const distributed = regionIds.map((id) => ({ region: id, prompt: built.regions[id].prompt || '' }));
+  const { layout, checklist } = await applyProposedLayout(built.proposed, { keepSkills: true });
+  for (const id of regionIds) {
+    const r = built.regions[id];
+    await project.writeRegion(id, { html: r.html || '', css: r.css || '', js: r.js || '', prompt: r.prompt || '' }, { backup: false });
+  }
+  const skills = await project.readSkills();
+  const want = [...new Set(built.skills || [])].filter((id) => SKILLS.some((k) => k.id === id));
+  const skillsAdded = want.filter((id) => !skills.enabled.includes(id));
+  if (skillsAdded.length) await project.enableSkills(skillsAdded);
+  await project.writeDecisions(upsertLabPartsDecisions(await project.readDecisions(), LAB_PARTS_VERSION));
+  // 이어서 만들기·자동 점검이 "칸을 다 만들었다"로 보게: 칸마다 할 일과 기능 목록을 만든 것으로 적어 둔다
+  const workflow = await workflowStore().write({ step: 5, distributed, checklist: checklist.map((f) => ({ ...f, implemented: true })), labParts: { version: LAB_PARTS_VERSION, template: spec.template, at: new Date().toISOString() } });
+  await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `⚡ 미리 만든 실험 부품으로 칸 ${regionIds.length}개를 AI 없이 바로 만들었어요` }).catch(() => {});
+  logger.event('lab-parts-apply', { ok: true, template: spec.template, version: LAB_PARTS_VERSION, regions: regionIds.length, skillsAdded, ms: Date.now() - t0 });
+  res.json({ layout, workflow, regions: regionIds, skillsAdded: skillsAdded.map((id) => SKILLS.find((k) => k.id === id)?.title || id), version: LAB_PARTS_VERSION });
 }));
 
 // ── ✨ 꼼꼼하게 만들기 (lib/quality.js): ① 📋 전문가 설계서 → 요청서에 붙임, ② 🔍 통째로 보고 다듬기 (검토 → 계획 단계) ──

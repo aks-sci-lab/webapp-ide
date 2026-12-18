@@ -17,6 +17,7 @@ import { LAB_TEMPLATES, labTemplate, detectTemplate, shapeSvg, graphCaption, tem
 import { understood, understoodInSpec } from './guide-understood.js';
 import { SKILLS, recommendSkills } from './skills.js';
 import { qualityOn, setQualityOn, qualitySummaryHtml } from './quality-ui.js';
+import { labFastHtml, labFastActive, labFastOn, setLabFastOn } from './lab-parts-ui.js';
 import { buildLive, liveBoardHtml, paintLiveBoard, liveMiniText, liveCodeOn, setLiveCodeOn, onLiveChange, noteManualScreen } from './build-live-ui.js';
 
 let hooks = {};
@@ -478,6 +479,7 @@ function renderSpec() {
       ${hand ? `<div class="gd-dnote sd-handoff"><p>📲 ${esc(hand.from.map((sc) => `“${sc.title}”`).join('·'))} 화면은 휴대폰에서, ${esc(hand.to.map((sc) => `“${sc.title}”`).join('·'))} 화면은 노트북·태블릿에서 써요. 휴대폰에서 ${isLabSpec(s) ? '잰 값' : '적은 자료'}은 ${s.skills.includes('classBoard') ? '📋 칠판에 모으기로 노트북·태블릿에 넘기고, 칠판이 연결되지 않으면 손으로 옮겨 적는 칸도 함께 만들어요' : '손으로 옮겨 적는 칸을 함께 만들어요 (📋 칠판에 모으기를 넣으면 단추 하나로 넘길 수 있어요)'}.</p></div>` : ''}
       ${deviceNoticeHtml('spec')}
       ${s.notes.length ? `<div class="gd-notes"><b>알아 둘 점</b>${s.notes.map((n, i) => `<div class="gd-note"><span>${esc(n)}</span><button type="button" class="gd-mini" data-gd="noteDel" data-i="${i}" aria-label="빼기">✕</button></div>`).join('')}</div>` : ''}
+      ${labFastHtml(s, esc)}
       <div class="gd-design-sum" data-gd="editDesign" role="button" tabindex="0">${mockHtml(s.design, s)}<span>🎨 디자인 다시 고르기</span></div>`,
     foot: `<button type="button" class="gd-quality-toggle ${qualityOn() ? 'on' : ''}" data-gd="toggleQuality" aria-pressed="${qualityOn()}" title="전문가 설계서를 먼저 쓰고, 다 만든 뒤 앱 전체를 보며 두 번 더 다듬어요. 시간이 2배쯤 걸려요.">${qualityOn() ? '☑' : '☐'} 꼼꼼하게<small>설계서·다듬기</small></button><span class="gd-foot-note">${normalizeDesign(s.design).nav === 'one' && s.screens.length > 1 ? '한 화면에 모두' : `화면 ${s.screens.length}개`} · 기능 ${total}개</span><button type="button" class="gd-btn primary wide" data-gd="build">${G.missingBusy ? '빠진 것 확인 중… (기다리지 않고 만들기)' : '✨ 이대로 만들기'}</button>`,
   };
@@ -666,13 +668,15 @@ async function startBuild() {
   clearInterval(progTimer);
   progTimer = setInterval(() => G.step === 'build' && !G.buildErr && render(), 800);
   try {
+    // ⚡ 빠르게(미리 만든 실험 부품)가 켜져 있고 요청서가 부품만으로 되면 AI 연결 없이도 만든다 (lab-parts-ui.js)
+    const fast = labFastActive(G.spec);
     const st = await api('GET', '/api/guide');
-    if (!st.aiReady) throw new Error('AI 가 연결되어 있지 않아요. ⚙️ 설정에서 AI 를 연결한 뒤 "다시 해 보기"를 눌러 주세요. 요청서는 저장해 두었어요.');
+    if (!st.aiReady && !fast) throw new Error('AI 가 연결되어 있지 않아요. ⚙️ 설정에서 AI 를 연결한 뒤 "다시 해 보기"를 눌러 주세요. 요청서는 저장해 두었어요.');
     const r = await api('POST', '/api/guide/apply', { spec: G.spec });
     G.spec = r.spec;
-    G.stage = '화면을 설계하는 중…';
-    G.quality = qualityOn();
-    await hooks.build(r.workload, (label) => { G.stage = label; }, { quality: G.quality });
+    G.stage = fast ? '⚡ 미리 만든 부품으로 칸을 만드는 중…' : '화면을 설계하는 중…';
+    G.quality = fast ? false : qualityOn();
+    await hooks.build(r.workload, (label) => { G.stage = label; }, { quality: G.quality, labParts: fast, aiReady: Boolean(st.aiReady) });
     G.building = false;
     clearInterval(progTimer);
     buildLive.end({ ok: true });
@@ -893,6 +897,7 @@ async function onClick(ev) {
   if (a === 'editDesign') { G.step = 'design'; return render(); }
   if (a === 'build') return startBuild();
   if (a === 'toggleQuality') { setQualityOn(!qualityOn()); return render(); }
+  if (a === 'toggleLabFast') { setLabFastOn(!labFastOn()); return render(); }
   if (a === 'polish') return startPolish();
   if (a === 'abort') { hooks.abort?.(); return; }
   if (a === 'mini') { G.mini = !G.mini; render(); return hooks.onSheet?.(); }
