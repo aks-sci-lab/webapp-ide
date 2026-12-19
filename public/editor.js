@@ -25,7 +25,7 @@ import { initDesignUi } from './design-ui.js';
 import { initShare, openShare, shareLine } from './share-ui.js';
 import { initClassMode, refreshClassChip } from './class-relay-ui.js';
 import { initAgent } from './agent-ui.js';
-import { appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError } from './chatflow.js';
+import { appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError, aiTextHtml } from './chatflow.js';
 import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo } from './chatflow-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { initUpdate, openUpdate } from './update-ui.js';
@@ -6170,7 +6170,7 @@ function renderLivePanel() {
       const aiHead = a.replyType === 'clarify' ? '🤔 AI가 의견을 묻습니다' : a.replyType === 'plan' ? '🧭 고칠 계획' : a.replyType === 'execute' ? '⚡ 바로 할게요' : '🤖 AI 응답';
       return `<div class="pl-item ai ${a.replyType === 'clarify' || a.replyType === 'plan' ? 'clarify' : ''}">
         <div><time>${esc(fmtTime(a.ts))}</time><b>${aiHead}</b></div>
-        <div class="pl-ai-text">${esc(a.text)}</div>
+        <div class="pl-ai-text">${aiTextHtml(a.text, esc)}</div>
         ${opts ? `<div class="pl-opts"><span class="muted" style="font-size:11px">${a.replyType === 'plan' ? '이 방향으로 진행할까요?' : a.replyType === 'clarify' ? '원하는 방향을 고르거나 아래에 직접 답하세요:' : '진행방향을 선택하세요:'}</span>${opts}</div>` : ''}
       </div>`;
     }

@@ -71,6 +71,7 @@ import {
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
 import { pruneStaleTests } from './lib/stale-tests.js';
+import { pickChatCode } from './lib/chat-code.js';
 import { MISSING_SYSTEM, buildMissingPrompt, checkMissing } from './public/guide-missing.js';
 import { planFromWorkload, applyScreenPlan, normalizeDevices, phoneOnly, stackRegions, guessScreenPlan } from './public/screen-devices.js';
 import { BRIEF_SYSTEM, BRIEF_HEAD, mustHaveTestGuide, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore } from './lib/quality.js';
@@ -2979,7 +2980,7 @@ const readHarnessTests = async () => {
 };
 
 // 채팅 AI 에게 줄 프로젝트 맥락 (하네스가 글자 예산 안에서 골라 넣는다)
-async function chatContext(screenId, inspected, focus = null) {
+async function chatContext(screenId, inspected, focus = null, question = '') {
   const layout = await project.getLayout();
   const screens = getScreens(layout).map((sc) => ({
     id: sc.id,
@@ -2993,13 +2994,18 @@ async function chatContext(screenId, inspected, focus = null) {
   const modules = (await moduleInfo()).map(({ editable, ...m }) => m);
   const verify = await sessionStore().read('verify').catch(() => null);
   const lastVerify = verify?.entries?.at(-1);
-  let regionCode = null;
-  if (inspected?.region && regionIds.includes(inspected.region)) {
-    const f = await project.readRegion(inspected.region).catch(() => null);
-    if (f) regionCode = { id: inspected.region, html: f.html.slice(0, 4000), css: f.css.slice(0, 2500), js: f.js.slice(0, 5000) };
-  }
   const fmap = await featureMap().catch(() => null);
   const focusRegions = (focus?.regions || []).filter((id) => regionIds.includes(id));
+  // 대화창 AI 에게 보여 줄 칸 코드: 고른 칸 → 🗺 지도에서 누른 칸 → 질문 낱말이 든 칸 (lib/chat-code.js).
+  // 예전에는 고른 칸의 코드를 읽어 놓고도 아래 ctx 에 싣지 않아, 대화창 AI 는 칸 코드를 한 줄도 보지 못했다
+  const codeRegions = [];
+  for (const sc of screens) {
+    for (const r of sc.regions) {
+      const f = await project.readRegion(r.id).catch(() => null);
+      if (f) codeRegions.push({ ...r, screen: sc.id, html: f.html || '', css: f.css || '', js: f.js || '' });
+    }
+  }
+  const regionCodes = pickChatCode({ question, regions: codeRegions, inspected: inspected?.region && regionIds.includes(inspected.region) ? String(inspected.region) : '', focus: focusRegions, screenId: screenId || screens[0]?.id || '' });
   const focusModules = (focus?.modules || []).filter((id) => modules.some((m) => m.id === id && m.on));
   return {
     regionIds,
@@ -3021,6 +3027,7 @@ async function chatContext(screenId, inspected, focus = null) {
       fieldErrors: await project.activeFieldErrors().catch(() => []),
       prContext: await chatMemory().buildPrContext(5),
       verifySummary: lastVerify?.summary ? `${lastVerify.summary}${lastVerify.ts ? ` (${String(lastVerify.ts).slice(0, 16).replace('T', ' ')})` : ''}` : '',
+      regionCodes,
     },
   };
 }
@@ -3029,7 +3036,7 @@ async function chatContext(screenId, inspected, focus = null) {
 async function runChat({ question, screenId = '', inspected = null, focus = null, allowExecute = true, history = [], save = true, view = '', device = '', onStage = () => {} }) {
   if (save) history = await chatHistoryFor(history);
   const harness = await readHarness();
-  const { ctx, regionIds } = await chatContext(screenId, inspected, focus);
+  const { ctx, regionIds } = await chatContext(screenId, inspected, focus, question);
   if (view === 'layout') ctx.view = { name: 'layout', device: ['tablet', 'mobile'].includes(device) ? device : 'desktop' };
   const settings = await getSettings();
   const out = await runChatHarness({
