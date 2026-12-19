@@ -500,11 +500,13 @@ export function labAnswersFor(text) {
   // 휴대폰 안에 있는 센서로 되는 실험 → 그 모듈 (여러 개면 함께). 바깥 장치 말이 없으면 '센서' 낱말만으로 블루투스를 고르지 않는다
   const phone = [];
   // 초음파 거리 센서·블루투스 장치처럼 바깥 장치로 재는 실험이면, '가속도'·'음파' 같은 낱말로 휴대폰 센서를 함께 고르지 않는다 (휴대폰을 직접 말했을 때만)
-  const outside = /블루투스|bluetooth|마이크로비트|micro:?bit|아두이노|arduino|esp32|초음파|거리\s*센서/i.test(t) || SERIAL_SAID.test(t);
-  const phoneSaid = /휴대폰|스마트폰|핸드폰|(^|\s)폰|마이크/.test(t);
+  const outside = /블루투스|bluetooth|마이크로\s*비트|micro:?bit|아두이노|arduino|esp32|초음파|거리\s*센서/i.test(t) || SERIAL_SAID.test(t);
+  // '마이크로비트'(micro:bit)는 마이크가 아니다 — 예전에는 '마이크' 낱말에 걸려 바깥 장치 실험에 휴대폰 소리·가속도 센서를 함께 골랐다 (앱 5개 시뮬 2026-12-18)
+  const MIC = /마이크(?!로\s*비트)/;
+  const phoneSaid = /휴대폰|스마트폰|핸드폰|(^|\s)폰/.test(t) || MIC.test(t);
   if (/심박|심장\s*박동|맥박/.test(t)) phone.push('camera');
   if (/진자|낙하|가속도|자이로|수평계|나침반|방위|경사각|빗면|흔들림|기울기\s*센서|(휴대폰|폰|스마트폰)\S*\s*기울/.test(t)) phone.push('motion');
-  if (/소리|소음|데시벨|진동수|음높이|소리굽쇠|공명|(?<!초)음파|음속|마이크/.test(t)) phone.push('sound');
+  if (/소리|소음|데시벨|진동수|음높이|소리굽쇠|공명|(?<!초)음파|음속/.test(t) || MIC.test(t)) phone.push('sound');
   if (outside && !phoneSaid) for (const x of ['motion', 'sound', 'light']) { const i = phone.indexOf(x); if (i >= 0) phone.splice(i, 1); }
   if (/빛의?\s*(세기|밝기)|조도|밝기\s*(측정|재|센서)|광합성|역제곱|럭스|lux/i.test(t)) phone.push('light');
   const device = outside || (/센서/.test(t) && !phone.length);
