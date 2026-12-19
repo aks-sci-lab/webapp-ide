@@ -46,6 +46,26 @@ export function buildVerifyFixPrompt(report) {
   return lines.join('\n');
 }
 
+// 실제 브라우저로 눌러 보는 검사를 했는지.
+// 브라우저가 없는 컴퓨터·웹 버전에서는 글로 하는 검사(문법·연결·보안)만 돌고 눌러 보는 시험은 0개인데,
+// 예전에는 그때도 "✅ 검증 통과"·기능 모두 "확인됨"으로 보였다 (앱 5개 시뮬 2026-12-18 단점 3).
+// 화면·기록의 판정 글은 모두 이 함수를 거친다: 'fail' 고칠 곳 있음 · 'pass' 눌러 보고 통과 · 'code-only' 글로 하는 검사만 통과
+export function verifyVerdict(report) {
+  if (!report) return { kind: 'fail', pressed: false, text: '아직 점검하지 않았어요' };
+  const pressed = Boolean(report.browser);
+  if (report.ok === false) return { kind: 'fail', pressed, text: '고칠 곳이 있어요' };
+  if (pressed) return { kind: 'pass', pressed, text: '점검 통과' };
+  // 빠른 점검은 눌러 보는 검사를 일부러 건너뛴다: 브라우저가 없어 못 한 것과 말을 달리한다
+  return { kind: 'code-only', pressed, quick: report.browserAsked === false, text: report.browserAsked === false ? '글로 하는 검사만 통과 · 빠른 점검이라 눌러 보는 검사는 하지 않았어요' : '글로 하는 검사만 통과 · 실제로 눌러 보는 검사는 못 했어요' };
+}
+// 눌러 보지 못했을 때 덧붙이는 한 줄 (왜 못 했는지 + 무엇을 하면 되는지)
+export function notPressedNote(report) {
+  if (!report || report.browser) return '';
+  if (report.browserAsked === false) return '빠른 점검은 코드만 읽어요. 전체 점검을 하면 단추를 실제로 눌러 봅니다.';
+  const why = String(report.browserError || '').trim();
+  return `${why ? `${why}. ` : ''}단추를 눌렀을 때 실제로 되는지는 미리보기에서 직접 눌러 확인해 주세요.`;
+}
+
 export function countVerifyIssues(report) {
   const syntax = (report.syntaxErrors || []).length + (report.duplicateIds || []).length;
   const connErr = (report.connectionIssues || []).filter((i) => i.level === 'error').length;
@@ -79,9 +99,12 @@ function securityToFix(report) {
 
 export function renderVerifyReport(report, esc, chip) {
   const c = countVerifyIssues(report);
-  const badge = c.totalErrors === 0
-    ? `<span class="verify-badge ok">✅ 모든 핵심 검증 통과</span>`
-    : `<span class="verify-badge err">❌ 해결할 문제 ${c.totalErrors}건 발견</span>`;
+  const pressed = Boolean(report.browser);
+  const badge = c.totalErrors > 0
+    ? `<span class="verify-badge err">❌ 해결할 문제 ${c.totalErrors}건 발견</span>`
+    : pressed
+      ? `<span class="verify-badge ok">✅ 모든 핵심 검증 통과</span>`
+      : `<span class="verify-badge warn">🟡 ${esc(verifyVerdict({ ...report, ok: true }).text)}</span>`;
 
   const mounted = report.browser?.regionsMounted || [];
   return `
@@ -99,7 +122,7 @@ export function renderVerifyReport(report, esc, chip) {
       <div><b class="${c.syntax ? 'err' : 'ok'}">${c.syntax}</b><span>문법 · 중복 ID</span></div>
       <div><b class="${c.connErr ? 'err' : c.connWarn ? '' : 'ok'}">${c.connErr}${c.connWarn ? ` (+경고 ${c.connWarn})` : ''}</b><span>영역 연결 오류</span></div>
       <div><b class="${c.runtime ? 'err' : 'ok'}">${c.runtime}</b><span>런타임 JS 오류</span></div>
-      <div><b class="${c.testFail ? 'err' : c.testsTotal ? 'ok' : ''}">${c.testPass} / ${c.testsTotal}${c.testSuspect ? ` (+테스트 확인 ${c.testSuspect})` : ''}</b><span>시나리오 테스트</span></div>
+      <div><b class="${c.testFail ? 'err' : c.testsTotal ? 'ok' : ''}">${!pressed && report.testsUnchecked ? `못 돌림 ${report.testsUnchecked}개` : `${c.testPass} / ${c.testsTotal}`}${c.testSuspect ? ` (+테스트 확인 ${c.testSuspect})` : ''}</b><span>시나리오 테스트</span></div>
       <div><b class="${c.exploreErr ? 'err' : c.exploreRan ? 'ok' : ''}">${c.exploreRan ? c.exploreErr : '-'}${c.exploreWarn ? ` (+확인 ${c.exploreWarn})` : ''}</b><span>직접 조작 점검</span></div>
       ${c.fieldErr ? `<div><b class="err">${c.fieldErr}</b><span>실제 사용 오류</span></div>` : ''}
       ${c.security ? `<div><b class="err">${c.security}</b><span>보안</span></div>` : ''}
@@ -108,7 +131,7 @@ export function renderVerifyReport(report, esc, chip) {
     </div>
 
     ${report.staleTests ? `<div class="q-group error"><b>⚠ ${esc(report.staleTests)}</b></div>` : ''}
-    ${report.browserError ? `<div class="q-group"><b>⚠ ${esc(report.browserError)}</b><div class="q-item"><span class="muted">문법·연결·로컬 실행 검사 결과는 아래에 그대로 있습니다.</span></div></div>` : ''}
+    ${report.browserError ? `<div class="q-group"><b>⚠ ${esc(report.browserError)}</b><div class="q-item"><span class="muted">문법·연결·로컬 실행 검사 결과는 아래에 그대로 있습니다. 단추를 눌렀을 때 실제로 되는지는 이번에 확인하지 못했으니 미리보기에서 직접 눌러 보세요.</span></div></div>` : ''}
 
     ${report.explore ? (report.explore.error ? `<div class="q-group"><b>🖱 직접 조작 점검을 끝내지 못했습니다</b><div class="q-item"><span class="muted">${esc(report.explore.error)}</span></div></div>` : `
       <div class="q-group ${report.explore.errorCount ? 'error' : ''}">
@@ -196,7 +219,9 @@ export function renderVerifyReport(report, esc, chip) {
           <b class="${t.ok ? 'ok' : t.suspect ? '' : 'err'}">${t.ok ? '✓' : t.suspect ? '⚠' : '✗'} ${esc(t.name)}</b>
           <span class="muted">${(t.steps || []).map((s) => `${s.ok ? '✓' : '✗'} ${esc(s.msg)}`).join(' · ')}</span>
           ${t.suspect ? `<span>⚠ ${esc(t.suspect)}</span>` : ''}
-        </div>`).join('') || '<p class="muted small-note" style="margin:4px 0">등록된 동작 테스트가 없습니다. 상단 "⚡ 기본 테스트 자동 생성" 또는 "🤖 AI 테스트 생성"을 눌러 추가하세요.</p>'}
+        </div>`).join('') || (!pressed && report.testsUnchecked
+          ? `<p class="muted small-note" style="margin:4px 0">동작 테스트 ${report.testsUnchecked}개가 있지만 이번에는 하나도 돌리지 못했습니다 (실제 브라우저 검사를 하지 못함).</p>`
+          : '<p class="muted small-note" style="margin:4px 0">등록된 동작 테스트가 없습니다. 상단 "⚡ 기본 테스트 자동 생성" 또는 "🤖 AI 테스트 생성"을 눌러 추가하세요.</p>')}
     </div>
 
     ${mounted.length ? `
