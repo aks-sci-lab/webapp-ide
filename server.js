@@ -33,7 +33,7 @@ import vm from 'node:vm';
 import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS, extractJson } from './lib/chat-harness.js';
 import {
   APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions, upsertLabDecisions, isLabSpec,
-  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API, labQuestions, ONE_LINER_MAX,
+  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API, moduleAskedFor, labQuestions, ONE_LINER_MAX,
 } from './public/guide.js';
 import { upsertTemplateDecisions } from './public/lab-templates.js';
 import { makeOffline } from './lib/offline.js';
@@ -1229,7 +1229,8 @@ async function enableModulesUsedBy(texts) {
   const cur = await project.readSkills().catch(() => null);
   if (!cur) return [];
   const on = new Set(cur.enabled || []);
-  const add = Object.entries(SKILL_API).filter(([id, re]) => !on.has(id) && texts.some((t) => re.test(String(t || '')))).map(([id]) => id);
+  // 쓰지 말라고 적은 곳("app.ai 를 쓰지 마세요")은 세지 않는다 — moduleAskedFor
+  const add = Object.keys(SKILL_API).filter((id) => !on.has(id) && texts.some((t) => moduleAskedFor(id, t)));
   if (add.length) await project.writeSkills({ ...cur, enabled: [...on, ...add] });
   return add;
 }
