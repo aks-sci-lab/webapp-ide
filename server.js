@@ -754,6 +754,8 @@ async function projectSummary(name) {
       checklistTotal: (wf.checklist || []).length,
       checklistVerified: (wf.checklist || []).filter((f) => f.verified).length,
       deployReady: Boolean(wf.deployReady),
+      // 마지막 점검이 글로 하는 검사만이었으면 false (🗂 프로젝트 카드가 "검증 통과" 대신 "코드만 점검"이라고 쓴다). 예전 프로젝트는 true
+      verifyPressed: wf.lastVerifyPressed !== false,
       updatedAt: wf.updatedAt || stat?.mtime?.toISOString() || null,
     };
   } catch {
@@ -1326,19 +1328,23 @@ app.post('/api/workflow/verify-features', wrap(async (req, res) => {
   for (const { region: r } of flatten(layout)) {
     if (!isContainer(r)) regionFiles[r.id] = await project.readRegion(r.id);
   }
-  const { checklist, deployReady } = reconcileChecklist(wf.checklist || [], report, regionFiles);
+  const { checklist, deployReady, pressed } = reconcileChecklist(wf.checklist || [], report, regionFiles);
   const updated = await workflowStore().write({
     step: 6,
     checklist,
     lastVerifiedAt: new Date().toISOString(),
     lastVerifyOk: report.ok,
+    lastVerifyPressed: pressed,
     deployReady,
   });
   await sessionStore().append('verify', {
     role: 'verify',
     status: deployReady ? 'ok' : 'error',
+    // 눌러 보는 검사를 못 했으면 "통과"라고 쓰지 않는다 (시험 0개인데 62개 기능이 모두 "확인"으로 적히던 것)
     summary: deployReady
-      ? `⑥ 기능 전수 검증 통과 (${checklist.filter((f) => f.verified).length}/${checklist.length}개 기능 확인) → ⑦ 배포 가능`
+      ? pressed
+        ? `⑥ 기능 전수 검증 통과 (${checklist.filter((f) => f.verified).length}/${checklist.length}개 기능 확인) → ⑦ 배포 가능`
+        : `⑥ 글로 하는 검사만 통과 (기능 ${checklist.length}개는 코드만 확인${report.testsUnchecked ? `, 동작 테스트 ${report.testsUnchecked}개는 못 돌림` : ''}) — 실제로 눌러 보는 검사는 못 했어요. 내보내기 전에 미리보기에서 직접 눌러 보세요`
       : `⑥ 기능 검증 확인 필요 (통과 ${checklist.filter((f) => f.verified).length}/${checklist.length}개)`,
   }).catch(() => {});
   res.json({ report, workflow: updated });
@@ -3605,7 +3611,7 @@ app.post('/api/verify', wrap(async (req, res) => {
     role: 'verify',
     status: report.ok ? 'ok' : 'error',
     summary: report.ok
-      ? `${focus ? `🗺 이어진 곳만(${focus.regions.length}/${focus.total}) ` : ''}통합 검증 통과 (테스트 ${report.testsUnchecked ? `${report.testsUnchecked}개 못 돌림 ⚠` : `${passed}/${tests.length}`}, 오류 0건)`
+      ? `${focus ? `🗺 이어진 곳만(${focus.regions.length}/${focus.total}) ` : ''}${report.browser ? '통합 검증 통과' : report.browserAsked === false ? '빠른 점검 통과 · 눌러 보는 검사는 하지 않음' : '글로 하는 검사만 통과 · 눌러 보는 검사는 못 함'} (테스트 ${report.testsUnchecked ? `${report.testsUnchecked}개 못 돌림 ⚠` : `${passed}/${tests.length}`}, 오류 0건)`
       : `검증 문제 발견 (문법 ${report.syntaxErrors.length}, 연결 ${report.connectionIssues.length}, 런타임 ${report.browser?.runtimeErrors?.length || 0}, 테스트 ${passed}/${tests.length})${report.staleTests ? ' · 테스트 대부분이 사라진 요소를 찾음' : ''}`,
   }).catch(() => {});
   res.json(report);

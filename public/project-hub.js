@@ -41,7 +41,7 @@ export function renderProjectHub({ current, details = [], query = '', esc, top =
             <div class="proj-title-row">
               <b>${esc(p.title || p.name)}</b>
               ${isCur ? '<span class="badge-soft">현재 열림</span>' : ''}
-              ${p.deployReady ? '<span class="badge-soft" style="color:var(--ok)">✅ 검증 통과</span>' : ''}
+              ${p.deployReady ? (p.verifyPressed === false ? '<span class="badge-soft" title="글로 하는 검사만 통과했어요. 실제로 눌러 보는 검사는 하지 못했어요">🟡 코드만 점검</span>' : '<span class="badge-soft" style="color:var(--ok)">✅ 검증 통과</span>') : ''}
             </div>
             <div class="muted small-note mono">#${esc(p.name)} · 영역 ${p.regionsCount}개 · ${esc(stepLabel(p.workflowStep))}${p.checklistTotal ? ` (${p.checklistVerified}/${p.checklistTotal})` : ''}</div>
             ${p.updatedAt ? `<div class="muted" style="font-size:11px">수정: ${esc(fmtDate(p.updatedAt))}</div>` : ''}

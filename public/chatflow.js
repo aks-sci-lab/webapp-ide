@@ -134,11 +134,12 @@ export const PLAN_STATE_TEXT = {
 
 // ───────────── 고친 뒤 점검 한 줄 ─────────────
 // counts: countVerifyIssues(report) 가 준 것 · where: 점검한 곳 이름들 · quick: 눌러 보지 않고 빠르게만 봤는지
-export function checkLine(counts, { where = '', quick = false, stale = 0 } = {}) {
+// notPressed: 눌러 보려 했지만 실제 브라우저 검사를 못 했는지 (브라우저 없는 컴퓨터·웹 버전) — "문제없어요"만 보이면 눌러 본 줄 안다
+export function checkLine(counts, { where = '', quick = false, stale = 0, notPressed = false } = {}) {
   if (!counts) return { kind: 'err', text: '⚠ 고친 뒤 점검을 하지 못했어요. 위쪽 ✅ 점검을 눌러 직접 점검해 주세요.' };
   const n = Number(counts.totalErrors) || 0;
   // 바꿔 달라고 한 곳의 옛 점검 순서는 실패로 세지 않고 뺐다는 것만 알린다
-  const tail = `${where ? ` (${where})` : ''}${quick ? ' · 빠르게만 봤어요' : ''}${stale ? ` · 바꾼 곳의 옛 점검 순서 ${stale}개는 다음 ✅ 점검 때 새로 만들어요` : ''}`;
+  const tail = `${where ? ` (${where})` : ''}${quick ? ' · 빠르게만 봤어요' : notPressed ? ' · 글로 하는 검사만 했어요(눌러 보지는 못했어요)' : ''}${stale ? ` · 바꾼 곳의 옛 점검 순서 ${stale}개는 다음 ✅ 점검 때 새로 만들어요` : ''}`;
   return n
     ? { kind: 'err', text: `⚠ 고친 뒤 점검에서 ${n}가지를 찾았어요${tail}` }
     : { kind: 'ok', text: `✅ 고친 뒤 점검: 문제없어요${tail}` };
