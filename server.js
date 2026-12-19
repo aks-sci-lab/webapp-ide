@@ -1,7 +1,7 @@
 import { looseJson } from './lib/loose-json.js';
 import express from 'express';
 import fs from 'node:fs/promises';
-import { watch as fsWatch, statSync, unlinkSync } from 'node:fs';
+import { watch as fsWatch, statSync, unlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Project, FILES, PROJECT_RE, ID_RE } from './lib/project.js';
@@ -4077,23 +4077,58 @@ app.post('/api/share/manual', wrap(async (req, res) => {
 
 // 단일 인스턴스 보장: 같은 포트에서 2개 이상 동시 실행 방지
 const LOCK_PATH = path.join(here, `.webapp-ide-${PORT}.pid`);
+// 잠금 파일의 번호가 살아 있어도 그것이 제작기라는 보장은 없다: 컴퓨터가 갑자기 꺼졌다 켜지면 잠금 파일이 남고,
+// 윈도우는 그 번호를 다른 프로그램에 다시 줄 수 있다. 그러면 "이미 실행 중"이라며 켜지지 않아 잠금 파일을 손으로 지워야 했다
+// (앱 5개 시뮬 2026-12-18 운영 메모). 그래서 그 포트에서 실제로 누가 답하는지 본다 — 제작기는 잠금을 잡자마자 포트를 열므로,
+// 몇 번 물어도 답이 없으면 남은 잠금으로 보고 이어서 켠다. (node:net 은 웹판 엔진에 흉내가 없어 fetch 로 묻는다)
+async function lockPortAnswers() {
+  // 먼저 켜진 제작기가 --host 로 다른 주소에만 열려 있을 수도 있어, 이 컴퓨터 주소(127.0.0.1)와 이번에 받은 --host, 랜 주소를 함께 묻는다
+  const h = process.argv.indexOf('--host');
+  const given = h > 0 ? String(process.argv[h + 1] || '') : '';
+  const hosts = [...new Set(['127.0.0.1', ...(given && !['0.0.0.0', '::'].includes(given) ? [given] : []), ...classRelay.lanAddresses().map((a) => a.address)])].slice(0, 6);
+  const ask = (host) => fetch(`http://${host.includes(':') ? `[${host}]` : host}:${PORT}/`, { signal: AbortSignal.timeout(700), redirect: 'manual' }).then(() => true, () => false);
+  for (let i = 0; i < 4; i++) {
+    if ((await Promise.all(hosts.map(ask))).some(Boolean)) return true;
+    if (i < 3) await new Promise((r) => setTimeout(r, 300));
+  }
+  return false;
+}
+// 남은 잠금을 이어받았다면 그 전 번호. 이어받고도 포트를 열지 못한 채 끝나면(포트가 실제로는 쓰이고 있었음 — 제작기 포트든 미리보기 포트든)
+// 잠금 파일을 지우지 않고 그 전 번호로 되돌려 놓는다 (먼저 켜진 제작기가 잠금 파일 없이 돌게 두지 않으려고)
+let lockTakenFrom = 0;
+let lockListening = false;
 async function acquireSingleInstanceLock() {
   try {
     const oldPid = Number((await fs.readFile(LOCK_PATH, 'utf8')).trim());
     if (oldPid && oldPid !== process.pid) {
+      let alive = false;
       try {
         process.kill(oldPid, 0);
-        console.error(`이미 웹앱제작기가 실행 중입니다 (PID ${oldPid}, http://localhost:${PORT}). 2개 이상 동시 실행할 수 없습니다.`);
-        process.exit(1);
+        alive = true;
       } catch {
         // 이전 프로세스가 이미 종료된 고아 잠금 파일
+      }
+      if (alive) {
+        if (await lockPortAnswers()) {
+          console.error(`이미 웹앱제작기가 실행 중입니다 (PID ${oldPid}, http://localhost:${PORT}). 2개 이상 동시 실행할 수 없습니다.`);
+          process.exit(1);
+        }
+        console.log(`잠금 파일에 남은 번호(PID ${oldPid})는 살아 있지만 ${PORT} 포트에서 답하는 제작기가 없어, 남은 잠금으로 보고 이어서 켭니다.`);
+        lockTakenFrom = oldPid;
       }
     }
   } catch {}
   await fs.writeFile(LOCK_PATH, String(process.pid), 'utf8').catch(() => {});
   // 끝날 때는 바로(동기로) 지운다: 'exit' 에서는 비동기 일이 끝나지 않아 잠금 파일이 남고,
-  // 남은 번호를 윈도우가 다른 프로그램에 다시 주면 설치 파일·끄기 스크립트가 그 번호를 끌 수 있었다
-  const cleanup = () => { try { unlinkSync(LOCK_PATH); } catch {} };
+  // 남은 번호를 윈도우가 다른 프로그램에 다시 주면 설치 파일·끄기 스크립트가 그 번호를 끌 수 있었다.
+  // 내 번호가 적혀 있을 때만 지운다 (다른 제작기의 잠금을 지우지 않게)
+  const cleanup = () => {
+    try {
+      if (readFileSync(LOCK_PATH, 'utf8').trim() !== String(process.pid)) return;
+      if (lockTakenFrom && !lockListening) writeFileSync(LOCK_PATH, String(lockTakenFrom), 'utf8');
+      else unlinkSync(LOCK_PATH);
+    } catch {}
+  };
   process.on('exit', cleanup);
   process.on('SIGINT', () => { cleanup(); process.exit(0); });
   process.on('SIGTERM', () => { cleanup(); process.exit(0); });
@@ -4116,6 +4151,7 @@ for (const [i, host] of HOSTS.entries()) {
   });
   const server = app.listen(PORT, host, () => {
     if (i === 0) {
+      lockListening = true;
       console.log(`웹앱제작기: http://localhost:${PORT}  (접속 허용: ${HOSTS.join(', ')})`);
       console.log(`프로젝트 폴더: ${project.root}`);
       console.log(`미리보기 포트: ${PREVIEW_PORT}`);
@@ -4125,6 +4161,7 @@ for (const [i, host] of HOSTS.entries()) {
   server.on('error', (err) => {
     if (host === '::1' && err.code === 'EADDRNOTAVAIL') return; // IPv6 가 없는 PC
     if (err.code === 'EADDRINUSE') {
+      // 남은 잠금인 줄 알고 이어받았는데 포트는 쓰이고 있었다: 끝나면서 잠금 파일을 그 전 번호로 되돌려 놓는다 (cleanup)
       console.error(`이미 웹앱제작기가 실행 중입니다 (http://localhost:${PORT}). 2개 이상 동시 실행할 수 없습니다.`);
       process.exit(1);
     }
