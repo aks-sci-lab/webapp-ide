@@ -847,7 +847,7 @@ export function createSecurityChecker(acorn) {
       const key = w.key || '';
       const valueText = w.snippet;
       if (SENSITIVE_KEY.test(key) || /\b(api[-_]?key|apiKey|token|password|secret)\b/i.test(valueText.split(',').slice(1).join(','))) {
-        push({ level: 'medium', category: 'secret', line: w.line, snippet: w.snippet, title: `API 키·비밀번호를 브라우저 저장소에 그대로 저장합니다${key ? ` ("${key}")` : ''}`, detail: '암호 없이 저장되어 같은 컴퓨터를 쓰는 사람, 개발자 도구, 백업 파일로 누구나 볼 수 있습니다. 학교 공용 PC 라면 다음 사람이 그대로 쓸 수도 있습니다.', fix: '공용 PC 에서는 저장하지 말고 쓸 때마다 넣게 하거나, "이 PC 에 기억하기" 체크를 두어 끌 수 있게 하세요. 백업 파일에는 넣지 마세요.' });
+        push({ level: 'medium', category: 'secret', line: w.line, snippet: w.snippet, title: `API 키·비밀번호를 브라우저 저장소에 그대로 저장합니다${key ? ` ("${key}")` : ''}`, detail: '암호 없이 저장되어 같은 컴퓨터를 쓰는 사람, 개발자 도구, 백업 파일로 누구나 볼 수 있습니다. 학교 공용 PC 라면 다음 사람이 그대로 쓸 수도 있습니다.', fix: '공용 PC 에서는 저장하지 말고 쓸 때마다 넣게 하거나, "이 PC 에 기억하기" 체크를 두어 끌 수 있게 하세요. 백업 파일에는 넣지 마세요 (app.store.local 에 두면 💾 백업 파일에서 빠집니다).' });
       } else if (PERSONAL_KEY.test(key)) {
         push({ level: 'medium', category: 'privacy', line: w.line, snippet: w.snippet, title: `민감한 개인정보("${key}")를 브라우저 저장소에 암호 없이 저장합니다`, detail: '전화번호·주소·상담 기록 같은 정보는 같은 PC 를 쓰는 사람이 볼 수 있고 백업 파일에도 그대로 들어갑니다.', fix: '꼭 필요한 정보만 저장하고, 공용 PC 에서 쓴다면 "기록 지우기" 버튼을 두세요. 상담·건강 기록은 이 앱에 저장하지 않는 것이 안전합니다.' });
       } else if (STUDENT_KEY.test(key)) ctx.studentStore.push(w);

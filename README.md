@@ -218,7 +218,7 @@ GitHub **Actions → 설치 파일 릴리스 → Run workflow** 를 누르면 �
 | 스킬 | 기본 | 앱에서 쓰는 법 |
 |---|---|---|
 | 🖨 인쇄 스타일 자동 | 켜짐 | 인쇄할 때 버튼·파일 입력 숨김, 화면 높이 고정 해제, 표·그림 쪽 넘김 보정. `app.print()` / `app.print(['영역ID'])`, `class="no-print"` · `class="print-only"` |
-| 💾 데이터 저장·백업 | 꺼짐 | `app.store.get/set`, `app.persist('키', 기본값)` (공유 상태 자동 저장·복원), 오른쪽 아래 💾 버튼으로 백업 파일(.json) 저장·불러오기, `app.backup.download()/restore()` |
+| 💾 데이터 저장·백업 | 꺼짐 | `app.store.get/set`, `app.persist('키', 기본값)` (공유 상태 자동 저장·복원), 오른쪽 아래 💾 버튼으로 백업 파일(.json) 저장·불러오기, `app.backup.download()/restore()`. **AI 키·수업 코드는 백업 파일에 넣지 않고 불러올 때도 받지 않습니다**(💬 AI 채팅 연결은 기기마다 다시). 다른 기기로 옮기면 안 되는 값은 `app.store.local.get/set/remove` (백업에서 빠지는 이 기기 전용 자리) |
 | 👥 명단 업로드 | 꺼짐 | `await app.roster.upload()` — 엑셀 .xlsx · CSV · TSV(한글 EUC-KR 포함) · 붙여넣기(`app.roster.fromText`)에서 이름·번호·학번·학년·반·성별 열을 찾아 `[{ name, number, ... }]` 로. `state:roster` 로 공유 |
 | 📋 양식 분석하기 | 꺼짐 | `await app.form.upload()` — 양식의 제목·머리글 행·열 이름과 종류·빈 줄 수. `app.form.download(분석, 기록들, '파일.csv')` 로 양식 열 순서대로 내보내기. 🧩 스킬 창의 "양식 파일 미리 분석하기"로 앱 설명에 양식 구조를 넣을 수도 있음 |
 | 📊 성적 합계·순위 | 꺼짐 | `app.grades.compute(행들, { items, grade: 'nine'\|'five', by })` — 합계·평균·반영비율 환산(`{ key, weight, max }`), 동점 같은 등수 석차·백분위·9등급/A~E, 과목별 평균·최고·최저·표준편차. `await app.grades.upload()` 로 표 파일에서 바로 |
