@@ -54,6 +54,7 @@ import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, STOP_HEADER, STOP_ID
 import { createTraining } from './lib/training.js'; // [연수 모드] 연수 뒤 지울 줄
 import { Updater } from './lib/updater.js';
 import { makeBackup, restoreApps, backupFileName } from './lib/backup.js';
+import { cleanAppName, DEFAULT_APP_NAME } from './lib/workflow.js';
 import { createAiActivity } from './lib/ai-activity.js';
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
@@ -1169,8 +1170,21 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
   }).filter((sc) => sc.regions.length > 0);
   if (!builtScreens.length) throw new Error('선택된 화면에 적용할 영역이 없습니다');
 
+  // 앱 이름: 아직 기본 이름("내 웹앱")이고 만든 코드가 없을 때만, 배치 AI 가 지어 준 이름을 붙인다.
+  // 이미 쓰고 있는 앱은 이름을 바꾸지 않는다 — 💾 저장 자리·백업 파일이 앱 이름에 묶여 있어 자료가 사라진 것처럼 보일 수 있음
+  let namedBy = '';
+  if (prop.appName && (!cur.name || cur.name === DEFAULT_APP_NAME)) {
+    let hasCode = false;
+    for (const { region } of flatten(cur)) {
+      if (isContainer(region)) continue;
+      const f = await project.readRegion(region.id).catch(() => null);
+      if (f && (String(f.html || '').trim() || String(f.js || '').trim())) { hasCode = true; break; }
+    }
+    if (!hasCode) namedBy = cleanAppName(prop.appName);
+  }
   const nextLayout = {
     ...cur,
+    ...(namedBy ? { name: namedBy } : {}),
     mode: 'grid',
     appPrompt: cur.appPrompt || clipText(wf.workload, 2000),
     grid: builtScreens[0].grid,
@@ -1205,7 +1219,8 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
   const updated = await workflowStore().write({ step: 3, proposed: prop, checklist: nextChecklist, deployReady: false });
   await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `③ 추천 레이아웃을 캔버스에 반영 (${builtScreens.length}개 화면, ${activeRegions.length}개 영역, 기능 ${nextChecklist.length}개)` }).catch(() => {});
   if (addSkills.length) await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `🧩 요구사항에 맞는 스킬을 켰습니다: ${addSkills.map((id) => SKILLS.find((k) => k.id === id)?.title || id).join(', ')}` }).catch(() => {});
-  res.json({ layout: nextLayout, workflow: updated, skillsAdded: addSkills });
+  if (namedBy) await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `🏷 앱 이름을 "${namedBy}"(으)로 정했어요 (바꾸려면 위쪽 앱 이름을 누르세요)` }).catch(() => {});
+  res.json({ layout: nextLayout, workflow: updated, skillsAdded: addSkills, ...(namedBy ? { appName: namedBy } : {}) });
 }));
 
 // 계획(지시 분배·수정 계획)이 꺼진 모듈의 app.* 를 쓰라고 하면 그 모듈을 켠다.
