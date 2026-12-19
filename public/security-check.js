@@ -896,7 +896,8 @@ export function createSecurityChecker(acorn) {
     // 3) 바깥 자원
     for (const r of ctx.resources) {
       const h = hostOf(r.url);
-      const base = { source: r.source, region: r.region || '', line: r.line, snippet: `<${r.tag} … ${r.url.slice(0, 100)}>` };
+      // host·net: 내보내기의 "파일 하나로 열 수 있나요" 판정(lib/app-verify.js)이 같은 결과를 쓰도록 붙이는 꼬리표
+      const base = { source: r.source, region: r.region || '', line: r.line, snippet: `<${r.tag} … ${r.url.slice(0, 100)}>`, host: h?.host || '', net: r.tag };
       if (!h) {
         if (r.tag === 'iframe' && /^\s*javascript:/i.test(r.url)) findings.push({ ...base, level: 'high', category: 'code-exec', title: 'iframe 주소에 javascript: 코드를 넣었습니다', detail: '', fix: '일반 주소를 쓰세요.' });
         continue;
@@ -924,11 +925,11 @@ export function createSecurityChecker(acorn) {
       if (!netGroups.has(k)) netGroups.set(k, n);
     }
     for (const n of netGroups.values()) {
-      const base = { source: n.source, region: '', line: n.line, snippet: n.snippet };
+      const base = { source: n.source, region: '', line: n.line, snippet: n.snippet, host: n.host, net: /스크립트/.test(n.how) ? 'script' : 'call' };
       const unit = units.find((u) => u.name === n.source);
       if (unit) { base.region = unit.region || ''; base.line = n.line + unit.lineOffset; base.builtin = Boolean(unit.builtin); }
       if (unit?.builtin && !/스크립트/.test(n.how)) continue;
-      if (/스크립트/.test(n.how)) findings.push({ ...base, level: n.scheme === 'http' ? 'high' : 'medium', category: 'external', title: `실행 중에 인터넷(${n.host})에서 코드를 불러옵니다`, detail: '그 사이트의 코드가 바뀌거나 해킹되면 이 앱의 자료(이름·기록)를 마음대로 읽고 보낼 수 있습니다.', fix: '필요한 코드는 파일 안에 넣으세요 (📦 오프라인 내보내기는 <script src> 만 넣어 줍니다).' });
+      if (/스크립트/.test(n.how)) findings.push({ ...base, level: n.scheme === 'http' ? 'high' : 'medium', category: 'external', title: `실행 중에 인터넷(${n.host})에서 코드를 불러옵니다`, detail: '그 사이트의 코드가 바뀌거나 해킹되면 이 앱의 자료(이름·기록)를 마음대로 읽고 보낼 수 있습니다.', fix: '필요한 코드는 파일 안에 넣으세요. 📦 내보내기의 "인터넷 없이도"(오프라인)는 <script src> 와, 코드에 글자 그대로 적힌 널리 쓰는 라이브러리 주소(cdnjs·jsdelivr·unpkg 등)를 파일 안에 넣어 줍니다. 주소를 이어 붙여 만들었거나 그 밖의 사이트이면 넣지 못하니, 내보낸 뒤 인터넷을 끄고 한 번 열어 확인하세요.' });
       else if (GOOGLE_SHEETS.test(n.host)) findings.push({ ...base, level: 'low', category: 'external', title: `구글 시트(${n.host})와 자료를 주고받습니다`, detail: '보낸 이름·점수는 내 구글 계정의 시트에 저장됩니다. 시트를 "링크가 있는 모든 사용자" 로 공유하면 링크를 아는 누구나 볼 수 있습니다.', fix: '읽기용 시트에는 꼭 필요한 열만 두고, 공유 범위를 학교 계정으로 좁히세요.' });
       else if (AI_HOSTS.test(n.host)) findings.push({ ...base, level: 'medium', category: 'external', title: `AI 회사(${n.host})로 내용을 보냅니다`, detail: '보내는 글에 사람 이름·전화번호·성적·상담 내용이 들어가면 바깥 회사 서버로 나갑니다.', fix: '이름은 번호로 바꾸는 등 개인정보를 빼고 보내세요. API 키가 코드에 적혀 있지 않은지도 확인하세요.' });
       else findings.push({ ...base, level: n.scheme === 'http' || n.scheme === 'ws' ? 'high' : 'medium', category: 'external', title: `바깥 사이트(${n.host})로 ${n.sendsBody ? '정보를 보냅니다' : '접속합니다'}${n.scheme === 'http' || n.scheme === 'ws' ? ' — 암호화되지 않은 주소' : ''}`, detail: n.sendsBody ? '이름·전화번호·점수가 들어 있으면 밖으로 나갑니다.' : '앱을 쓸 때 이 사이트에 접속 기록이 남습니다.', fix: '어떤 정보가 어디로 가는지 확인하고, 필요 없으면 지우세요.' });
