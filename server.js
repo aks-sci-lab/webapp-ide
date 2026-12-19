@@ -1,7 +1,7 @@
 import { looseJson } from './lib/loose-json.js';
 import express from 'express';
 import fs from 'node:fs/promises';
-import { watch as fsWatch, statSync, unlinkSync } from 'node:fs';
+import { watch as fsWatch, statSync, unlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Project, FILES, PROJECT_RE, ID_RE } from './lib/project.js';
@@ -33,7 +33,7 @@ import vm from 'node:vm';
 import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS, extractJson } from './lib/chat-harness.js';
 import {
   APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions, upsertLabDecisions, isLabSpec,
-  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API, labQuestions, ONE_LINER_MAX,
+  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API, moduleAskedFor, labQuestions, ONE_LINER_MAX,
 } from './public/guide.js';
 import { upsertTemplateDecisions } from './public/lab-templates.js';
 import { makeOffline } from './lib/offline.js';
@@ -54,6 +54,7 @@ import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, STOP_HEADER, STOP_ID
 import { createTraining } from './lib/training.js'; // [연수 모드] 연수 뒤 지울 줄
 import { Updater } from './lib/updater.js';
 import { makeBackup, restoreApps, backupFileName } from './lib/backup.js';
+import { cleanAppName, DEFAULT_APP_NAME } from './lib/workflow.js';
 import { createAiActivity } from './lib/ai-activity.js';
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
@@ -66,10 +67,11 @@ import { componentRefSection } from './lib/component-ref.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
   DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist, distributeBatches, agreedSoFar,
-  checkDistributePlan, PLAN_REVIEW_SYSTEM, buildPlanReviewPrompt, parsePlanReview, applyPlanReview,
+  checkDistributePlan, PLAN_REVIEW_SYSTEM, buildPlanReviewPrompt, parsePlanReview, applyPlanReview, missingPromptIds, fillMissingPrompts, DISTRIBUTE_BATCH,
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
 import { pruneStaleTests } from './lib/stale-tests.js';
+import { pickChatCode } from './lib/chat-code.js';
 import { MISSING_SYSTEM, buildMissingPrompt, checkMissing } from './public/guide-missing.js';
 import { planFromWorkload, applyScreenPlan, normalizeDevices, phoneOnly, stackRegions, guessScreenPlan } from './public/screen-devices.js';
 import { BRIEF_SYSTEM, BRIEF_HEAD, mustHaveTestGuide, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore } from './lib/quality.js';
@@ -754,6 +756,8 @@ async function projectSummary(name) {
       checklistTotal: (wf.checklist || []).length,
       checklistVerified: (wf.checklist || []).filter((f) => f.verified).length,
       deployReady: Boolean(wf.deployReady),
+      // 마지막 점검이 글로 하는 검사만이었으면 false (🗂 프로젝트 카드가 "검증 통과" 대신 "코드만 점검"이라고 쓴다). 예전 프로젝트는 true
+      verifyPressed: wf.lastVerifyPressed !== false,
       updatedAt: wf.updatedAt || stat?.mtime?.toISOString() || null,
     };
   } catch {
@@ -1167,8 +1171,21 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
   }).filter((sc) => sc.regions.length > 0);
   if (!builtScreens.length) throw new Error('선택된 화면에 적용할 영역이 없습니다');
 
+  // 앱 이름: 아직 기본 이름("내 웹앱")이고 만든 코드가 없을 때만, 배치 AI 가 지어 준 이름을 붙인다.
+  // 이미 쓰고 있는 앱은 이름을 바꾸지 않는다 — 💾 저장 자리·백업 파일이 앱 이름에 묶여 있어 자료가 사라진 것처럼 보일 수 있음
+  let namedBy = '';
+  if (prop.appName && (!cur.name || cur.name === DEFAULT_APP_NAME)) {
+    let hasCode = false;
+    for (const { region } of flatten(cur)) {
+      if (isContainer(region)) continue;
+      const f = await project.readRegion(region.id).catch(() => null);
+      if (f && (String(f.html || '').trim() || String(f.js || '').trim())) { hasCode = true; break; }
+    }
+    if (!hasCode) namedBy = cleanAppName(prop.appName);
+  }
   const nextLayout = {
     ...cur,
+    ...(namedBy ? { name: namedBy } : {}),
     mode: 'grid',
     appPrompt: cur.appPrompt || clipText(wf.workload, 2000),
     grid: builtScreens[0].grid,
@@ -1203,7 +1220,8 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
   const updated = await workflowStore().write({ step: 3, proposed: prop, checklist: nextChecklist, deployReady: false });
   await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `③ 추천 레이아웃을 캔버스에 반영 (${builtScreens.length}개 화면, ${activeRegions.length}개 영역, 기능 ${nextChecklist.length}개)` }).catch(() => {});
   if (addSkills.length) await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `🧩 요구사항에 맞는 스킬을 켰습니다: ${addSkills.map((id) => SKILLS.find((k) => k.id === id)?.title || id).join(', ')}` }).catch(() => {});
-  res.json({ layout: nextLayout, workflow: updated, skillsAdded: addSkills });
+  if (namedBy) await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `🏷 앱 이름을 "${namedBy}"(으)로 정했어요 (바꾸려면 위쪽 앱 이름을 누르세요)` }).catch(() => {});
+  res.json({ layout: nextLayout, workflow: updated, skillsAdded: addSkills, ...(namedBy ? { appName: namedBy } : {}) });
 }));
 
 // 계획(지시 분배·수정 계획)이 꺼진 모듈의 app.* 를 쓰라고 하면 그 모듈을 켠다.
@@ -1212,7 +1230,8 @@ async function enableModulesUsedBy(texts) {
   const cur = await project.readSkills().catch(() => null);
   if (!cur) return [];
   const on = new Set(cur.enabled || []);
-  const add = Object.entries(SKILL_API).filter(([id, re]) => !on.has(id) && texts.some((t) => re.test(String(t || '')))).map(([id]) => id);
+  // 쓰지 말라고 적은 곳("app.ai 를 쓰지 마세요")은 세지 않는다 — moduleAskedFor
+  const add = Object.keys(SKILL_API).filter((id) => !on.has(id) && texts.some((t) => moduleAskedFor(id, t)));
   if (add.length) await project.writeSkills({ ...cur, enabled: [...on, ...add] });
   return add;
 }
@@ -1260,6 +1279,28 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
     // 여러 묶음일 때만 적어 둔다 (한 번에 묻는 작은 앱은 예전처럼 다시 물음)
     if (batches.length > 1) await workflowStore().write({ distPartial: { key: distKey, done } });
   }
+  // 답에서 몇 칸만 빠졌으면(답이 잘림·AI 가 칸을 빼먹음) 빠진 칸만 한 번 더 묻는다.
+  // (예전에는 한 차례 답이 통째로 빌 때만 다시 물어, 22칸 중 4칸·25칸 중 5칸에만 지시가 간 채 만들기가 이어졌다 — 앱 5개 시뮬 2026-12-18)
+  const leafIds = leaves.map((r) => r.id);
+  const reasked = missingPromptIds(done.flatMap((d) => d?.prompts || []), leafIds);
+  // 빠진 칸이 많으면 처음 물을 때와 같은 크기(DISTRIBUTE_BATCH)로 나눠 묻는다 — 한꺼번에 물으면 그 답이 또 잘린다. 세 묶음까지만 (그 뒤는 계획 점검·바탕 지시)
+  for (let ri = 0; ri < reasked.length && ri < DISTRIBUTE_BATCH * 3; ri += DISTRIBUTE_BATCH) {
+    const ids = reasked.slice(ri, ri + DISTRIBUTE_BATCH);
+    try {
+      const batch = { ids, index: batches.length, total: batches.length + 1, agreed: agreedSoFar(done) };
+      const prompt = buildDistributePrompt({ workload, layout, existingChecklist: wf.checklist || [], decisions, skillsSection: skillsSec, batch });
+      const stable = prompt.slice(0, prompt.indexOf('\n# 이번 차례에 쓸 칸'));
+      let text = '';
+      for await (const ev of runProvider(await getSettings(), { prompt: `${prompt}\n\n(앞 차례 답에 위 칸의 지시가 빠져 있었습니다. 위 칸마다 하나씩 빠짐없이 써 주세요.)`, system: DISTRIBUTE_PROMPTS_SYSTEM, stable }, { purpose: 'plan' })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+      const part = parseDistributeResponse(text, ids);
+      stillHere();
+      if (part.prompts.length) done.push(part);
+    } catch {
+      stillHere(); // 멈췄거나 다른 프로젝트가 열렸으면 여기서 끝낸다. 그 밖의 실패는 아래 계획 점검·바탕 지시가 메운다
+    }
+  }
   const dist = {
     summary: done.map((d) => d.summary).filter(Boolean).join('\n'),
     prompts: done.flatMap((d) => d.prompts),
@@ -1285,15 +1326,21 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
     }
   }
   stillHere();
+  // 다시 묻고 검토까지 했는데도 지시가 없는 칸은 칸 이름·메모로 바탕 지시를 넣는다 (빈 칸으로 "만들기 끝"이 되지 않게). 어느 칸인지는 화면·기록에 알린다
+  const filledOut = fillMissingPrompts(dist.prompts, leaves);
+  dist.prompts = filledOut.prompts;
+  const filledBlank = filledOut.filled;
+  const stillAsked = reasked.filter((id) => !filledBlank.includes(id));
   const remaining = checkDistributePlan({ prompts: dist.prompts, leaves: leaves.map((r) => r.id), provides: skillsProvides(skillsNow) });
   const modulesTurnedOn = await enableModulesUsedBy(dist.prompts.map((p) => p.prompt));
   if (modulesTurnedOn.length) await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `🧩 칸 지시가 쓰는 기능을 켰습니다: ${modulesTurnedOn.join(', ')}` }).catch(() => {});
-  logger.event('plan-review', { modulesTurnedOn, issues: planIssues.map((i) => i.text), problems: review?.problems || [], fixes: review?.fixes || [], remaining: remaining.map((i) => i.text) });
+  logger.event('plan-review', { modulesTurnedOn, issues: planIssues.map((i) => i.text), problems: review?.problems || [], fixes: review?.fixes || [], remaining: remaining.map((i) => i.text), reasked, filledBlank });
   for (const item of dist.prompts) {
     await project.writeRegion(item.region, { prompt: item.prompt }, { backup: false });
     const target = find(layout, item.region)?.region;
-    // 다른 영역 AI 가 볼 요약: 앞 문장 + 공유 상태·이벤트·자료 모양 (앞 100자만 자르면 약속이 빠짐)
-    if (target) target.summary = regionContract(item.prompt);
+    // 다른 영역 AI 가 볼 요약: 앞 문장 + 공유 상태·이벤트·자료 모양 (앞 100자만 자르면 약속이 빠짐).
+    // 바탕 지시로 채운 칸은 요약을 그대로 둔다 — 바탕 지시의 안내 글("따로 지시를 받지 못했습니다…")이 칸 메모가 되고, 다시 나눌 때 그 글이 또 겹쳐 들어간다
+    if (target && !filledBlank.includes(item.region)) target.summary = regionContract(item.prompt);
   }
   await project.saveLayout(layout);
   const updated = await workflowStore().write({
@@ -1306,7 +1353,15 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   });
   await sessionStore().append('integrated', { role: 'assistant', status: 'ok', summary: `④ 편집된 레이아웃 기준 ${dist.prompts.length}개 영역에 프롬프트 분배 완료 (기능 ${updated.checklist.length}개)` }).catch(() => {});
   if (review?.fixes?.length || remaining.length) await sessionStore().append('integrated', { role: 'assistant', status: remaining.some((i) => i.level === 'error') ? 'warn' : 'ok', summary: `🔎 계획 점검: ${review?.fixes?.length ? `빠진 것 ${review.fixes.length}곳 덧붙임 (${(review.problems || []).slice(0, 3).join(' / ')})` : '덧붙인 것 없음'}${remaining.length ? ` · 남은 점 ${remaining.length}개` : ''}` }).catch(() => {});
-  res.json({ workflow: updated, layout, summary: dist.summary, planCheck: { issues: planIssues, review, remaining, modulesTurnedOn } });
+  if (reasked.length) {
+    const titleOf = (id) => leaves.find((r) => r.id === id)?.title || id;
+    const names = (ids) => `${ids.slice(0, 4).map((id) => `"${titleOf(id)}"`).join(', ')}${ids.length > 4 ? ' …' : ''}`;
+    await sessionStore().append('integrated', {
+      role: 'assistant', status: filledBlank.length ? 'warn' : 'ok',
+      summary: `🧭 처음 답에 지시가 빠진 칸 ${reasked.length}개: ${stillAsked.length ? `${stillAsked.length}개는 다시 묻거나 계획 점검으로 채웠어요` : ''}${stillAsked.length && filledBlank.length ? ', ' : ''}${filledBlank.length ? `${filledBlank.length}개(${names(filledBlank)})는 칸 이름으로 바탕 지시를 넣었어요 — 만든 뒤 그 칸을 한 번 확인해 주세요` : ''}`,
+    }).catch(() => {});
+  }
+  res.json({ workflow: updated, layout, summary: dist.summary, planCheck: { issues: planIssues, review, remaining, modulesTurnedOn, reasked, filledBlank } });
 }));
 
 // Step 5 → 6: 기능 목록 전수 점검 + 실제 브라우저 통합 검증
@@ -1326,19 +1381,23 @@ app.post('/api/workflow/verify-features', wrap(async (req, res) => {
   for (const { region: r } of flatten(layout)) {
     if (!isContainer(r)) regionFiles[r.id] = await project.readRegion(r.id);
   }
-  const { checklist, deployReady } = reconcileChecklist(wf.checklist || [], report, regionFiles);
+  const { checklist, deployReady, pressed } = reconcileChecklist(wf.checklist || [], report, regionFiles);
   const updated = await workflowStore().write({
     step: 6,
     checklist,
     lastVerifiedAt: new Date().toISOString(),
     lastVerifyOk: report.ok,
+    lastVerifyPressed: pressed,
     deployReady,
   });
   await sessionStore().append('verify', {
     role: 'verify',
     status: deployReady ? 'ok' : 'error',
+    // 눌러 보는 검사를 못 했으면 "통과"라고 쓰지 않는다 (시험 0개인데 62개 기능이 모두 "확인"으로 적히던 것)
     summary: deployReady
-      ? `⑥ 기능 전수 검증 통과 (${checklist.filter((f) => f.verified).length}/${checklist.length}개 기능 확인) → ⑦ 배포 가능`
+      ? pressed
+        ? `⑥ 기능 전수 검증 통과 (${checklist.filter((f) => f.verified).length}/${checklist.length}개 기능 확인) → ⑦ 배포 가능`
+        : `⑥ 글로 하는 검사만 통과 (기능 ${checklist.length}개는 코드만 확인${report.testsUnchecked ? `, 동작 테스트 ${report.testsUnchecked}개는 못 돌림` : ''}) — 실제로 눌러 보는 검사는 못 했어요. 내보내기 전에 미리보기에서 직접 눌러 보세요`
       : `⑥ 기능 검증 확인 필요 (통과 ${checklist.filter((f) => f.verified).length}/${checklist.length}개)`,
   }).catch(() => {});
   res.json({ report, workflow: updated });
@@ -2921,7 +2980,7 @@ const readHarnessTests = async () => {
 };
 
 // 채팅 AI 에게 줄 프로젝트 맥락 (하네스가 글자 예산 안에서 골라 넣는다)
-async function chatContext(screenId, inspected, focus = null) {
+async function chatContext(screenId, inspected, focus = null, question = '') {
   const layout = await project.getLayout();
   const screens = getScreens(layout).map((sc) => ({
     id: sc.id,
@@ -2935,13 +2994,18 @@ async function chatContext(screenId, inspected, focus = null) {
   const modules = (await moduleInfo()).map(({ editable, ...m }) => m);
   const verify = await sessionStore().read('verify').catch(() => null);
   const lastVerify = verify?.entries?.at(-1);
-  let regionCode = null;
-  if (inspected?.region && regionIds.includes(inspected.region)) {
-    const f = await project.readRegion(inspected.region).catch(() => null);
-    if (f) regionCode = { id: inspected.region, html: f.html.slice(0, 4000), css: f.css.slice(0, 2500), js: f.js.slice(0, 5000) };
-  }
   const fmap = await featureMap().catch(() => null);
   const focusRegions = (focus?.regions || []).filter((id) => regionIds.includes(id));
+  // 대화창 AI 에게 보여 줄 칸 코드: 고른 칸 → 🗺 지도에서 누른 칸 → 질문 낱말이 든 칸 (lib/chat-code.js).
+  // 예전에는 고른 칸의 코드를 읽어 놓고도 아래 ctx 에 싣지 않아, 대화창 AI 는 칸 코드를 한 줄도 보지 못했다
+  const codeRegions = [];
+  for (const sc of screens) {
+    for (const r of sc.regions) {
+      const f = await project.readRegion(r.id).catch(() => null);
+      if (f) codeRegions.push({ ...r, screen: sc.id, html: f.html || '', css: f.css || '', js: f.js || '' });
+    }
+  }
+  const regionCodes = pickChatCode({ question, regions: codeRegions, inspected: inspected?.region && regionIds.includes(inspected.region) ? String(inspected.region) : '', focus: focusRegions, screenId: screenId || screens[0]?.id || '' });
   const focusModules = (focus?.modules || []).filter((id) => modules.some((m) => m.id === id && m.on));
   return {
     regionIds,
@@ -2963,6 +3027,7 @@ async function chatContext(screenId, inspected, focus = null) {
       fieldErrors: await project.activeFieldErrors().catch(() => []),
       prContext: await chatMemory().buildPrContext(5),
       verifySummary: lastVerify?.summary ? `${lastVerify.summary}${lastVerify.ts ? ` (${String(lastVerify.ts).slice(0, 16).replace('T', ' ')})` : ''}` : '',
+      regionCodes,
     },
   };
 }
@@ -2971,7 +3036,7 @@ async function chatContext(screenId, inspected, focus = null) {
 async function runChat({ question, screenId = '', inspected = null, focus = null, allowExecute = true, history = [], save = true, view = '', device = '', onStage = () => {} }) {
   if (save) history = await chatHistoryFor(history);
   const harness = await readHarness();
-  const { ctx, regionIds } = await chatContext(screenId, inspected, focus);
+  const { ctx, regionIds } = await chatContext(screenId, inspected, focus, question);
   if (view === 'layout') ctx.view = { name: 'layout', device: ['tablet', 'mobile'].includes(device) ? device : 'desktop' };
   const settings = await getSettings();
   const out = await runChatHarness({
@@ -3605,7 +3670,7 @@ app.post('/api/verify', wrap(async (req, res) => {
     role: 'verify',
     status: report.ok ? 'ok' : 'error',
     summary: report.ok
-      ? `${focus ? `🗺 이어진 곳만(${focus.regions.length}/${focus.total}) ` : ''}통합 검증 통과 (테스트 ${report.testsUnchecked ? `${report.testsUnchecked}개 못 돌림 ⚠` : `${passed}/${tests.length}`}, 오류 0건)`
+      ? `${focus ? `🗺 이어진 곳만(${focus.regions.length}/${focus.total}) ` : ''}${report.browser ? '통합 검증 통과' : report.browserAsked === false ? '빠른 점검 통과 · 눌러 보는 검사는 하지 않음' : '글로 하는 검사만 통과 · 눌러 보는 검사는 못 함'} (테스트 ${report.testsUnchecked ? `${report.testsUnchecked}개 못 돌림 ⚠` : `${passed}/${tests.length}`}, 오류 0건)`
       : `검증 문제 발견 (문법 ${report.syntaxErrors.length}, 연결 ${report.connectionIssues.length}, 런타임 ${report.browser?.runtimeErrors?.length || 0}, 테스트 ${passed}/${tests.length})${report.staleTests ? ' · 테스트 대부분이 사라진 요소를 찾음' : ''}`,
   }).catch(() => {});
   res.json(report);
@@ -4019,23 +4084,58 @@ app.post('/api/share/manual', wrap(async (req, res) => {
 
 // 단일 인스턴스 보장: 같은 포트에서 2개 이상 동시 실행 방지
 const LOCK_PATH = path.join(here, `.webapp-ide-${PORT}.pid`);
+// 잠금 파일의 번호가 살아 있어도 그것이 제작기라는 보장은 없다: 컴퓨터가 갑자기 꺼졌다 켜지면 잠금 파일이 남고,
+// 윈도우는 그 번호를 다른 프로그램에 다시 줄 수 있다. 그러면 "이미 실행 중"이라며 켜지지 않아 잠금 파일을 손으로 지워야 했다
+// (앱 5개 시뮬 2026-12-18 운영 메모). 그래서 그 포트에서 실제로 누가 답하는지 본다 — 제작기는 잠금을 잡자마자 포트를 열므로,
+// 몇 번 물어도 답이 없으면 남은 잠금으로 보고 이어서 켠다. (node:net 은 웹판 엔진에 흉내가 없어 fetch 로 묻는다)
+async function lockPortAnswers() {
+  // 먼저 켜진 제작기가 --host 로 다른 주소에만 열려 있을 수도 있어, 이 컴퓨터 주소(127.0.0.1)와 이번에 받은 --host, 랜 주소를 함께 묻는다
+  const h = process.argv.indexOf('--host');
+  const given = h > 0 ? String(process.argv[h + 1] || '') : '';
+  const hosts = [...new Set(['127.0.0.1', ...(given && !['0.0.0.0', '::'].includes(given) ? [given] : []), ...classRelay.lanAddresses().map((a) => a.address)])].slice(0, 6);
+  const ask = (host) => fetch(`http://${host.includes(':') ? `[${host}]` : host}:${PORT}/`, { signal: AbortSignal.timeout(700), redirect: 'manual' }).then(() => true, () => false);
+  for (let i = 0; i < 4; i++) {
+    if ((await Promise.all(hosts.map(ask))).some(Boolean)) return true;
+    if (i < 3) await new Promise((r) => setTimeout(r, 300));
+  }
+  return false;
+}
+// 남은 잠금을 이어받았다면 그 전 번호. 이어받고도 포트를 열지 못한 채 끝나면(포트가 실제로는 쓰이고 있었음 — 제작기 포트든 미리보기 포트든)
+// 잠금 파일을 지우지 않고 그 전 번호로 되돌려 놓는다 (먼저 켜진 제작기가 잠금 파일 없이 돌게 두지 않으려고)
+let lockTakenFrom = 0;
+let lockListening = false;
 async function acquireSingleInstanceLock() {
   try {
     const oldPid = Number((await fs.readFile(LOCK_PATH, 'utf8')).trim());
     if (oldPid && oldPid !== process.pid) {
+      let alive = false;
       try {
         process.kill(oldPid, 0);
-        console.error(`이미 웹앱제작기가 실행 중입니다 (PID ${oldPid}, http://localhost:${PORT}). 2개 이상 동시 실행할 수 없습니다.`);
-        process.exit(1);
+        alive = true;
       } catch {
         // 이전 프로세스가 이미 종료된 고아 잠금 파일
+      }
+      if (alive) {
+        if (await lockPortAnswers()) {
+          console.error(`이미 웹앱제작기가 실행 중입니다 (PID ${oldPid}, http://localhost:${PORT}). 2개 이상 동시 실행할 수 없습니다.`);
+          process.exit(1);
+        }
+        console.log(`잠금 파일에 남은 번호(PID ${oldPid})는 살아 있지만 ${PORT} 포트에서 답하는 제작기가 없어, 남은 잠금으로 보고 이어서 켭니다.`);
+        lockTakenFrom = oldPid;
       }
     }
   } catch {}
   await fs.writeFile(LOCK_PATH, String(process.pid), 'utf8').catch(() => {});
   // 끝날 때는 바로(동기로) 지운다: 'exit' 에서는 비동기 일이 끝나지 않아 잠금 파일이 남고,
-  // 남은 번호를 윈도우가 다른 프로그램에 다시 주면 설치 파일·끄기 스크립트가 그 번호를 끌 수 있었다
-  const cleanup = () => { try { unlinkSync(LOCK_PATH); } catch {} };
+  // 남은 번호를 윈도우가 다른 프로그램에 다시 주면 설치 파일·끄기 스크립트가 그 번호를 끌 수 있었다.
+  // 내 번호가 적혀 있을 때만 지운다 (다른 제작기의 잠금을 지우지 않게)
+  const cleanup = () => {
+    try {
+      if (readFileSync(LOCK_PATH, 'utf8').trim() !== String(process.pid)) return;
+      if (lockTakenFrom && !lockListening) writeFileSync(LOCK_PATH, String(lockTakenFrom), 'utf8');
+      else unlinkSync(LOCK_PATH);
+    } catch {}
+  };
   process.on('exit', cleanup);
   process.on('SIGINT', () => { cleanup(); process.exit(0); });
   process.on('SIGTERM', () => { cleanup(); process.exit(0); });
@@ -4058,6 +4158,7 @@ for (const [i, host] of HOSTS.entries()) {
   });
   const server = app.listen(PORT, host, () => {
     if (i === 0) {
+      lockListening = true;
       console.log(`웹앱제작기: http://localhost:${PORT}  (접속 허용: ${HOSTS.join(', ')})`);
       console.log(`프로젝트 폴더: ${project.root}`);
       console.log(`미리보기 포트: ${PREVIEW_PORT}`);
@@ -4067,6 +4168,7 @@ for (const [i, host] of HOSTS.entries()) {
   server.on('error', (err) => {
     if (host === '::1' && err.code === 'EADDRNOTAVAIL') return; // IPv6 가 없는 PC
     if (err.code === 'EADDRINUSE') {
+      // 남은 잠금인 줄 알고 이어받았는데 포트는 쓰이고 있었다: 끝나면서 잠금 파일을 그 전 번호로 되돌려 놓는다 (cleanup)
       console.error(`이미 웹앱제작기가 실행 중입니다 (http://localhost:${PORT}). 2개 이상 동시 실행할 수 없습니다.`);
       process.exit(1);
     }

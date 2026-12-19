@@ -500,11 +500,13 @@ export function labAnswersFor(text) {
   // 휴대폰 안에 있는 센서로 되는 실험 → 그 모듈 (여러 개면 함께). 바깥 장치 말이 없으면 '센서' 낱말만으로 블루투스를 고르지 않는다
   const phone = [];
   // 초음파 거리 센서·블루투스 장치처럼 바깥 장치로 재는 실험이면, '가속도'·'음파' 같은 낱말로 휴대폰 센서를 함께 고르지 않는다 (휴대폰을 직접 말했을 때만)
-  const outside = /블루투스|bluetooth|마이크로비트|micro:?bit|아두이노|arduino|esp32|초음파|거리\s*센서/i.test(t) || SERIAL_SAID.test(t);
-  const phoneSaid = /휴대폰|스마트폰|핸드폰|(^|\s)폰|마이크/.test(t);
+  const outside = /블루투스|bluetooth|마이크로\s*비트|micro:?bit|아두이노|arduino|esp32|초음파|거리\s*센서/i.test(t) || SERIAL_SAID.test(t);
+  // '마이크로비트'(micro:bit)는 마이크가 아니다 — 예전에는 '마이크' 낱말에 걸려 바깥 장치 실험에 휴대폰 소리·가속도 센서를 함께 골랐다 (앱 5개 시뮬 2026-12-18)
+  const MIC = /마이크(?!로\s*비트)/;
+  const phoneSaid = /휴대폰|스마트폰|핸드폰|(^|\s)폰/.test(t) || MIC.test(t);
   if (/심박|심장\s*박동|맥박/.test(t)) phone.push('camera');
   if (/진자|낙하|가속도|자이로|수평계|나침반|방위|경사각|빗면|흔들림|기울기\s*센서|(휴대폰|폰|스마트폰)\S*\s*기울/.test(t)) phone.push('motion');
-  if (/소리|소음|데시벨|진동수|음높이|소리굽쇠|공명|(?<!초)음파|음속|마이크/.test(t)) phone.push('sound');
+  if (/소리|소음|데시벨|진동수|음높이|소리굽쇠|공명|(?<!초)음파|음속/.test(t) || MIC.test(t)) phone.push('sound');
   if (outside && !phoneSaid) for (const x of ['motion', 'sound', 'light']) { const i = phone.indexOf(x); if (i >= 0) phone.splice(i, 1); }
   if (/빛의?\s*(세기|밝기)|조도|밝기\s*(측정|재|센서)|광합성|역제곱|럭스|lux/i.test(t)) phone.push('light');
   const device = outside || (/센서/.test(t) && !phone.length);
@@ -1058,6 +1060,49 @@ export const SKILL_API = {
   lightMeter: /\bapp\.light\.(?:start|mount|measure|stop|pipe|supported)\b/,
   classBoard: /\bapp\.board\b/,
 };
+
+// 지시 글이 그 모듈을 "쓰라"고 하는지 (계획·칸 지시에 app.* 가 있으면 꺼진 모듈을 켜는 곳에서 씀 — server.js enableModulesUsedBy).
+// "app.ai 를 쓰지 마세요"·"금지: fetch·app.ai …"·"app.ai 없이" 처럼 쓰지 말라고 적은 곳은 세지 않는다
+// (앱 5개 시뮬 2026-12-18 단점 14: 금지한다고 적은 app.ai 낱말 때문에 AI 채팅 모듈이 켜져 내보낸 파일에 실렸음).
+// 모듈이 꼭 필요한데 켜지지 않으면 앱이 안 돌아가므로, 쓰지 말라는 뜻이 분명한 모양일 때에만 빼고 헷갈리면 쓰는 것으로 본다.
+// 쓰지 말라는 말: "쓰지 마세요·쓰지 않고·사용 금지" ("쓰지 않으면 …" 은 써야 한다는 말이라 뺌)
+const DONT_SRC = String.raw`(?:(?:쓰지|사용하지|부르지|호출하지|불러오지|켜지)\s*(?:마|말|않(?!으면|는\s*다면))|(?:사용|호출)\s*(?:은|는)?\s*금지|금지(?:입니다|합니다|예요|\s*\)?\s*$))`;
+// 이 낱말(과 같이 늘어놓은 것들)이 바로 "쓰지 마세요"의 목적어인 모양만:
+//   "app.ai 는 쓰지 마세요" · "fetch, app.ai, app.outbox 는 쓰지 마세요" · "app.ai·app.outbox 등 바깥으로 보내는 호출을 쓰지 마세요"
+const ITEM_SRC = String.raw`(?:[\w.$()'"\x60]+|[가-힣]{1,10})`;
+const DONT_OBJECT = new RegExp(String.raw`^[\w.$()'"\x60]*(?:\s*[·,/]\s*${ITEM_SRC})*\s*(?:등(?:의)?\s*([^.\n]{0,30}?))?\s*(?:은|는|을|를|도)?\s*(?:절대|직접|더\s*이상)?\s*${DONT_SRC}`);
+// 글이 한 번 끊기는 곳 ("…를 쓰고 ", "…하세요", "—"): 이 뒤의 "쓰지 마세요"는 다른 것을 두고 하는 말
+const CLAUSE = /세요|니다|[가-힣](?:고|며|되|서|면)(?=[\s,])|[—–;]/;
+function forbiddenAt(text, start, end) {
+  // 이 낱말이 든 문장 (마침표+빈칸·줄바꿈까지. app.ai 의 점은 문장 끝이 아님)
+  const before = text.slice(0, start);
+  let cut = before.lastIndexOf('\n');
+  for (const m of before.matchAll(/[.!?。](?=\s)/g)) cut = Math.max(cut, m.index);
+  const head = before.slice(cut + 1);
+  const rest = text.slice(end);
+  const stop = rest.search(/\n|[.!?。](?=\s|$)/);
+  const tail = stop < 0 ? rest : rest.slice(0, stop);
+  // ① "금지: fetch·app.ai·…" 처럼 문장이 금지로 시작하는 금지 목록 안.
+  //    "setInterval 금지: app.timer.create(…) 사용"·"- 금지: fetch / 허용: app.ai.ask" 처럼 금지 뒤에 대신 쓸 것을 적은 곳은 아니고,
+  //    목록이 끝나고 "…는 app.store 로 하세요" 로 이어진 곳도 아니다
+  const ban = /^\s*(?:(?:[-*•·⛔🚫❌]|\d+[.)])\s*)?(?:(?:사용|호출|쓰기)\s*)?금지\s*[:：(]/.exec(head);
+  if (ban && !CLAUSE.test(head.slice(ban[0].length)) && !/허용|대신|말고|→|->|=>/.test(head.slice(ban[0].length))
+    && !/^[\w.$()'"\x60]*\s*(?:으로|로|(?:을|를)\s*(?:쓰|사용|호출|불러))/.test(tail)) return true;
+  // ② 바로 뒤에 없이·말고·대신 ("app.ai 없이", "app.ai 말고 직접", "app.ai 대신")
+  if (/^[\w.$()'"\x60]*\s*(?:은|는|을|를|도)?\s*(?:없이|말고|대신)/.test(tail)) return true;
+  // ③ 이 낱말이 "쓰지 마세요"의 목적어
+  const m = DONT_OBJECT.exec(tail);
+  if (m && !CLAUSE.test(m[1] || '')) return true;
+  return false;
+}
+export function moduleAskedFor(id, text) {
+  const re = SKILL_API[id];
+  const t = String(text || '');
+  if (!re || !t) return false;
+  const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+  for (const m of t.matchAll(g)) if (!forbiddenAt(t, m.index, m.index + m[0].length)) return true;
+  return false;
+}
 
 // 앱 종류마다 먼저 추천하는 것
 export const KIND_MODULES = {

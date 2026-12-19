@@ -18,8 +18,11 @@ const RUNTIME = String.raw`(() => {
     if (x === 0) return '0';
     const e = Math.floor(Math.log10(Math.abs(x)));
     if (e >= 6 || e <= -5) {
-      const m = (x / Math.pow(10, e)).toFixed(Math.max(0, n - 1));
-      return m + '×10' + String(e).split('').map((c) => SUP[c]).join('');
+      let ee = e;
+      let m = (x / Math.pow(10, ee)).toFixed(Math.max(0, n - 1));
+      // 9.9999×10⁻⁸ 을 반올림하면 '10.00×10⁻⁸' 이 되므로 한 자리 올려 '1.00×10⁻⁷' 로
+      if (Math.abs(Number(m)) >= 10) { ee += 1; m = (x / Math.pow(10, ee)).toFixed(Math.max(0, n - 1)); }
+      return m + '×10' + String(ee).split('').map((c) => SUP[c]).join('');
     }
     const d = Math.max(0, n - 1 - e);
     return x.toFixed(Math.min(d, 10));
@@ -171,12 +174,17 @@ const RUNTIME = String.raw`(() => {
     for (const { x, y } of pts) { sx += x; sy += y; sxx += x * x; sxy += x * y; sx3 += x * x * x; sx4 += x * x * x * x; sx2y += x * x * y; }
     const out = { type: t, n };
     const sgn = (v) => (v < 0 ? ' − ' : ' + ') + sig(Math.abs(v));
+    // 계산 끝에 남는 찌꺼기는 0 으로 (절편이 0 이어야 할 자료에서 '1.11×10⁻¹⁶' 이 식과 값에 그대로 보이던 것 — 앱 5개 시뮬 2026-12-18).
+    // 그 계수가 그래프에서 낼 수 있는 가장 큰 높이가 y 값 크기의 1조분의 1 보다 작으면 0 으로 본다
+    let xMax = 0, yMax = 0;
+    for (const p of pts) { xMax = Math.max(xMax, Math.abs(p.x)); yMax = Math.max(yMax, Math.abs(p.y)); }
+    const clean = (v, xPow) => (Math.abs(v) * Math.pow(xMax, xPow) < 1e-12 * yMax ? 0 : v);
     if (t === 'prop') {
       if (!n || sxx === 0) return { ...out, err: '0이 아닌 x 값이 1개 이상 필요해요' };
       const a = sxy / sxx; Object.assign(out, { a, b: 0, slope: a, intercept: 0, f: (x) => a * x, eq: 'y = ' + sig(a) + 'x' });
     } else if (t === 'linear') {
       if (nd < 2) return { ...out, err: '서로 다른 x 값이 2개 이상 필요해요' };
-      const a = (n * sxy - sx * sy) / (n * sxx - sx * sx), b = (sy - a * sx) / n;
+      const a = clean((n * sxy - sx * sy) / (n * sxx - sx * sx), 1), b = clean((sy - a * sx) / n, 0);
       Object.assign(out, { a, b, slope: a, intercept: b, f: (x) => a * x + b, eq: 'y = ' + sig(a) + 'x' + sgn(b) });
     } else if (t === 'invsq') {
       const q = pts.filter((p) => p.x !== 0);
@@ -187,7 +195,8 @@ const RUNTIME = String.raw`(() => {
       if (nd < 3) return { ...out, err: '서로 다른 x 값이 3개 이상 필요해요' };
       const s = solve3([[sx4, sx3, sxx], [sx3, sxx, sx], [sxx, sx, n]], [sx2y, sxy, sy]);
       if (!s) return { ...out, err: '이 자료로는 이차 맞춤을 할 수 없어요' };
-      const [a, b, c] = s; Object.assign(out, { a, b, c, slope: a, f: (x) => a * x * x + b * x + c, eq: 'y = ' + sig(a) + 'x²' + sgn(b) + 'x' + sgn(c) });
+      const a = clean(s[0], 2), b = clean(s[1], 1), c = clean(s[2], 0);
+      Object.assign(out, { a, b, c, slope: a, f: (x) => a * x * x + b * x + c, eq: 'y = ' + sig(a) + 'x²' + sgn(b) + 'x' + sgn(c) });
     }
     const mean = sy / n; let sst = 0, ssr = 0;
     for (const p of pts) { if (t === 'invsq' && p.x === 0) continue; sst += (p.y - mean) ** 2; ssr += (p.y - out.f(p.x)) ** 2; }

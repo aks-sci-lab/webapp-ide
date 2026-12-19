@@ -244,8 +244,12 @@ export const GROUPS_CSS = `.ide-seats { border-collapse: separate; border-spacin
 // ── ⏱ 타이머·카운트다운: app.timer ──
 // 이전 앱 호환: t.elapsed(괄호 없음, 초)·정보의 elapsed(초)·format(초) 는 그대로 둡니다.
 // 더한 것(2026-12): precision(0.1·0.01초 표시), t.ms()·정보의 ms/seconds, lap()·laps, 'stop'·'lap' 알림, t.on('stop', fn)
+// 더한 것(2026-12-19): { id, persist: true } → 새로 고치거나 닫았다 열어도 돌던 시간을 이어 간다 (이 기기 저장 공간. 주지 않으면 예전과 똑같이 메모리에만)
+//   (앱 5개 시뮬 2026-12-18: 수업 타이머가 도는 중에 새로 고치면 처음으로 돌아갔고, 칸 코드로는 고칠 수 없었음)
 export const TIMER_RUNTIME = String.raw`(() => {
   const A = window.__ideApp;
+  const APP = (document.title || 'app').trim();
+  const ls = (() => { try { return window.localStorage; } catch { return null; } })();
   const pad = (n) => String(n).padStart(2, '0');
   // format(초) → '04:59' (예전과 같이 올림). format(초, 2) → '00:01.23' (소수 자리만큼 반올림)
   const format = (sec, digits) => {
@@ -284,12 +288,19 @@ export const TIMER_RUNTIME = String.raw`(() => {
     if (typeof opts === 'number') opts = { seconds: opts };
     const id = opts.id || 'timer' + (++seq);
     const mode = opts.mode === 'stopwatch' ? 'stopwatch' : 'countdown';
+    // persist: 같은 이름의 시계가 이미 살아 있으면 그 시계를 그대로 돌려준다 — 화면을 다시 그리며 create·mount 를 또 불러도
+    // 저장해 둔 것에서 두 번째 시계가 이어 돌아 끝 알림·소리가 두 번 나지 않게 (persist 를 주지 않으면 예전처럼 부를 때마다 새 시계)
+    if (opts.persist && opts.id && timers[id] && timers[id].mode === mode) return timers[id];
     const prec = Math.min(3, Math.max(0, Math.floor(Number(opts.precision) || 0)));
     const target = Math.max(0, Math.floor(Number(opts.laps) || 0)); // { laps: 10 } → 10번 세면 저절로 멈춤
-    let total = Math.max(0, Number(opts.seconds) || 0);
+    const base = Math.max(0, Number(opts.seconds) || 0); // 앱이 정해 준 처음 시간 (저장해 둔 것과 견주어 앱이 바뀌었는지 본다)
+    let total = base;
     let accMs = 0, startedAt = 0, running = false, handle = null, ended = false;
     let laps = [];
     const listeners = [];
+    // persist: 이름(id)을 준 시계만. 시작·멈춤·처음으로·시간 더하기·한 번 세기·끝날 때 적어 둔다 (tick 마다 쓰지 않음)
+    const keepKey = opts.persist && opts.id && ls ? '__ideTimer:' + APP + ':' + id : '';
+    const save = () => { if (!keepKey) return; try { ls.setItem(keepKey, JSON.stringify({ mode, base, total, accMs: Math.round(ms()), running, at: Date.now(), ended, laps })); } catch {} };
     const ms = () => accMs + (running ? clock() - startedAt : 0);
     const elapsed = () => ms() / 1000;
     const remaining = () => Math.max(0, total - elapsed());
@@ -309,6 +320,7 @@ export const TIMER_RUNTIME = String.raw`(() => {
       if (!running) return;
       if (mode === 'countdown' && remaining() <= 0) {
         accMs = total * 1000; running = false; ended = true;
+        save();
         fire('tick'); fire('end');
         if (opts.sound !== false) beep();
         return;
@@ -326,19 +338,20 @@ export const TIMER_RUNTIME = String.raw`(() => {
       get count() { return laps.length; },
       ms() { return Math.round(ms()); }, // 흐른 시간(밀리초)
       text() { return format(mode === 'countdown' ? remaining() : elapsed(), prec); },
-      start() { if (running) return t; if (mode === 'countdown' && remaining() <= 0) { accMs = 0; ended = false; } if (target && laps.length >= target) { accMs = 0; laps = []; } startedAt = clock(); running = true; fire('start'); loop(); return t; },
+      start() { if (running) return t; if (mode === 'countdown' && remaining() <= 0) { accMs = 0; ended = false; } if (target && laps.length >= target) { accMs = 0; laps = []; } startedAt = clock(); running = true; save(); fire('start'); loop(); return t; },
       // 멈춤: 'pause' 다음에 'stop' 알림(잰 값을 표에 넣는 곳은 'stop' 을 받으세요)
-      pause() { if (!running) return t; accMs = ms(); running = false; if (handle) clearTimeout(handle); handle = null; fire('pause'); fire('stop'); return t; },
+      pause() { if (!running) return t; accMs = ms(); running = false; if (handle) clearTimeout(handle); handle = null; save(); fire('pause'); fire('stop'); return t; },
       stop() { return t.pause(); },
       toggle() { return running ? t.pause() : t.start(); },
-      reset(seconds) { if (handle) clearTimeout(handle); handle = null; running = false; accMs = 0; ended = false; laps = []; if (seconds != null) total = Math.max(0, Number(seconds) || 0); fire('reset'); return t; },
-      add(seconds) { total = Math.max(0, total + Number(seconds || 0)); fire('tick'); return t; },
+      reset(seconds) { if (handle) clearTimeout(handle); handle = null; running = false; accMs = 0; ended = false; laps = []; if (seconds != null) total = Math.max(0, Number(seconds) || 0); save(); fire('reset'); return t; },
+      add(seconds) { total = Math.max(0, total + Number(seconds || 0)); save(); fire('tick'); return t; },
       // 한 번 세기(왕복·바퀴): 돌고 있을 때만. { n, ms, split(지난번부터 ms), seconds, text } 를 돌려줌
       lap() {
         if (!running) return null;
         const m = ms(), prev = laps.length ? laps[laps.length - 1].ms : 0;
         const l = { n: laps.length + 1, ms: Math.round(m), split: Math.round(m - prev), seconds: round(m / 1000, Math.max(2, prec)), text: format(m / 1000, prec) };
         laps.push(l);
+        save();
         fire('lap', { lap: l });
         if (target && laps.length >= target) t.pause();
         return l;
@@ -348,11 +361,34 @@ export const TIMER_RUNTIME = String.raw`(() => {
       // 듣기 그만: t.off(fn) (on 에 준 그 함수)
       off(fn) { for (let k = listeners.length - 1; k >= 0; k--) if (listeners[k].fn === fn) listeners.splice(k, 1); return t; },
       // 조용히 치우기: 알림 없이 멈추고, 듣는 함수와 app.timer 목록에서 뺀다
-      destroy() { if (handle) clearTimeout(handle); handle = null; if (running) accMs = ms(); running = false; listeners.length = 0; if (timers[id] === t) delete timers[id]; },
+      destroy() { if (handle) clearTimeout(handle); handle = null; const was = running; if (running) accMs = ms(); running = false; if (was) save(); listeners.length = 0; if (timers[id] === t) delete timers[id]; },
       get ended() { return ended; },
     };
     timers[id] = t;
-    if (opts.autostart) t.start();
+    // persist: 지난번에 적어 둔 것이 있으면 이어 받는다. 돌던 시계는 닫혀 있던 동안 흐른 시간까지 더해 계속 돌고,
+    // 그 사이 0 이 된 카운트다운은 끝난 모습으로(소리·'end' 알림 없이) 연다. 반나절 넘게 지난 '도는 중'은 멈춘 것으로 본다(옛 백업을 불러온 경우 등)
+    let resumed = false;
+    if (keepKey) {
+      let sv = null;
+      try { sv = JSON.parse(ls.getItem(keepKey) || 'null'); } catch {}
+      if (sv && sv.mode === mode && Number.isFinite(Number(sv.accMs))) {
+        // 쉬고 있던 시계(돌지도, 흐른 시간도, 끝나지도 않음)인데 앱이 정한 처음 시간이 그 사이 바뀌었으면 새 시간을 쓴다
+        // (5분을 10분으로 고쳤는데 이 기기에서만 5분으로 남지 않게). 그 밖에는 저장해 둔 시간(단추로 고른 시간 포함)을 이어 받는다
+        const idle = sv.running !== true && sv.ended !== true && !(Number(sv.accMs) > 0);
+        const rebased = idle && sv.base != null && Number(sv.base) !== base;
+        if (Number.isFinite(Number(sv.total)) && mode === 'countdown' && !rebased) total = Math.max(0, Number(sv.total));
+        laps = Array.isArray(sv.laps) ? sv.laps.filter((l) => l && Number.isFinite(Number(l.ms))) : [];
+        const away = Date.now() - Number(sv.at);
+        const live = sv.running === true && Number.isFinite(away) && away >= 0 && away < 12 * 3600 * 1000;
+        accMs = Math.max(0, Number(sv.accMs)) + (live ? away : 0);
+        ended = sv.ended === true;
+        if (mode === 'countdown' && accMs >= total * 1000 && (live || ended)) { accMs = total * 1000; ended = true; }
+        else if (live) { startedAt = clock(); running = true; resumed = true; loop(); }
+        if (!resumed) save();
+      }
+    }
+    // autostart: 이어 받은 것이 없을 때만 새로 시작한다 (persist 를 주지 않은 시계는 예전과 같이 늘 시작)
+    if (opts.autostart && !resumed && !ended && !accMs) t.start();
     return t;
   };
   // 큰 숫자 + 시작/멈춤/처음으로 + 빠른 시간 버튼이 달린 타이머를 el 안에 그린다. { laps: 10 } 이면 '한 번 세기' 버튼과 '3 / 10번'

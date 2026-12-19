@@ -264,6 +264,7 @@
       ],
       "lib": [
         "lib/chat-harness.js",
+        "lib/chat-code.js",
         "lib/chat-memory.js"
       ],
       "ai": [

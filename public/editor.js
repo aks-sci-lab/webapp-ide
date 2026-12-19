@@ -5,7 +5,7 @@ import { pickGeminiModel, pickOpenAiModel } from './model-picker.js';
 import { APP_TEMPLATES, THEME_PRESETS, FREE_STYLE_KITS, upsertStyleKitHead, detectStyleKit, applyThemeTokens, buildThemeBaseCss } from './templates.js';
 import { addImageFiles, extractClipboardImages, renderImageStrip, toPayloadImages } from './image-attach.js';
 import { buildElementPrompt, upsertElementStyleRule, renderInspectCard } from './inspect-edit.js';
-import { renderVerifyReport, buildVerifyFixPrompt, buildVerifyFailureBriefing, countVerifyIssues } from './app-verifier.js';
+import { renderVerifyReport, buildVerifyFixPrompt, buildVerifyFailureBriefing, countVerifyIssues, notPressedNote, verifyVerdict } from './app-verifier.js';
 import { extractFailingRegions, softenRepeatedFindings, codeSig, renderSessionBar, renderVerifySessionPanel } from './session-panel.js';
 import { renderWorkflowPanel, WORKLOAD_EXAMPLES } from './workflow-panel.js';
 import { renderProjectHub } from './project-hub.js';
@@ -25,7 +25,7 @@ import { initDesignUi } from './design-ui.js';
 import { initShare, openShare, shareLine } from './share-ui.js';
 import { initClassMode, refreshClassChip } from './class-relay-ui.js';
 import { initAgent } from './agent-ui.js';
-import { appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError } from './chatflow.js';
+import { appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError, aiTextHtml } from './chatflow.js';
 import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo } from './chatflow-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { initUpdate, openUpdate } from './update-ui.js';
@@ -2276,8 +2276,14 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
   proj.wf.step = 6;
   if (proj.wf.deployReady) {
     proj.wfVerifyBriefing = null;
-    onLog(`<span class="ok">\n✅ ${ranRounds}차 가상 AI 검증을 통과했습니다! 바로 배포할지, 더 검증할지 선택하세요.</span>\n`);
-    toast(`✅ ${ranRounds}차 검증 통과! 바로 배포할지 더 검증할지 선택하세요`);
+    // 실제 브라우저로 눌러 보지 못했으면(브라우저 없는 컴퓨터·웹 버전) "통과"라고 하지 않는다
+    if (vr?.report && !vr.report.browser) {
+      onLog(`<span class="ok">\n🟡 글로 하는 검사는 통과했어요. 실제로 눌러 보는 검사는 하지 못했어요 — 미리보기에서 직접 눌러 확인해 주세요.</span>\n`);
+      toast('🟡 글로 하는 검사만 통과했어요. 눌러 보는 검사는 못 했으니 미리보기에서 직접 눌러 보세요');
+    } else {
+      onLog(`<span class="ok">\n✅ ${ranRounds}차 가상 AI 검증을 통과했습니다! 바로 배포할지, 더 검증할지 선택하세요.</span>\n`);
+      toast(`✅ ${ranRounds}차 검증 통과! 바로 배포할지 더 검증할지 선택하세요`);
+    }
   } else if (vr) {
     proj.wfVerifyBriefing = buildVerifyFailureBriefing(vr.report, proj.wf.checklist, ranRounds);
     onLog(`\n📋 ${esc(proj.wfVerifyBriefing.summary)}\n` +
@@ -2325,6 +2331,13 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
         proj.wfBuildLog += `<span class="ok">${esc(msg)}</span>\n`;
         pushLiveActivity('ok', msg, { session: 'integrated' });
       }
+      // 처음 답에 지시가 빠진 칸: 다시 물어 채웠는지, 끝내 칸 이름으로 바탕 지시를 넣었는지 알린다 (예전에는 말없이 빈 칸으로 남았다)
+      if (pc?.filledBlank?.length) {
+        const names = pc.filledBlank.slice(0, 4).map((id) => `"${region(id)?.title || id}"`).join(', ');
+        const msg = `⚠ 할 일을 따로 받지 못한 칸 ${pc.filledBlank.length}개(${names}${pc.filledBlank.length > 4 ? ' …' : ''})는 칸 이름에 맞춰 만들어요. 다 만든 뒤 그 칸을 한 번 확인해 주세요`;
+        proj.wfBuildLog += `<span class="err">${esc(msg)}</span>\n`;
+        pushLiveActivity('ok', msg, { session: 'integrated' });
+      } else if (pc?.reasked?.length) proj.wfBuildLog += `<span class="ok">🧭 처음 답에 빠진 칸 ${pc.reasked.length}개는 다시 묻거나 계획 점검으로 할 일을 채웠어요</span>\n`;
       if (pc?.modulesTurnedOn?.length) proj.wfBuildLog += `<span class="ok">🧩 칸 지시가 쓰는 기능을 켰습니다: ${esc(pc.modulesTurnedOn.join(', '))}</span>\n`;
       for (const i of (pc?.remaining || []).filter((x) => x.level === 'error')) proj.wfBuildLog += `<span class="err">⚠ 계획에 남은 점: ${esc(i.text)}</span>\n`;
     }
@@ -2389,7 +2402,7 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
   proj.wfBusy = false;
   if (resumeOnly && !buildError && !proj.wfAborted) {
     const left = proj.wfVerifyBriefing?.reasons?.length || 0;
-    const verdict = proj.wf.deployReady ? '점검을 통과했어요.'
+    const verdict = proj.wf.deployReady ? (proj.wf.lastVerifyPressed === false ? '글로 하는 검사는 통과했어요 (눌러 보는 검사는 못 했어요).' : '점검을 통과했어요.')
       : left ? `점검에서 아직 남은 것이 ${left}가지 있어요.`
       : state.verify.report?.ok ? '점검에서 문제를 찾지 못했어요.' : '점검을 마쳤어요.';
     pushLiveActivity('ok', `✓ 이어서 만들기 끝: ${resumeMade ? `남은 칸 ${resumeMade}개를 만들고` : '칸은 이미 다 있어서'} 자동 점검을 다시 했어요. ${verdict}`, { session: 'integrated' });
@@ -3855,8 +3868,10 @@ function liveVerifyNews(report, label) {
   if (!report) return;
   const c = countVerifyIssues(report);
   const tests = c.testsTotal ? `써 볼 순서 ${c.testsTotal}가지 중 ${c.testPass}가지가 잘 돼요` : '';
-  const fix = c.totalErrors ? `고칠 곳 ${c.totalErrors}군데` : '고칠 곳이 없어요';
-  liveNews(c.totalErrors ? '🔎' : '✅', `${label}: ${[tests, fix].filter(Boolean).join(' · ')}`);
+  // 눌러 보는 검사를 못 했으면 "고칠 곳이 없어요"라고만 하지 않는다 (글로 하는 검사에서 못 찾은 것일 뿐)
+  const pressed = Boolean(report.browser);
+  const fix = c.totalErrors ? `고칠 곳 ${c.totalErrors}군데` : pressed ? '고칠 곳이 없어요' : '글로 하는 검사에서는 고칠 곳을 못 찾았어요 (눌러 보는 검사는 못 했어요)';
+  liveNews(c.totalErrors ? '🔎' : pressed ? '✅' : '🟡', `${label}: ${[tests, fix].filter(Boolean).join(' · ')}`);
 }
 function liveReviewNews(review, round) {
   if (!review) return;
@@ -5280,7 +5295,9 @@ $('#btnExport').addEventListener('click', async () => {
       const vr = await api('POST', '/api/verify', { runBrowser: true });
       const vc = countVerifyIssues(vr);
       $('#expResult').innerHTML = vc.totalErrors === 0
-        ? `<span class="ok">✅ 찾은 문제 없음 · 눌러 보는 점검 ${vc.testPass}/${vc.testsTotal} 통과</span>`
+        ? (vr.browser
+          ? `<span class="ok">✅ 찾은 문제 없음 · 눌러 보는 점검 ${vc.testPass}/${vc.testsTotal} 통과</span>`
+          : `<span>🟡 글로 하는 검사에서는 문제를 못 찾았어요 · 눌러 보는 점검은 하지 못했어요 (미리보기에서 직접 눌러 보세요)</span>`)
         : `<span class="err">⚠ 문제 ${vc.totalErrors}건 발견 (위쪽 "✅ 점검"에서 저절로 고칠 수 있어요)</span>`;
     } catch (e) {
       $('#expResult').innerHTML = `<span class="err">${esc(e.message)}</span>`;
@@ -5873,11 +5890,12 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
       ${!c && !qaBusy ? '<p class="small-note muted" style="margin:0 0 6px">아직 점검 결과가 없어요. 위의 <b>✅ 점검 시작</b>을 눌러 주세요.</p>' : ''}
       ${c ? `<div class="wf-kpi-row" style="margin-bottom:8px">
         <div class="wf-kpi"><b style="color:${c.totalErrors ? 'var(--danger)' : 'var(--ok)'}">${c.totalErrors}개</b><span>찾은 문제</span></div>
-        <div class="wf-kpi"><b>${c.testPass}/${c.testsTotal}</b><span>눌러 본 것 중 잘 된 것</span></div>
-        <div class="wf-kpi"><b style="color:${r.ok ? 'var(--ok)' : 'var(--danger)'}">${r.ok ? '써도 돼요' : '고쳐야 해요'}</b><span>${qaRanRounds || qaBusy ? '점검 결과' : state.verify.at ? `${verifyHhmm()} 결과` : '지난번 결과'}</span></div>
+        <div class="wf-kpi"><b>${r.browser ? `${c.testPass}/${c.testsTotal}` : '못 눌러 봄'}</b><span>눌러 본 것 중 잘 된 것</span></div>
+        <div class="wf-kpi"><b style="color:${!r.ok ? 'var(--danger)' : r.browser ? 'var(--ok)' : 'inherit'}">${!r.ok ? '고쳐야 해요' : r.browser ? '써도 돼요' : '직접 눌러 보세요'}</b><span>${qaRanRounds || qaBusy ? '점검 결과' : state.verify.at ? `${verifyHhmm()} 결과` : '지난번 결과'}</span></div>
       </div>` : ''}
       ${emptyLeaves.length ? `<p class="small-note" id="qaEmptyNote" style="margin:0 0 8px">⚠ 아직 만들지 않은 칸이 <b>${emptyLeaves.length}개</b> 있어요: ${emptyLeaves.slice(0, 4).map((x) => `"${esc(x.title || x.id)}"`).join(', ')}${emptyLeaves.length > 4 ? ' …' : ''}. 빈 칸은 점검이 눌러 볼 것이 없어요 — 그 칸을 만들거나, 필요 없으면 지워 주세요.</p>` : ''}
-      ${!qaBusy && r?.ok ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))"><b class="ok">${qaRanRounds ? '✅ 점검을 모두 통과했어요!' : `✅ ${state.verify.at ? `${verifyHhmm()} ` : '지난번 '}점검은 모두 통과했어요`}</b><p class="muted small-note">지금 바로 내보내거나, 다른 방법으로 한 번 더 눌러 볼 수 있어요.</p></div>` : ''}
+      ${!qaBusy && r?.ok && r.browser ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))"><b class="ok">${qaRanRounds ? '✅ 점검을 모두 통과했어요!' : `✅ ${state.verify.at ? `${verifyHhmm()} ` : '지난번 '}점검은 모두 통과했어요`}</b><p class="muted small-note">지금 바로 내보내거나, 다른 방법으로 한 번 더 눌러 볼 수 있어요.</p></div>` : ''}
+      ${!qaBusy && r?.ok && !r.browser ? `<div class="wf-fold" id="qaCodeOnlyNote"><b>🟡 ${esc(verifyVerdict(r).text)}</b><p class="muted small-note">${esc(notPressedNote(r))}</p></div>` : ''}
       ${!qaBusy && briefing ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--danger) 55%, var(--line))">
         <b class="err">📋 아직 안 되는 것 (${briefing.reasons.length}가지)</b>
         <p class="muted small-note" style="margin:4px 0">${pro ? esc(briefing.summary) : '<b>✅ 점검 시작</b>은 아래 것을 <b>저절로 고친 뒤</b> 다시 봐요 (고친 칸은 대화칸에 남고, 고치기 전 모습은 🕘 스냅샷에 남아요). 일부러 바꿔 달라고 한 동작을 옛 점검 순서가 잡은 것 같으면, 앱은 그대로 두고 <b>점검 순서만 새로</b> 짜 보세요.'}</p>
@@ -5994,7 +6012,9 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
       }
       reloadPreview();
       qaStatus = vr?.report?.ok
-        ? '✅ 빠르게 보기와 꼼꼼히 눌러 보기를 모두 통과했어요! 바로 내보내거나 다른 방법으로 한 번 더 눌러 볼 수 있어요.'
+        ? (vr.report.browser
+          ? '✅ 빠르게 보기와 꼼꼼히 눌러 보기를 모두 통과했어요! 바로 내보내거나 다른 방법으로 한 번 더 눌러 볼 수 있어요.'
+          : '🟡 글로 하는 검사는 통과했어요. 실제로 눌러 보는 검사는 하지 못했으니 미리보기에서 직접 눌러 확인해 주세요.')
         : `⚠ ${ranRounds}번 눌러 보고 고쳤지만 아직 안 되는 것이 있어요. 아래 목록을 보고 다시 점검하거나, 대화칸에 고쳐 달라고 적어 주세요.`;
     } catch (e) {
       pushLog(`❌ ${e.message}`);
@@ -6150,7 +6170,7 @@ function renderLivePanel() {
       const aiHead = a.replyType === 'clarify' ? '🤔 AI가 의견을 묻습니다' : a.replyType === 'plan' ? '🧭 고칠 계획' : a.replyType === 'execute' ? '⚡ 바로 할게요' : '🤖 AI 응답';
       return `<div class="pl-item ai ${a.replyType === 'clarify' || a.replyType === 'plan' ? 'clarify' : ''}">
         <div><time>${esc(fmtTime(a.ts))}</time><b>${aiHead}</b></div>
-        <div class="pl-ai-text">${esc(a.text)}</div>
+        <div class="pl-ai-text">${aiTextHtml(a.text, esc)}</div>
         ${opts ? `<div class="pl-opts"><span class="muted" style="font-size:11px">${a.replyType === 'plan' ? '이 방향으로 진행할까요?' : a.replyType === 'clarify' ? '원하는 방향을 고르거나 아래에 직접 답하세요:' : '진행방향을 선택하세요:'}</span>${opts}</div>` : ''}
       </div>`;
     }

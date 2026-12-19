@@ -63,10 +63,15 @@ export function qualitySummaryHtml(q, opts = {}) {
   const missing = (last?.missing || []).map(what).filter(Boolean);
   // 코드에는 있는데 자동 점검으로 확인하지 못한 것 ("아직"이라고 하면 믿을 수 없어서 따로)
   const unsure = (last?.unsure || []).map(what).filter(Boolean);
+  // 마지막으로 살펴봤을 때 더 고칠 곳으로 찾은 것 (마지막 바퀴는 살펴보기만 하고 고치지는 않는데, 예전에는 이 목록이 어디에도 보이지 않았음
+  // — 앱 5개 시뮬 2026-12-18 단점 12: "고칠 곳 4개"·중요한 것 3개를 남긴 채 "만들기 끝")
+  const left = last && !last.done ? (last.issues || []).filter((i) => i && i.problem) : [];
+  const leftHigh = left.filter((i) => i.level === 'high').length;
   return `<div class="gd-quality-card">
     <b>✨ 꼼꼼하게 만들기</b>
     <span>${total ? (reviews.length ? `꼭 갖출 것 ${total}가지 가운데 <b>${met}가지</b>를 AI 가 앱에서 확인했어요` : (opts.done ? `설계서에 꼭 갖출 것 ${total}가지를 적었어요 · 아직 AI 가 앱에서 하나씩 확인하지는 않았어요 (✨ 한 번 더 다듬기를 누르면 확인해요)` : `설계서에 꼭 갖출 것 ${total}가지를 적었어요 · 다 만든 뒤 AI 가 하나씩 확인해요`)) : ''}${trend !== '' ? ` · 검토 점수 <b>${esc(trend)}</b>/10` : ''}${reviews.length ? ` · 다듬기 ${reviews.length}번` : ''}</span>
     ${missing.length ? `<small>아직 안 된 것: ${missing.slice(0, 3).map(esc).join(' / ')}</small>` : ''}
     ${unsure.length ? `<small>만들어 두었지만 자동 점검으로는 확인하지 못했어요 — 미리보기에서 한 번 눌러 보세요: ${unsure.slice(0, 3).map(esc).join(' / ')}</small>` : ''}
+    ${left.length ? `<small class="gd-quality-left">마지막으로 살펴봤을 때 더 고칠 곳 <b>${left.length}곳</b>을 찾았어요${leftHigh ? ` (중요 ${leftHigh}곳)` : ''} — 아직 고치지 않았을 수 있어요. ✨ 한 번 더 다듬기를 누르면 이어서 고쳐요:<br>${left.slice(0, 4).map((i) => `· ${i.level === 'high' ? '❗ ' : ''}${esc(i.problem)}`).join('<br>')}${left.length > 4 ? `<br>· 그 밖에 ${left.length - 4}곳` : ''}</small>` : ''}
   </div>`;
 }
