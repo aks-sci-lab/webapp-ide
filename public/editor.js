@@ -2331,6 +2331,13 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
         proj.wfBuildLog += `<span class="ok">${esc(msg)}</span>\n`;
         pushLiveActivity('ok', msg, { session: 'integrated' });
       }
+      // 처음 답에 지시가 빠진 칸: 다시 물어 채웠는지, 끝내 칸 이름으로 바탕 지시를 넣었는지 알린다 (예전에는 말없이 빈 칸으로 남았다)
+      if (pc?.filledBlank?.length) {
+        const names = pc.filledBlank.slice(0, 4).map((id) => `"${region(id)?.title || id}"`).join(', ');
+        const msg = `⚠ 할 일을 따로 받지 못한 칸 ${pc.filledBlank.length}개(${names}${pc.filledBlank.length > 4 ? ' …' : ''})는 칸 이름에 맞춰 만들어요. 다 만든 뒤 그 칸을 한 번 확인해 주세요`;
+        proj.wfBuildLog += `<span class="err">${esc(msg)}</span>\n`;
+        pushLiveActivity('ok', msg, { session: 'integrated' });
+      } else if (pc?.reasked?.length) proj.wfBuildLog += `<span class="ok">🧭 처음 답에 빠진 칸 ${pc.reasked.length}개는 다시 묻거나 계획 점검으로 할 일을 채웠어요</span>\n`;
       if (pc?.modulesTurnedOn?.length) proj.wfBuildLog += `<span class="ok">🧩 칸 지시가 쓰는 기능을 켰습니다: ${esc(pc.modulesTurnedOn.join(', '))}</span>\n`;
       for (const i of (pc?.remaining || []).filter((x) => x.level === 'error')) proj.wfBuildLog += `<span class="err">⚠ 계획에 남은 점: ${esc(i.text)}</span>\n`;
     }

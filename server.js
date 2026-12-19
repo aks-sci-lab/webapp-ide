@@ -66,7 +66,7 @@ import { componentRefSection } from './lib/component-ref.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
   DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist, distributeBatches, agreedSoFar,
-  checkDistributePlan, PLAN_REVIEW_SYSTEM, buildPlanReviewPrompt, parsePlanReview, applyPlanReview,
+  checkDistributePlan, PLAN_REVIEW_SYSTEM, buildPlanReviewPrompt, parsePlanReview, applyPlanReview, missingPromptIds, fillMissingPrompts, DISTRIBUTE_BATCH,
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
 import { pruneStaleTests } from './lib/stale-tests.js';
@@ -1262,6 +1262,28 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
     // 여러 묶음일 때만 적어 둔다 (한 번에 묻는 작은 앱은 예전처럼 다시 물음)
     if (batches.length > 1) await workflowStore().write({ distPartial: { key: distKey, done } });
   }
+  // 답에서 몇 칸만 빠졌으면(답이 잘림·AI 가 칸을 빼먹음) 빠진 칸만 한 번 더 묻는다.
+  // (예전에는 한 차례 답이 통째로 빌 때만 다시 물어, 22칸 중 4칸·25칸 중 5칸에만 지시가 간 채 만들기가 이어졌다 — 앱 5개 시뮬 2026-12-18)
+  const leafIds = leaves.map((r) => r.id);
+  const reasked = missingPromptIds(done.flatMap((d) => d?.prompts || []), leafIds);
+  // 빠진 칸이 많으면 처음 물을 때와 같은 크기(DISTRIBUTE_BATCH)로 나눠 묻는다 — 한꺼번에 물으면 그 답이 또 잘린다. 세 묶음까지만 (그 뒤는 계획 점검·바탕 지시)
+  for (let ri = 0; ri < reasked.length && ri < DISTRIBUTE_BATCH * 3; ri += DISTRIBUTE_BATCH) {
+    const ids = reasked.slice(ri, ri + DISTRIBUTE_BATCH);
+    try {
+      const batch = { ids, index: batches.length, total: batches.length + 1, agreed: agreedSoFar(done) };
+      const prompt = buildDistributePrompt({ workload, layout, existingChecklist: wf.checklist || [], decisions, skillsSection: skillsSec, batch });
+      const stable = prompt.slice(0, prompt.indexOf('\n# 이번 차례에 쓸 칸'));
+      let text = '';
+      for await (const ev of runProvider(await getSettings(), { prompt: `${prompt}\n\n(앞 차례 답에 위 칸의 지시가 빠져 있었습니다. 위 칸마다 하나씩 빠짐없이 써 주세요.)`, system: DISTRIBUTE_PROMPTS_SYSTEM, stable }, { purpose: 'plan' })) {
+        if (ev.type === 'final') text = ev.text;
+      }
+      const part = parseDistributeResponse(text, ids);
+      stillHere();
+      if (part.prompts.length) done.push(part);
+    } catch {
+      stillHere(); // 멈췄거나 다른 프로젝트가 열렸으면 여기서 끝낸다. 그 밖의 실패는 아래 계획 점검·바탕 지시가 메운다
+    }
+  }
   const dist = {
     summary: done.map((d) => d.summary).filter(Boolean).join('\n'),
     prompts: done.flatMap((d) => d.prompts),
@@ -1287,15 +1309,21 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
     }
   }
   stillHere();
+  // 다시 묻고 검토까지 했는데도 지시가 없는 칸은 칸 이름·메모로 바탕 지시를 넣는다 (빈 칸으로 "만들기 끝"이 되지 않게). 어느 칸인지는 화면·기록에 알린다
+  const filledOut = fillMissingPrompts(dist.prompts, leaves);
+  dist.prompts = filledOut.prompts;
+  const filledBlank = filledOut.filled;
+  const stillAsked = reasked.filter((id) => !filledBlank.includes(id));
   const remaining = checkDistributePlan({ prompts: dist.prompts, leaves: leaves.map((r) => r.id), provides: skillsProvides(skillsNow) });
   const modulesTurnedOn = await enableModulesUsedBy(dist.prompts.map((p) => p.prompt));
   if (modulesTurnedOn.length) await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `🧩 칸 지시가 쓰는 기능을 켰습니다: ${modulesTurnedOn.join(', ')}` }).catch(() => {});
-  logger.event('plan-review', { modulesTurnedOn, issues: planIssues.map((i) => i.text), problems: review?.problems || [], fixes: review?.fixes || [], remaining: remaining.map((i) => i.text) });
+  logger.event('plan-review', { modulesTurnedOn, issues: planIssues.map((i) => i.text), problems: review?.problems || [], fixes: review?.fixes || [], remaining: remaining.map((i) => i.text), reasked, filledBlank });
   for (const item of dist.prompts) {
     await project.writeRegion(item.region, { prompt: item.prompt }, { backup: false });
     const target = find(layout, item.region)?.region;
-    // 다른 영역 AI 가 볼 요약: 앞 문장 + 공유 상태·이벤트·자료 모양 (앞 100자만 자르면 약속이 빠짐)
-    if (target) target.summary = regionContract(item.prompt);
+    // 다른 영역 AI 가 볼 요약: 앞 문장 + 공유 상태·이벤트·자료 모양 (앞 100자만 자르면 약속이 빠짐).
+    // 바탕 지시로 채운 칸은 요약을 그대로 둔다 — 바탕 지시의 안내 글("따로 지시를 받지 못했습니다…")이 칸 메모가 되고, 다시 나눌 때 그 글이 또 겹쳐 들어간다
+    if (target && !filledBlank.includes(item.region)) target.summary = regionContract(item.prompt);
   }
   await project.saveLayout(layout);
   const updated = await workflowStore().write({
@@ -1308,7 +1336,15 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   });
   await sessionStore().append('integrated', { role: 'assistant', status: 'ok', summary: `④ 편집된 레이아웃 기준 ${dist.prompts.length}개 영역에 프롬프트 분배 완료 (기능 ${updated.checklist.length}개)` }).catch(() => {});
   if (review?.fixes?.length || remaining.length) await sessionStore().append('integrated', { role: 'assistant', status: remaining.some((i) => i.level === 'error') ? 'warn' : 'ok', summary: `🔎 계획 점검: ${review?.fixes?.length ? `빠진 것 ${review.fixes.length}곳 덧붙임 (${(review.problems || []).slice(0, 3).join(' / ')})` : '덧붙인 것 없음'}${remaining.length ? ` · 남은 점 ${remaining.length}개` : ''}` }).catch(() => {});
-  res.json({ workflow: updated, layout, summary: dist.summary, planCheck: { issues: planIssues, review, remaining, modulesTurnedOn } });
+  if (reasked.length) {
+    const titleOf = (id) => leaves.find((r) => r.id === id)?.title || id;
+    const names = (ids) => `${ids.slice(0, 4).map((id) => `"${titleOf(id)}"`).join(', ')}${ids.length > 4 ? ' …' : ''}`;
+    await sessionStore().append('integrated', {
+      role: 'assistant', status: filledBlank.length ? 'warn' : 'ok',
+      summary: `🧭 처음 답에 지시가 빠진 칸 ${reasked.length}개: ${stillAsked.length ? `${stillAsked.length}개는 다시 묻거나 계획 점검으로 채웠어요` : ''}${stillAsked.length && filledBlank.length ? ', ' : ''}${filledBlank.length ? `${filledBlank.length}개(${names(filledBlank)})는 칸 이름으로 바탕 지시를 넣었어요 — 만든 뒤 그 칸을 한 번 확인해 주세요` : ''}`,
+    }).catch(() => {});
+  }
+  res.json({ workflow: updated, layout, summary: dist.summary, planCheck: { issues: planIssues, review, remaining, modulesTurnedOn, reasked, filledBlank } });
 }));
 
 // Step 5 → 6: 기능 목록 전수 점검 + 실제 브라우저 통합 검증
