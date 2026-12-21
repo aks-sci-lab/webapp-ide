@@ -71,7 +71,7 @@ test('prompt-cache: Gemini and OpenAI-compatible keep the stable text before pic
 
 test('prompt-cache: Claude Code CLI gets the same effort as the API path', () => {
   assert.deepEqual(buildCliInvocation({ preset: 'claude', model: 'claude-opus-5-5', effort: AI_EFFORT }).args,
-    ['-p', '--output-format', 'text', '--model', 'claude-opus-5-5', '--effort', AI_EFFORT]);
+    ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', 'claude-opus-5-5', '--effort', AI_EFFORT]);
   assert.ok(!buildCliInvocation({ preset: 'claude', args: '-p --effort high', effort: 'medium' }).args.includes('medium'), '사용자가 적은 값을 덮지 않음');
   assert.ok(!buildCliInvocation({ preset: 'codex', effort: 'medium' }).args.includes('--effort'), '플래그를 모르는 CLI 에는 넣지 않음');
   assert.ok(!buildCliInvocation({ preset: 'claude', effort: 'x; rm' }).args.includes('--effort'), '이상한 값은 버림');
