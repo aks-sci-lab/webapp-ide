@@ -376,6 +376,7 @@
       "lib": [
         "lib/layout-ops.js",
         "lib/project.js",
+        "lib/rename-retry.js",
         "lib/agents-md.js"
       ],
       "ai": [],

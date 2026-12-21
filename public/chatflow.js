@@ -12,6 +12,9 @@ export function buildStages({ quality = false, polishing = false } = {}) {
 // 진행 글 → 몇 번째 단계인지 (모르는 글이면 -1: 앞 단계를 그대로 둔다)
 export function buildStageIndex(label) {
   const s = String(label || '');
+  // "3/4 제작 중 · 안전 점검" 처럼 칸 이름이 뒤에 붙은 글은 칸 만들기 단계다. 칸 이름(안전 점검·다듬기 연습…)으로 단계를 정하면
+  // 칸이 13개 남았는데 진행판이 "✓ 만들기 ● 점검"으로 넘어가 다시 돌아오지 않았다 (2026-12-21 심박 실험 앱 시뮬)
+  if (/^\s*(\d\/\d\s*)?제작 중/.test(s)) return 3;
   if (/다듬|살펴보는/.test(s)) return 5;
   if (/점검|검증|시나리오|수정 중|\d단계|써 보|눌러 보|빠르게 보는|안 되는 곳/.test(s)) return 4;
   if (/제작|만드는|만들기|구현|이어서/.test(s)) return 3;

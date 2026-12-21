@@ -28,6 +28,11 @@ test('진행 목록: 점검·고치기·다듬기 단계 글도 제 단계로, �
     '🩺 [2단계] 1번째 써 보기(최대 5번)에서 안 되는 곳 2군데를 고치는 중…',
   ]) assert.equal(buildStageIndex(label), 4, label);
   assert.equal(buildStageIndex('3/4 제작 중 · 오늘 출결'), 3);
+  // 칸 이름에 "점검"·"다듬기"·"써 보기" 가 들어 있어도 칸 만들기 단계 (2026-12-21 심박 실험 앱: "안전 점검" 칸에서 진행판이 점검으로 넘어감)
+  for (const label of ['3/4 제작 중 · 안전 점검', '제작 중 · 결과 다듬기', '3/4 제작 중 · 써 보기 안내', '3/4 제작 중 (11/24)']) {
+    assert.equal(buildStageIndex(label), 3, label);
+  }
+  assert.equal(buildStageList({ label: '3/4 제작 중 · 안전 점검', prevAt: 3, total: 24, current: 11 }).at, 3);
   assert.equal(buildStageIndex('2/4 화면 칸마다 할 일을 나누는 중…'), 2);
   assert.equal(buildStageIndex('화면을 설계하는 중… (AI 가 화면과 기능을 나누고 있어요)'), 1);
   assert.equal(buildStageIndex('🔍 다듬기 1번째: 앱 전체와 휴대폰·컴퓨터 화면을 살펴보는 중…'), 5);

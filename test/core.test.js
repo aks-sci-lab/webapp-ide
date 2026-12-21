@@ -336,7 +336,7 @@ test('cli provider: invocation builder, ANSI stripping, and live stdin→stdout 
 
   const claudeInv = buildCliInvocation({ preset: 'claude', model: 'claude-sonnet-4-5' });
   assert.equal(claudeInv.command, 'claude');
-  assert.deepEqual(claudeInv.args, ['-p', '--output-format', 'text', '--model', 'claude-sonnet-4-5']);
+  assert.deepEqual(claudeInv.args, ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', 'claude-sonnet-4-5']);
 
   // Gemini: -p 뒤에 빈 값이 꼭 있어야 하고(없으면 'Not enough arguments following: p'), 프로젝트 폴더를 믿게 하는 환경 변수
   const gemInv = buildCliInvocation({ preset: 'gemini' });
@@ -350,7 +350,7 @@ test('cli provider: invocation builder, ANSI stripping, and live stdin→stdout 
   assert.equal(cleanCliModel('gemini 2.5'), '');
   assert.equal(cleanCliModel(' sonnet '), 'sonnet');
   assert.equal(cleanCliModel('gemini-2.5-pro'), 'gemini-2.5-pro');
-  assert.deepEqual(buildCliInvocation({ preset: 'claude', model: 'http://localhost:1234/v1' }).args, ['-p', '--output-format', 'text']);
+  assert.deepEqual(buildCliInvocation({ preset: 'claude', model: 'http://localhost:1234/v1' }).args, ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages']);
   assert.deepEqual(buildCliInvocation({ preset: 'gemini', model: 'flash' }).args, ['-p', '', '-m', 'flash']);
 
   // 실제 node 프로세스를 커스텀 CLI 로 실행해 stdin → stdout 스트리밍 검증
