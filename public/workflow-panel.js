@@ -228,7 +228,7 @@ export function renderWorkflowPanel({ wf, regions = [], screens = [], styleKit =
         <div class="actions" style="flex-wrap:wrap">
           <button type="button" class="btn small" id="btnWfResumeBuild" ${busy ? 'disabled' : ''} title="중간에 멈췄거나 실패한 영역만 골라 이어서 제작합니다">▶ 멈춘 곳부터 이어서 제작</button>
           <button type="button" class="btn small" id="btnWfOpenPreview">👁 미리보기 열기</button>
-          <button type="button" class="btn small ghost" id="btnWfQuickUndo">↩ 방금 전으로 되돌리기</button>
+          <button type="button" class="btn small ghost" id="btnWfQuickUndo">↩ 되돌리기</button>
           <button type="button" class="btn small ghost pro-only" id="btnWfAddFeat">+ 기능 추가</button>
           <span class="spacer"></span>
           <button type="button" class="btn primary" id="btnWfVerify" ${busy ? 'disabled' : ''}>${busy ? '🔍 점검 중…' : '🧪 자동 전수 점검 실행'}</button>

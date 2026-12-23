@@ -1377,3 +1377,15 @@ export function initGuide(h = {}) {
 }
 
 export const guideState = () => ({ step: G.step, building: G.building, spec: G.spec, open: Boolean(sheet && !sheet.hidden), mini: Boolean(G.mini) });
+
+// 요청서가 길잡이 밖에서 바뀌었을 때(대화로 앱의 주제를 통째로 바꿈): 길잡이가 들고 있던 옛 요청서를 새것으로 바꾼다.
+// (그대로 두면 길잡이를 다시 열 때 옛 요청서가 보이고, 카드에 표를 하면 옛 요청서가 다시 저장됨)
+export function guideSpecChanged(spec) {
+  if (!spec) return;
+  G.spec = normalizeSpec(spec);
+  G.design = { ...G.spec.design };
+  G.kind = G.spec.kind;
+  G.template = G.spec.template || '';
+  G.oneLiner = G.spec.oneLiner;
+  if (sheet && !sheet.hidden && !G.building && (G.step === 'check' || G.step === 'spec')) render();
+}

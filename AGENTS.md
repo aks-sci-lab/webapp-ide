@@ -150,7 +150,7 @@ Gemini CLI 0.73 은 믿는 폴더에서만 GEMINI.md 를 읽고 믿지 않는 �
 2. `server.js` 에서 `[연수 모드]` 가 붙은 줄을 모두 지우거나 되돌리기 (`grep -n "연수 모드" server.js`):
    - `import { createTraining }` 한 줄, `createTraining(...)`·`training.load()`·`training.startTimer()` 묶음
    - `guardHost` 의 `/api/training/relay` 통과 한 줄
-   - `aiConnectionStatus` 의 `training.applySettings` 한 줄과 `training:` 이름표, 길잡이의 `aiReady`·`ready` 두 곳은 `PROVIDER_READY[s.provider]?.(s)` 로 되돌리기
+   - `aiConnectionStatus` 의 `training.applySettings` 한 줄과 `training:` 이름표, 길잡이의 `aiReady`·`ready` 두 곳은 `PROVIDER_READY[s.provider]?.(s)` 로 되돌리기 (`/api/guide/missing`·`/api/guide/retheme` 의 `training.applySettings(await getSettings())` 는 `await getSettings()` 로)
    - `── [연수 모드] … ──` 부터 `── [연수 모드] 끝 ──` 까지 주소 묶음
    - `PROVIDER_READY.training`, `callSingleProvider` 의 `training:` 두 곳, `runProvider` 첫 두 줄은 `async function* runProvider(settings0, ctx, meta = {}) { const settings = routeSettings(settings0, meta.purpose);` 로
 3. `public/editor.js` 의 `[연수 모드]` 세 줄(가져오기·`initTraining()`·설정 창 버튼 연결)과 설정 창 맨 위 줄의 `btnTrainingOpen` 버튼(같은 줄의 🆕 `btnUpdateOpen` 은 남기기), `public/index.html` 의 `training.css` 한 줄
