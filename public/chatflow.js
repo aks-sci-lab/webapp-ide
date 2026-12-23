@@ -163,15 +163,31 @@ export function planCutInfo(run) {
 // 지난번에 남은 진행 줄("… 고치는 중…")을 다시 열었을 때 "— 끝났어요"라고 해도 되는지.
 // 뒤에 결과 줄이 하나도 없이 맨 끝에 남은 줄이거나, 도중에 멈춘 계획의 남은 칸 줄이면 끝난 것이 아니다.
 // list: 대화 기록 · openedAt: 이 창을 연 때(그 전에 생긴 줄만 봄) · cutTitles: 도중에 멈춘 계획에서 남은 칸 이름들
-export function isCutRunLine(list, idx, openedAt, cutTitles = []) {
+// 돌려주는 것: 'cut'(이 기기에 적어 둔 기록으로 도중에 멈춘 것을 앎) · 'lost'(결과 줄이 남아 있지 않음 — 도중에 멈춘 것 같음) · ''(끝났거나 이 창에서 생긴 줄)
+// 줄이 생긴 때는 at(숫자, 화면이 붙임)을 본다 — 화면의 ts 는 "09:59:45" 같은 글이라 때를 알 수 없다
+export function cutRunLineKind(list, idx, openedAt, cutTitles = []) {
   const a = list?.[idx];
-  if (!a || a.kind !== 'run') return false;
-  const t = typeof a.ts === 'number' ? a.ts : Date.parse(a.ts);
-  if (!(t < openedAt)) return false;
+  if (!a || a.kind !== 'run') return '';
+  const t = typeof a.at === 'number' ? a.at : typeof a.ts === 'number' ? a.ts : Date.parse(a.ts);
+  if (!(t < openedAt)) return '';
+  const later = list.slice(idx + 1);
   const m = /^🔧 \d+\/\d+ "(.+?)" 고치는 중/.exec(String(a.text || ''));
-  if (m && cutTitles.includes(m[1])) return true;
-  return !list.slice(idx + 1).some((x) => ['ok', 'err', 'ai', 'user'].includes(x.kind));
+  if (m) {
+    if (cutTitles.includes(m[1])) return 'cut';
+    // 계획의 한 단계: 그 칸의 결과 줄(✓ "칸" 칸을 고쳤어요 · ✗ "칸" … · ＝ "칸" …)이 뒤에 있어야 끝난 것.
+    // 여러 칸을 함께 고칠 때는 진행 줄(1/3·2/3·3/3)이 먼저 다 적히고 결과가 뒤따라와서, "뒤에 결과 줄이 하나라도 있으면 끝"으로 보면
+    // 1곳만 고쳐진 채 꺼진 계획의 3/3 줄도 "끝났어요"가 됐다 (수업 현장 검증의 그 기록으로 다시 확인)
+    return later.some((x) => (x.kind === 'ok' || x.kind === 'err') && String(x.text || '').includes(`"${m[1]}"`)) ? '' : 'lost';
+  }
+  return later.some((x) => ['ok', 'err', 'ai', 'user'].includes(x.kind)) ? '' : 'lost';
 }
+export const isCutRunLine = (list, idx, openedAt, cutTitles = []) => Boolean(cutRunLineKind(list, idx, openedAt, cutTitles));
+// 지난 진행 줄 뒤에 붙일 말
+export const RUN_LINE_END = {
+  '': ' — 끝났어요',
+  cut: ' — 도중에 멈췄어요 (창이나 제작기가 닫혔어요)',
+  lost: ' — 도중에 멈춘 것 같아요 (결과가 남아 있지 않아요)',
+};
 
 // ───────────── 지난 선택 단추 ─────────────
 // 배치 제안 카드("✨ 이 배치로 앱 만들기"·"🔄 배치 다시 잡기")는 그 뒤에 만들기를 시작했거나 새 배치가 나오면 누르지 못한다.

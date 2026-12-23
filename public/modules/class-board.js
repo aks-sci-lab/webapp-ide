@@ -68,6 +68,14 @@ const RUNTIME = String.raw`(() => {
   const via = () => (conf().code ? 'teacher' : sheetsOn() ? 'sheets' : '');
   const offline = (message) => Object.assign(new Error(message), { offline: true });
   const stop = (message, code) => Object.assign(new Error(message), { retry: false, code });
+  // 구글 시트 쪽 오류를 쉬운 말로 (브라우저의 영어 오류 글 "Failed to fetch"·"HTTP 403" 을 화면에 그대로 내지 않는다)
+  // 닿지 못한 것이면 offline → 보낼 것은 보관하고, 읽기는 천천히 다시 해 본다
+  const sheetErr = (e, later) => {
+    const m = String((e && (e.raw || e.message)) || e);
+    if (navigator.onLine === false || (e && e.net) || /Failed to fetch|NetworkError|Load failed|HTTP 5/i.test(m)) return offline('구글 시트에 닿지 못했어요. ' + later);
+    if (/HTTP 4|Unexpected|JSON/i.test(m)) return stop('구글 시트가 받아 주지 않았어요. 선생님이 시트 연결 주소를 확인해 주세요.');
+    return stop(m.replace(/^시트(에 저장| 불러오기): /, '').replace(/ \(인터넷 연결 없음\)$/, ''));
+  };
   const HTTPS = !!(window.location && window.location.protocol === 'https:');
   const STALE_MSG = '수업 코드가 바뀌었어요. 지난 수업의 코드가 남아 있었어요 — 선생님 화면의 새 코드를 넣어 주세요.';
   // 닿지 못한 까닭: 인터넷 주소(https)로 연 앱은 브라우저가 교실 안 컴퓨터로 가는 길을 막거나 허락을 묻는다 (크롬 계열은 허락하면 됨)
@@ -135,7 +143,7 @@ const RUNTIME = String.raw`(() => {
       const when = new Date(p.at || Date.now());
       const row = [when.toISOString(), p.board, p.who, deviceId(), JSON.stringify(p.data), when.toLocaleString('ko-KR'), APP, readable(p.data)];
       try { await A.sheets.append([row], { header: HEADER, queue: false }); }
-      catch (e) { throw (navigator.onLine === false || /Failed to fetch|NetworkError|Load failed|HTTP 5/i.test(String(e && e.message)) ? offline('구글 시트에 닿지 못했어요. 인터넷이 되면 다시 보낼게요.') : stop(String((e && e.message) || e))); }
+      catch (e) { throw sheetErr(e, '인터넷이 되면 다시 보낼게요.'); }
       return { via: 'sheets' };
     }
     throw stop(conf().stale ? STALE_MSG : '보낼 곳이 정해지지 않았어요. 수업 코드를 넣어 주세요.', conf().stale ? 'bad-code' : 'no-route');
@@ -151,6 +159,7 @@ const RUNTIME = String.raw`(() => {
   const showCodeText = (c) => c.replace(/(.{4})(.{4})(.{0,5})/, '$1-$2-$3');
   // 코드 창을 닫은 까닭 (넣었는데 연결이 안 된 것과, 아예 안 넣은 것을 가려 말하려고)
   let lastSetup = { failed: '' };
+  let staleAsked = false; // 낡은 코드 + 시트 연결: 새 코드를 물어봤는지 (이 창을 연 동안 한 번)
   const noRoute = () => (lastSetup.failed ? '선생님 컴퓨터와 연결하지 못해 내지 못했어요. 수업 코드와 교실 Wi-Fi 를 확인하고 다시 눌러 주세요.'
     : conf().stale ? '수업 코드가 바뀌었어요. 새 코드를 넣어야 낼 수 있어요.' : '수업 코드를 넣지 않아 내지 못했어요.');
 
@@ -198,7 +207,7 @@ const RUNTIME = String.raw`(() => {
       const s = state();
       return s === 'connected' ? '🟢 연결됨 · 수업 코드 ' + B.code
         : s === 'saved' ? '🟡 선생님 컴퓨터를 찾는 중 · 수업 코드 ' + B.code
-        : s === 'sheets' ? '🟩 구글 시트로 모으는 중'
+        : s === 'sheets' ? '🟩 구글 시트로 모으는 중' + (conf().stale ? ' · ⚠ 수업 코드가 바뀌었어요 (새 코드를 넣으면 선생님 컴퓨터로 모여요)' : '')
         : s === 'stale' ? '⚠ 수업 코드가 바뀌었어요 · 새 코드를 넣어 주세요'
         : '⚪ 아직 연결 전이에요';
     },
@@ -226,6 +235,9 @@ const RUNTIME = String.raw`(() => {
       const ask = opts.ask !== false;
       lastSetup = { failed: '' };
       if (!via() && ask) await B.setup(conf().stale ? { note: STALE_MSG } : {});
+      // 지난 수업 코드가 남아 있었는데 구글 시트도 이어져 있으면 말없이 시트로만 가게 된다 → 한 번은 새 코드를 물어본다
+      // (닫으면 시트로 보냄. 선생님이 오늘은 시트로만 모으는 날일 수 있으니 이 창을 연 동안 한 번만)
+      else if (ask && !staleAsked && via() === 'sheets' && conf().stale) { staleAsked = true; await B.setup({ note: STALE_MSG + ' (닫으면 구글 시트로 보내요)' }); }
       if (!via()) throw stop(noRoute(), 'no-route');
       const p = { board: String(name), data: JSON.parse(JSON.stringify(data)), who: String(opts.who || '').slice(0, 24), at: Date.now() };
       const go = () => (A.outbox ? A.outbox.send('board', p, { label: '📋 칠판에 내기' + (p.who ? ' (' + p.who + ')' : '') }) : deliver(p).then((result) => ({ sent: true, result })));
@@ -258,7 +270,9 @@ const RUNTIME = String.raw`(() => {
         const r = await call('/class/board?code=' + encodeURIComponent(c.code) + '&board=' + encodeURIComponent(name) + '&app=' + encodeURIComponent(APP) + '&device=' + encodeURIComponent(deviceId()));
         items = Array.isArray(r.items) ? r.items : [];
       } else if (how === 'sheets') {
-        const out = await A.sheets.read(undefined, { quiet: true });
+        let out;
+        try { out = await A.sheets.read(undefined, { quiet: true }); }
+        catch (e) { throw sheetErr(e, '인터넷이 되면 다시 읽을게요.'); }
         const last = new Map();
         for (const o of out.objects || []) {
           if (String(o['칠판'] || '') !== String(name)) continue;

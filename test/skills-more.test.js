@@ -316,3 +316,46 @@ test('qr: picks the smallest version, draws finder patterns, handles Korean and 
   assert.match(app.qr.svg('hi', { size: 120 }), /^<svg[^>]+width="120"[\s\S]*<path d="M/);
   assert.throws(() => app.qr.encode('x'.repeat(3000)), /너무 깁니다/);
 });
+
+test('sheets: 칸에는 쉬운 말로, 모듈이 조용히 부를 때는 알리지 않고 글을 그대로', async () => {
+  let mode = 'net';
+  const fetch = async (url, init = {}) => {
+    if (mode === 'net') throw new TypeError('Failed to fetch');
+    if (mode === '403') return { ok: false, status: 403, json: async () => ({}) };
+    if (mode === 'html') return { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected token '<', \"<!DOCTYPE \"... is not valid JSON"); } };
+    return { ok: true, status: 200, json: async () => ({ ok: true, rows: [] }) };
+  };
+  const options = { sheetsScript: 'https://script.google.com/macros/s/XYZ-1/exec' };
+  const { app } = sandbox(['sheets'], { fetch, __options: options });
+  const errs = [];
+  app.on('sheets:error', (e) => errs.push(e.message));
+
+  // 📋 칠판에 모으기가 몇 초마다 조용히 읽을 때: 실패해도 화면에 알리지 않는다 (글은 그대로 — 모듈이 그 글로 연결 문제인지 가린다)
+  const quiet = await app.sheets.read(undefined, { quiet: true }).catch((e) => e);
+  assert.match(quiet.message, /시트 불러오기: Failed to fetch/);
+  assert.equal(quiet.net, true);
+  assert.deepEqual(errs, [], '조용히 읽기는 sheets:error 를 내지 않는다');
+  const direct = await app.sheets.append([['가', 1]], { queue: false }).catch((e) => e);
+  assert.match(direct.message, /시트에 저장: Failed to fetch/);
+  assert.deepEqual(errs, [], 'queue: false (모듈이 직접 보낼 때)도 알리지 않는다');
+
+  // 칸이 부를 때: 영어 오류 글 대신 쉬운 말
+  const loud = await app.sheets.read().catch((e) => e);
+  assert.match(loud.message, /시트 불러오기: 구글 시트에 닿지 못했어요/);
+  assert.doesNotMatch(loud.message, /Failed to fetch/);
+  assert.equal(loud.raw, 'Failed to fetch');
+  assert.equal(errs.length, 1);
+  mode = 'html';
+  const html = await app.sheets.read().catch((e) => e);
+  assert.match(html.message, /알아볼 수 없는 답/);
+  assert.doesNotMatch(html.message, /Unexpected|JSON/);
+  mode = '403';
+  const refused = await app.sheets.append([['가', 1]], { mode: 'replace' }).catch((e) => e);
+  assert.match(refused.message, /시트에 저장: 구글 시트가 받아 주지 않았어요/);
+  assert.doesNotMatch(refused.message, /HTTP/);
+  // 대기함을 거치는 줄 더하기: 다시 보내도 안 될 까닭(403)은 보관하지 않고 쉬운 말로 알린다
+  const queued = await app.sheets.append([['나', 2]]).catch((e) => e);
+  assert.match(queued.message, /받아 주지 않았어요/);
+  assert.doesNotMatch(queued.message, /HTTP/);
+  assert.equal(app.sheets.pending(), 0);
+});

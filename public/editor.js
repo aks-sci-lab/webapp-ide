@@ -26,7 +26,7 @@ import { initShare, openShare, shareLine } from './share-ui.js';
 import { mountSheetsNote, sheetsLinkedLine } from './sheets-link-ui.js';
 import { initClassMode, refreshClassChip } from './class-relay-ui.js';
 import { initAgent } from './agent-ui.js';
-import { appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError, isCutRunLine, BUILD_START_MARK, isLayoutOption, layoutCardState, LAYOUT_CARD_TEXT, oldOption } from './chatflow.js';
+import { appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError, cutRunLineKind, RUN_LINE_END, BUILD_START_MARK, isLayoutOption, layoutCardState, LAYOUT_CARD_TEXT, oldOption } from './chatflow.js';
 import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo, planRunStart, planRunStep, planCutHtml, cutPlanTitles } from './chatflow-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { initUpdate, openUpdate } from './update-ui.js';
@@ -6287,7 +6287,8 @@ function fmtTime(ts) {
 function applyChatMemory(mem) {
   if (!mem) return;
   prSummaries = Array.isArray(mem.prs) ? mem.prs : [];
-  liveActivities = (Array.isArray(mem.items) ? mem.items : []).map((it) => ({ ...it, ts: fmtTime(it.ts) }));
+  // at: 줄이 생긴 때(숫자). 화면의 ts 는 "09:59:45" 같은 글이라, 지난번에 남은 진행 줄인지 가릴 때는 at 을 본다 (chatflow.js cutRunLineKind)
+  liveActivities = (Array.isArray(mem.items) ? mem.items : []).map((it) => ({ ...it, at: Date.parse(it.ts) || 1, ts: fmtTime(it.ts) }));
   chatHistory = liveActivities
     .filter((a) => a.kind === 'user' || a.kind === 'ai')
     .slice(-10)
@@ -6401,7 +6402,7 @@ function renderLivePanel() {
     if (a.kind === 'err' && typeof a.retry === 'function') return `<div class="pl-item err"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-retry="${idx}">${esc(a.retryLabel || '↻ 다시 하기')}</button></div>`;
     // 진행 줄(…하는 중): 일이 끝났거나 뒤에 다른 진행 줄이 왔으면 끝난 줄로 (시간 어림 "(1~3분)" 도 뺀다)
     if (a.kind === 'run' && (!liveBusy || liveActivities.slice(idx + 1).some((x) => x.kind === 'run'))) {
-      const doneText = `${String(a.text || '').replace(/\s*\((?:한 곳에 )?[0-9~]+분(?:쯤 걸려요)?\)\s*$/, '').replace(/\s*…\s*$/, '')}${/중$/.test(String(a.text || '').replace(/\s*\([^)]*\)\s*$/, '').replace(/\s*…\s*$/, '')) ? (!liveBusy && isCutRunLine(liveActivities, idx, PAGE_OPENED_AT, cutTitles) ? ' — 도중에 멈췄어요 (창이나 제작기가 닫혔어요)' : ' — 끝났어요') : ''}`;
+      const doneText = `${String(a.text || '').replace(/\s*\((?:한 곳에 )?[0-9~]+분(?:쯤 걸려요)?\)\s*$/, '').replace(/\s*…\s*$/, '')}${/중$/.test(String(a.text || '').replace(/\s*\([^)]*\)\s*$/, '').replace(/\s*…\s*$/, '')) ? RUN_LINE_END[liveBusy ? '' : cutRunLineKind(liveActivities, idx, PAGE_OPENED_AT, cutTitles)] : ''}`;
       return `<div class="pl-item run done"><time>${esc(fmtTime(a.ts))}</time>${esc(doneText)}</div>`;
     }
     return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)}</div>`;
@@ -6435,7 +6436,7 @@ function pushLiveActivity(kind, text, extra = {}) {
   if (kind === 'ai' || kind === 'err') $('#previewLivePanel')?.classList.remove('folded');
   const now = new Date();
   const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-  liveActivities.push({ kind, ts, text, ...extra });
+  liveActivities.push({ kind, ts, at: now.getTime(), text, ...extra });
   if (liveActivities.length > 50) liveActivities.shift();
   renderLivePanel();
   if (!extra.skipPersist) {

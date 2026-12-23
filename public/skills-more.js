@@ -468,9 +468,26 @@ export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
     const [head = [], ...body] = rows;
     return body.filter((r) => r.some((c) => String(c ?? '').trim())).map((r) => Object.fromEntries(head.map((h, i) => [String(h || '열' + (i + 1)).trim(), r[i] ?? ''])));
   };
-  const fail = (e, what) => {
-    const err = new Error(what + ': ' + (e && e.message ? e.message : e) + (navigator.onLine === false ? ' (인터넷 연결 없음)' : ''));
-    A.emit('sheets:error', { what, message: err.message });
+  // 브라우저·구글이 주는 영어 오류 글("Failed to fetch"·"HTTP 403"·"Unexpected token")을 학생 화면에 그대로 내지 않는다
+  const NET_RE = /failed to fetch|load failed|networkerror|network request failed/i;
+  const plainErr = (m) => {
+    if (NET_RE.test(m)) return '구글 시트에 닿지 못했어요 (인터넷 연결을 확인해 주세요)';
+    if (/unexpected token|unexpected end|not valid json|json/i.test(m)) return '구글 시트가 알아볼 수 없는 답을 보냈어요 (선생님이 시트 연결 주소를 확인해 주세요)';
+    const h = /^HTTP (\d{3})$/.exec(m);
+    if (!h) return m;
+    if (h[1] === '401' || h[1] === '403') return '구글 시트가 받아 주지 않았어요 (선생님이 시트 연결 주소를 확인해 주세요)';
+    if (h[1] === '404') return '구글 시트 연결 주소를 찾지 못했어요 (선생님이 시트 연결 주소를 확인해 주세요)';
+    return '구글 시트가 지금 답하지 않아요 (잠시 뒤 다시 해 보세요)';
+  };
+  // opts.module: 모듈이 부른 것(조용히 읽기 · queue: false). 글을 그대로 두고 'sheets:error' 도 알리지 않는다
+  //   — 모듈이 제 말로 알리고(📋 칠판에 모으기), 예전 모듈은 이 글로 연결 문제인지 가린다. 몇 초마다 읽다가 실패할 때마다 화면에 오류가 뜨던 것도 이것으로 막는다.
+  // 그 밖(칸이 부른 것): 쉬운 말로 바꾼다. 원래 글은 err.raw, 연결 문제면 err.net = true
+  const fail = (e, what, opts = {}) => {
+    const raw = String(e && e.message ? e.message : e);
+    const off = navigator.onLine === false;
+    const text = opts.module ? raw + (off ? ' (인터넷 연결 없음)' : '') : plainErr(raw) + (off && !NET_RE.test(raw) ? ' (인터넷 연결 없음)' : '');
+    const err = Object.assign(new Error(what + ': ' + text), { raw, net: off || NET_RE.test(raw) });
+    if (!opts.module) A.emit('sheets:error', { what, message: err.message });
     return err;
   };
   const post = async (payload, url) => {
@@ -505,13 +522,13 @@ export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
         A.set('sheet', out);
         A.emit('sheets:loaded', out);
         return out;
-      } catch (e) { throw fail(e, '시트 불러오기'); }
+      } catch (e) { throw fail(e, '시트 불러오기', { module: !!opts.quiet }); }
     },
     // rows: [[...], ...] 또는 [{열: 값}] — header 를 주면 빈 시트에 머리글을 먼저 쓴다
     async append(rows, opts = {}) {
       const c = conf();
       const url = opts.url || c.writeUrl;
-      if (!url) throw fail(new Error('Apps Script 웹 앱 주소가 없습니다. app.sheets.setup() 으로 넣으세요'), '시트에 저장');
+      if (!url) throw fail(new Error('구글 시트 연결 주소가 아직 없어요 (선생님이 웹앱제작기에서 시트 주소를 넣어 다시 나눠 주거나, 이 기기에서 ⚙ 시트 연결로 넣어 주세요)'), '시트에 저장', { module: opts.queue === false });
       let header = opts.header || null;
       if (rows.length && !Array.isArray(rows[0])) { header ||= Object.keys(rows[0]); rows = rows.map((r) => header.map((h) => r[h] ?? '')); }
       const payload = { sheet: opts.sheet || '', mode: opts.mode === 'replace' ? 'replace' : 'append', header, rows, ...(opts.url ? { url } : {}) };
@@ -533,7 +550,7 @@ export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
         const data = await post(body, url);
         A.emit('sheets:saved', { added: rows.length, sheet: payload.sheet });
         return data;
-      } catch (e) { throw fail(e, '시트에 저장'); }
+      } catch (e) { throw fail(e, '시트에 저장', { module: opts.queue === false }); }
     },
     pending() { return A.outbox ? A.outbox.count('sheets') : 0; },
     async flush() { return A.outbox ? A.outbox.retry('sheets') : 0; },
@@ -576,9 +593,10 @@ export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
       label: '🟩 시트에 저장',
       send: (p) => {
         const u = (p && p.url) || conf().writeUrl;
-        if (!u) throw Object.assign(new Error('Apps Script 웹 앱 주소가 없습니다'), { retry: false });
+        if (!u) throw Object.assign(new Error('구글 시트 연결 주소가 없어요'), { retry: false });
         const { url: _u, ...body } = p;
-        return post(body, u);
+        // 연결 문제(TypeError)는 그대로 넘겨 대기함이 보관하게 하고, 그 밖의 까닭은 📮 대기함 목록에 쉬운 말로 남게 한다
+        return post(body, u).catch((e) => { throw (e && e.name === 'TypeError' ? e : Object.assign(new Error(plainErr(String((e && e.message) || e))), { raw: String((e && e.message) || e) })); });
       },
       done: (res, p, info) => { if (info && info.late) A.emit('sheets:saved', { added: ((p && p.rows) || []).length, sheet: p && p.sheet, flushed: true }); },
     });

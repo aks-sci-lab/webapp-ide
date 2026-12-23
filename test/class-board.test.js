@@ -240,6 +240,35 @@ test('앱(진짜 브라우저): 수업 코드가 없고 구글 시트가 연결�
     assert.equal(out.onlyHere, true);
     assert.deepEqual((await tv.evaluate(() => app.board.read('results'))).map((i) => i.who), ['1모둠']);
     assert.equal(await tv.evaluate(() => app.get('sheet')), undefined, '조용히 읽기: 앱의 시트 상태를 건드리지 않음');
+    // 지난 수업 코드가 남아 있다가 걸러진 기기(낡은 코드 표시) + 시트 연결: 말없이 시트로만 가지 않게 연결 줄에 알리고, 낼 때 한 번 새 코드를 묻는다
+    assert.equal(await s2.evaluate(() => app.board.statusText()), '🟩 구글 시트로 모으는 중');
+    await s2.evaluate(() => { localStorage.setItem('__ideBoard:모둠 앱', JSON.stringify({ stale: 'UWNNPWFHQWDDQ' })); });
+    assert.match(await s2.evaluate(() => app.board.statusText()), /구글 시트로 모으는 중 · ⚠ 수업 코드가 바뀌었어요/);
+    const sending = s2.evaluate(() => app.board.send('results', { 평균: 3 }, { who: '2모둠' }));
+    const dlg = s2.locator('dialog.ide-board-dlg');
+    await dlg.waitFor();
+    assert.match(await dlg.locator('.ide-board-msg').innerText(), /수업 코드가 바뀌었어요.*닫으면 구글 시트로 보내요/);
+    await dlg.locator('[data-b=cancel]').click();
+    assert.deepEqual(await sending, { sent: true, via: 'sheets' }, '닫으면 시트로 보낸다');
+    assert.deepEqual(await s2.evaluate(() => app.board.send('results', { 평균: 4 }, { who: '2모둠' })), { sent: true, via: 'sheets' }, '두 번째부터는 묻지 않는다');
+    assert.equal(await s2.locator('dialog.ide-board-dlg').count(), 0);
+    // 시트에 닿지 못할 때: 몇 초마다 다시 읽다 실패해도 영어 오류 글("Failed to fetch")이나 'sheets:error' 가 학생 화면으로 가지 않는다
+    await tv.evaluate(() => {
+      window.__errs = []; window.__sheetErrs = [];
+      app.on('board:error', (e) => window.__errs.push(e.message));
+      app.on('sheets:error', (e) => window.__sheetErrs.push(e.message));
+    });
+    sheet.closeAllConnections();
+    await new Promise((ok) => sheet.close(ok));
+    await tv.evaluate(() => { app.board.watch('results', () => {}); });
+    await tv.waitForFunction(() => window.__errs.length > 0, null, { timeout: 15000 });
+    const seen = await tv.evaluate(() => ({ errs: window.__errs, sheetErrs: window.__sheetErrs }));
+    assert.match(seen.errs[0], /구글 시트에 닿지 못했어요/);
+    assert.doesNotMatch(seen.errs.join(' '), /Failed to fetch|시트 불러오기/);
+    assert.deepEqual(seen.sheetErrs, [], '조용히 읽기는 sheets:error 를 내지 않는다');
+    const kept = await tv.evaluate(() => app.board.send('results', { 평균: 5 }, { who: '3모둠' }));
+    assert.equal(kept.queued, true, '닿지 못하면 이 기기에 보관한다');
+    assert.deepEqual(await tv.evaluate(() => window.__sheetErrs), []);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); web.close(); sheet.close(); }
 });
