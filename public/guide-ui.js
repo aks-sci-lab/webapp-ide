@@ -5,6 +5,7 @@ import { addMissingToSpec } from './guide-missing.js';
 import { $, api, esc, toast } from './ui-core.js';
 import { movable, recenter } from './float-win.js';
 import { buildStageList, buildStageIndex } from './chatflow.js';
+import { firstSentence } from './clip-text.js';
 import {
   APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
   buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
@@ -26,7 +27,7 @@ const G = {
   modules: null, recommended: [],
 };
 const skillOf = (id) => SKILLS.find((k) => k.id === id);
-const shortDesc = (d) => String(d || '').split(/(?<=[.。])\s|(?<=니다\.)/)[0].slice(0, 70);
+const shortDesc = (d) => firstSentence(d, 70); // 첫 문장만, 길면 낱말 사이에서 자르고 말줄임표
 // 첫 문장만으로는 중요한 것이 안 보이는 기능 (💬 AI 채팅: API 키 없이 이 컴퓨터의 구독 AI 로 잇는 길 — 2026-12-15 앱 5개 시뮬에서 안 보였음)
 const MODULE_SHORT = {
   aiChat: '앱 화면에 AI 채팅 창. API 키 없이 이 컴퓨터에 로그인된 Claude Code·Gemini CLI 로도 답해요(💻 연결 다리). 학생 기기는 선생님 컴퓨터(교실 모드)로 물어요.',

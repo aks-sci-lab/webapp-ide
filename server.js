@@ -65,7 +65,7 @@ import { ensureSemanticTokens } from './public/tokens.js';
 import { componentRefSection } from './lib/component-ref.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
-  DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist, distributeBatches, agreedSoFar,
+  DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist, distributeBatches, agreedSoFar, DISTRIBUTE_BATCH_DEEP,
   checkDistributePlan, PLAN_REVIEW_SYSTEM, buildPlanReviewPrompt, parsePlanReview, applyPlanReview,
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
@@ -1245,7 +1245,9 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const skillsSec = skillsPromptSection(await project.readSkills().catch(() => null));
   // 칸이 많으면 화면 차례대로 묶어 나눠 묻는다 (한 답이 너무 커서 시간 초과로 멈추지 않게).
   // 끝난 묶음은 workflow.json 에 적어 두어, 중간에 멈췄다가 "이어서 만들기" 를 누르면 남은 묶음만 묻는다
-  const batches = distributeBatches(layout);
+  // ✨ 꼼꼼하게로 설계서가 붙은 요청은 지시가 길어지므로 더 작게 묶는다 (한 답이 기다림 한도에 닿지 않게)
+  const deepPlan = workload.includes(BRIEF_HEAD) || String(wf.workload || '').includes(BRIEF_HEAD);
+  const batches = deepPlan ? distributeBatches(layout, DISTRIBUTE_BATCH_DEEP, DISTRIBUTE_BATCH_DEEP) : distributeBatches(layout);
   const distKey = crypto.createHash('sha1').update(JSON.stringify([workload, decisions, leaves.map((r) => [r.id, r.title || '', r.summary || ''])])).digest('hex').slice(0, 16);
   const done = batches.length > 1 && wf.distPartial?.key === distKey && Array.isArray(wf.distPartial.done) ? wf.distPartial.done.slice(0, batches.length) : [];
   for (let bi = 0; bi < batches.length; bi++) {
@@ -3646,7 +3648,7 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
     ? `\n심층 시나리오 작성 기준:
 - 단순 렌더링 확인만 하지 말고, 실제 사용자 흐름(입력 → 버튼 클릭 → 결과 텍스트/목록/상태 변화 확인)을 끝까지 검증하세요.
 - ${multiScreen ? '모든 주요 화면마다 최소 1개 이상 시나리오를 포함하세요.' : '핵심 기능마다 정상 흐름과 예외(빈 입력/잘못된 값) 흐름을 모두 포함하세요.'}
-- 각 시나리오는 3~6단계로 구체적으로 작성하세요.`
+- 각 시나리오는 3~6단계로 구체적으로 작성하세요 (화면 이동·역할 바꾸기·잠금 풀기 같은 준비 단계는 세지 않습니다 — 준비가 필요하면 더 길어도 됩니다).`
     : '';
   const prompt = `다음 웹앱의 요구사항과 각 영역 HTML·JS 를 보고, 핵심 사용자 동작을 검증하는 시나리오 테스트 ${targetCount}를 JSON 배열로 작성하세요.${workloadNote}
 반드시 HTML 에 실제로 존재하는 CSS 선택자(#id, .class, [data-...], section[data-region="..."] 등)만 사용하세요.

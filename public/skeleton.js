@@ -211,6 +211,29 @@ export function skeletonSpec(parts, components = []) {
   }).join('\n');
 }
 
+// 한 줄로 줄인 뼈대 (지시를 나누는 AI 에게: 칸마다 무엇이 그려져 있는지만). 부품이 없으면 빈 문자열
+export function skeletonBrief(parts, components = [], max = 260) {
+  const list = normalizeParts(parts);
+  if (!list.length) return '';
+  const comps = normalizeComponents(components);
+  const short = (p) => {
+    if (p.t === 'use') {
+      const c = comps.find((x) => x.id === p.ref);
+      return c ? `⭐ 공통 부품 "${c.name}"` : '';
+    }
+    if (p.t === 'tabbar') return `탭 바 [${(p.items || []).join(' / ')}]`;
+    return describe(p).replace(/ \(첫 버튼이 주 버튼\)$/, '');
+  };
+  const items = list.map(short).filter(Boolean);
+  let out = '';
+  for (let i = 0; i < items.length; i++) {
+    const next = `${out ? `${out} ` : ''}${i + 1}) ${items[i]}`;
+    if (out && next.length > max) return `${out} … (부품 ${items.length}개)`;
+    out = next;
+  }
+  return out;
+}
+
 // AI 프롬프트에 붙일 절 (부품이 없으면 빈 문자열). components: layout.components (공통 부품 원본)
 export function skeletonPromptSection(region, components = []) {
   const parts = normalizeParts(region?.parts);
@@ -222,7 +245,7 @@ export function skeletonPromptSection(region, components = []) {
 - 부품 바깥 요소에 적힌 class(cmp-…)를 꼭 붙이고, 안쪽 모양은 디자인 토큰(var(--…))과 공통 모양 클래스(.ui-…)로만 만드세요.
 - 아래 "같은 공통 부품의 기존 코드"가 있으면 그 마크업·class 를 그대로 따라 하고, 글자만 이 영역에 맞게 바꾸세요.\n`
     : '';
-  return `\n## 화면 뼈대 (사용자가 레이아웃에서 그린 모양)\n위에서 아래 순서대로 이 부품들이 화면에 보이게 만드세요. 글자는 예시이므로 요구사항에 맞게 다듬어도 되지만, 부품의 종류·순서·개수는 지켜 주세요. 다만 켜 둔 모듈이 이미 그려 주는 것은 뼈대에 있어도 따로 만들지 말고 그 자리에 모듈 mount 를 두세요 (모듈이 그리는 부품에는 개수 규칙이 적용되지 않습니다): 시작·멈춤 버튼·큰 숫자(app.timer·app.light·app.pulse·app.motion·app.sound 등), 장치 찾기·연결 버튼(app.ble.mount 의 ＋ 장치 추가), 수업 코드 넣는 칸·연결 버튼(app.board·app.ai 가 스스로 묻고 연결 — 뼈대에 '수업 코드' 입력칸이 있으면 그 자리에 연결 상태와 app.board.setup()·app.ai.setup() 을 부르는 단추만), 채팅 입력칸·보내기 버튼(app.ai.mount). 뼈대의 단추 가운데 요청·기능 목록에 할 일이 없는 것(예: '바로가기')은 이 앱에 맞는 할 일(다른 화면·칸으로 가기 등)을 붙이고, 붙일 일이 없으면 빼세요 — 눌러도 아무 일이 없는 단추는 만들지 마세요.\n${skeletonSpec(parts, comps)}\n${rule}`;
+  return `\n## 화면 뼈대 (사용자가 레이아웃에서 그린 모양)\n위에서 아래 순서대로 이 부품들이 화면에 보이게 만드세요. 글자는 예시이므로 요구사항에 맞게 다듬어도 되지만, 부품의 종류·순서·개수는 지켜 주세요. 요구사항이 뼈대와 다르게 분명히 정한 것(버튼 이름·개수, 표의 열, 더 넣을 부품)이 있으면 그것은 요구사항을 따르고 나머지는 뼈대대로 둡니다. 다만 켜 둔 모듈이 이미 그려 주는 것은 뼈대에 있어도 따로 만들지 말고 그 자리에 모듈 mount 를 두세요 (모듈이 그리는 부품에는 개수 규칙이 적용되지 않습니다): 시작·멈춤 버튼·큰 숫자(app.timer·app.light·app.pulse·app.motion·app.sound 등), 장치 찾기·연결 버튼(app.ble.mount 의 ＋ 장치 추가), 수업 코드 넣는 칸·연결 버튼(app.board·app.ai 가 스스로 묻고 연결 — 뼈대에 '수업 코드' 입력칸이 있으면 그 자리에 연결 상태와 app.board.setup()·app.ai.setup() 을 부르는 단추만), 채팅 입력칸·보내기 버튼(app.ai.mount). 뼈대의 단추 가운데 요청·기능 목록에 할 일이 없는 것(예: '바로가기')은 이 앱에 맞는 할 일(다른 화면·칸으로 가기 등)을 붙이고, 붙일 일이 없으면 빼세요 — 눌러도 아무 일이 없는 단추는 만들지 마세요.\n${skeletonSpec(parts, comps)}\n${rule}`;
 }
 
 // ───────────── ⭐ 공통 부품 (피그마의 컴포넌트처럼) ─────────────
