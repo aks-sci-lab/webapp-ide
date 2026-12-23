@@ -3312,11 +3312,12 @@ app.post('/api/guide/retheme', wrap(async (req, res) => {
   const decisions0 = await project.readDecisions().catch(() => '');
   const decisions = decisions0.split('\n').filter((l) => !/\[실험 틀\]\s*이 \[실험 틀\] 줄들은/.test(l)).map((l) => l.replace(/^(\s*-\s*)\[실험 틀\]/, '$1[바꾼 실험]')).join('\n');
   if (decisions !== decisions0) await project.writeDecisions(decisions);
-  // 옛 주제로 만든 점검 순서와 ✨ 설계서의 "꼭 갖출 것"은 버린다 (다음 ✅ 점검이 바뀐 앱을 보고 새로 만듦).
-  // 그대로 두면 "탄성 한계…" 같은 옛 실험 시험이 실패해, 잘 바뀐 앱을 "고쳐야 해요"라고 한다
+  // 옛 주제로 만든 점검 순서와 ✨ 설계서의 "꼭 갖출 것"·검토 점수는 버린다 (다음 ✅ 점검이 바뀐 앱을 보고 새로 만듦).
+  // 그대로 두면 "탄성 한계…" 같은 옛 실험 시험이 실패해, 잘 바뀐 앱을 "고쳐야 해요"라고 하고,
+  // 길잡이 확인 화면에는 옛 앱의 "검토 점수 8.2 → 8.6"이 새 앱의 점수처럼 남는다
   await project.writeTests([]).catch(() => {});
   const quality = await readProjectJson(QUALITY_FILE, null);
-  if (quality?.brief) await writeProjectJson(QUALITY_FILE, { ...quality, brief: null });
+  if (quality?.brief || quality?.reviews?.length) await writeProjectJson(QUALITY_FILE, { ...quality, brief: null, reviews: [] });
   logger.event('guide-retheme', { sheet: hasSheet, sheetOk, rewritten, error: sheetError || undefined });
   res.json({ appPrompt, spec, decisions, sheet: hasSheet, sheetOk, rewritten, sheetError });
 }));
@@ -3642,6 +3643,7 @@ ${noGuessRules(clippedRegions)}${roleGuide}${pastProblems}${screenGuide}${depthG
 - "role": 학생·선생님으로 바꿔 보기 (selector: "", value: "student" 또는 "teacher")` : ''}
 - "click": selector 클릭 (value: "")
 - "type": selector 입력칸에 value 입력
+- "select": selector 고르기 상자(<select>)에서 value 에 적은 보기를 고름 (value: 보기에 보이는 글)
 - "wait": value 밀리초 대기 (예: "200")
 - "expectVisible": selector 요소가 화면에 보이는지 확인 (value: "")
 - "expectText": selector 요소에 value 텍스트가 포함되는지 확인

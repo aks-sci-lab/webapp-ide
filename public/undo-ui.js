@@ -53,6 +53,7 @@ export async function openUndo() {
   const pick = async (id) => {
     picked = id;
     drawList();
+    listEl.querySelector('.undo-pt.on')?.scrollIntoView({ block: 'nearest' }); // 고른 것이 목록 아래에 가려 있지 않게
     go.disabled = true;
     diffEl.innerHTML = '<p class="undo-wait">되돌리면 무엇이 달라지는지 보는 중…</p>';
     const df = await getDiff(id);
@@ -68,8 +69,11 @@ export async function openUndo() {
       return;
     }
     const lines = diffLines(df);
-    diffEl.innerHTML = `<p class="undo-diff-h">이때로 되돌리면</p><ul>${lines.map((l) => `<li class="${l.warn ? 'warn' : ''}">${esc(l.text)}</li>`).join('')}</ul>
-      <p class="undo-note">지금 상태도 따로 남겨 두니, 마음이 바뀌면 이 창 맨 위의 <b>↪ 되돌리기 취소</b>로 다시 돌아올 수 있어요.</p>`;
+    // 맨 위의 "되돌리기 취소"를 골랐으면 말도 그에 맞게 (되돌리는 것이 아니라 방금 되돌린 것을 무르는 일)
+    const cancel = points[0]?.redo && points[0].id === id;
+    diffEl.innerHTML = `<p class="undo-diff-h">${cancel ? '되돌리기를 취소하면 (방금 되돌리기 전으로 돌아가면)' : '이때로 되돌리면'}</p><ul>${lines.map((l) => `<li class="${l.warn ? 'warn' : ''}">${esc(cancel ? l.text.replace(/그때로 돌아가요/g, '되돌리기 전으로 돌아가요') : l.text)}</li>`).join('')}</ul>
+      <p class="undo-note">${cancel ? '취소한 뒤에도 이 창에서 다시 되돌릴 수 있어요.' : '지금 상태도 따로 남겨 두니, 마음이 바뀌면 이 창 맨 위의 <b>↪ 되돌리기 취소</b>로 다시 돌아올 수 있어요.'}</p>`;
+    go.textContent = cancel ? '되돌리기 취소하기' : '이때로 되돌리기';
     go.disabled = false;
   };
 

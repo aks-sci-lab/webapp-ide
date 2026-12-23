@@ -118,6 +118,14 @@ test('Snapshots.diff: 되돌리면 사라지는 칸·돌아오는 칸·내용이
   await snaps.restore(before.id);
   assert.equal((await snaps.diff(before.id)).same, true, '되돌린 뒤에는 그 지점과 같다');
   assert.equal(await p.readDecisions(), '- 규칙 하나\n', '되돌리면 뒤에 더한 규칙도 없던 일이 된다');
+
+  // 코드는 그대로이고 요청 글 기록만 달라진 칸(점검이 살펴보고 그대로 둔 칸)은 "내용이 돌아가요"라고 하지 않는다
+  await fs.writeFile(path.join(p.root, 'regions', 'prep-guide', 'prompt.md'), '점검이 물어본 글');
+  const d2 = await snaps.diff(before.id);
+  assert.deepEqual(d2.changed, [], '코드가 같으면 바뀐 칸이 아니다');
+  assert.equal(d2.other, true);
+  assert.equal(d2.same, false);
+  assert.deepEqual(diffLines(d2).map((l) => l.text), ['요청 글·점검 기록 같은 작은 것만 그때로 돌아가요']);
   await fs.rm(p.root, { recursive: true, force: true });
 });
 
@@ -131,6 +139,17 @@ test('Snapshots: 요청서·만드는 단계도 함께 남기고, 예전 지점(
   const withSheet = await snaps.create('AI 가 고치기 전', { auto: true });
   await fs.writeFile(path.join(p.root, '.sessions', 'guide.json'), JSON.stringify({ spec: { title: '옴의 법칙 실험실' } }));
   await fs.writeFile(path.join(p.root, 'workflow.json'), JSON.stringify({ step: 6, workload: '옴의 법칙' }));
+
+  // 되돌리면 달라지는 것: 요청서가 달라졌다고 알리고, 요청서가 없던 예전 지점은 요청서를 탓하지 않는다
+  const lay = await p.getLayout();
+  await p.saveLayout({ ...lay, name: '옴의 법칙 실험실', appPrompt: '옴의 법칙 앱' });
+  const d = await snaps.diff(withSheet.id);
+  assert.equal(d.sheet, true, '요청서가 그때로 돌아간다');
+  assert.equal(d.about, true, '앱 이름·설명이 그때로 돌아간다');
+  assert.equal(d.layout, false, '칸은 그대로인데 "칸 배치가 돌아가요"라고 하지 않는다');
+  assert.deepEqual(diffLines(d).map((l) => l.text), ['앱 이름·설명과 길잡이 요청서가 그때로 돌아가요']);
+  assert.equal((await snaps.diff(old.id)).sheet, false, '요청서를 남기지 않던 예전 지점은 요청서를 건드리지 않는다');
+  await p.saveLayout(lay);
 
   await snaps.restore(withSheet.id);
   assert.equal(JSON.parse(await fs.readFile(path.join(p.root, '.sessions', 'guide.json'), 'utf8')).spec.title, '용수철 실험실', '주제를 바꾼 일을 되돌리면 요청서도 돌아간다');
@@ -260,14 +279,17 @@ test('tests-gen: 작은 칸은 통째로 넣고 큰 칸만 줄이며, 줄인 칸
 });
 
 test('tests-gen: 앱에 없는 요소를 찾는 순서(짐작한 선택자)를 가려낸다', () => {
-  const corpus = '<button id="measure-add">추가</button><table id="measure-rows"></table>\nrow.id = `measure-row-${i}`; cell.id = "measure-len-" + i;';
+  const corpus = '<button id="measure-add">추가</button><table id="measure-rows"></table>\nrow.id = `measure-row-${i}`; cell.id = "measure-len-" + i;\nbutton.id = \'quiz-main-q\' + (index + 1) + (choice === \'○\' ? \'-o\' : \'-x\');';
   const tests = [
+    // 번호가 가운데 끼는 id (진짜 AI 확인 2026-12-23: ○× 단추 #quiz-main-q1-o 를 "없는 요소"라고 잘못 탓했다)
+    { name: '○× 고르기', steps: [{ action: 'click', selector: '#quiz-main-q1-o' }, { action: 'click', selector: '#quiz-main-q3-x' }] },
+    { name: '번호 낀 짐작', steps: [{ action: 'click', selector: '#quiz-main-q1-reveal' }, { action: 'click', selector: '#nope-row-1' }] },
     { name: '줄 추가', steps: [{ action: 'click', selector: '#measure-add' }, { action: 'expectVisible', selector: '#measure-row-0' }, { action: 'type', selector: '#measure-len-2', value: '3' }] },
     { name: '지우기 확인', steps: [{ action: 'click', selector: '#measure-add' }, { action: 'click', selector: '#measure-confirm-yes' }] },
     { name: '구조 선택자', steps: [{ action: 'expectCount', selector: '#measure-rows tr', value: '1' }, { action: 'navigate', selector: '', value: 'measure' }] },
   ];
   const bad = guessedSelectors(tests, corpus);
-  assert.deepEqual(bad, [{ name: '지우기 확인', ids: ['measure-confirm-yes'] }], '스크립트가 번호를 붙여 만드는 id 는 있는 것으로 본다');
+  assert.deepEqual(bad, [{ name: '번호 낀 짐작', ids: ['quiz-main-q1-reveal', 'nope-row-1'] }, { name: '지우기 확인', ids: ['measure-confirm-yes'] }], '스크립트가 번호를 붙여 만드는 id 는 있는 것으로 보고, 번호 옆 글 조각이 코드에 없으면 짐작으로 본다');
   assert.match(guessRepairNote(bad), /"지우기 확인": #measure-confirm-yes/);
 });
 

@@ -78,6 +78,7 @@ export function diffLines(d) {
   if (d.back?.length) lines.push({ text: `지웠던 칸 ${d.back.length}개가 다시 생겨요: ${some(d.back)}` });
   if (d.changed?.length) lines.push({ text: `칸 ${d.changed.length}개의 내용이 그때로 돌아가요: ${some(d.changed)}` });
   if (d.layout) lines.push({ text: '칸 배치와 화면 구성이 그때로 돌아가요' });
+  if (d.about || d.sheet) lines.push({ text: `${[d.about ? '앱 이름·설명' : '', d.sheet ? '길잡이 요청서' : ''].filter(Boolean).join('과 ')}${d.sheet ? '가' : '이'} 그때로 돌아가요` });
   if (d.skills) lines.push({ text: '켜 둔 기능이 그때로 돌아가요' });
   if (d.memo) lines.push({ text: 'AI 가 기억해 둔 규칙(결정 메모)이 그때로 돌아가요' });
   if (d.shared) lines.push({ text: '앱 전체에 쓰는 모양·공통 설정이 그때로 돌아가요' });

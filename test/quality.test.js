@@ -190,7 +190,8 @@ test('서버: 설계서를 요청서에 붙이고, 검토는 하네스로 다시
     ], featureMoves: [], removeRegions: [], deleteRegions: [] });
     const board = re3.layout.screens.find((x) => x.id === 'board');
     assert.equal(board.title, '수업 화면(칠판)');
-    assert.deepEqual(board.regions.map((r) => [r.id, r.y, r.h, r.w]), [['board-main', 0, 10, 12], ['board-timer', 10, 2, 12]]);
+    // 본문 칸이 둘이면 첫 칸이 둘째 칸의 두 배쯤 (예전에는 10줄·2줄 — 둘째 칸이 표·목록을 담기에는 너무 낮았다. lib/planner.js freshScreenRows)
+    assert.deepEqual(board.regions.map((r) => [r.id, r.y, r.h, r.w]), [['board-main', 0, 8, 12], ['board-timer', 8, 4, 12]]);
     assert.equal(re3.layout.screens.length, 3);
     const reviewPrompt = ai.prompts.filter((p) => p.kind === 'quality-review').at(-1).user;
     assert.match(reviewPrompt, /\[m2\] 운동 뒤 0~5분 회복 곡선/, '검토자는 설계서를 봄');
