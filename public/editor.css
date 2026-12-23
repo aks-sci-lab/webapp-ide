@@ -358,6 +358,8 @@ dialog.wide { width: min(860px, 96vw); }
 /* ── 대화상자 / 토스트 ── */
 dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--panel); color: var(--text); width: min(640px, 92vw); }
 dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+/* 다른 창 위에 하나 더 뜨는 작은 확인·입력 창 (public/ui-core.js 의 subDialog) — 취소하면 아래 창이 그대로 남음 */
+dialog.dlg-sub { width: min(460px, 92vw); box-shadow: 0 20px 60px rgba(0, 0, 0, .3); }
 .dlg-body { padding: 18px; display: grid; gap: 12px; }
 .dlg-body h3 { margin: 0; }
 .dlg-body textarea { width: 100%; min-height: 260px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--code-bg); resize: vertical; }
@@ -967,6 +969,11 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 .proj-thumb .mini { font-size: 9.5px; }
 .proj-meta { display: grid; gap: 2px; }
 .proj-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* 🗑 지운 앱 (🗂 모든 앱 보기 아래 — 되살리기) */
+.hub-trash { margin-top: 10px; display: grid; gap: 6px; justify-items: start; }
+.hub-trash-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; width: 100%; }
+.hub-trash-list li { display: flex; align-items: center; gap: 8px; border: 1px dashed var(--line); border-radius: 10px; padding: 6px 10px; }
+.hub-trash-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 /* 🧩 스킬 창 */
 .skill-list { display: grid; gap: 8px; margin-top: 8px; }
@@ -1149,3 +1156,10 @@ dialog#dlg #dlgContent { overflow: auto; min-height: 0; overscroll-behavior: con
 /* 📦 앱 목록 맨 위: 파일로 저장·불러오기 (public/backup-ui.js) */
 .backup-bar { margin-bottom: 8px; }
 .backup-note { margin: 0 0 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); font-size: 13px; }
+
+/* 💾 내보내기 창: 만든 결과는 맨 위에, 다른 방법·저장할 곳은 접어 둠 */
+#expDoneBox:empty { display: none; }
+#expDoneBox { margin-bottom: 10px; }
+.exp-more { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.exp-more > summary { cursor: pointer; font-weight: 600; }
+.exp-more-body { display: grid; gap: 10px; margin-top: 10px; }

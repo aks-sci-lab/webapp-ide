@@ -113,21 +113,50 @@ export function dialog(title, html, okLabel = '저장') {
   });
 }
 
+// 이미 다른 창(#dlg — 이 앱 관리·모든 앱 보기 등)이 열려 있을 때의 작은 확인·입력 창.
+// 그 창을 바꿔 끼우지 않고 위에 하나 더 띄웁니다 → [취소]를 누르면 아래 창이 그대로 남습니다.
+// (예전에는 창 하나(#dlg)를 돌려 써서, 안쪽 창을 취소하면 바깥 창까지 사라졌습니다)
+function subDialog(title, html, okLabel) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.className = 'dlg-sub';
+    d.innerHTML = `<form method="dialog" class="dlg-body">
+      <h3></h3>
+      <div class="dlg-sub-content">${html}</div>
+      <div class="dlg-actions">
+        <button value="cancel" class="btn ghost" formnovalidate>취소</button>
+        <button value="ok" class="btn primary"></button>
+      </div>
+    </form>`;
+    d.querySelector('h3').textContent = title;
+    d.querySelector('button[value="ok"]').textContent = okLabel;
+    document.body.appendChild(d);
+    d.addEventListener('close', () => { const ok = d.returnValue === 'ok'; d.remove(); resolve(ok ? d : null); }, { once: true });
+    d.showModal();
+  });
+}
+const parentOpen = () => Boolean($('#dlg')?.open);
+
 // 브라우저 기본 confirm()/prompt() 는 일부 환경(앱 내장 브라우저 등)에서 뜨지 않고 바로 취소되므로 페이지 안 대화상자를 쓴다
 export async function confirmBox(message, okLabel = '확인') {
-  return Boolean(await dialog('확인', `<p class="confirm-msg">${esc(message).replaceAll('\n', '<br>')}</p>`, okLabel));
+  const html = `<p class="confirm-msg">${esc(message).replaceAll('\n', '<br>')}</p>`;
+  return Boolean(await (parentOpen() ? subDialog('확인', html, okLabel) : dialog('확인', html, okLabel)));
 }
 
 export async function promptBox(title, value = '') {
-  const pending = dialog(title, `<input type="text" id="promptBoxInput" value="${esc(value)}" style="width:100%" autocomplete="off">`, '확인');
-  const input = $('#promptBoxInput');
+  const html = `<input type="text" id="promptBoxInput" value="${esc(value)}" style="width:100%" autocomplete="off">`;
+  const sub = parentOpen();
+  const pending = sub ? subDialog(title, html, '확인') : dialog(title, html, '확인');
+  // 아래 창(#dlg)에 예전 입력칸이 남아 있을 수 있어, 방금 띄운 창 안에서 찾는다
+  const host = sub ? [...document.querySelectorAll('dialog.dlg-sub')].pop() : $('#dlg');
+  const input = host.querySelector('#promptBoxInput');
   input.focus();
   input.select();
   // 폼 안에서 Enter 를 누르면 첫 버튼(취소)이 눌리므로 직접 확인으로 닫는다
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') {
       ev.preventDefault();
-      $('#dlg form').requestSubmit($('#dlgOk'));
+      host.querySelector('form').requestSubmit(host.querySelector('button[value="ok"]'));
     }
   });
   return (await pending) ? input.value : null;

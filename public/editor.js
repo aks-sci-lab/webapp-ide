@@ -15,11 +15,11 @@ import { classifySmartRequest, modeMismatch } from './smart-router.js';
 import { $, api, esc, toast, clientLog, setToastContext, dialog, confirmBox, promptBox } from './ui-core.js';
 import { initHistoryPanels } from './history-panels.js';
 import { initSkillsPanel } from './skills-panel.js';
-import { SKILLS, skillApiName, skillUsedInCode } from './skills.js';
+import { SKILLS, SKILL_NAMESPACES, skillApiName, skillUsedInCode } from './skills.js';
 import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
 import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat, guideResume, guideState, guideSpecChanged, popChoice } from './guide-ui.js';
-import { stepGist, stripCodeTokens, josa } from './easy-words.js';
+import { stepGist, stripCodeTokens, josa, plainLine } from './easy-words.js';
 import { qualityBrief, qualityPolish, DEFAULT_ROUNDS } from './quality-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { initShare, openShare, shareLine } from './share-ui.js';
@@ -5095,15 +5095,20 @@ async function renderProjects() {
 $('#btnProjectHub')?.addEventListener('click', async () => {
   let data = await api('GET', '/api/projects');
   let query = '';
-  let fresh = []; // 방금 파일에서 불러온 앱 (🆕 표시 · 목록 맨 앞)
-  const pending = dialog(`🗂 프로젝트 목록 (${data.list.length}개)`, `<div id="hubBody"></div>`, '닫기');
+  let fresh = []; // 방금 파일에서 불러오거나 되살린 앱 (🆕 표시 · 목록 맨 앞)
+  let trash = []; // 🗑 지운 앱 (되살릴 수 있음)
+  let trashOpen = false;
+  const loadTrash = async () => { trash = (await api('GET', '/api/projects/trash').catch(() => ({ list: [] }))).list || []; };
+  const hubTitle = () => `🗂 모든 앱 (${data.list.length}개)`;
+  const titleOf = (name) => String((data.details || []).find((d) => d.name === name)?.title || '').trim() || name;
+  const pending = dialog(hubTitle(), `<div id="hubBody"></div>`, '닫기');
   $('#dlg').classList.add('wide');
 
   const draw = () => {
     const box = $('#hubBody');
     if (!box) return;
     const details = data.details?.length ? data.details : (data.list || []).map((name) => ({ name, title: name, regionsCount: 0, grid: { cols: 12, rows: 12 }, regions: [], workflowStep: 1 }));
-    box.innerHTML = renderProjectHub({ current: data.current, details, query, esc, top: backupBarHtml(), fresh });
+    box.innerHTML = renderProjectHub({ current: data.current, details, query, esc, top: backupBarHtml(), fresh, trash, trashOpen });
   };
 
   $('#hubBody').addEventListener('input', (ev) => {
@@ -5122,13 +5127,35 @@ $('#btnProjectHub')?.addEventListener('click', async () => {
     // 📦 파일로 저장·불러오기 (public/backup-ui.js)
     if (await handleHubBackupClick(b, { after: async (restored) => {
       data = await api('GET', '/api/projects');
-      $('#dlgTitle').textContent = `🗂 프로젝트 목록 (${data.list.length}개)`;
+      $('#dlgTitle').textContent = hubTitle();
       fresh = (restored || []).map((x) => x.name);
       query = ''; // 찾기 글 때문에 불러온 앱이 가려지지 않게
       draw();
       $('#hubBody .proj-card.fresh')?.scrollIntoView({ block: 'nearest' });
       renderProjects();
     } })) return;
+    if (b.id === 'hubTrashToggle') {
+      trashOpen = !trashOpen;
+      draw();
+      if (trashOpen) $('#hubBody .hub-trash')?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (b.dataset.hubUntrash) {
+      try {
+        const back = await api('POST', '/api/projects/trash/restore', { id: b.dataset.hubUntrash });
+        data = await api('GET', '/api/projects');
+        await loadTrash();
+        if (!trash.length) trashOpen = false;
+        $('#dlgTitle').textContent = hubTitle();
+        fresh = [back.name];
+        query = '';
+        draw();
+        $('#hubBody .proj-card.fresh')?.scrollIntoView({ block: 'nearest' });
+        renderProjects();
+        toast(`${josa(`"${back.title || back.name}"`, '을/를')} 되살렸어요. [열기]를 누르면 그 앱으로 가요`);
+      } catch (e) { toast(e.message, true); }
+      return;
+    }
     if (b.id === 'hubNewProj') {
       $('#dlg').close();
       return $('#btnNewProject')?.click();
@@ -5139,29 +5166,38 @@ $('#btnProjectHub')?.addEventListener('click', async () => {
       return location.reload();
     }
     if (b.dataset.hubClone) {
+      // 작은 창을 위에 띄운다 (public/ui-core.js) — 취소하면 이 목록으로 돌아옴
       const src = b.dataset.hubClone;
-      $('#dlg').close();
-      const next = await promptBox(`"${src}" 복제할 새 프로젝트 이름`, `${src}-copy`);
-      if (!next?.trim()) return;
+      const next = String((await promptBox('복사본 이름', `${titleOf(src)} 복사본`)) || '').trim().slice(0, 60);
+      if (!next) return;
       try {
-        if (src !== data.current || src !== (window.__ideProjectGuard?.project ?? src)) await api('POST', '/api/projects/open', { name: src }); // 이 창이 다른 프로젝트를 보고 있었으면 복제할 것을 먼저 연다
-        await api('POST', '/api/projects/clone', { newName: next.trim() });
+        if (src !== data.current || src !== (window.__ideProjectGuard?.project ?? src)) await api('POST', '/api/projects/open', { name: src }); // 이 창이 다른 앱을 보고 있었으면 복사할 것을 먼저 연다
+        await api('POST', '/api/projects/clone', { newName: safeFolderName(next) || `${src} 복사본`, title: next });
         location.reload();
       } catch (e) { toast(e.message, true); }
       return;
     }
     if (b.dataset.hubDel) {
       const target = b.dataset.hubDel;
-      $('#dlg').close();
-      if (!(await confirmBox(`"${target}" 프로젝트를 삭제할까요?\n폴더는 영구 삭제되지 않고 projects/.trash 로 옮겨집니다.`, '삭제'))) return;
+      if (!(await confirmBox(`"${titleOf(target)}" 앱을 지울까요?\n${TRASH_NOTE}`, '지우기'))) return;
       try {
+        const wasOpen = target === data.current;
+        const name = titleOf(target);
         await api('DELETE', `/api/projects/${encodeURIComponent(target)}`);
-        location.reload();
+        if (wasOpen) return location.reload(); // 보던 앱을 지웠으면 다른 앱이 열림
+        // 다른 앱을 지웠으면 목록에 그대로 남아, 바로 아래 🗑 지운 앱에서 되살릴 수 있게
+        data = await api('GET', '/api/projects');
+        await loadTrash();
+        $('#dlgTitle').textContent = hubTitle();
+        draw();
+        renderProjects();
+        toast(`${josa(`"${name}"`, '을/를')} 지웠어요. 아래 [🗑 지운 앱]에서 되살릴 수 있어요`);
       } catch (e) { toast(e.message, true); }
     }
   });
 
   draw();
+  loadTrash().then(() => { if (trash.length) draw(); });
   await pending;
   $('#dlg').classList.remove('wide');
 });
@@ -5174,20 +5210,23 @@ $('#projectSel').addEventListener('change', async (ev) => {
 
 // 쉬운 말로 (2026-12-15 MCP 전체 검사: 단추 글이 복제·초기화·삭제·휴지통 폴더 이름 같은 말이었고,
 // ✏️ 이름 바꾸기는 폴더 이름만 바꿔 앱 맨 위 제목은 옛 이름 그대로였다)
-const safeFolderName = (t) => String(t || '').replace(/[^\p{L}\p{N} ·_-]+/gu, ' ').replace(/\s+/g, ' ').replace(/^[ ·_-]+/, '').trim().slice(0, 60);
+function safeFolderName(t) { return String(t || '').replace(/[^\p{L}\p{N} ·_-]+/gu, ' ').replace(/\s+/g, ' ').replace(/^[ ·_-]+/, '').trim().slice(0, 60); }
+// 지운 앱이 가는 곳 (🗂 모든 앱 보기의 '🗑 지운 앱'에서 되살림)
+const TRASH_NOTE = '바로 없어지지 않아요. 🗂 모든 앱 보기의 [🗑 지운 앱]에서 다시 살릴 수 있어요.';
 $('#btnManageProject')?.addEventListener('click', async () => {
   const curName = $('#projectSel').value;
   const appTitle = String(state.layout?.name || '').trim() || curName;
   const pending = dialog(`이 앱 관리 — ${appTitle}`, `
-    <p class="muted small-note">지금 열린 앱(<b>${esc(appTitle)}</b>)을 저장하거나, 이름을 바꾸고, 복사본을 만들거나, 파일 하나로 저장하거나, 처음 상태로 되돌리거나, 지울 수 있어요.</p>
+    <p class="muted small-note">지금 열린 앱(<b>${esc(appTitle)}</b>)의 이름을 바꾸고, 복사본을 만들고, 백업 파일로 남기고, 처음 상태로 되돌리거나 지울 수 있어요.</p>
     <div class="actions" style="flex-wrap:wrap">
       <button type="button" class="btn primary" id="pmSaveNow">💾 지금 모두 저장</button>
       <button type="button" class="btn" id="pmRename">✏️ 이름 바꾸기</button>
       <button type="button" class="btn" id="pmClone">📄 복사본 만들기</button>
-      <button type="button" class="btn" id="pmBackup" title="다른 컴퓨터·브라우저로 옮기거나 남겨 둘 때">📦 파일로 저장 (백업)</button>
+      <button type="button" class="btn" id="pmBackup" title="다른 컴퓨터·브라우저의 제작기에서 불러와 이어서 고칠 수 있는 파일이에요">📦 백업 파일로 저장</button>
       <button type="button" class="btn" id="pmReset">🧹 처음 상태로 되돌리기</button>
-      <button type="button" class="btn danger" id="pmDelete">🗑 이 앱 지우기 (휴지통으로)</button>
-    </div>`, '닫기');
+      <button type="button" class="btn danger" id="pmDelete">🗑 이 앱 지우기</button>
+    </div>
+    <p class="muted small-note">📦 백업 파일은 제작기에서 다시 불러와 <b>이어서 고칠 때</b> 써요. 학생에게 줄 파일은 위 막대의 <b>💾 저장·내보내기</b>에서 만들어요.</p>`, '닫기');
   $('#pmSaveNow')?.addEventListener('click', async () => {
     try {
       flushAllPromptSaves(false);
@@ -5199,16 +5238,15 @@ $('#btnManageProject')?.addEventListener('click', async () => {
     } catch (e) { toast(e.message, true); }
   });
   $('#pmBackup')?.addEventListener('click', () => saveAppBackup(curName, appTitle));
+  // 아래 넷은 작은 창을 위에 하나 더 띄운다 (public/ui-core.js) — 거기서 [취소]하면 이 관리 창으로 돌아옴
   $('#pmReset')?.addEventListener('click', async () => {
-    $('#dlg').close();
-    if (!(await confirmBox(`"${appTitle}" 앱의 칸 배치와 요청을 처음 상태로 되돌릴까요?\n(되돌리기 전 모습은 🕘 스냅샷에 저절로 남아요)`, '처음 상태로'))) return;
+    if (!(await confirmBox(`"${appTitle}" 앱의 칸 배치와 요청을 지우고 빈 앱으로 되돌릴까요?\n(지금 모습은 저절로 남겨 둬요. ⋯ 더 보기의 ↩ 되돌리기에서 '앱을 비우기 전'을 고르면 돌아와요)`, '처음 상태로'))) return;
     try {
       await api('POST', '/api/projects/reset');
       location.reload();
     } catch (e) { toast(e.message, true); }
   });
   $('#pmRename')?.addEventListener('click', async () => {
-    $('#dlg').close();
     const next = String((await promptBox('새 앱 이름 (앱 맨 위 제목도 함께 바뀌어요)', appTitle)) || '').trim().slice(0, 60);
     if (!next || next === appTitle) return;
     const folder = safeFolderName(next);
@@ -5219,17 +5257,16 @@ $('#btnManageProject')?.addEventListener('click', async () => {
     } catch (e) { toast(e.message, true); }
   });
   $('#pmClone')?.addEventListener('click', async () => {
-    $('#dlg').close();
-    const next = await promptBox('복사본 이름', `${curName} 복사본`);
-    if (!next?.trim()) return;
+    // 처음 이름은 폴더 이름(my-app)이 아니라 앱 제목으로 (이름 바꾸기와 같게)
+    const next = String((await promptBox('복사본 이름', `${appTitle} 복사본`)) || '').trim().slice(0, 60);
+    if (!next) return;
     try {
-      await api('POST', '/api/projects/clone', { newName: next.trim() });
+      await api('POST', '/api/projects/clone', { newName: safeFolderName(next) || `${curName} 복사본`, title: next });
       location.reload();
     } catch (e) { toast(e.message, true); }
   });
   $('#pmDelete')?.addEventListener('click', async () => {
-    $('#dlg').close();
-    if (!(await confirmBox(`"${appTitle}" 앱을 지울까요?\n바로 없어지지 않고 앱들이 든 폴더의 휴지통(.trash)으로 옮겨 둬요.`, '지우기'))) return;
+    if (!(await confirmBox(`"${appTitle}" 앱을 지울까요?\n${TRASH_NOTE}`, '지우기'))) return;
     try {
       await api('DELETE', `/api/projects/${encodeURIComponent(curName)}`);
       location.reload();
@@ -5365,7 +5402,11 @@ $('#btnExport').addEventListener('click', async () => {
   const autoRun = Boolean(state.exportAutoRun);
   state.exportAutoRun = false;
   const defaultName = savedName || state.layout?.name || $('#projectSel')?.value || 'webapp';
-  const pending = dialog('📦 앱을 파일로 저장하기', `
+  // 창 차례 (초보 선생님 흐름 검증 2026-12-22): ① 만든 결과는 맨 위에 (예전에는 창 맨 아래라 굴려야 보였음)
+  // ② 늘 쓰는 것(파일 이름·[지금 파일 만들기])만 펼쳐 두고, 다른 방법·저장할 곳은 "다른 방법으로 만들기"에 접어 둠
+  const moreOpen = savedMode !== 'offline' || Boolean(savedDir);
+  const pending = dialog('💾 앱을 파일 하나로 내보내기', `
+    <div id="expDoneBox"></div>
     <button type="button" class="share-card best" id="expToShare" style="width:100%;margin-bottom:8px">
       <span class="share-card-ic">📲</span>
       <span class="share-card-tx"><b>학생 휴대폰에 나눠 주기 (https 주소 · QR)</b><br>
@@ -5375,34 +5416,48 @@ $('#btnExport').addEventListener('click', async () => {
     <div id="expLocalBox" class="wf-fold" style="margin-bottom:8px">
       <span class="muted small-note">🔍 이 앱을 파일 하나로 열 수 있는지 살펴보는 중…</span>
     </div>
-    <div style="display:grid;gap:8px;margin-bottom:10px">
-      ${WEB ? '' : `<label style="display:grid;gap:4px">
-        <span><b>📂 저장 폴더</b> <span class="muted small-note">(비워 두면 제작기 안에 저장하고, 웹 파일은 이 기기의 내려받기 폴더에도 받아요)</span></span>
-        <span style="display:flex;gap:6px">
-          <input type="text" id="expOutputDir" class="mono" style="flex:1" value="${esc(savedDir)}" placeholder="예: C:\\Users\\user\\Desktop\\my-webapp (비워 두면 기본 폴더)">
-          <button type="button" class="btn small" id="btnExpPickDir">📁 폴더 찾아보기</button>
-          <button type="button" class="btn small ghost" id="btnExpResetDir" title="기본 폴더로 되돌리기">기본값</button>
-        </span>
-      </label>`}
-      <label style="display:grid;gap:4px">
-        <span><b>📄 파일 이름</b> <span class="muted small-note">(끝의 ${WEB ? '.html 은' : '.html · .exe 는'} 저절로 붙어요)</span></span>
-        <input type="text" id="expFileName" value="${esc(defaultName)}" placeholder="예: 수행평가-관리프로그램">
-      </label>
-    </div>
-    <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="offline" ${savedMode === 'offline' ? 'checked' : ''}>
-      <span><b>💼 웹 파일 1개 (인터넷 없이도)</b> <span class="muted small-note">(.html · 추천)</span><br><span class="muted small-note">필요한 것을 모두 파일 하나에 넣어요. 인터넷 없는 교실 PC 에서도 열리고, 메신저·USB 로 파일 하나만 주면 돼요. 파일이 조금 커져요(만든 뒤 크기를 알려 드려요).</span></span></label>
-    <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="online" ${savedMode === 'online' ? 'checked' : ''}>
-      <span><b>🌐 웹 파일 1개 (가볍게)</b> <span class="muted small-note">(.html)</span><br><span class="muted small-note">파일이 작아 메일·메신저로 보내기 좋아요. 휴대폰·컴퓨터 브라우저에서 열려요. 앱이 바깥 라이브러리(그래프·글꼴 등)를 쓰면 열 때 인터넷이 있어야 해요 — 아래 "파일 하나로 열 수 있나요"를 보세요.</span></span></label>
-    ${WEB ? '' : `<label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="electron" ${savedMode === 'electron' ? 'checked' : ''}>
-      <span><b>🖥️ 윈도우 프로그램으로</b> <span class="muted small-note">(.exe · 폴더째 만들어요)</span><br><span class="muted small-note">두 번 눌러 여는 프로그램 폴더를 만들어요. 크고 만드는 데 오래 걸려요. 보통은 위의 웹 파일이면 충분해요.</span>
-        <label style="display:flex;gap:6px;align-items:center;margin-top:4px;font-size:12px"><input type="checkbox" id="expElectronOffline" checked> 글꼴 등도 함께 넣기 (인터넷 없는 교실 PC용)</label>
-      </span></label>`}
-    <div class="actions" style="margin-top:8px;flex-wrap:wrap">
+    <label style="display:grid;gap:4px;margin-bottom:10px">
+      <span><b>📄 파일 이름</b> <span class="muted small-note">(이 이름으로 저장돼요)</span></span>
+      <input type="text" id="expFileName" value="${esc(defaultName)}" placeholder="예: 수행평가 관리">
+    </label>
+    <details class="exp-more"${moreOpen ? ' open' : ''}>
+      <summary>다른 방법으로 만들기${WEB ? '' : ' · 저장할 곳 고르기'} <span class="muted small-note" id="expModeNow"></span></summary>
+      <div class="exp-more-body">
+        <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="offline" ${savedMode === 'offline' ? 'checked' : ''}>
+          <span><b>💼 파일 하나 — 인터넷 없이도 열려요</b> <span class="muted small-note">(추천)</span><br><span class="muted small-note">필요한 것을 모두 파일 하나에 넣어요. 인터넷 없는 교실 컴퓨터에서도 열리고, 메신저·USB 로 파일 하나만 주면 돼요.</span></span></label>
+        <label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="online" ${savedMode === 'online' ? 'checked' : ''}>
+          <span><b>🌐 파일 하나 — 작게</b><br><span class="muted small-note">파일이 작아 메일·메신저로 보내기 좋아요. 앱이 인터넷에서 받아 쓰는 것(그래프·글꼴 등)이 있으면 열 때 인터넷이 있어야 해요 — 위 "파일 하나로 열 수 있나요"를 보세요.</span></span></label>
+        ${WEB ? '' : `<label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="expMode" value="electron" ${savedMode === 'electron' ? 'checked' : ''}>
+          <span><b>🖥️ 윈도우 프로그램으로</b><br><span class="muted small-note">두 번 눌러 여는 프로그램 폴더를 만들어요. 크고 만드는 데 오래 걸려요. 보통은 위의 파일 하나면 충분해요.</span>
+            <label style="display:flex;gap:6px;align-items:center;margin-top:4px;font-size:12px"><input type="checkbox" id="expElectronOffline" checked> 글꼴 등도 함께 넣기 (인터넷 없는 교실 컴퓨터용)</label>
+          </span></label>
+        <label style="display:grid;gap:4px">
+          <span><b>📂 저장할 곳</b> <span class="muted small-note">(비워 두면 이 컴퓨터의 내려받기 폴더에 받아요)</span></span>
+          <span style="display:flex;gap:6px">
+            <input type="text" id="expOutputDir" class="mono" style="flex:1" value="${esc(savedDir)}" placeholder="비워 두면 내려받기 폴더">
+            <button type="button" class="btn small" id="btnExpPickDir">📁 폴더 고르기</button>
+            <button type="button" class="btn small ghost" id="btnExpResetDir" title="내려받기 폴더로 되돌리기">비우기</button>
+          </span>
+        </label>`}
+      </div>
+    </details>
+    <div class="actions" style="margin-top:10px;flex-wrap:wrap">
       <button type="button" class="btn primary" id="btnExportNow">📦 지금 파일 만들기</button>
       <button type="button" class="btn small" id="btnExportVerify">✅ 만들기 전에 앱 점검하기</button>
       <span id="expResult" class="small-note"></span>
-    </div>
-    <div id="expDoneBox" style="margin-top:8px"></div>`, '닫기');
+    </div>`, '닫기');
+  // 접어 둔 "다른 방법" 옆에 지금 고른 방법을 한마디로
+  const modeWord = { offline: '', online: '지금: 작게', electron: '지금: 윈도우 프로그램' };
+  const showModeNow = () => {
+    const el = $('#expModeNow');
+    if (!el) return;
+    const mode = document.querySelector('input[name="expMode"]:checked')?.value || 'offline';
+    const dir = ($('#expOutputDir')?.value || '').trim();
+    el.textContent = [modeWord[mode], dir ? '저장할 곳을 따로 정함' : ''].filter(Boolean).join(' · ');
+  };
+  document.querySelectorAll('input[name="expMode"]').forEach((r) => r.addEventListener('change', showModeNow));
+  $('#expOutputDir')?.addEventListener('input', showModeNow);
+  showModeNow();
   $('#dlg').classList.add('wide');
   $('#expToShare')?.addEventListener('click', () => { $('#dlg').classList.remove('wide'); openShare(); });
 
@@ -5422,11 +5477,11 @@ $('#btnExport').addEventListener('click', async () => {
         ${lc.issues?.length ? `<ul class="reorg-list" style="max-height:150px;overflow:auto;margin-top:6px">${lc.issues.map((i) => `
           <li><span class="badge-soft" style="color:${i.level === 'error' ? 'var(--danger)' : 'inherit'}">${i.level === 'error' ? '파일로는 안 열림' : '인터넷 필요'}</span>
             <b>${esc(region(i.region)?.title || i.region)}</b> — ${esc(i.detail)} <span class="muted">(${esc(i.fix)})</span></li>`).join('')}</ul>`
-          : '<p class="muted small-note" style="margin:4px 0 0">인터넷이나 서버 없이 파일 하나로 열 수 있어요. 내보낸 파일을 두 번 눌러 바로 열면 돼요.</p>'}`;
+          : '<p class="muted small-note" style="margin:4px 0 0">내보낸 파일을 두 번 눌러 바로 열면 돼요.</p>'}`;
       $('#btnExpFixLocal')?.addEventListener('click', async (ev) => {
         const b = ev.currentTarget;
         const targets = [...new Set(lc.issues.filter((i) => i.level === 'error' && region(i.region)).map((i) => i.region))];
-        if (!targets.length) return toast('자동 수정 가능한 영역이 없습니다', true);
+        if (!targets.length) return toast('AI 가 고칠 수 있는 칸이 없어요', true);
         b.disabled = true;
         b.textContent = `🩺 ${targets.length}칸을 고치는 중…`;
         for (const rid of targets) {
@@ -5470,22 +5525,24 @@ $('#btnExport').addEventListener('click', async () => {
   $('#btnExpResetDir')?.addEventListener('click', () => {
     if ($('#expOutputDir')) $('#expOutputDir').value = '';
     try { localStorage.removeItem('ide-export-dir'); } catch {}
+    showModeNow();
   });
   $('#btnExpPickDir')?.addEventListener('click', async (ev) => {
     const b = ev.currentTarget;
     b.disabled = true;
-    b.textContent = '선택 중…';
+    b.textContent = '고르는 중…';
     try {
       const r = await api('POST', '/api/export/pick-folder', { initial: ($('#expOutputDir')?.value || '').trim() });
       if (r.path && $('#expOutputDir')) {
         $('#expOutputDir').value = r.path;
         try { localStorage.setItem('ide-export-dir', r.path); } catch {}
+        showModeNow();
       }
     } catch (e) {
       toast(e.message, true);
     }
     b.disabled = false;
-    b.textContent = '📁 폴더 찾아보기';
+    b.textContent = '📁 폴더 고르기';
   });
 
   $('#btnExportNow')?.addEventListener('click', async (ev) => {
@@ -5504,11 +5561,11 @@ $('#btnExport').addEventListener('click', async () => {
     try {
       const r = await api('POST', '/api/export', { mode, offline, outputDir, fileName });
       const sizeText = r.bytes >= 1024 * 1024 ? `${(r.bytes / 1024 / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(r.bytes / 1024))} KB`;
-      const failed = r.report?.failed?.length ? ` · ⚠ 못 받은 리소스 ${r.report.failed.length}개` : '';
+      const failed = r.report?.failed?.length ? ` · ⚠ 인터넷에서 못 받은 것 ${r.report.failed.length}개` : '';
       const doneBox = $('#expDoneBox');
       if (doneBox) {
         if (r.mode === 'electron') {
-          doneBox.innerHTML = `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))">
+          doneBox.innerHTML = `<div class="wf-fold exp-done" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))">
             <b class="ok">✅ 윈도우 프로그램 폴더를 만들었어요 (앱 크기 ${sizeText}${r.report ? `, 함께 넣은 글꼴·부품 ${r.report.downloaded.length}개` : ''}${failed})</b>
             <div class="mono muted small-note" style="margin:4px 0 6px;word-break:break-all">${esc(r.path)}</div>
             <p class="muted small-note" style="margin:0 0 8px">폴더 안의 <b>실행하기.bat</b> 을 두 번 누르면 열려요. 파일 하나(.exe)로 만들려면 아래 단추를 눌러 주세요.</p>
@@ -5547,7 +5604,7 @@ $('#btnExport').addEventListener('click', async () => {
             eb.textContent = '🔨 .exe 다시 만들기';
           });
         } else {
-          doneBox.innerHTML = `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))">
+          doneBox.innerHTML = `<div class="wf-fold exp-done" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line))">
             <b class="ok">✅ 파일을 만들었어요 (${sizeText}${r.report ? `, 함께 넣은 글꼴·부품 ${r.report.downloaded.length}개` : ''}${failed})</b>
             ${WEB ? '' : `<div class="mono muted small-note" style="margin:4px 0 8px;word-break:break-all">${esc(r.path)}</div>`}
             ${outputDir ? '' : `<p class="muted small-note" style="margin:0 0 6px">⬇ 이 기기의 <b>내려받기 폴더</b>에${WEB ? '' : '도'} 받아 두었어요.</p>`}
@@ -5566,6 +5623,8 @@ $('#btnExport').addEventListener('click', async () => {
           dl?.addEventListener('click', () => setTimeout(() => $('#dlgOk')?.focus(), 0));
         }
       }
+      // 결과는 창 맨 위에 있다 → 굴리지 않아도 보이게 맨 위로
+      if ($('#dlgContent')) $('#dlgContent').scrollTop = 0;
       setTimeout(() => $('#dlgOk')?.focus(), 0);
       toast(`파일을 만들었어요 (${sizeText}): ${r.file}`);
     } catch (e) {
@@ -6695,30 +6754,24 @@ function compactedToast(pr) {
   const n = String(pr?.id || '').replace(/\D+/g, '');
   return `📦 대화가 길어져 앞부분을 "지난 대화 묶음${n ? ` ${n}` : ''}"으로 줄여 두었어요. 대화칸 위에서 펼쳐 볼 수 있어요`;
 }
-// 선생님이 읽는 줄에서 칸 ID·코드 낱말을 칸 이름·쉬운 말로 (계획 요약·지난 대화 묶음)
-function easyLine(text) {
-  let t = stripCodeTokens(String(text || ''));
-  // 칸 ID → 칸 이름 (긴 ID 부터 바꿔 겹치지 않게)
-  const ids = flatten(state.layout || { regions: [] }).map((e) => e.region).filter((r) => r.id && r.title && r.id.length > 2).sort((a, b) => b.id.length - a.id.length);
-  for (const r of ids) t = t.replace(new RegExp(`(^|[^\\w-])${r.id.replace(/[-]/g, '\\-')}(?![\\w-])`, 'g'), `$1"${r.title}"`);
-  return t
-    .replace(/`([^`]*)`/g, '$1')
-    .replace(/<[^>]*>/g, '')
-    .replace(/\bapp\.[\w.]+(?:\([^)]*\))?/g, '')
-    .replace(/\bdata-[a-z-]+(?:=\S+)?/g, '')
-    .replace(/\b(?:view\.html|style\.css|script\.js)\b/g, '')
-    .replace(/\s+([,.·)])/g, '$1').replace(/\(\s*\)/g, '').replace(/\s{2,}/g, ' ').trim();
+// 선생님이 읽는 줄에서 칸 ID·코드 낱말을 칸 이름·쉬운 말로 (계획 카드·요약·결정 메모·지난 대화 묶음).
+// 낱말을 뺀 자리에 남는 조사·빈 괄호까지 정리한다 (public/easy-words.js 의 plainLine — "① 의 가로축", "표()를" 같은 빈 글이 남지 않게)
+const PLAIN_APIS = Object.fromEntries(SKILLS.flatMap((sk) => (SKILL_NAMESPACES[sk.id] || [sk.id]).map((ns) => [ns, sk.title])));
+const plainNames = () => flatten(state.layout || { regions: [] }).map((e) => [e.region.id, e.region.title]).filter(([id, title]) => id && title);
+// ids: true 면 fit-chart 같은 이음표 낱말(이벤트·저장 이름)도 뺀다 — 칸 AI 에게 가는 지시 글에 쓴다
+function easyLine(text, { ids = false } = {}) {
+  return plainLine(text, { names: plainNames(), apis: PLAIN_APIS, ids });
 }
 
 // 계획 카드에 보일 결정 메모 바꾸기 (앞으로도 지킬 것 · 바뀐 요청과 맞지 않는 옛 규칙)
 const easyMemo = (l) => {
-  const t = String(l || '').replace(/^\[[^\]]+\]\s*/, '').replace(/`[^`]*`|\bapp\.[\w.]+(?:\([^)]*\))?|\bfit\s+'[^']*'|'[a-z]+'/g, '').replace(/\s+([,.·)])/g, '$1').replace(/\s+/g, ' ').trim();
+  const t = easyLine(String(l || '').replace(/^\[[^\]]+\]\s*/, ''));
   return t.length > 60 ? `${t.slice(0, 58)}…` : t;
 };
 function planMemoLines(pl) {
   const m = pl?.memo;
   return [
-    ...(m?.add?.length ? [`📌 실행하면 앞으로도 지킬 것으로 기억해요: ${m.add.join(' / ')}`] : []),
+    ...(m?.add?.length ? [`📌 실행하면 앞으로도 지킬 것으로 기억해요: ${m.add.map((l) => easyLine(l)).filter(Boolean).join(' / ')}`] : []),
     ...(m?.drop?.length ? [`🗑 이번 요청과 맞지 않는 옛 규칙 ${m.drop.length}가지를 빼요: ${m.drop.map(easyMemo).join(' / ')}`] : []),
     ...(pl?.appAbout ? [`📝 앱의 주제가 바뀌어요. 실행하면 앱 설명과 요청서도 새 주제로 다시 써요: ${easyMemo(pl.appAbout)}`] : []),
   ];
@@ -6732,7 +6785,7 @@ async function applyPlanMemo(pl) {
     const r = await api('POST', '/api/project/decisions/add', { lines: m.add || [], drop: m.drop || [] });
     if (r?.decisions != null) proj.decisions = r.decisions;
     const bits = [];
-    if (r?.added) bits.push(`📌 앞으로도 지킬 것으로 기억했어요: ${(m.add || []).join(' / ')}`);
+    if (r?.added) bits.push(`📌 앞으로도 지킬 것으로 기억했어요: ${(m.add || []).map((l) => easyLine(l)).filter(Boolean).join(' / ')}`);
     if (r?.dropped) bits.push(`🗑 이번 요청과 맞지 않는 옛 규칙 ${r.dropped}가지를 뺐어요`);
     if (bits.length) pushLiveActivity('ok', bits.join('\n'), { session: 'integrated' });
   } catch { /* 메모를 못 바꿔도 고치기는 계속 */ }
@@ -6881,7 +6934,9 @@ async function moduleOffWithCleanup(moduleId, prompt, targets) {
 async function offerModuleOff(moduleId, title, used) {
   const names = used.map((id) => `"${region(id)?.title || id}"`).join(', ');
   const ok = await confirmBox(`${title} 기능을 쓰는 칸이 ${used.length}곳 있어요: ${names}\n\n끄기만 하면 그 칸에 오류 글이 보일 수 있어요. 기능을 끄면서 그 칸에서도 함께 지울까요? (AI 가 칸마다 고쳐요. ↩ 되돌리기로 돌아올 수 있어요)`, '함께 지우고 끄기');
-  if (ok) await moduleOffWithCleanup(moduleId, '', used);
+  if (!ok) return; // 취소: 🧩 기능 창이 그대로 남음 (확인 창은 그 위에 뜸)
+  if ($('#dlg')?.open) $('#dlg').close(); // 고치는 동안 기능 창이 진행 글을 가리지 않게
+  await moduleOffWithCleanup(moduleId, '', used);
 }
 
 // 🧩 스킬 창에서 화면에 보이는 기능을 켰을 때: 켜기만 하면 앱에 아무것도 안 생기므로 어느 칸에 넣을지 바로 묻는다
@@ -7057,7 +7112,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const forceMode = overrideMode || previewPromptMode;
   // 승인을 기다리는 계획이 있는데 새 말을 치면 그 계획이 조용히 사라지던 것: 먼저 실행할지 묻는다
   if (!overrideText && forceMode !== 'question' && proj.plan?.uid && !proj.plan.ran && (proj.plan.steps?.length || proj.plan.newRegions?.length)) {
-    const run = await confirmBox(`아직 실행하지 않은 계획이 있어요:\n“${String(proj.plan.summary || proj.plan.request || '').replace(/<[^>]*>|`[^`]*`|\b[a-z]+(?:-[a-z0-9]+)+\b|\bdata-[a-z-]+(?:=\S+)?/gi, '').replace(/\s+/g, ' ').trim().slice(0, 80)}”\n\n이 계획을 먼저 실행할까요?\n(취소를 누르면 이 계획은 버리고 새 요청만 보냅니다)`, '✅ 먼저 실행하기');
+    const run = await confirmBox(`아직 실행하지 않은 계획이 있어요:\n“${easyLine(String(proj.plan.summary || proj.plan.request || ''), { ids: true }).slice(0, 80)}”\n\n이 계획을 먼저 실행할까요?\n(취소를 누르면 이 계획은 버리고 새 요청만 보냅니다)`, '✅ 먼저 실행하기');
     if (run) {
       await startPlanRun('⚡ 기다리던 계획을 먼저 실행합니다…');
     } else {
@@ -7164,9 +7219,10 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const cleanDesc = (st) => {
         // 칸 ID 는 먼저 칸 이름으로 바꾼다 (지우기만 하면 "계산은 가 함"처럼 빈자리가 남았다)
         // 지시 글 첫 줄이 늘 붙는 당부("이벤트·공유 상태·저장 키 이름(…)은 그대로")라 무엇을 고치는지 안 보였다 → 요점만 (public/easy-words.js)
-        const raw = easyLine(stepGist(String(st.why || st.summary || st.prompt || '')));
-        // 칸 AI 에게 가는 지시에는 코드 낱말(<button data-go=…>, screenAudience, app.xxx, 칸 ID)이 섞여 있다 → 화면에는 빼고 보여 준다
-        const easy = raw.replace(/^(?:script\.js|style\.css|view\.html)(?:와|과|\s|,|만|\s*수정하세요\.?)+/i, '').replace(/<[^>]*>|`[^`]*`|\bapp\.[\w.]+(?:\([^)]*\))?|\bdata-[a-z-]+(?:=\S+)?|\bscreen[A-Z]\w*\b(?:\s*[:=]?\s*['"]?\w+['"]?)?|#[a-z][\w-]*|\b[a-z]+(?:-[a-z0-9]+)+\b|\(\s*\)/g, '').replace(/\s+([,.·)])/g, '$1').replace(/\s+/g, ' ').trim();
+        // 칸 AI 에게 가는 지시에는 코드 낱말(<button data-go=…>, screenAudience, app.xxx, 칸 ID·이벤트 이름)이 섞여 있다 → 화면에는 쉬운 말로
+        // (빼기만 하면 "① 의 가로축", "표()를"처럼 빈 글이 남아서, 뒤에 붙은 조사·빈 괄호까지 정리한다 — plainLine)
+        const easy = easyLine(stepGist(String(st.why || st.summary || st.prompt || '')), { ids: true })
+          .replace(/^(?:와|과|만|,|\s)*(?:수정하세요\.?|고치세요\.?)\s*/, '');
         // 낱말 중간에서 끊지 않고 '…' 로 (예전에는 80자에서 그냥 잘려 문장이 끊겼다)
         return (easy.length > 90 ? `${easy.slice(0, 88).replace(/\s+\S*$/, '')}…` : easy) || '화면 동작·모양 다듬기';
       };

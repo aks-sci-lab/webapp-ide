@@ -4,6 +4,7 @@
 //  - 만들기 한 번의 상태: 칸 목록·칸마다 상태·소식·지난 시간·남은 시간 어림 (createBuildLive)
 // 그리는 쪽은 public/build-live-ui.js (🧭 길잡이 "만드는 중" 창 + 미리보기 안 칸 표시)
 // 2026-12-16 주인: "만드는 과정이 너무 숨겨져 있는거 같아. 중간 과정이 뒤에 백그라운드에서 표시되게 하면 기다리는동안 덜 지루할거 같아"
+import { plainLine } from './easy-words.js';
 
 // ───────────── 칸 AI 가 쓰는 글 읽기 ─────────────
 const FENCE_PART = { html: 'html', htm: 'html', xml: 'html', css: 'css', js: 'js', javascript: 'js', mjs: 'js', memo: 'memo' };
@@ -67,18 +68,9 @@ export function createStreamReader() {
 }
 
 // AI 의 설명 줄 → 사람이 읽을 한두 문장 (마크다운 표시·코드 낱말을 뺀다)
+// 낱말만 빼면 "표를 로 바꾸고 를 에 붙였어요"처럼 조사만 남아서, 뒤에 붙은 조사까지 함께 정리한다 (public/easy-words.js 의 plainLine)
 export function cleanSay(text) {
-  return String(text || '')
-    .replace(/`[^`\n]*`/g, '')
-    .replace(/\*\*|__|^#+\s*/gm, '')
-    .replace(/<[^>\n]{1,80}>/g, '')
-    .replace(/\b(?:app|root|document|window)\.[\w.]+(?:\([^)]*\))?/g, '')
-    .replace(/\b[a-z]+(?:-[a-z0-9]+)+\b/g, '')
-    .replace(/\(\s*[,·]?\s*\)/g, '')
-    .replace(/\s+([,.·)])/g, '$1')
-    .replace(/\s{2,}/g, ' ')
-    .trim()
-    .slice(0, 220);
+  return plainLine(String(text || '').replace(/\*\*|__|^#+\s*/gm, '')).slice(0, 220);
 }
 
 // ───────────── 계획·점검 AI 가 쓰는 JSON 조각에서 이름 뽑기 ─────────────

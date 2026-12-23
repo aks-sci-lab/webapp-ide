@@ -5,7 +5,8 @@
 //   이 파일은 "끌어 옮기기"만 맡습니다: 제목 줄(손잡이)을 누른 채 끌면 창이 따라오고,
 //   제목 줄을 두 번 누르면(두 번 탭) 가운데로 돌아갑니다. 제목 줄 안의 단추·입력칸에서는 끌지 않습니다.
 // - 옮긴 거리는 CSS translate 속성 하나로만 더합니다 → 창이 쓰는 transform(열기·닫기 움직임)과 섞이지 않습니다.
-// - 창이 화면 밖으로 사라지지 않게: 창 윗부분 44px(제목 줄)은 늘 화면 안에, 옆으로는 96px 이 남게.
+// - 창이 화면 밖으로 나가지 않게: 화면보다 작은 창은 통째로 화면 안에서만 움직입니다 (단추가 화면 밖으로 사라지지 않게).
+//   화면보다 큰 창만 윗부분 44px(제목 줄)은 늘 화면 안에, 옆으로는 96px 이 남게.
 // - <dialog> 는 닫으면 옮긴 자리를 잊고 다음에 다시 가운데 뜹니다. 다른 창은 열 때 recenter() 를 부르세요.
 // - 만든 앱에도 같은 코드가 들어갑니다 (MOVABLE_RUNTIME → lib/build.js). 그래서 movable·modalDialogOf 는
 //   바깥 이름을 쓰지 않는 함수 하나로 두고(toString 으로 옮겨 넣음), 옛 태블릿을 위해 ?. ?? 를 쓰지 않습니다.
@@ -82,9 +83,14 @@ export function movable(host, handle, opts) {
     return { left: r.left - c.x, top: r.top - c.y, right: r.right - c.x, w: r.width, h: r.height };
   }
   // 화면 안에 남을 만큼만 (keep: 지금 자리는 늘 허용 → 누르자마자 튀지 않게)
+  // 창이 화면보다 작으면 통째로 화면 안에 둡니다 — 아래로 끌어도 [닫기]·[만들기] 단추가 화면 밖으로 사라지지 않게
+  // (초보 선생님 흐름 검증 2026-12-22: 💾 창을 아래로 끌면 아랫부분 단추가 화면 밖으로 나갔음).
+  // 화면보다 큰 쪽만 예전처럼: 제목 줄 44px 은 늘 화면 안에, 옆으로는 96px 이 남게.
   function fit(b, x, y, keep) {
     var v = size();
     var minX = 96 - b.right, maxX = v.w - 96 - b.left, minY = -b.top, maxY = v.h - 44 - b.top;
+    if (b.w <= v.w) { minX = -b.left; maxX = v.w - b.w - b.left; }
+    if (b.h <= v.h) { maxY = v.h - b.h - b.top; }
     if (keep) { minX = Math.min(minX, keep.x); maxX = Math.max(maxX, keep.x); minY = Math.min(minY, keep.y); maxY = Math.max(maxY, keep.y); }
     return { x: Math.min(maxX, Math.max(minX, x)), y: Math.min(maxY, Math.max(minY, y)) };
   }

@@ -160,8 +160,10 @@ async function wipeNow() {
   const msg = host
     ? '연수를 지금 끝내고 연수 정보를 모두 지울까요?\n강사 API 열쇠 · 연수자 이름과 사용 기록 · 한도 · 안내 글 · 날짜가 지워지고 되돌릴 수 없어요.'
     : '이 컴퓨터의 연수 정보(강사 주소 · 코드 · 이름)를 지울까요?';
-  if (!(await confirmBox(msg, '네, 모두 지우기'))) return openTraining();
+  // 확인 창은 연수 창 위에 하나 더 뜬다 → 취소하면 연수 창이 그대로, 지우면 연수 창도 닫는다
+  if (!(await confirmBox(msg, '네, 모두 지우기'))) return;
   await api('DELETE', '/api/training');
+  if ($('#dlg')?.open) $('#dlg').close();
   toast('연수 정보를 모두 지웠어요');
   refreshTrainingPill();
 }

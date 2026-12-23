@@ -49,6 +49,75 @@ export function stripCodeTokens(text) {
     .replace(/^(?:으로|로|을|를|은|는)\s+/, '');
 }
 
+// ── 선생님이 읽는 줄 한 줄 다듬기 (계획 카드·결정 메모·고친 결과) ──
+// 코드 낱말을 빼되, 뺀 자리에 붙어 있던 조사·빈 따옴표·빈 괄호까지 함께 정리합니다.
+// 예전에는 낱말만 지워 "① 의 가로축 이름", "그래프는 에 (비례…", "표()를", "(공유 상태 '', …)" 처럼 구멍이 남았고,
+// 지우지 않은 곳에는 "app.lab.chart 에 fit 'prop'" 이 그대로 보였습니다 (초보 선생님 흐름 검증 2026-12-22).
+//   names: [[칸 ID, 칸 이름], …] — 아는 이름은 지우지 않고 "칸 이름"으로 바꿈
+//   apis: { lab: '실험 그래프', … } — app.lab.chart(…) → "실험 그래프 기능"
+//   ids: false 면 fit-chart 같은 이음표 낱말은 그대로 둠 (요약 글처럼 보통 낱말이 섞인 줄)
+const PARTICLE = '(?:에서|에게|으로|이면|이고|의|에|를|을|은|는|이|가|와|과|로|도|만|인)';
+const AFTER = `(?:\\s*${PARTICLE}(?=[\\s,.·)\\]]|$))?`;
+// 혼자 떨어져 있으면 빈자리로 보는 조사 ("이 칸"·"가"·"도"·"만"처럼 낱말로도 쓰는 것은 뺌)
+const LONE = '(?:에서|에게|으로|의|에|를|을|은|는|와|과|로)';
+// 바꿔 넣은 이름 뒤의 조사는 그 이름의 받침에 맞게 다시 고른다 ("타이머 기능" + 로 → "타이머 기능으로")
+const JOSA_PAIR = { 을: '을/를', 를: '을/를', 은: '은/는', 는: '은/는', 이: '이/가', 가: '이/가', 와: '과/와', 과: '과/와', 로: '으로/로', 으로: '으로/로' };
+const CODE_WORDS = [
+  '\\b(?:app|root|document|window)\\.[\\w.]+(?:\\([^)\\n]*\\))?', // app.lab.chart(…) · document.querySelector(…)
+  '\\bdata-[a-z-]+(?:=\\S+)?', // data-go="x"
+  '\\bscreen[A-Z]\\w*\\b(?:\\s*[:=]?\\s*[\'"]?\\w+[\'"]?)?', // screenAudience: 'teacher'
+  '[#.][a-z][\\w-]*(?![\\w가-힣])', // #data-table · .btn-primary
+  '\\b(?:view\\.html|style\\.css|script\\.js)\\b',
+  '\\b[a-z][A-Za-z]*\\s*[:=]?\\s*\'[a-z][\\w-]*\'', // fit 'prop' · mode: 'exp'
+  '\'[a-z][\\w-]{2,}\'', // 'prop'
+];
+const KEBAB = '\\b[a-z]+(?:-[a-z0-9]+)+\\b'; // fit-chart (칸 ID·이벤트 이름)
+const reEsc = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export function plainLine(text, { names = [], apis = {}, ids = true } = {}) {
+  let t = String(text || '');
+  const marks = []; // 바꿔 넣은 이름 (뒤의 정리 규칙이 건드리지 않게 자리표로 둠)
+  const mark = (word) => { marks.push(word); return `\u0001${marks.length - 1}\u0002`; };
+  // ① 아는 이름은 쉬운 이름으로: 칸 ID → "칸 이름" (긴 ID 부터 — 겹치지 않게. #data-table 같은 선택자는 아래에서 뺌)
+  const known = names.filter(([id, title]) => id && title && String(id).length > 2).sort((a, b) => String(b[0]).length - String(a[0]).length);
+  for (const [id, title] of known) {
+    t = t.replace(new RegExp(`(^|[^\\w#.\`-])\`?${reEsc(id)}(?![\\w-])\`?|\`${reEsc(id)}\``, 'g'), (m, pre) => `${pre || ''}${mark(`"${title}"`)}`);
+  }
+  // 누가 보는 화면인지 적은 코드 말 → 선생님 · 학생
+  t = t.replace(/`?\bscreenAudience\b`?\s*(?:[:=]+|가|이|는|은)?\s*['"`]?(teacher|student)['"`]?(?:\s*인(?=\s))?/g, (m, who) => (who === 'teacher' ? '선생님' : '학생'));
+  // app.lab.chart(…) → 실험 그래프 기능
+  t = t.replace(/`?\bapp\.([a-z]\w*)(?:\.[\w.]+)?(?:\([^)\n]*\))?`?/g, (m, ns) => (apis[ns] ? mark(`${apis[ns]} 기능`) : m));
+  // ② `…` 안: 한글이 있으면 화면에 보이는 글이므로 작은따옴표로, 아주 짧으면(x · R²) 기호이므로 그대로, 그 밖의 코드는 뒤에 붙은 조사와 함께 뺀다
+  t = t.replace(new RegExp(`\`([^\`\\n]*)\`(${AFTER})`, 'g'), (m, inner, after) => {
+    const x = inner.trim();
+    if (/\u0001/.test(x)) return x + after;
+    if (/[가-힣]/.test(x)) return mark(`'${x}'`) + after;
+    return x.length <= 3 ? x + after : '';
+  });
+  // ③ 남은 코드 낱말도 뒤에 붙은 조사와 함께. 꾸밈 표시(<b>표</b>를)는 표시만 뺀다 — 뒤의 조사는 앞 낱말의 것
+  t = t.replace(/<\/?[a-z][a-z0-9]*>/gi, '').replace(new RegExp(`<[^>\\n]{1,200}>${AFTER}`, 'g'), '');
+  t = t.replace(new RegExp(`(?:${[...CODE_WORDS, ...(ids ? [KEBAB] : [])].join('|')})${AFTER}`, 'g'), '');
+  t = stripCodeTokens(t);
+  // ④ 빈자리 정리: 빈 따옴표 · 빈 괄호 · 겹친 쉼표 · 혼자 남은 조사
+  t = t
+    .replace(new RegExp(`(?:''|""|‘\\s*’|“\\s*”)${AFTER}`, 'g'), '')
+    .replace(/\(\s*(?:[,·]\s*)*(?:…|\.\.\.)?\s*\)/g, '')
+    .replace(/\(\s*[,·]\s*/g, '(')
+    .replace(/(?:\s*[,·]\s*){2,}/g, ', ')
+    .replace(/\s*[,·]\s*(?:…|\.\.\.)\s*\)/g, ')')
+    .replace(/\s*[,·]\s*\)/g, ')')
+    .replace(new RegExp(`(^|[(①-⑳]\\s*|\\d[.)]\\s+|[-•]\\s+|[가-힣]\\s+)${LONE}(?=\\s|$)`, 'g'), '$1')
+    .replace(/\s+([,.·)])/g, '$1')
+    .replace(/([(])\s+/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  // 이름 뒤에 띄어 쓴 조사는 붙이고, 받침에 맞게 다시 고른다 ("실험 그래프 기능 에" → "…기능에", "타이머 기능 로" → "…기능으로")
+  t = t.replace(new RegExp(`\u0001(\\d+)\u0002\\s*(${PARTICLE})(?=[\\s,.·)\\]]|$)`, 'g'), (m, i, p) => {
+    const word = marks[Number(i)] || '';
+    return JOSA_PAIR[p] ? josa(word, JOSA_PAIR[p]) : word + p;
+  });
+  return t.replace(/\u0001(\d+)\u0002/g, (m, i) => marks[Number(i)] || '').replace(/\s{2,}/g, ' ').trim();
+}
+
 // 받침에 맞는 조사 붙이기: josa('그래프', '을/를') → '그래프를', josa('"관찰 기록"', '은/는') → '"관찰 기록"은'.
 // 쌍은 "받침 있을 때/없을 때" 차례: '을/를' '이/가' '은/는' '과/와' '으로/로'('ㄹ' 받침도 '로').
 // 끝의 따옴표·괄호는 건너뛰고 그 앞 글자를 봅니다. 숫자는 읽는 소리(1 일, 2 이 …), 영어는 끝 글자 이름(L 엘, M 엠, N 엔, R 알)으로.

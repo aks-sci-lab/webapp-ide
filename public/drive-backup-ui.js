@@ -150,7 +150,7 @@ async function onRestore(id) {
     const r = await api('POST', '/api/projects/restore', { backup: data });
     const restored = r.restored || [];
     toast(`📂 앱 ${restored.length}개를 불러왔어요: ${restored.map((x) => x.title || x.name).join(', ')}`);
-    setStatus(`📂 앱 ${restored.length}개를 불러왔어요. 🗂 프로젝트 목록에서 열 수 있어요.`, 'ok');
+    setStatus(`📂 앱 ${restored.length}개를 불러왔어요. 🗂 모든 앱 보기에서 열 수 있어요.`, 'ok');
     busy = false;
     render();
     await opts.after?.(restored);

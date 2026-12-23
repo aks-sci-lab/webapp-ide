@@ -54,7 +54,7 @@ import { apiRequestAllowed } from './lib/access.js';
 import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, STOP_HEADER, STOP_ID_RE, projectMismatch, encodeProjectName } from './public/project-guard.js';
 import { createTraining } from './lib/training.js'; // [연수 모드] 연수 뒤 지울 줄
 import { Updater } from './lib/updater.js';
-import { makeBackup, restoreApps, backupFileName } from './lib/backup.js';
+import { makeBackup, restoreApps, backupFileName, uniqueAppName } from './lib/backup.js';
 import { createAiActivity } from './lib/ai-activity.js';
 import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
@@ -983,13 +983,15 @@ async function copyProjectDir(src, dst, rel = '') {
 
 app.post('/api/projects/clone', wrap(async (req, res) => {
   const newName = String(req.body.newName || '').trim();
-  if (!newName) throw new Error('복제할 프로젝트 이름을 입력하세요');
-  if ((await listProjects()).includes(newName)) throw new Error('이미 같은 이름의 프로젝트가 있습니다');
+  // title: 앱 맨 위 제목 (폴더 이름에 못 쓰는 기호가 든 이름도 제목으로는 그대로). 없으면 폴더 이름과 같게
+  const title = String(req.body.title || '').trim().slice(0, 60) || newName;
+  if (!newName) throw new Error('복사본 이름을 적어 주세요');
+  if ((await listProjects()).some((n) => n.toLowerCase() === newName.toLowerCase())) throw new Error('같은 이름의 앱이 이미 있어요. 다른 이름을 적어 주세요');
   const dest = projectPath(newName);
   await copyProjectDir(project.root, dest);
   await openProject(newName);
   const layout = await project.getLayout();
-  layout.name = newName;
+  layout.name = title;
   await project.saveLayout(layout);
   logger.event('project-clone', { to: newName });
   res.json({ ok: true, name: newName });
@@ -1018,7 +1020,7 @@ app.post('/api/projects/reset', wrap(async (req, res) => {
 app.delete('/api/projects/:name', wrap(async (req, res) => {
   const name = String(req.params.name || '').trim();
   const list = await listProjects();
-  if (!list.includes(name)) throw new Error('없는 프로젝트입니다');
+  if (!list.includes(name)) throw new Error('없는 앱이에요');
   const trashDir = path.join(PROJECTS_DIR, '.trash');
   await fs.mkdir(trashDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -1031,6 +1033,45 @@ app.delete('/api/projects/:name', wrap(async (req, res) => {
     await openProject(rest[0] || 'my-app');
   }
   res.json({ ok: true, current: path.basename(project.root) });
+}));
+
+// ── 🗑 지운 앱 보기·되살리기 (🗂 모든 앱 보기 창 아래) ──
+// 지운 앱은 projects/.trash/<이름>-<지운 때> 폴더에 그대로 있습니다. 예전에는 "휴지통으로 옮겨 둔다"고만 하고
+// 되살리는 화면이 없었습니다 (초보 선생님 흐름 검증 2026-12-22). 지금 열린 앱은 읽지도 고치지도 않습니다
+// → 창 지킴이가 막지 않는 주소 (public/project-guard.js 의 FREE_ROUTES).
+const TRASH_ID_RE = /^([\p{L}\p{N}][\p{L}\p{N} ·_-]{0,59})-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/u;
+async function listTrash() {
+  const dir = path.join(PROJECTS_DIR, '.trash');
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const out = [];
+  for (const e of entries) {
+    const m = e.isDirectory() ? TRASH_ID_RE.exec(e.name) : null;
+    if (!m) continue;
+    let title = m[1];
+    let regionsCount = 0;
+    try {
+      const layout = JSON.parse(await fs.readFile(path.join(dir, e.name, 'layout.json'), 'utf8'));
+      title = String(layout.name || '').trim() || m[1];
+      regionsCount = flatten(layout).filter((x) => !x.region.regions?.length).length;
+    } catch { /* 배치 파일을 못 읽어도 이름만으로 보여 준다 */ }
+    out.push({ id: e.name, name: m[1], title, regionsCount, deletedAt: `${m[2]}T${m[3]}:${m[4]}:${m[5]}.${m[6]}Z` });
+  }
+  return out.sort((a, b) => (a.deletedAt < b.deletedAt ? 1 : a.deletedAt > b.deletedAt ? -1 : 0));
+}
+app.get('/api/projects/trash', wrap(async (req, res) => {
+  res.json({ list: await listTrash() });
+}));
+app.post('/api/projects/trash/restore', wrap(async (req, res) => {
+  const id = String(req.body?.id || '');
+  const item = TRASH_ID_RE.test(id) ? (await listTrash()).find((x) => x.id === id) : null;
+  if (!item) throw new Error('지운 앱 목록에 없는 앱이에요. 목록을 다시 열어 주세요');
+  // 그 사이 같은 이름의 앱을 새로 만들었으면 숫자를 붙여 살린다 (덮어쓰지 않음)
+  const taken = await listProjects();
+  let name = uniqueAppName(item.name, taken);
+  while (await fs.stat(path.join(PROJECTS_DIR, name)).then(() => true, () => false)) { taken.push(name); name = uniqueAppName(item.name, taken); }
+  await fs.rename(path.join(PROJECTS_DIR, '.trash', id), projectPath(name));
+  logger.event('project-untrash', { name });
+  res.json({ ok: true, name, title: item.title });
 }));
 
 // ── 📦 앱을 파일 하나로 저장(백업)·불러오기 (lib/backup.js) ──

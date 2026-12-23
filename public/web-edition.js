@@ -573,9 +573,9 @@ function startEngine(engineUrl) {
 function onNotice(m) {
   if (m.kind === 'unsaved') { unsaved = Boolean(m.on); return; }
   if (m.kind === 'no-storage') {
-    sheet('weNoStorage', '⚠ 이 브라우저에서는 저장 공간을 쓸 수 없어서, 창을 닫으면 만든 것이 사라져요. 사생활 보호(시크릿) 창이면 보통 창으로 열어 주세요. 쓰는 동안에는 🗂 앱 목록의 <b>💾 모두 파일로 저장</b>으로 남겨 두세요.', [{ label: '알겠어요' }]);
+    sheet('weNoStorage', '⚠ 이 브라우저에서는 저장 공간을 쓸 수 없어서, 창을 닫으면 만든 것이 사라져요. 사생활 보호(시크릿) 창이면 보통 창으로 열어 주세요. 쓰는 동안에는 🗂 모든 앱 보기의 <b>💾 모두 파일로 저장</b>으로 남겨 두세요.', [{ label: '알겠어요' }]);
   } else if (m.kind === 'save-failed') {
-    sheet('weSaveFail', '⚠ 이 브라우저 저장 공간에 쓰지 못했어요 (가득 찼을 수 있어요). 🗂 앱 목록의 <b>💾 모두 파일로 저장</b>으로 먼저 남겨 두고, 쓰지 않는 앱을 지워 주세요.', [{ label: '알겠어요' }]);
+    sheet('weSaveFail', '⚠ 이 브라우저 저장 공간에 쓰지 못했어요 (가득 찼을 수 있어요). 🗂 모든 앱 보기의 <b>💾 모두 파일로 저장</b>으로 먼저 남겨 두고, 쓰지 않는 앱을 지워 주세요.', [{ label: '알겠어요' }]);
   } else if (m.kind === 'engine-error') {
     console.warn('[웹판 엔진]', m.message);
   }
