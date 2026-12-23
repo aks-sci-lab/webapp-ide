@@ -5087,6 +5087,7 @@ async function renderProjects() {
 $('#btnProjectHub')?.addEventListener('click', async () => {
   let data = await api('GET', '/api/projects');
   let query = '';
+  let fresh = []; // 방금 파일에서 불러온 앱 (🆕 표시 · 목록 맨 앞)
   const pending = dialog(`🗂 프로젝트 목록 (${data.list.length}개)`, `<div id="hubBody"></div>`, '닫기');
   $('#dlg').classList.add('wide');
 
@@ -5094,7 +5095,7 @@ $('#btnProjectHub')?.addEventListener('click', async () => {
     const box = $('#hubBody');
     if (!box) return;
     const details = data.details?.length ? data.details : (data.list || []).map((name) => ({ name, title: name, regionsCount: 0, grid: { cols: 12, rows: 12 }, regions: [], workflowStep: 1 }));
-    box.innerHTML = renderProjectHub({ current: data.current, details, query, esc, top: backupBarHtml() });
+    box.innerHTML = renderProjectHub({ current: data.current, details, query, esc, top: backupBarHtml(), fresh });
   };
 
   $('#hubBody').addEventListener('input', (ev) => {
@@ -5111,7 +5112,15 @@ $('#btnProjectHub')?.addEventListener('click', async () => {
     const b = ev.target.closest('button');
     if (!b) return;
     // 📦 파일로 저장·불러오기 (public/backup-ui.js)
-    if (await handleHubBackupClick(b, { after: async () => { data = await api('GET', '/api/projects'); $('#dlgTitle').textContent = `🗂 프로젝트 목록 (${data.list.length}개)`; draw(); renderProjects(); } })) return;
+    if (await handleHubBackupClick(b, { after: async (restored) => {
+      data = await api('GET', '/api/projects');
+      $('#dlgTitle').textContent = `🗂 프로젝트 목록 (${data.list.length}개)`;
+      fresh = (restored || []).map((x) => x.name);
+      query = ''; // 찾기 글 때문에 불러온 앱이 가려지지 않게
+      draw();
+      $('#hubBody .proj-card.fresh')?.scrollIntoView({ block: 'nearest' });
+      renderProjects();
+    } })) return;
     if (b.id === 'hubNewProj') {
       $('#dlg').close();
       return $('#btnNewProject')?.click();

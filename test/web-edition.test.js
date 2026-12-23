@@ -266,8 +266,13 @@ test('웹 버전 엔진: 서버 코드가 일꾼 안에서 돌아 앱·칸·미�
     const restored = await eng.request('POST', '/api/projects/restore', json({ backup: backup.json }));
     assert.equal(restored.status, 200, restored.text);
     assert.deepEqual(restored.json.restored.map((r) => r.name), ['웹 시험앱 2']);
+    // 모두 저장: 아직 아무것도 만들지 않은 빈 기본 앱(my-app)은 넣지 않는다 (불러오는 쪽에 빈 앱이 늘던 것)
     const all = await eng.request('GET', '/api/backup');
-    assert.deepEqual(all.json.apps.map((a) => a.name).sort(), ['my-app', '웹 시험앱', '웹 시험앱 2']);
+    assert.deepEqual(all.json.apps.map((a) => a.name).sort(), ['웹 시험앱', '웹 시험앱 2']);
+    assert.equal(all.headers['x-ide-backup-apps'], '2');
+    // 같은 제목의 앱이 이미 있으니 불러온 앱은 제목에도 숫자가 붙어 목록에서 가려 볼 수 있다
+    const titles = all.json.apps.map((a) => a.title).sort();
+    assert.equal(new Set(titles).size, 2, `제목이 서로 달라요: ${titles}`);
 
     // 이 컴퓨터의 프로그램이 있어야 하는 기능은 "웹 버전에서는 아직 안 돼요" (빈 "됐어요"가 아니라)
     const agent = await eng.request('POST', '/api/agent/run', json({}));
@@ -385,10 +390,17 @@ test('웹 버전: 실제 브라우저에서 열리고, 새로 고쳐도 남고, 
     assert.ok(list.includes('브라우저 시험앱'), `새로 고친 뒤 목록: ${list}`);
     // 화면의 내려받기 링크(/api/…)도 엔진이 답한다
     const backup = await page.evaluate(async () => {
-      const res = await window.__webEdition.engineFetch('GET', '/api/backup');
+      const res = await window.__webEdition.engineFetch('GET', `/api/projects/${encodeURIComponent('브라우저 시험앱')}/backup`);
       return { status: res.status, format: (await res.json()).format };
     });
     assert.deepEqual(backup, { status: 200, format: 'webapp-ide-backup' });
+    // 아직 아무것도 만들지 않았으면 "모두 저장"은 빈 파일을 주지 않고 쉬운 말로 알린다
+    const none = await page.evaluate(async () => {
+      const res = await window.__webEdition.engineFetch('GET', '/api/backup');
+      return { ok: res.ok, error: (await res.json()).error };
+    });
+    assert.equal(none.ok, false);
+    assert.match(none.error, /아직 만든 앱이 없어요/);
     // 두 번째 탭은 "다른 탭에서 쓰고 있어요"로 기다린다 (같은 저장 공간을 둘이 동시에 고치지 않게)
     const page2 = await ctx.newPage();
     page2.on('pageerror', (e) => errors.push(e.message));

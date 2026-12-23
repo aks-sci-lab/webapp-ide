@@ -915,14 +915,20 @@ app.get('/api/projects/:name/backup', wrap(async (req, res) => {
 app.get('/api/backup', wrap(async (req, res) => {
   const names = await listProjects();
   if (!names.length) throw new Error('저장할 앱이 없어요');
-  const data = await makeBackup({ projectsDir: PROJECTS_DIR, names });
-  logger.event('project-backup', { all: true, count: names.length });
-  sendBackup(res, data, backupFileName(`웹앱제작기 앱 ${names.length}개`));
+  // 아직 아무것도 만들지 않은 빈 앱(처음 켜면 생기는 기본 앱)은 넣지 않는다 — 불러오는 쪽에 빈 앱이 하나씩 늘던 것
+  const data = await makeBackup({ projectsDir: PROJECTS_DIR, names, skipEmpty: true });
+  if (!data.apps.length) throw new Error('아직 만든 앱이 없어요. 앱을 만든 뒤에 저장해 주세요.');
+  logger.event('project-backup', { all: true, count: data.apps.length, skippedEmpty: data.skipped.length });
+  res.setHeader('X-IDE-Backup-Apps', String(data.apps.length));
+  sendBackup(res, data, backupFileName(`웹앱제작기 앱 ${data.apps.length}개`));
 }));
 app.post('/api/projects/restore', wrap(async (req, res) => {
-  const restored = await restoreApps({ projectsDir: PROJECTS_DIR, data: req.body?.backup, existing: await listProjects() });
-  logger.event('project-restore', { count: restored.length });
-  res.json({ ok: true, restored });
+  const existing = await listProjects();
+  // 같은 제목의 앱이 있으면 불러온 앱 제목에 숫자를 붙이려고 지금 있는 제목을 모은다 (읽지 못한 앱은 건너뜀)
+  const existingTitles = (await Promise.all(existing.map((n) => projectSummary(n).then((d) => d?.title || '', () => '')))).filter(Boolean);
+  const restored = await restoreApps({ projectsDir: PROJECTS_DIR, data: req.body?.backup, existing, existingTitles });
+  logger.event('project-restore', { count: restored.length, skippedEmpty: restored.skippedEmpty });
+  res.json({ ok: true, restored, skippedEmpty: restored.skippedEmpty || 0 });
 }));
 
 // ── 3대 세션 (통합 · 다중 영역별 · 검증) ──
