@@ -237,11 +237,14 @@ export function renderWorkflowPanel({ wf, regions = [], screens = [], styleKit =
   } else if (step === 6) {
     const passed = checklist.filter((f) => f.verified).length;
     const failed = checklist.filter((f) => !f.verified);
+    // 마지막 점검에서 실제로 눌러 보지 못했으면(브라우저 없음·웹 버전) "통과"가 아니라 "코드만 확인"이라고 한다
+    const codeOnly = wf.lastVerifyPressed === false;
     body = `
       <div class="wf-card">
-        <b>② 자동 점검 결과 (${passed}/${checklist.length} 통과)</b>
+        <b>② 자동 점검 결과 (${passed}/${checklist.length} ${codeOnly ? '코드만 확인' : '통과'})</b>
+        ${codeOnly ? '<p class="small-note" style="margin:4px 0">🟡 이번 점검은 글로 하는 검사(문법·이어짐·보안)만 했어요. 실제 브라우저로 단추를 눌러 보는 검사는 하지 못했어요 — 미리보기에서 직접 눌러 확인해 주세요.</p>' : ''}
         <div class="wf-kpi-row">
-          <div class="wf-kpi"><b style="color:var(--ok)">${passed}개</b><span>정상 통과</span></div>
+          <div class="wf-kpi"><b style="color:var(--ok)">${passed}개</b><span>${codeOnly ? '코드만 확인' : '정상 통과'}</span></div>
           <div class="wf-kpi"><b style="color:${failed.length ? 'var(--danger)' : 'var(--ok)'}">${failed.length}개</b><span>확인 필요</span></div>
           <div class="wf-kpi"><b>${wf.deployReady ? '가능' : '대기'}</b><span>배포 준비</span></div>
         </div>
@@ -254,7 +257,7 @@ export function renderWorkflowPanel({ wf, regions = [], screens = [], styleKit =
         ${progressBox}
         ${verifyBriefing && !wf.deployReady ? `
           <div class="wf-fold" style="border-color:color-mix(in srgb, var(--danger) 55%, var(--line));background:color-mix(in srgb, var(--danger) 5%, var(--panel))">
-            <b class="err">📋 최대 5회 자동 검증 미통과 원인 브리핑</b>
+            <b class="err">📋 자동 점검 뒤에도 남은 것 (${(verifyBriefing.reasons || []).length}가지)</b>
             <p class="small-note muted" style="margin:4px 0">${esc(verifyBriefing.summary)}</p>
             <ul class="reorg-list" style="max-height:20vh;overflow:auto">${(verifyBriefing.reasons || []).map((r) => `
               <li><span class="badge-soft">${esc(r.kind)}</span> <span>${esc(r.text)}</span></li>`).join('')}</ul>
@@ -275,14 +278,14 @@ export function renderWorkflowPanel({ wf, regions = [], screens = [], styleKit =
             <b>${esc(f.name)}</b>
             ${f.note ? `<span class="err small-note">(${esc(f.note)})</span>` : `<span class="muted">${esc(f.desc)}</span>`}
           </li>`).join('')}</ul>` : ''}
-        ${passed ? `<details class="wf-fold"><summary>✅ 통과한 기능 (${passed}개) 보기</summary>
+        ${passed ? `<details class="wf-fold"><summary>${codeOnly ? `🟡 코드만 확인한 기능 (${passed}개) 보기` : `✅ 통과한 기능 (${passed}개) 보기`}</summary>
           <ul class="reorg-list" style="margin-top:6px">${checklist.filter((f) => f.verified).map((f) => `
-            <li><span class="ok">✅</span> <span class="badge-soft">${esc(f.region)}</span> <b>${esc(f.name)}</b></li>`).join('')}</ul>
+            <li><span class="ok">${codeOnly ? '🟡' : '✅'}</span> <span class="badge-soft">${esc(f.region)}</span> <b>${esc(f.name)}</b></li>`).join('')}</ul>
         </details>` : ''}
         ${wf.deployReady ? `
           <div class="wf-fold" style="border-color:color-mix(in srgb, var(--ok) 55%, var(--line));background:color-mix(in srgb, var(--ok) 6%, var(--panel))">
-            <b class="ok">✅ 가상 AI 검증을 모두 통과했습니다! 다음 단계를 선택하세요</b>
-            <p class="small-note muted" style="margin:4px 0">지금 바로 저장·배포하거나, 새로운 가상 AI 시나리오로 한 번 더 꼼꼼히 검증할 수 있습니다.</p>
+            <b class="ok">${codeOnly ? '🟡 글로 하는 검사는 통과했어요. 다음 단계를 선택하세요' : '✅ 가상 AI 검증을 모두 통과했습니다! 다음 단계를 선택하세요'}</b>
+            <p class="small-note muted" style="margin:4px 0">${codeOnly ? '실제로 눌러 보는 검사는 하지 못했으니, 저장하기 전에 미리보기에서 주요 단추를 직접 눌러 보세요.' : '지금 바로 저장·배포하거나, 새로운 가상 AI 시나리오로 한 번 더 꼼꼼히 검증할 수 있습니다.'}</p>
             <div class="actions" style="flex-wrap:wrap;margin-top:6px">
               <button type="button" class="btn primary" data-wf-step="7">🚀 지금 바로 저장 · 배포하기</button>
               <button type="button" class="btn" id="btnWfVerifyMore" ${busy ? 'disabled' : ''}>🔍 AI 시나리오 새로 만들어 더 검증하기</button>
@@ -295,7 +298,9 @@ export function renderWorkflowPanel({ wf, regions = [], screens = [], styleKit =
       <div class="wf-card">
         <b>⑦ 완성된 웹앱 저장 및 공유</b>
         <p class="${wf.deployReady ? 'ok' : 'err'} small-note">${wf.deployReady
-          ? '✅ 모든 자동 점검을 통과했습니다. 지금 바로 저장하거나 웹에 공유할 수 있습니다!'
+          ? (wf.lastVerifyPressed === false
+            ? '🟡 글로 하는 검사는 통과했어요. 실제로 눌러 보는 검사는 하지 못했으니 미리보기에서 한 번 눌러 본 뒤 저장하세요.'
+            : '✅ 모든 자동 점검을 통과했습니다. 지금 바로 저장하거나 웹에 공유할 수 있습니다!')
           : '⚠ 아직 ⑥ 자동 점검을 통과하지 않았습니다. 점검 후 저장하는 것을 권장합니다.'}</p>
         <div class="actions" style="flex-wrap:wrap">
           <button type="button" class="btn primary" id="btnWfExportHtml">📦 웹앱 파일로 저장 (index.html)</button>

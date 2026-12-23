@@ -96,33 +96,77 @@ export function extractFailingRegions(report, knownRegionIds = [], regionFiles =
 // (2026-12-09 실험 길잡이: AI 가 고친 뒤에도 점검이 같은 말을 해서 한 영역이 같은 요청을 3~5번 받음 — 점검이 틀렸을 수도 있다)
 // 처음: 그대로 · 두 번째(그 사이 코드가 바뀜): "점검이 틀렸을 수도 있다" 는 부드러운 메모로 · 세 번째부터: 보내지 않음(dropped)
 // seen: 한 번의 점검·수정 동안 들고 다니는 Map · sigOf(rid): 그 영역 코드의 지문(바뀌었는지 보려고)
+//
+// 2026-12-23 (진짜 AI 검증: 찾은 문제 5건이 모두 점검 쪽 잘못, 그때마다 멀쩡한 칸을 다시 고침 · 주인 "고칠건 다 고쳐"):
+// - noteFixResult 로 고치기 결과를 적어 두면, AI 가 코드를 살펴보고 **그대로 둔** 문제는 다시 보내지 않는다 (kept)
+// - strict: 고쳤는데도(코드가 바뀜) 같은 문제가 그대로면 부드러운 메모로 한 번 더 보내지 않고 멈춘다 (again) — 사람에게 알리고 고르게
+export const SOFT_NOTE = '(참고 — 같은 자동 점검 결과가 고친 뒤에도 다시 나왔습니다. 점검이 틀렸을 수도 있으니 코드에서 정말 그런지 확인될 때만 고치고, 이미 맞게 되어 있으면 코드는 그대로 두고 설명에 이유를 한 줄로 적으세요) ';
 export function codeSig(files) {
   const t = `${files?.html || ''}\u0000${files?.css || ''}\u0000${files?.js || ''}`;
   let h = 7;
   for (let i = 0; i < t.length; i++) h = (Math.imul(h, 31) + t.charCodeAt(i)) | 0;
   return `${t.length}:${h}`;
 }
-export function softenRepeatedFindings(failing, seen, sigOf = () => '') {
+// 같은 문제인지 알아보는 열쇠. 고친 뒤 글이 조금 달라져도 같은 문제로 본다:
+// 써 보는 순서 실패는 "어느 순서의 어느 단계"까지만(뒤의 까닭 글에는 그때 화면 글이 섞임), 화면 크기 문제는 숫자(몇 px)를 뺀다
+export function findingKey(rid, msg) {
+  let t = String(msg).replace(/\s+/g, ' ').trim();
+  if (t.startsWith(SOFT_NOTE)) t = t.slice(SOFT_NOTE.length);
+  const m = /^동작 테스트 "[\s\S]*?" 실패: [a-zA-Z]+\([^)]*\)/.exec(t);
+  if (m) t = m[0];
+  else if (/^화면 크기 /.test(t)) t = t.replace(/\d+(\.\d+)?/g, '#');
+  return `${rid}\u0000${t}`;
+}
+// 고치기 결과를 적어 둔다. result: generateRegion 이 돌려준 { ok, same } (same = AI 가 코드를 그대로 돌려줌)
+export function noteFixResult(seen, rid, issues, result) {
+  const how = !result?.ok ? 'failed' : result.same ? 'kept' : 'changed';
+  for (const msg of issues || []) {
+    const rec = seen.get(findingKey(rid, msg));
+    if (rec) rec.fix = how;
+  }
+}
+export function softenRepeatedFindings(failing, seen, sigOf = () => '', { strict = false } = {}) {
   const out = new Map();
   const dropped = [];
+  const kept = [];
+  const again = [];
+  // 이번에 부른 차례: 같은 차례 안에서 열쇠가 겹치는 두 문제(크기만 다른 화면 문제 등)는 되풀이로 세지 않는다
+  const turn = (seen.turn = (seen.turn || 0) + 1);
   for (const [rid, issues] of failing) {
     const sig = sigOf(rid);
     const keep = [];
     for (const msg of issues) {
-      const key = `${rid}\u0000${String(msg).replace(/\s+/g, ' ').trim()}`;
+      const key = findingKey(rid, msg);
       const rec = seen.get(key);
-      if (!rec) { seen.set(key, { count: 1, sig }); keep.push(msg); continue; }
+      if (!rec) { seen.set(key, { count: 1, sig, turn }); keep.push(msg); continue; }
+      if (rec.turn === turn) { keep.push(msg); continue; }
       const changedCode = rec.sig !== sig;
-      rec.count++;
+      const fix = rec.fix;
       rec.sig = sig;
+      rec.turn = turn;
+      // AI 가 살펴보고 코드를 그대로 뒀다 → 같은 말을 또 보내도 같은 답. 점검이 틀렸을 가능성이 크다
+      if (fix === 'kept') { kept.push({ region: rid, message: msg }); continue; }
+      // 멈춰 둔 문제(고쳤는데도 그대로였던 것): 엄격하면 계속 멈춰 두고, 아니면(사람이 "한 번 더 고쳐 보기"를 고름) 부드러운 메모로 한 번 보낸다
+      if (rec.held) {
+        if (strict) { again.push({ region: rid, message: msg }); continue; }
+        rec.held = false;
+        rec.count++;
+        rec.fix = undefined;
+        keep.push(`${SOFT_NOTE}${msg}`);
+        continue;
+      }
+      rec.count++;
       if (rec.count >= 3) { dropped.push({ region: rid, message: msg }); continue; }
-      keep.push(changedCode
-        ? `(참고 — 같은 자동 점검 결과가 고친 뒤에도 다시 나왔습니다. 점검이 틀렸을 수도 있으니 코드에서 정말 그런지 확인될 때만 고치고, 이미 맞게 되어 있으면 코드는 그대로 두고 설명에 이유를 한 줄로 적으세요) ${msg}`
-        : msg);
+      // 고치기가 실패했거나(오류·검사 탈락) 코드가 그대로면 원래 글 그대로 한 번 더
+      if (fix === 'failed' || !changedCode) { rec.fix = undefined; keep.push(msg); continue; }
+      // 고쳤는데도 같은 문제가 그대로
+      if (strict) { rec.count--; rec.held = true; again.push({ region: rid, message: msg }); continue; }
+      rec.fix = undefined;
+      keep.push(`${SOFT_NOTE}${msg}`);
     }
     if (keep.length) out.set(rid, keep);
   }
-  return { failing: out, dropped };
+  return { failing: out, dropped, kept, again };
 }
 
 // 인스펙터 최상단 3대 세션 스위처 바 (다중 영역 세션 지원)

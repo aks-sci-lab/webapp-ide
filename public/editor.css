@@ -563,6 +563,7 @@ textarea.drop-active { outline: 2px dashed var(--accent); outline-offset: -2px; 
 .verify-badge { font-weight: 700; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; }
 .verify-badge.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
 .verify-badge.err { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); }
+.verify-badge.warn { background: color-mix(in srgb, #e0a800 26%, transparent); color: var(--text); }
 
 /* ── 3대 세션 스위처 (통합 · 영역별 · 검증) ── */
 .sess-bar {
