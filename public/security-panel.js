@@ -51,7 +51,7 @@ export function renderSecurityReport(report) {
     ${byRegion.size && hooks.fixRegion ? `<div class="actions" style="flex-wrap:wrap;margin:6px 0">${[...byRegion].map(([id, list]) => `<button type="button" class="btn small primary" data-sec-fix-region="${esc(id)}">🤖 ${esc(hooks.regionName(id))} 영역 ${list.length}건 한꺼번에 고치기</button>`).join('')}</div>` : ''}
     ${mine.map((f) => card(f, all.indexOf(f))).join('') || (builtin.length ? '' : '<p class="ok">🟢 찾은 문제가 없습니다.</p>')}
     ${builtin.length ? `<h4 class="sec-sub">웹앱제작기 기본 코드에서 찾은 것 (${builtin.length}건)</h4>
-      <p class="muted small-note">선생님이 만든 부분이 아니라 웹앱제작기가 넣은 공통 코드(백업·명단 같은 스킬)입니다. 웹앱제작기를 최신으로 바꾼 뒤 다시 내보내면 고쳐집니다.</p>
+      <p class="muted small-note">선생님이 만든 부분이 아니라 웹앱제작기가 넣은 공통 코드(백업·명단·타이머 같은 기능)에서 찾은 것이라, 선생님이 고칠 것은 없어요. 예전 판 제작기로 내보낸 파일이면 지금 제작기에서 다시 내보내면 사라져요. 방금 내보낸 파일인데도 나오면 제작기의 🆕 새 판이 있는지 확인해 주세요.</p>
       ${builtin.map((f) => card(f, all.indexOf(f))).join('')}` : ''}
     <p class="muted small-note" style="margin-top:10px">점검 항목: ① 입력·불러온 내용을 화면에 HTML 로 넣는 곳 ② 백업·자료 파일을 확인 없이 불러오는 곳 ③ 인터넷에서 코드를 받거나 바깥으로 정보를 보내는 곳 ④ API 키·개인정보(이름·전화번호)가 파일·브라우저에 그대로 남는 곳</p>`;
 }

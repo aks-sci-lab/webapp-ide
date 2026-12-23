@@ -41,6 +41,8 @@ import { initPreviewSize, previewSizeActive, reapplyPreviewSize, markPreviewSize
 import { buildLive, initBuildLive, noteManualScreen } from './build-live-ui.js';
 import { cleanSay } from './build-live.js';
 import { openUndo, initUndo } from './undo-ui.js'; // ↩ 되돌리기 창
+import { firstBand, cliPickNote } from './ai-settings-notes.js'; // ⚙ 설정 창의 맨 위 띠·구독 AI 줄 표시
+import { openPlace } from './simple-bar.js'; // 💬 대화 AI 가 준 "📍 열기" 단추
 
 // 🪟 창 지킴이: 다른 창에서 다른 프로젝트를 열었을 때 이 창의 저장이 그 프로젝트를 덮어쓰지 않게 (물어보고 이어 감)
 installProjectGuard();
@@ -4216,6 +4218,12 @@ window.addEventListener('message', async (ev) => {
       setTimeout(() => $('#inspectPrompt')?.focus(), 50);
       toast(`🎯 ${info.selector} 선택됨 — 바로 수정 요청하거나 스타일을 조정하세요`);
     }
+  } else if (ev.data?.type === 'inspect-miss') {
+    // 칸 밖의 것(앱 공통 단추 🔒·💾 등)을 찍음: 눌리지 않게 막았고(lib/build.js), 찍을 수 있는 곳을 알려 준다. 찍기는 계속
+    const what = String(ev.data.text || '').trim();
+    toast(ev.data.button
+      ? `🎯 ${what ? `"${what}" 단추는` : '이 단추는'} 칸 안에 있지 않은 앱 공통 단추라 찍어서 고를 수 없어요. 칸 안의 글·단추를 눌러 주세요 (공통 단추는 아래 입력칸에 말로 적으면 바꿀 수 있어요)`
+      : '🎯 여기는 칸 밖이에요. 칸 안의 글·단추를 눌러 주세요', true);
   } else if (ev.data?.type === 'inspect-cancel') {
     setInspectMode(false);
   } else if (ev.data?.type === 'screen-changed' && ev.source === preview.contentWindow && typeof ev.data.screen === 'string') {
@@ -5597,7 +5605,7 @@ $('#btnSettings').addEventListener('click', async () => {
   let settingsSaved = null; // 📱 휴대폰으로 보내기: 이 창을 저장한 뒤에 QR 을 만든다 (ai-transfer-ui.js)
   const pending = dialog('설정', `
     ${window.__WEB_STANDALONE__ ? '' : '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn small" id="btnUpdateOpen">🆕 제작기 새 판</button><button type="button" class="btn small" id="btnTrainingOpen">🎓 연수 모드 (기간 한정)</button></div>'}
-    ${firstTime ? `<p class="set-first">🔌 <b>아직 연결된 AI 가 없어요.</b> ${window.__WEB_STANDALONE__ ? 'Claude·ChatGPT·Gemini 구독이 있으면 <b>💻 내 컴퓨터의 구독 AI</b>를, AI 회사의 API 키가 있으면 그 회사를 골라 주세요. 다른 기기에 넣어 둔 키는 바로 아래 <b>📷 컴퓨터에서 받기</b>로 옮겨 올 수 있어요.' : '이 컴퓨터에 Claude Code·Gemini CLI 같은 구독 프로그램이 있으면 <b>💻 로컬 구독 CLI</b>를, AI 회사의 API 키가 있으면 그 회사를 골라 주세요.'}</p>` : ''}
+    ${firstTime ? `<p class="set-first" id="setFirstBand">${firstBand({ web: Boolean(window.__WEB_STANDALONE__) }).html}</p>` : ''}
     ${window.__WEB_STANDALONE__ ? '<div id="aiMove"></div>' : ''}
     <label>AI 제공자
       <select id="setProvider">
@@ -5732,6 +5740,16 @@ $('#btnSettings').addEventListener('click', async () => {
       bridgeMounted = true;
       mountBridgeLink($('#cliDetectList'), { getPreset: () => $('#setCliPreset')?.value || '', setPreset: (id) => { if ($('#setCliPreset')) $('#setCliPreset').value = id; }, onChange: () => refreshQuotaBadge() });
     }
+    drawFirstBand();
+  };
+  // 처음 켠 컴퓨터의 맨 위 띠: 고른 것에 따라 다음에 할 일을 알려 준다 (준비가 끝나면 "[저장]을 눌러야 연결돼요")
+  let cliPicked = null; // 설치판: 지금 고른 구독 AI 의 상태 { label, installed, loggedIn } (drawCli 가 채움)
+  const drawFirstBand = () => {
+    const band = $('#setFirstBand');
+    if (!band) return;
+    const b = firstBand({ provider: $('#setProvider').value, web: Boolean(window.__WEB_STANDALONE__), cli: cliPicked });
+    band.innerHTML = b.html;
+    band.classList.toggle('ok', b.ok);
   };
   let bridgeMounted = false;
   showSection();
@@ -5755,6 +5773,14 @@ $('#btnSettings').addEventListener('click', async () => {
       const box = $('#cliDetectList');
       if (!box || !cliState) return;
       const pick = $('#setCliPreset')?.value;
+      const pickedCli = cliState.find((c) => c.id === pick);
+      cliPicked = pickedCli ? { label: String(pickedCli.label || '').replace(/\s*\([^)]*\)\s*$/, ''), installed: Boolean(pickedCli.installed), loggedIn: Boolean(pickedCli.loggedIn) } : null;
+      drawFirstBand();
+      // "✓ 사용 중"은 저장된 설정이 정말 이 AI 를 쓰고 있을 때만 (예전에는 고르기만 해도, 로그인 전에도 그렇게 보였음)
+      const pickNote = (c) => {
+        const n = cliPickNote({ picked: pick === c.id, installed: c.installed, loggedIn: c.loggedIn, inUse: s.provider === 'cli' && s.cliPreset === c.id && !s.cliCommand && $('#setProvider').value === 'cli' });
+        return ` <span class="${n.kind === 'badge' ? 'cli-pick-badge' : n.kind === 'hint' ? 'cli-pick-hint' : `cli-pick-note ${n.kind}`}">${esc(n.text)}</span>`;
+      };
       box.style.display = 'grid';
       box.innerHTML = cliState.filter((c) => READY_IDS.includes(c.id)).map((c) => {
         const job = c.job && (c.job.state === 'running' || c.job.state === 'queued');
@@ -5766,7 +5792,7 @@ $('#btnSettings').addEventListener('click', async () => {
         const m = cliMsg[c.id] || (job ? { t: `인터넷에서 내려받는 중입니다 (${c.size}, 1~5분).` } : c.job && c.job.state === 'error' ? { t: c.job.error, err: true }
           : cliWait[c.id] ? { t: '검은 창과 브라우저가 열려요. 브라우저에서 계정으로 로그인하고 [허용] 을 누르세요 (Gemini 는 창에 [Y/n] 이 나오면 Enter). 다 되면 여기가 저절로 바뀝니다.' } : null);
         return `<div class="cli-ready${pick === c.id ? ' picked' : ''}${step === 3 ? ' ok' : ''}" data-cli-pick="${c.id}" role="radio" aria-checked="${pick === c.id}" title="${pick === c.id ? '지금 이 AI 로 앱을 만듭니다' : '눌러서 이 AI 로 바꾸기'}">
-          <span class="cli-pick-dot" aria-hidden="true"></span><span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}</span>${pick === c.id ? (c.installed ? ' <span class="cli-pick-badge">✓ 사용 중</span>' : ' <span class="cli-pick-hint">골랐어요 — 아직 설치 전이라 쓸 수 없어요</span>') : ' <span class="cli-pick-hint">눌러서 쓰기</span>'}</span>${btn}
+          <span class="cli-pick-dot" aria-hidden="true"></span><span class="cli-ready-name"><b>${esc(c.label)}</b> <span class="muted">${esc(c.company)}</span>${pickNote(c)}</span>${btn}
           <span class="bridge-steps"><span class="${step > 1 ? 'done' : 'now'}">① 설치${step > 1 ? ' ✓' : ''}</span><span class="${step > 2 ? 'done' : step === 2 ? 'now' : ''}">② 로그인${step > 2 ? ' ✓' : ''}</span><span class="${step === 3 ? 'now' : ''}">③ 시험${cliMsg[c.id]?.ok ? ' ✓' : ''}</span></span>
           ${m ? `<span class="cli-ready-msg ${m.err ? 'err' : m.ok ? 'ok' : ''}">${esc(m.t)}</span>` : ''}</div>`;
       }).join('') + `<div class="cli-ready-more">${cliOthers.filter((c) => !READY_IDS.includes(c.id) && c.id !== 'custom' && (c.installed || c.id === pick)).map((c) =>
@@ -5938,7 +5964,8 @@ async function refreshQuotaBadge() {
       el.classList.remove('ai-ready', 'free-on', 'near-cap');
     } else {
       const name = ai?.label ? `${ai.label} · ` : '';
-      el.textContent = fm.enabled ? `🟢 ${name}무료 ${q.calls}${cap}회` : `🟢 ${name}${q.calls}회`;
+      // "오늘" 을 붙여, 자정이 지나 횟수가 다시 0 부터 세어질 때 쓴 기록이 사라진 것으로 보이지 않게 (2026-12-23 고급 모드·웹판 검증)
+      el.textContent = fm.enabled ? `🟢 ${name}무료 오늘 ${q.calls}${cap}회` : `🟢 ${name}오늘 ${q.calls}회`;
       el.classList.add('ai-ready');
       el.classList.remove('ai-warn');
       el.classList.toggle('free-on', Boolean(fm.enabled));
@@ -6334,7 +6361,7 @@ document.addEventListener('toggle', (ev) => {
 function renderLivePanel() {
   const box = $('#plLiveLog');
   if (!box) return;
-  const actionLabel = { edit: '✨ 수정', layout: '📐 배치', verify: '🤖 검증', export: '📦 내보내기', ask: '💬 질문', 'run-plan': '✅ 계획 실행', 'cancel-plan': '✕ 취소', 'focus-input': '💬 의견 입력', 'autorun-on': '⚡ 설정', 'add-memo': '📌 기억', noop: '👌 그대로', 'module-apply': '🔧 칸 고치기', 'module-reset': '↩ 되돌리기' };
+  const actionLabel = { edit: '✨ 수정', layout: '📐 배치', verify: '🤖 검증', export: '📦 내보내기', ask: '💬 질문', 'run-plan': '✅ 계획 실행', 'cancel-plan': '✕ 취소', 'focus-input': '💬 의견 입력', 'autorun-on': '⚡ 설정', 'add-memo': '📌 기억', noop: '👌 그대로', 'module-apply': '🔧 칸 고치기', 'module-reset': '↩ 되돌리기', open: '📍 열기' };
   const planDoneMap = planDone();
   const latestPlanUid = liveActivities.reduce((u, a) => planUidOf(a.options) || u, '');
   const prHtml = prSummaries.map((pr) => `
@@ -6542,6 +6569,8 @@ document.addEventListener('click', async (ev) => {
       renderAll();
       return fitCanvas();
     }
+    // 제작기의 어느 곳을 여는 단추 (대화 AI 가 "어디서 하나요"에 답하며 줌): 화면 목록에 있는 단추만 대신 눌러 준다
+    if (opt.action === 'open') { if (!openPlace(opt.open)) toast('이 제작기에서는 그곳을 바로 열 수 없어요. 위 막대의 ⋯ 더 보기에서 찾아 주세요.', true); return; }
     if (opt.action === 'verify') return $('#btnAiQaBot')?.click();
     if (opt.action === 'export') return $('#btnExport')?.click();
     if (opt.action === 'run-plan') {

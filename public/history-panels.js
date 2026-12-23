@@ -69,7 +69,8 @@ export function initHistoryPanels() {
         }
         if (e.kind === 'layout') {
           return ['레이아웃', e.mode && `모드 ${e.mode}`, e.added?.length && `추가 ${e.added.join(', ')}`, e.removed?.length && `삭제 ${e.removed.join(', ')}`,
-            e.moved?.length && `이동 ${e.moved.length}개`, e.grid && `그리드 ${e.grid.from?.cols}×${e.grid.from?.rows} → ${e.grid.to?.cols}×${e.grid.to?.rows}`, e.changed && `변경 ${e.changed.join(', ')}`]
+            e.moved?.length && `이동 ${e.moved.length}개`, e.grid && `그리드 ${e.grid.from?.cols}×${e.grid.from?.rows} → ${e.grid.to?.cols}×${e.grid.to?.rows}`, e.changed && `변경 ${e.changed.join(', ')}`,
+            e.screens?.added?.length && `화면 추가 ${e.screens.added.join(', ')}`, e.screens?.removed?.length && `화면 삭제 ${e.screens.removed.join(', ')}`, e.screens?.changed?.length && `화면 이름·기기 바뀜 ${e.screens.changed.join(', ')}`]
             .filter(Boolean).join(' · ');
         }
         if (e.kind === 'region-trash') return `영역 삭제 ${e.region} → ${e.to}`;
