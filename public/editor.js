@@ -6,7 +6,7 @@ import { APP_TEMPLATES, THEME_PRESETS, FREE_STYLE_KITS, upsertStyleKitHead, dete
 import { addImageFiles, extractClipboardImages, renderImageStrip, toPayloadImages } from './image-attach.js';
 import { buildElementPrompt, upsertElementStyleRule, renderInspectCard } from './inspect-edit.js';
 import { renderVerifyReport, buildVerifyFixPrompt, buildVerifyFailureBriefing, countVerifyIssues, notPressedNote, verifyVerdict } from './app-verifier.js';
-import { extractFailingRegions, softenRepeatedFindings, noteFixResult, codeSig, renderSessionBar, renderVerifySessionPanel } from './session-panel.js';
+import { extractFailingRegions, softenRepeatedFindings, noteFixResult, codeSig, renderSessionBar, renderVerifySessionPanel, handoffLine } from './session-panel.js';
 import { renderWorkflowPanel, WORKLOAD_EXAMPLES } from './workflow-panel.js';
 import { renderProjectHub } from './project-hub.js';
 import { backupBarHtml, handleHubBackupClick, saveAppBackup } from './backup-ui.js';
@@ -5703,7 +5703,7 @@ $('#btnSettings').addEventListener('click', async () => {
     // 🌐 웹 버전: 💻 내 컴퓨터 AI 를 고를 때만 이 컴퓨터의 AI 연결을 찾는다 (찾을 때 크롬이 "이 기기의 앱 접근"을 물을 수 있어서)
     if (window.__WEB_STANDALONE__ && p === 'cli' && !bridgeMounted && $('#cliDetectList')) {
       bridgeMounted = true;
-      mountBridgeLink($('#cliDetectList'), { getPreset: () => $('#setCliPreset')?.value || '', setPreset: (id) => { if ($('#setCliPreset')) $('#setCliPreset').value = id; } });
+      mountBridgeLink($('#cliDetectList'), { getPreset: () => $('#setCliPreset')?.value || '', setPreset: (id) => { if ($('#setCliPreset')) $('#setCliPreset').value = id; }, onChange: () => refreshQuotaBadge() });
     }
   };
   let bridgeMounted = false;
@@ -6025,7 +6025,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
       ${!qaBusy && r?.ok && !r.browser ? `<div class="wf-fold" id="qaCodeOnlyNote"><b>🟡 ${esc(verifyVerdict(r).text)}</b><p class="muted small-note">${esc(notPressedNote(r))}</p></div>` : ''}
       ${!qaBusy && briefing ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--danger) 55%, var(--line))">
         <b class="err">📋 아직 안 되는 것 (${briefing.reasons.length}가지)</b>
-        <p class="muted small-note" style="margin:4px 0">${pro ? esc(briefing.summary) : '<b>✅ 점검 시작</b>은 아래 것을 <b>저절로 고친 뒤</b> 다시 봐요 (고친 칸은 대화칸에 남고, 고치기 전 모습은 🕘 스냅샷에 남아요). 일부러 바꿔 달라고 한 동작을 옛 점검 순서가 잡은 것 같으면, 앱은 그대로 두고 <b>점검 순서만 새로</b> 짜 보세요.'}</p>
+        <p class="muted small-note" style="margin:4px 0">${pro ? esc(briefing.summary) : '<b>✅ 점검 시작</b>은 아래 것을 <b>저절로 고친 뒤</b> 다시 봐요 (고친 칸은 대화칸에 남고, 마음에 들지 않으면 위쪽 <b>↩ 되돌리기</b>로 고치기 전으로 돌아갈 수 있어요). 일부러 바꿔 달라고 한 동작을 옛 점검 순서가 잡은 것 같으면, 앱은 그대로 두고 <b>점검 순서만 새로</b> 짜 보세요.'}</p>
         ${qaHeld ? `<p class="small-note" id="qaHeldNote" style="margin:4px 0"><b>⏸ 고친 뒤에도 같은 문제가 ${qaHeld}가지 그대로라서 더 고치지 않고 멈췄어요.</b> 앱이 잘못됐을 수도 있고, 점검이 틀렸을 수도 있어요. 미리보기에서 직접 눌러 보고 골라 주세요: 잘 되면 <b>점검 순서만 새로 짜기</b>, 정말 안 되면 <b>한 번 더 고쳐 보기</b>.</p>` : ''}
         <div class="actions" style="margin:4px 0 6px;flex-wrap:wrap">${qaHeld ? '<button type="button" class="btn small" id="qaRetryHeld">🩺 한 번 더 고쳐 보기</button>' : ''}<button type="button" class="btn small" id="qaRegenOnly">🔄 점검 순서만 새로 짜기 (앱은 그대로)</button></div>
         <ul class="reorg-list" style="max-height:20vh;overflow:auto">${briefing.reasons.map((x) => `<li><span class="badge-soft">${esc(x.kind)}</span> <span>${esc(easyWhere(x.text))}</span></li>`).join('')}</ul>
@@ -6189,7 +6189,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     if (qaCtrl === myCtrl) qaCtrl = null;
     const fixedHere = [...new Map(healed.filter((h) => h.ok).map((h) => [h.rid, h])).values()];
     if (fixedHere.length) {
-      pushLiveActivity('ok', `🩺 ✅ 점검이 칸 ${fixedHere.length}개를 저절로 고쳤어요:\n${fixedHere.map((h) => `- "${region(h.rid)?.title || h.rid}" — ${easyLine(String(h.issue).replace(/^\[[^\]]*\]\s*/, '')).slice(0, 90)}`).join('\n')}\n마음에 들지 않으면 🕘 스냅샷의 "✅ 점검이 고치기 전"으로 되돌릴 수 있어요.`, { session: 'integrated' });
+      pushLiveActivity('ok', `🩺 ✅ 점검이 칸 ${fixedHere.length}개를 저절로 고쳤어요:\n${fixedHere.map((h) => `- "${region(h.rid)?.title || h.rid}" — ${easyLine(String(h.issue).replace(/^\[[^\]]*\]\s*/, '')).slice(0, 90)}`).join('\n')}\n마음에 들지 않으면 위쪽 ↩ 되돌리기를 눌러 "✅ 점검이 고치기 전"으로 돌아갈 수 있어요.`, { session: 'integrated' });
     }
     renderBot();
   };
@@ -6342,8 +6342,9 @@ function renderLivePanel() {
       </div>`;
     }
     // 쉬운 모드: "[세션 전달 완료 · rec-table] view.html: <div id=…>" 같은 코드 말 대신 어느 칸을 고쳤는지만
-    const hand = !document.body.classList.contains('pro-mode') && /^\[세션 전달 완료 · ([a-z][a-z0-9-]*)\]/.exec(String(a.text || ''));
-    if (hand) return `<div class="pl-item ok"><time>${esc(fmtTime(a.ts))}</time>✓ "${esc(region(hand[1])?.title || hand[1])}" 칸을 고쳤어요</div>`;
+    // AI 가 코드를 그대로 둔 것(변경: 없음)까지 "고쳤어요"라고 하지 않는다 (✅ 점검이 멀쩡한 칸을 고치라고 했을 때 그랬다)
+    const hand = !document.body.classList.contains('pro-mode') && handoffLine(a.text, (id) => region(id)?.title);
+    if (hand) return `<div class="pl-item ${hand.same ? '' : 'ok'}"><time>${esc(fmtTime(a.ts))}</time>${esc(hand.text)}</div>`;
     // 고친 뒤 점검 한 줄: 자세한 것은 이미 있는 ✅ 점검 창에서
     if (isCheckLine(a.text)) return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-check>결과 보기</button></div>`;
     // 실패 줄: 같은 일을 한 번 더 하는 단추 (시간 초과·끊김 뒤에 대화로 다시 부탁하지 않아도 되게)
@@ -7325,6 +7326,8 @@ async function boot() {
   initClassMode();
   // 🧠 큰 AI 에게 통째로 맡기기: 끝나면 바뀐 칸(되돌리면 모든 칸)을 다시 읽고 미리보기를 새로 그림
   initAgent({
+    // 맡긴 일과 바뀐 곳을 💬 대화 기록에 한 줄 (창을 닫으면 사라지던 것 — 다음 대화의 AI 도 이 고침을 알게)
+    note: (kind, text) => pushLiveActivity(kind, text, { session: 'integrated' }),
     refresh: async (ids) => {
       if (!ids) state.layout = await api('GET', '/api/layout').catch(() => state.layout);
       for (const id of ids || allRegions().map((r) => r.id)) await loadRegion(id, true).catch(() => {});

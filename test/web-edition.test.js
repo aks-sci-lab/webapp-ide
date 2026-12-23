@@ -274,6 +274,12 @@ test('웹 버전 엔진: 서버 코드가 일꾼 안에서 돌아 앱·칸·미�
     assert.equal(agent.status, 501);
     assert.equal(agent.json.code, WEB_EDITION_CODE);
     assert.match(agent.json.error, /웹 버전 제작기에서는 아직 쓸 수 없어요/);
+    // 그래서 화면이 입구를 숨기도록 "웹 버전이라 못 써요"라고 먼저 알려 준다 (단추·창은 있고 눌러야 아는 것이 아니라)
+    const agentReady = await eng.request('GET', '/api/agent/ready');
+    assert.equal(agentReady.status, 200);
+    assert.equal(agentReady.json.ok, false);
+    assert.equal(agentReady.json.web, true);
+    assert.match(agentReady.json.message, /설치한 제작기에서만/);
     // 구독 CLI 찾기는 화면에서 부르지 않지만, 불려도 엔진이 멈추지 않는다 (프로그램 띄우기 흉내가 잡히지 않은 오류를 내던 것)
     const clis = await eng.request('GET', '/api/cli/detect');
     assert.equal(clis.status, 200);
@@ -365,6 +371,13 @@ test('웹 버전: 실제 브라우저에서 열리고, 새로 고쳐도 남고, 
       return { status: r.status, storage: (await window.__webEdition.storageInfo()).engine?.storage };
     });
     assert.deepEqual(made, { status: 200, storage: 'idb' });
+    // 🧠 큰 AI 에게 통째로 맡기기는 웹 버전에서 쓸 수 없으니 입구가 없다: 위 막대 단추도, ⋯ 더 보기 카드도
+    await page.waitForFunction(() => document.querySelector('#btnAgent')?.dataset.unavailable === '1', null, { timeout: 20000 });
+    assert.equal(await page.evaluate(() => document.querySelector('#btnAgent').hidden), true);
+    await page.click('#btnMore');
+    await page.waitForSelector('[data-more="#btnSettings"]', { timeout: 10000 });
+    assert.equal(await page.locator('[data-more="#btnAgent"]').count(), 0, '⋯ 더 보기에 맡기기 카드가 없어요');
+    await page.keyboard.press('Escape');
     // "됐어요"를 받자마자 새로 고쳐도 남는다 (답을 끝내기 전에 저장 공간에 다 씀)
     await page.reload();
     await ready(page);

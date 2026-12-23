@@ -238,3 +238,14 @@ export function renderVerifySessionPanel({ report, running, healing, healLog, hi
       </details>` : ''}
     </div>`;
 }
+
+// 💬 대화칸의 한 줄: 대화 기록의 "[세션 전달 완료 · <칸 id>] 요청 (변경: view.html, script.js)" 를 쉬운 말로.
+// AI 가 그 칸을 그대로 뒀으면(변경: 없음 — 주석·빈칸만 달라진 것도) "고쳤어요"가 아니라 "바뀐 곳이 없어요".
+// 이 줄이 아니면 null
+export function handoffLine(text, titleOf = () => '') {
+  const m = /^\[세션 전달 완료 · ([a-z][a-z0-9-]*)\]/.exec(String(text || ''));
+  if (!m) return null;
+  const same = /\(변경: 없음[^)]*\)\s*$/.test(String(text));
+  const name = titleOf(m[1]) || m[1];
+  return { region: m[1], same, text: same ? `＝ "${name}" 칸은 바뀐 곳이 없어요` : `✓ "${name}" 칸을 고쳤어요` };
+}

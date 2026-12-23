@@ -2746,7 +2746,8 @@ app.post('/api/regions/:id/generate', async (req, res) => {
         kind: 'handoff',
         session: sessionKey,
         region: id,
-        text: `[세션 전달 완료 · ${id}] ${request.split('\n')[0].slice(0, 120)} (변경: ${changed.join(', ') || '없음'})`,
+        // 주석·빈칸만 달라졌으면 화면은 그대로다 → "없음"으로 적는다 (💬 대화칸이 "고쳤어요"라고 하지 않게, 다음 대화의 AI 도 알게)
+        text: `[세션 전달 완료 · ${id}] ${request.split('\n')[0].slice(0, 120)} (변경: ${!changed.length ? '없음' : same ? '없음 · 주석·빈칸만 달라 화면은 그대로' : changed.join(', ')})`,
       }).catch(() => {});
       send({ type: 'done', files: await project.readRegion(id), updated: changed, same, usage: result.usage, attempt: result.attempt, memo });
     }
@@ -2759,6 +2760,9 @@ app.post('/api/regions/:id/generate', async (req, res) => {
 
 // ── 🧠 큰 AI 에게 통째로 맡기기 (lib/agent-mode.js): 구독 CLI 가 프로젝트 폴더를 직접 고치고, 제작기가 되돌리기·검사로 지킨다 ──
 app.get('/api/agent/ready', wrap(async (req, res) => {
+  // 🌐 웹 버전: 브라우저 안에서는 이 컴퓨터의 구독 AI 프로그램을 띄워 앱 폴더를 맡길 수 없다 → 화면이 입구를 숨긴다 (web: true)
+  // (예전에는 단추와 창이 그대로 있고 [맡기기]를 누르면 아무 말 없이 빈 줄만 생겼다)
+  if (isWebEdition()) return res.json({ ok: false, web: true, preset: null, running: false, message: '"🧠 큰 AI 에게 통째로 맡기기"는 컴퓨터에 설치한 제작기에서만 쓸 수 있어요. 웹 버전에서는 아래 대화칸이나 ✨ 한 번 더 다듬기를 써 주세요.' });
   res.json({ ...agentReady(await getSettings()), running: isAgentRunning() });
 }));
 
