@@ -18,7 +18,7 @@ import { initSkillsPanel } from './skills-panel.js';
 import { SKILLS, skillApiName, skillUsedInCode } from './skills.js';
 import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
-import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat, guideResume, guideState } from './guide-ui.js';
+import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat, guideResume, guideState, guideSpecChanged } from './guide-ui.js';
 import { stepGist, stripCodeTokens, josa } from './easy-words.js';
 import { qualityBrief, qualityPolish, DEFAULT_ROUNDS } from './quality-ui.js';
 import { initDesignUi } from './design-ui.js';
@@ -40,6 +40,7 @@ import { installProjectGuard } from './project-guard.js';
 import { initPreviewSize, previewSizeActive, reapplyPreviewSize, markPreviewSizes } from './preview-size.js';
 import { buildLive, initBuildLive, noteManualScreen } from './build-live-ui.js';
 import { cleanSay } from './build-live.js';
+import { openUndo, initUndo } from './undo-ui.js'; // ↩ 되돌리기 창
 
 // 🪟 창 지킴이: 다른 창에서 다른 프로젝트를 열었을 때 이 창의 저장이 그 프로젝트를 덮어쓰지 않게 (물어보고 이어 감)
 installProjectGuard();
@@ -1972,7 +1973,8 @@ function oneEditLine(res, rid, what, again) {
   return pushLiveActivity('err', `✗ "${name}" 칸을 못 고쳤어요: ${res.error}`, { ...opts, retry: async () => { const r = await again(); oneEditLine(r, rid, what, again); if (r.ok && !r.same) reloadPreview(); } });
 }
 
-async function runPlan() {
+// afterBackup: 실행 전 백업을 남긴 바로 뒤에 할 일 (대화에서 온 "앞으로도 지킬 규칙"을 여기서 적는다 — 백업보다 먼저 적으면 되돌려도 규칙이 남음)
+async function runPlan({ afterBackup } = {}) {
   const plan = proj.plan;
   const projectRequest = plan.request || proj.request;
   proj.running = true;
@@ -1985,8 +1987,9 @@ async function runPlan() {
   const failStep = (s, error, extra = {}) => failed.push({ s, title: region(s?.target)?.title || stepTarget(s), error: String(error || ''), ...extra });
   // 여러 영역을 한꺼번에 바꾸므로 실행 전 프로젝트 전체를 스냅샷으로 남긴다 (🕘 스냅샷에서 통째로 되돌리기)
   try {
-    await api('POST', '/api/snapshots', { label: `계획 실행 전: ${projectRequest.slice(0, 60)}`, auto: true });
-    projLog('🕘 실행 전 스냅샷 저장 (🕘 스냅샷에서 통째로 되돌릴 수 있습니다)\n');
+    await api('POST', '/api/snapshots', { label: `계획 실행 전: ${clipLabel(projectRequest, 60)}`, auto: true });
+    projLog('🕘 실행 전 스냅샷 저장 (↩ 되돌리기로 통째로 되돌릴 수 있습니다)\n');
+    await afterBackup?.();
   } catch (e) {
     projLog(`<span class="err">✗ 스냅샷 저장 실패: ${esc(e.message)} — 실행을 멈춥니다</span>\n`);
     proj.running = false;
@@ -2149,24 +2152,16 @@ function stopWfProgress() {
   proj.wfAbortCtrl = null;
 }
 
-async function quickUndoLatest() {
-  try {
-    const { list } = await api('GET', '/api/snapshots');
-    // 되돌릴 때마다 '되돌리기 전 자동 저장'이 새로 생긴다 → 그것과 이미 되돌린 백업은 건너뛰어야
-    // 여러 번 누를 때 두 상태를 오가지 않고 점점 더 앞으로 간다
-    const usedKey = `ide-undo-used:${$('#projectSel')?.value || 'my-app'}`;
-    const used = new Set(JSON.parse(localStorage.getItem(usedKey) || '[]'));
-    const latest = (list || []).find((x) => !used.has(x.id) && !/^되돌리기 전 자동 저장/.test(x.label || ''));
-    if (!latest) return toast('더 되돌릴 백업 기록이 없습니다', true);
-    if (!(await confirmBox(`가장 최근 백업으로 되돌릴까요?\n\n• ${latest.label || latest.id}\n• 시각: ${new Date(latest.createdAt).toLocaleString('ko-KR')}`, '되돌리기'))) return;
-    await api('POST', `/api/snapshots/${encodeURIComponent(latest.id)}/restore`);
-    used.add(latest.id);
-    localStorage.setItem(usedKey, JSON.stringify([...used].slice(-200)));
-    toast('이전 백업 상태로 되돌렸습니다');
-    setTimeout(() => location.reload(), 400);
-  } catch (e) {
-    toast(e.message, true);
-  }
+// 되돌릴 지점 이름: 한 줄로 펴고, 길어서 자르면 … 를 붙인다 (잘린 줄 모르고 읽지 않게)
+function clipLabel(text, n) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+}
+// ↩ 되돌리기가 이 일을 되돌릴 수 있게 그 전 상태를 남긴다 (한 칸만 바로 고칠 때처럼 백업 없이 지나가던 곳. 못 남겨도 일은 계속)
+const undoPoint = (label) => api('POST', '/api/snapshots', { label: clipLabel(label, 110), auto: true }).catch(() => {});
+// ↩ 되돌리기: 어느 때로 돌아갈지 고르고, 누르기 전에 무엇이 달라지는지 보여 주는 창 (undo-ui.js)
+function quickUndoLatest() {
+  return openUndo();
 }
 $('#btnQuickUndo')?.addEventListener('click', quickUndoLatest);
 
@@ -6506,7 +6501,9 @@ function startPlanRun(startText) {
   markPlan(pl.uid, 'running');
   setLiveState('계획 실행 중…', true);
   pushLiveActivity('run', startText, { session: 'integrated' });
-  return applyPlanMemo(pl).then(() => runPlan()).then((out) => {
+  // 규칙 메모는 "고치기 전 백업"을 남긴 뒤에 적는다: ↩ 되돌리기로 이 고치기를 취소하면 함께 적은 규칙도 없던 일이 되게
+  // 앱의 주제가 통째로 바뀌는 계획이면 앱 설명·요청서도 이때 새 주제로 (칸 AI 가 옛 앱 설명을 읽지 않게, 되돌리면 함께 돌아가게)
+  return runPlan({ afterBackup: async () => { await applyPlanMemo(pl); await applyPlanRetheme(pl); } }).then((out) => {
     markPlan(pl.uid, 'ran');
     const failed = out?.failed || [];
     if (failed.length) {
@@ -6564,6 +6561,7 @@ function planMemoLines(pl) {
   return [
     ...(m?.add?.length ? [`📌 실행하면 앞으로도 지킬 것으로 기억해요: ${m.add.join(' / ')}`] : []),
     ...(m?.drop?.length ? [`🗑 이번 요청과 맞지 않는 옛 규칙 ${m.drop.length}가지를 빼요: ${m.drop.map(easyMemo).join(' / ')}`] : []),
+    ...(pl?.appAbout ? [`📝 앱의 주제가 바뀌어요. 실행하면 앱 설명과 요청서도 새 주제로 다시 써요: ${easyMemo(pl.appAbout)}`] : []),
   ];
 }
 // 계획이 정한 결정 메모 바꾸기는 칸을 고치기 **전에** 넣는다 — 그래야 이번 실행의 칸 AI 도 옛 규칙(틀의 "5분" 등)을 보지 않고,
@@ -6580,13 +6578,34 @@ async function applyPlanMemo(pl) {
     if (bits.length) pushLiveActivity('ok', bits.join('\n'), { session: 'integrated' });
   } catch { /* 메모를 못 바꿔도 고치기는 계속 */ }
 }
+// 앱의 주제가 통째로 바뀌는 계획(용수철 실험 → 옴의 법칙 실험): 앱 설명과 요청서를 새 주제로 다시 쓴다 (서버 /api/guide/retheme).
+// 예전에는 칸 내용만 바뀌고 앱 설명·요청서가 옛 주제로 남아, 그 뒤 AI 가 옛 주제를 읽고 "원하는 대로 됐나요?"도 옛 요청서와 견주었다
+async function applyPlanRetheme(pl) {
+  if (!pl?.appAbout) return;
+  pushLiveActivity('run', '📝 앱의 주제가 바뀌어서, 앱 설명과 요청서부터 새 주제로 다시 쓰는 중…', { session: 'integrated' });
+  try {
+    const r = await api('POST', '/api/guide/retheme', { about: pl.appAbout, request: pl.request || proj.request || '' }, proj.wfAbortCtrl?.signal);
+    // 화면이 들고 있는 값도 함께 바꾼다 (안 그러면 다음 배치 저장이 옛 앱 설명을 도로 덮어씀)
+    if (state.layout) state.layout.appPrompt = r.appPrompt;
+    proj.appPrompt = r.appPrompt;
+    if (r.decisions != null) proj.decisions = r.decisions;
+    guideSpecChanged(r.spec);
+    const line = !r.sheet ? '📝 앱 설명을 새 주제로 바꿨어요.'
+      : r.sheetOk ? `📝 앱 설명과 요청서를 새 주제로 바꿨어요${r.rewritten ? ` (요청서 카드 ${r.rewritten}장을 고쳐 씀)` : ''}. 🧭 길잡이에서 볼 수 있어요.`
+        : '📝 앱 설명은 새 주제로 바꿨지만, 요청서 카드는 고쳐 쓰지 못했어요. 🧭 길잡이의 요청서에 옛 주제 카드가 남아 있으니 한 번 봐 주세요.';
+    pushLiveActivity(r.sheet && !r.sheetOk ? 'err' : 'ok', line, { session: 'integrated' });
+  } catch (e) {
+    if (e?.name === 'AbortError' || proj.wfAborted) return; // 멈춤을 눌렀으면 알림 없이 (멈춘 것은 실행 쪽이 알림)
+    pushLiveActivity('err', `📝 앱 설명을 새 주제로 바꾸지 못했어요 (${e.message}). 칸 고치기는 계속할게요.`, { session: 'integrated' });
+  }
+}
 // ↻ 계획에서 못 고친 단계만 다시: 새 계획으로 세워 같은 길(실행 → 고친 뒤 점검)로 돌린다
 function retryPlanSteps(pl, failedSteps) {
   if (proj.running) return toast('지금 다른 고치기가 진행 중이에요. 끝난 뒤 다시 눌러 주세요', true);
   // 지난번에 코드가 그대로였던 칸은 그 사실을 알려 주고 다시 시킨다 (같은 답이 또 오지 않게)
   const steps = failedSteps.map((f) => ({ ...f.s, enabled: true, valid: true, ...(f.same ? { prompt: `${f.s.prompt}\n\n[다시 하기] 지난번에 이 칸의 코드가 하나도 바뀌지 않았고, 사용자는 아직 화면에서 바뀐 것을 보지 못했습니다. 위 요청이 화면에 보이도록 코드를 실제로 고쳐 주세요.` } : {}) }));
   if (!steps.length) return toast('다시 할 단계가 없어요', true);
-  proj.plan = { ...pl, uid: `${pl.uid || 'plan'}-r${Date.now().toString(36)}`, steps, newRegions: [], featureMoves: [], removeRegions: [], deleteRegions: [], layout: null, memo: null, ran: false };
+  proj.plan = { ...pl, uid: `${pl.uid || 'plan'}-r${Date.now().toString(36)}`, steps, newRegions: [], featureMoves: [], removeRegions: [], deleteRegions: [], layout: null, memo: null, appAbout: '', ran: false };
   return startPlanRun(`↻ 못 고친 ${steps.length}가지를 다시 고치는 중…`);
 }
 
@@ -6922,6 +6941,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
     if (execKind === 'inspect' && state.inspected?.region) {
       const rid = state.inspected.region;
       const fullReq = buildElementPrompt(state.inspected, execText);
+      await undoPoint(`칸 고치기 전: ${region(rid)?.title || rid} — ${execText}`);
       const res = await generateRegion(rid, fullReq, '', { review: false });
       oneEditLine(res, rid, '찍은 곳을', () => generateRegion(rid, `${fullReq}\n\n[다시 하기] 지난번에 코드가 바뀌지 않았습니다. 요청이 화면에 보이도록 실제로 고쳐 주세요.`, '', { review: false }));
       if (res.ok && !res.same) scheduleAfterEditCheck({ focus: { regions: [rid], modules: [] }, quick: ONE_EDIT_QUICK });
@@ -6943,6 +6963,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       // 고칠 곳이 영역 하나로 정해졌으면 계획(AI 한 번 더 + 확인 클릭)을 건너뛰고 그 영역을 바로 고친다
       const rid = targets[0];
       pushLiveActivity('run', `✨ ${region(rid)?.title || rid} 고치는 중…`, { session: `region:${rid}`, region: rid });
+      await undoPoint(`칸 고치기 전: ${region(rid)?.title || rid} — ${execText}`);
       const res = await generateRegion(rid, execText, '', { review: false });
       oneEditLine(res, rid, '', () => generateRegion(rid, `${execText}\n\n[다시 하기] 지난번에 코드가 바뀌지 않았습니다. 요청이 화면에 보이도록 실제로 고쳐 주세요.`, '', { review: false }));
       if (res.ok && !res.same) scheduleAfterEditCheck({ focus: { regions: [rid], modules: [] }, quick: ONE_EDIT_QUICK });
@@ -7273,6 +7294,7 @@ async function boot() {
   initTraining(); // [연수 모드]
   // 🆕 설치한 제작기의 새 판: 받아 두면 아래에서 올라오는 창으로 알리고 위쪽에 🆕 알약 (update-ui.js)
   initUpdate();
+  initUndo();
   initHistoryPanels();
   initFieldErrorsPanel({
     // 실사용 오류 → 검증 세션에서 다시 검증(오류 목록 포함) → 실패 영역 자동 수정 루프

@@ -11,12 +11,12 @@ import { importHtml } from './lib/importer.js';
 import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
 import { find, flatten, ancestors, isContainer, getScreens, stackBreakpoint } from './public/tree.js';
-import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, plainNetError, MODELS, SYSTEM, AI_EFFORT, clipText, clipLines, clipCode } from './lib/ai.js';
+import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, plainNetError, MODELS, SYSTEM, AI_EFFORT, clipText, clipLines } from './lib/ai.js';
 import { analyze, isOverlayHtml, lostIds, withFeatureIds, featureIdsIn, carryFeatureIds } from './lib/features.js';
 import { featureDeps, planMove } from './lib/feature-deps.js';
 import {
   PLAN_SYSTEM, buildPlanPrompt, parsePlan, directPlan, validateLayoutPlan, normalizeLayoutPlan, buildLayoutFixPrompt, parseLayoutJson,
-  SHARED_CSS_SYSTEM, buildSharedCssPrompt, addsLayoutCss, plannedLayout, fitLayoutTo, layoutFromRows,
+  SHARED_CSS_SYSTEM, buildSharedCssPrompt, addsLayoutCss, plannedLayout, fitLayoutTo, layoutFromRows, freshScreenRows,
 } from './lib/planner.js';
 import * as gemini from './lib/gemini.js';
 import * as local from './lib/local.js';
@@ -25,7 +25,7 @@ import * as aiBridge from './lib/ai-bridge.js';
 import * as classRelay from './lib/class-relay.js';
 import * as cliSetup from './lib/cli-setup.js';
 import { Logger, requestContext, redact, usageTokens, usageCost } from './lib/logger.js';
-import { Snapshots } from './lib/snapshots.js';
+import { Snapshots, describeLayoutChange } from './lib/snapshots.js';
 import { runAgentTask, agentReady, isAgentRunning } from './lib/agent-mode.js';
 import { checkRegionOutput, jsSyntaxError, offSkillsUsed, sameRegionCode } from './lib/validate.js';
 import { scanConnections, analyzeAppJs, extractFunction } from './lib/analysis.js';
@@ -70,7 +70,9 @@ import {
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
 import { pruneStaleTests } from './lib/stale-tests.js';
+import { regionCodeSections, noGuessRules, guessedSelectors, guessRepairNote } from './lib/tests-gen.js';
 import { MISSING_SYSTEM, buildMissingPrompt, checkMissing } from './public/guide-missing.js';
+import { RETHEME_SYSTEM, buildRethemePrompt, checkRetheme, applyRetheme } from './public/guide-retheme.js';
 import { planFromWorkload, applyScreenPlan, normalizeDevices, phoneOnly, stackRegions, guessScreenPlan } from './public/screen-devices.js';
 import { BRIEF_SYSTEM, BRIEF_HEAD, mustHaveTestGuide, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore } from './lib/quality.js';
 
@@ -825,14 +827,20 @@ app.post('/api/projects/rename', wrap(async (req, res) => {
 }));
 
 // 프로젝트 복제 (.trash/.snapshots/.history 제외)
-async function copyProjectDir(src, dst) {
+// 복사본은 새 앱이므로 원래 앱의 대화·기록·나눠 준 주소는 가져가지 않는다 (요청서 guide.json 과 대화 말투 설정은 가져감).
+// 예전에는 대화 기록까지 복사돼, 복사본을 다른 실험으로 바꾼 뒤에도 대화창과 AI 가 읽는 "지난 대화"가 옛 실험이었다
+const CLONE_SKIP_TOP = new Set(['.chat-memory.json', 'logs', 'verify-shots', 'share.json', 'field-errors.json', 'project-prompt-log.md']);
+const CLONE_KEEP_SESSIONS = new Set(['guide.json', 'chat-harness.json', 'quality.json']);
+async function copyProjectDir(src, dst, rel = '') {
   const SKIP = new Set(['.trash', '.snapshots', '.history', '.history-layout', '.pending', 'dist']);
   await fs.mkdir(dst, { recursive: true });
   for (const e of await fs.readdir(src, { withFileTypes: true })) {
     if (SKIP.has(e.name)) continue;
+    if (!rel && CLONE_SKIP_TOP.has(e.name)) continue;
+    if (rel === '.sessions' && !CLONE_KEEP_SESSIONS.has(e.name)) continue;
     const a = path.join(src, e.name);
     const b = path.join(dst, e.name);
-    if (e.isDirectory()) await copyProjectDir(a, b);
+    if (e.isDirectory()) await copyProjectDir(a, b, rel ? `${rel}/${e.name}` : e.name);
     else await fs.copyFile(a, b);
   }
 }
@@ -1614,7 +1622,23 @@ process.on('exit', () => { try { classRoom?.close(); } catch {} });
 
 // ── 레이아웃 ──
 app.get('/api/layout', wrap(async (req, res) => res.json(await project.getLayout())));
-app.put('/api/layout', wrap(async (req, res) => res.json(await project.saveLayout(req.body))));
+// ↩ 되돌리기: 칸을 끌어 옮기거나 지우는 것처럼 배치만 바꾸는 저장도 되돌릴 지점을 남긴다.
+// (예전에는 없어서, 칸 자리를 바꾼 뒤 ↩ 를 누르면 그 일이 아니라 한참 전의 "계획 실행 전"으로 돌아가 새 화면이 통째로 사라졌음)
+// 한 번의 손질이 저장을 여러 번 부르기도 하므로, 지점을 남기고 5초 안에 온 저장은 같은 손질로 본다
+// (5초는 마지막으로 **지점을 남긴 때**부터 센다 — 저장마다 다시 세면, 쉬지 않고 칸을 옮기는 동안 지점이 하나도 더 생기지 않는다)
+let layoutSnapAt = { root: '', at: 0 };
+async function snapshotBeforeLayoutSave(next) {
+  const what = describeLayoutChange(await project.getLayout(), next);
+  if (!what) return;
+  const now = Date.now();
+  if (layoutSnapAt.root === project.root && now - layoutSnapAt.at < 5000) return;
+  layoutSnapAt = { root: project.root, at: now };
+  await snapshots().create(`${what} 전`, { auto: true, kind: 'layout' });
+}
+app.put('/api/layout', wrap(async (req, res) => {
+  await snapshotBeforeLayoutSave(req.body).catch(() => {}); // 되돌릴 지점을 못 남겨도 저장은 한다
+  res.json(await project.saveLayout(req.body));
+}));
 
 // 말로 현재 화면 레이아웃만 빠르게 재배치 (영역 코드·프롬프트는 그대로 유지)
 app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
@@ -1676,6 +1700,7 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   const parsed = got.parsed;
   const nextGrid = layoutFromRows(parsed.layout || parsed, regs.map((r) => r.id));
 
+  await autoSnapshot('AI 가 칸 배치 고치기 전').catch(() => {}); // ↩ 되돌리기가 이 일을 되돌릴 수 있게
   await project.backupLayout();
   if (device) {
     targetScreen.breakpoints = { ...(targetScreen.breakpoints || {}) };
@@ -1751,6 +1776,8 @@ const autoSnapshot = (label) => snapshots().create(label, { auto: true });
 
 app.get('/api/snapshots', wrap(async (req, res) => res.json({ list: await snapshots().list() })));
 app.post('/api/snapshots', wrap(async (req, res) => res.json(await snapshots().create(req.body.label, { auto: Boolean(req.body.auto) }))));
+// ↩ 되돌리기 창: 누르기 전에 "되돌리면 무엇이 달라지는지"를 보여 준다
+app.get('/api/snapshots/:id/diff', wrap(async (req, res) => res.json(await snapshots().diff(req.params.id))));
 app.post('/api/snapshots/:id/restore', wrap(async (req, res) => res.json(await snapshots().restore(req.params.id))));
 app.delete('/api/snapshots/:id', wrap(async (req, res) => {
   await snapshots().remove(req.params.id);
@@ -2074,16 +2101,18 @@ app.post('/api/shared/css/generate', wrap(async (req, res) => {
 // PURPOSE_SESSION: '3대 세션별 전용 모델' (integrated 통합 · region 영역 · verify 검증)
 // 작업 종류별로 '세션 전용 모델' 또는 '가벼운 모델'로 보낼 수 있다. 키·주소는 주 설정의 것을 쓴다
 const PURPOSE_ROUTE = {
-  region: 'region', 'region-fix': 'fix', plan: 'plan', 'plan-layout-fix': 'plan', 'shared-css': 'css', 'tests-gen': 'describe',
+  region: 'region', 'region-fix': 'fix', plan: 'plan', 'plan-layout-fix': 'plan', 'shared-css': 'css', 'tests-gen': 'describe', 'tests-gen-repair': 'fix',
   'describe-workload': 'describe', 'skeleton-read': 'describe', 'feature-names': 'describe', 'chat-summary': 'describe',
   'chat-repair': 'fix', 'guide-questions': 'describe', 'guide-repair': 'fix', 'guide-missing': 'describe', 'guide-missing-repair': 'fix', 'module-edit': 'region', 'module-edit-repair': 'fix',
+  'guide-retheme': 'describe', 'guide-retheme-repair': 'fix',
   'quality-brief': 'plan', 'quality-brief-repair': 'fix',
   agent: 'plan', 'agent-repair': 'fix', // 🧠 통째로 맡기기: 구독 CLI 일 때만 쓰므로, 다른 제공자로 길이 바뀌면 주 설정의 CLI 를 그대로 씀
 };
 const PURPOSE_SESSION = {
-  plan: 'integrated', 'plan-layout-fix': 'integrated', 'shared-css': 'integrated', region: 'region', 'region-fix': 'region', 'tests-gen': 'verify',
+  plan: 'integrated', 'plan-layout-fix': 'integrated', 'shared-css': 'integrated', region: 'region', 'region-fix': 'region', 'tests-gen': 'verify', 'tests-gen-repair': 'verify',
   'describe-workload': 'integrated', 'skeleton-read': 'region', 'feature-names': 'verify', 'chat-summary': 'integrated',
   'chat-ask': 'integrated', 'chat-repair': 'integrated', 'guide-questions': 'integrated', 'guide-repair': 'integrated', 'guide-missing': 'integrated', 'guide-missing-repair': 'integrated', 'module-edit': 'region', 'module-edit-repair': 'region',
+  'guide-retheme': 'integrated', 'guide-retheme-repair': 'integrated',
   // 계획 검토는 계획을 쓴 모델과 따로: 가벼운 모델 칸(PURPOSE_ROUTE)에는 넣지 않고, 검증 세션 전용 모델이 있으면 그 모델이 본다
   'plan-review': 'verify',
   // ✨ 꼼꼼하게 만들기: 설계서는 통합 세션, 다듬기 검토는 계획 검토처럼 검증 세션 (가벼운 모델로 보내지 않음 — 품질이 목적)
@@ -2462,25 +2491,19 @@ app.post('/api/project/reorganize', wrap(async (req, res) => {
     if (n.purpose) await project.writeRegion(id, { prompt: String(n.purpose) }, { backup: false });
     log.push({ ok: true, text: `새 영역 ${n.title || id}` });
   }
-  // 새 화면에 칸이 둘 이상이면: 탭·메뉴 칸은 한 줄, 첫 본문 칸이 남은 줄을 갖는다
+  // 새 화면에 칸이 둘 이상이면: 머리글·탭처럼 얇은 칸은 한 줄, 본문 칸들이 남은 줄을 나눠 갖는다
   // (첫 칸이 12줄을 다 차지하면 탭 칸이 화면을 가득 채우고 본문이 아래로 밀려 납작해짐)
   for (const sid of freshScreens) {
     const scr = layout.screens?.find((sc) => sc.id === sid);
     if (!scr || (scr.regions || []).length < 2) continue;
-    const rows = 12;
-    const isTabs = (r) => /(^|-)(tabs?|nav|tabbar|menu)$/i.test(r.id) || /탭|메뉴 줄/.test(r.title || '');
-    const thin = scr.regions.filter(isTabs);
-    const rest = scr.regions.filter((r) => !isTabs(r));
-    // 첫 본문 칸이 남는 줄을 다 갖고(적어도 4줄), 그 뒤 칸은 받은 높이(2~6줄) 그대로 → 될 수 있으면 한 화면에 다 보이게
-    const others = rest.slice(1).reduce((sum, r) => sum + r.h, 0);
-    const mainH = Math.max(4, rows - thin.length - others);
+    const plan = freshScreenRows(scr.regions, (layout.screens || []).filter((sc) => sc.id !== sid));
     let y = 0;
     for (const r of scr.regions) {
-      const h = !rest.length ? rows : isTabs(r) ? 1 : r === rest[0] ? mainH : r.h;
+      const h = plan.get(r.id);
       Object.assign(r, { x: 0, y, w: scr.grid.cols, h });
       y += h;
     }
-    scr.grid = { ...scr.grid, rows: Math.max(rows, y) };
+    scr.grid = { ...scr.grid, rows: Math.max(12, y) };
     if (scr === layout.screens[0]) layout.regions = scr.regions;
   }
   await project.saveLayout(layout);
@@ -3243,6 +3266,63 @@ app.post('/api/guide/missing', wrap(async (req, res) => {
   }
 }));
 
+// 앱의 주제가 통째로 바뀌었을 때(용수철 실험 앱 → 옴의 법칙 실험 앱): 요청서·앱 설명·실험 틀 메모를 새 주제에 맞춘다.
+// 계획 AI 가 appAbout 을 적은 계획을 실행할 때, 칸을 고치기 **전에** 화면이 부른다 (칸 AI 가 옛 앱 설명을 읽지 않게).
+// 예전에는 아무것도 바뀌지 않아, 복사한 앱을 다른 실험으로 바꿔도 앱 설명·요청서가 옛 실험 그대로였다 (2026-12-22 초보 교사 흐름 검증)
+app.post('/api/guide/retheme', wrap(async (req, res) => {
+  const about = String(req.body?.about || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+  const request = String(req.body?.request || '').trim().slice(0, 4000);
+  if (!about) throw new Error('바뀐 앱이 어떤 앱인지 한 줄이 필요해요');
+  const cur = await readGuide();
+  const layout0 = await project.getLayout();
+  // 선생님이 이미 지어 둔 앱 이름(복사하며 지은 이름)이 있으면 그 이름을 쓴다
+  const keepTitle = layout0.name && layout0.name !== '내 웹앱' && layout0.name !== cur.spec?.title ? String(layout0.name) : '';
+  const hasSheet = Boolean(cur.spec?.screens?.some((sc) => sc.items.length));
+  let spec = null;
+  let rewritten = 0;
+  let sheetError = '';
+  if (hasSheet) {
+    const settings = training.applySettings(await getSettings()); // [연수 모드] applySettings
+    if (PROVIDER_READY[settings.provider]?.(settings)) {
+      try {
+        const r = await askChecked({
+          prompt0: buildRethemePrompt({ spec: cur.spec, about, request, decisions: await project.readDecisions().catch(() => '') }),
+          system: RETHEME_SYSTEM, purpose: 'guide-retheme', check: (v) => checkRetheme(v, { spec: cur.spec }),
+        });
+        rewritten = Object.keys(r.value?.items || {}).length;
+        if (r.value && (rewritten || r.value.title || r.value.purpose)) spec = applyRetheme(cur.spec, r.value, { about, keepTitle });
+        else sheetError = 'AI 가 고친 요청서를 주지 않았어요';
+      } catch (err) {
+        stillHere(); // 멈췄거나 다른 프로젝트가 열렸으면 아래 저장까지 가지 않는다
+        sheetError = errorMessage(err).slice(0, 120);
+      }
+    } else sheetError = 'AI 가 연결되지 않았어요';
+  }
+  stillHere();
+  // 요청서를 새로 쓰지 못했으면 카드는 그대로 두되(지우지 않음), 옛 실험 틀·옛 목적은 떼고 앱 설명은 새 한 줄로만
+  const sheetOk = Boolean(spec);
+  if (hasSheet && !spec) spec = applyRetheme(cur.spec, { items: {} }, { about, keepTitle });
+  const appPrompt = clipText(sheetOk ? specToWorkload(spec) : `앱 이름: ${keepTitle || spec?.title || layout0.name || '내 앱'}\n\n목적: ${about}`, 2000);
+  if (spec) await writeProjectJson(GUIDE_FILE, { ...cur, spec, updatedAt: new Date().toISOString() });
+  await workflowStore().write({ workload: sheetOk ? specToWorkload(spec) : appPrompt, deployReady: false });
+  const layout = await project.getLayout();
+  layout.appPrompt = appPrompt;
+  await project.saveLayout(layout);
+  // 옛 실험 틀의 안내 줄은 빼고, 남은 [실험 틀] 줄(계획이 새 주제로 적은 것)은 이름표를 바꿔 둔다
+  // — 길잡이에서 디자인만 바꿔도 [실험 틀] 줄을 모두 지우고 고른 틀의 줄로 채우므로, 그대로 두면 새 주제의 규칙이 사라진다
+  const decisions0 = await project.readDecisions().catch(() => '');
+  const decisions = decisions0.split('\n').filter((l) => !/\[실험 틀\]\s*이 \[실험 틀\] 줄들은/.test(l)).map((l) => l.replace(/^(\s*-\s*)\[실험 틀\]/, '$1[바꾼 실험]')).join('\n');
+  if (decisions !== decisions0) await project.writeDecisions(decisions);
+  // 옛 주제로 만든 점검 순서와 ✨ 설계서의 "꼭 갖출 것"·검토 점수는 버린다 (다음 ✅ 점검이 바뀐 앱을 보고 새로 만듦).
+  // 그대로 두면 "탄성 한계…" 같은 옛 실험 시험이 실패해, 잘 바뀐 앱을 "고쳐야 해요"라고 하고,
+  // 길잡이 확인 화면에는 옛 앱의 "검토 점수 8.2 → 8.6"이 새 앱의 점수처럼 남는다
+  await project.writeTests([]).catch(() => {});
+  const quality = await readProjectJson(QUALITY_FILE, null);
+  if (quality?.brief || quality?.reviews?.length) await writeProjectJson(QUALITY_FILE, { ...quality, brief: null, reviews: [] });
+  logger.event('guide-retheme', { sheet: hasSheet, sheetOk, rewritten, error: sheetError || undefined });
+  res.json({ appPrompt, spec, decisions, sheet: hasSheet, sheetOk, rewritten, sheetError });
+}));
+
 app.put('/api/guide', wrap(async (req, res) => {
   const cur = await readGuide();
   const spec = normalizeSpec(req.body?.spec);
@@ -3510,20 +3590,21 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
   const workloadNote = (baseWorkload
     ? `\n# 앱 요구사항 요약\n${clipText(baseWorkload, 2400)}\n`
     : '') + mustHaveTestGuide(brief);
-  const regions = [];
-  // 칸이 많으면 칸마다 줄여 넣는다: 전체 약 45,000자 안에서 HTML(선택자)을 먼저 (예전엔 8만 자 넘게 갔음, 2026-12-15)
-  const leafCount = screens.reduce((n, sc) => n + flatten(sc).filter(({ region }) => !region.regions?.length).length, 0) || 1;
-  const perRegion = Math.max(1600, Math.min(5500, Math.floor(45000 / leafCount)));
-  const htmlMax = Math.round(perRegion * 0.6), jsMax = perRegion - htmlMax;
+  // 칸 코드: 전체 약 60,000자 안에서 작은 칸은 통째로, 큰 칸만 줄여 넣는다 (lib/tests-gen.js).
+  // 예전에는 칸마다 똑같이 잘라 "… 아래 N줄 생략"이 곳곳에 생겼고, AI 가 안 보이는 단추 이름·결과 글을 짐작해 틀린 순서를 만들었다
+  const codeItems = [];
   for (const sc of screens) {
     for (const { region } of flatten(sc)) {
       if (region.regions?.length) continue;
       const f = await project.readRegion(region.id);
       if (!f.html.trim()) continue;
       const scrTag = multiScreen ? ` [화면: ${sc.id} / ${sc.title || sc.id}${sc.audience === 'teacher' ? ' · 🧑‍🏫 선생님 화면' : ''}]` : '';
-      regions.push(`## 영역 ${region.id} (${region.title || ''})${scrTag}\n\`\`\`html\n${clipCode(f.html, htmlMax, 'html')}\n\`\`\`\n\`\`\`js\n${clipCode(f.js, jsMax)}\n\`\`\``);
+      codeItems.push({ id: region.id, title: region.title || '', tag: scrTag, html: f.html, js: f.js });
     }
   }
+  const { sections: regions, clipped: clippedRegions } = regionCodeSections(codeItems);
+  // 받은 순서가 앱에 정말 있는 요소를 찾는지 볼 글 (모든 칸의 HTML·JS + 공통 스크립트)
+  const appCorpus = `${codeItems.map((it) => `${it.html}\n${it.js}`).join('\n')}\n${await project.readShared('js').catch(() => '')}\n${await project.readShared('head').catch(() => '')}`;
   if (!regions.length) throw new Error('아직 구현된 영역 마크업이 없습니다');
   const screenGuide = multiScreen
     ? `\n다중 화면 앱입니다. 화면 목록: ${screens.map((s) => `${s.id}(${s.title || s.id})`).join(', ')}. 기본 시작 화면은 "${screens[0].id}"입니다.\n다른 화면의 요소를 검증할 때는 반드시 먼저 {"action": "navigate", "selector": "", "value": "화면ID"} 단계를 넣으세요.`
@@ -3555,13 +3636,15 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
 - HTML 에 \`hidden\` 속성이나 \`display:none\` 으로 처음부터 숨겨진 요소(닫힌 모달, 조건부 타이머, 오류 배너 등)에는 사전 동작(클릭·입력) 없이 \`expectVisible\` 을 걸지 마세요.
 - 화면에 즉시 표시되는 요소이거나, 앞선 \`click\`/\`type\` 동작으로 표시되는 요소만 \`expectVisible\` 로 검증하세요.
 - 테스트는 하나씩 따로, 저장된 자료가 하나도 없는 처음 연 앱에서 시작합니다(앞 테스트가 넣은 자료는 남지 않음). 자료가 필요하면 그 테스트 안에서 먼저 넣으세요.
-- 스크립트가 나중에 만드는 요소(표의 줄·목록 칸처럼 위 HTML 에 없는 #…-0 같은 id)는 그 요소를 만드는 단계(예시 자료 넣기·추가 버튼) 뒤에만 쓰고, 되도록 위 HTML 에 있는 부모 id 와 구조 선택자로 찾으세요.${roleGuide}${pastProblems}${screenGuide}${depthGuide}
+- 스크립트가 나중에 만드는 요소(표의 줄·목록 칸처럼 위 HTML 에 없는 #…-0 같은 id)는 그 요소를 만드는 단계(예시 자료 넣기·추가 버튼) 뒤에만 쓰고, 되도록 위 HTML 에 있는 부모 id 와 구조 선택자로 찾으세요.
+${noGuessRules(clippedRegions)}${roleGuide}${pastProblems}${screenGuide}${depthGuide}
 
 사용 가능한 action:
 - "navigate": 다중 화면 앱에서 value 에 적힌 화면 ID 로 이동 (selector: "", value: "화면ID")${hasTeacher ? `
 - "role": 학생·선생님으로 바꿔 보기 (selector: "", value: "student" 또는 "teacher")` : ''}
 - "click": selector 클릭 (value: "")
 - "type": selector 입력칸에 value 입력
+- "select": selector 고르기 상자(<select>)에서 value 에 적은 보기를 고름 (value: 보기에 보이는 글)
 - "wait": value 밀리초 대기 (예: "200")
 - "expectVisible": selector 요소가 화면에 보이는지 확인 (value: "")
 - "expectText": selector 요소에 value 텍스트가 포함되는지 확인
@@ -3573,17 +3656,34 @@ ${regions.join('\n\n')}
 다른 설명 없이 JSON 배열만 출력하세요:
 [{"name": "시나리오 이름", "steps": [{"action": "click", "selector": "#btn", "value": ""}, {"action": "expectVisible", "selector": "#modal", "value": ""}]}]`;
 
-  let text = '';
-  for await (const ev of runProvider(await getSettings(), { prompt, system: '당신은 웹앱 QA 엔지니어입니다. 실제 DOM 선택자만 사용해 정확한 JSON 배열만 출력합니다.' }, { purpose: 'tests-gen' })) {
-    if (ev.type === 'final') text = ev.text;
-  }
-  const arr = looseJson(text, 'array');
-  if (!arr) throw new Error('AI 응답에서 테스트 JSON 배열을 찾지 못했습니다');
-  const generated = sanitizeTests(arr);
+  const TESTS_SYSTEM = '당신은 웹앱 QA 엔지니어입니다. 실제 DOM 선택자만 사용해 정확한 JSON 배열만 출력합니다.';
+  const askTests = async (p, purpose) => {
+    let text = '';
+    for await (const ev of runProvider(await getSettings(), { prompt: p, system: TESTS_SYSTEM }, { purpose })) {
+      if (ev.type === 'final') text = ev.text;
+    }
+    const arr = looseJson(text, 'array');
+    return arr ? sanitizeTests(arr) : null;
+  };
+  let generated = await askTests(prompt, 'tests-gen');
+  if (!generated) throw new Error('AI 응답에서 테스트 JSON 배열을 찾지 못했습니다');
   if (!generated.length) throw new Error('유효한 테스트 단계가 생성되지 않았습니다');
+  // 하네스 검사: 앱 어디에도 없는 요소(#id)를 찾는 순서는 짐작으로 만든 것 → 한 번 다시 묻고, 그래도 남으면 그 순서만 뺀다
+  // (그대로 두면 점검이 "문제"로 세고 멀쩡한 칸을 고치려 든다)
+  let guessed = guessedSelectors(generated, appCorpus);
+  let dropped = [];
+  if (guessed.length) {
+    const again = await askTests(`${prompt}\n\n${guessRepairNote(guessed)}`, 'tests-gen-repair').catch(() => { stillHere(); return null; }); // 멈췄으면 여기서 끝, AI 오류면 처음 받은 순서로 이어 감
+    if (again?.length && guessedSelectors(again, appCorpus).length < guessed.length) generated = again;
+    guessed = guessedSelectors(generated, appCorpus);
+    dropped = guessed.map((g) => g.name);
+    if (dropped.length < generated.length) generated = generated.filter((t) => !dropped.includes(t.name));
+    else dropped = [];
+  }
+  stillHere();
   await project.writeTests(generated);
-  logger.event('tests-ai-generated', { depth, count: generated.length });
-  res.json({ tests: generated, depth });
+  logger.event('tests-ai-generated', { depth, count: generated.length, clipped: clippedRegions.length, guessed: guessed.length, dropped: dropped.length });
+  res.json({ tests: generated, depth, dropped });
 }));
 
 app.post('/api/verify', wrap(async (req, res) => {

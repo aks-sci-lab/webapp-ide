@@ -69,6 +69,7 @@
         "public/lab-templates.js",
         "public/guide.css",
         "public/guide-missing.js",
+        "public/guide-retheme.js",
         "public/guide-understood.js"
       ],
       "routes": [
@@ -76,14 +77,17 @@
         "POST /api/guide/questions",
         "PUT /api/guide",
         "POST /api/guide/apply",
-        "POST /api/guide/missing"
+        "POST /api/guide/missing",
+        "POST /api/guide/retheme"
       ],
       "lib": [],
       "ai": [
         "guide-questions",
         "guide-repair",
         "guide-missing",
-        "guide-missing-repair"
+        "guide-missing-repair",
+        "guide-retheme",
+        "guide-retheme-repair"
       ],
       "data": [
         ".sessions/guide.json",
@@ -755,10 +759,12 @@
         "lib/explore-logic.js",
         "lib/app-screens.js",
         "lib/viewport-check.js",
-        "lib/stale-tests.js"
+        "lib/stale-tests.js",
+        "lib/tests-gen.js"
       ],
       "ai": [
-        "tests-gen"
+        "tests-gen",
+        "tests-gen-repair"
       ],
       "data": [
         "tests.json",
@@ -1036,12 +1042,16 @@
       ],
       "client": [
         "public/history-panels.js",
-        "public/editor.js#quickUndoLatest"
+        "public/editor.js#quickUndoLatest",
+        "public/undo-ui.js",
+        "public/undo-points.js",
+        "public/undo.css"
       ],
       "routes": [
         "GET /api/snapshots",
         "POST /api/snapshots",
         "POST /api/snapshots/:id/restore",
+        "GET /api/snapshots/:id/diff",
         "DELETE /api/snapshots/:id",
         "GET /api/logs",
         "GET /api/logs/day/:day",
