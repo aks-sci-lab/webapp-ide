@@ -10,7 +10,7 @@ import { makeTeacherLock, validTeacherLock } from './lib/teacher-runtime.js';
 import { importHtml } from './lib/importer.js';
 import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
-import { find, flatten, ancestors, isContainer, getScreens, stackBreakpoint } from './public/tree.js';
+import { find, flatten, ancestors, isContainer, getScreens, stackBreakpoint, pickLayoutScreen } from './public/tree.js';
 import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, plainNetError, MODELS, SYSTEM, AI_EFFORT, clipText, clipLines, clipCode } from './lib/ai.js';
 import { analyze, isOverlayHtml, lostIds, withFeatureIds, featureIdsIn, carryFeatureIds } from './lib/features.js';
 import { featureDeps, planMove } from './lib/feature-deps.js';
@@ -1625,14 +1625,10 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   const layout = await project.getLayout();
   const isMulti = Array.isArray(layout.screens) && layout.screens.length > 0;
   let targetScreen = isMulti ? (layout.screens.find((s) => s.id === screenId) || layout.screens[0]) : layout;
-  // 말에 든 칸 이름이 지금 화면에 없고 다른 화면에만 있으면 그 화면을 고친다 ("회원 목록을 맨 위로" 를 회비 현황 화면에서 말한 경우)
-  if (isMulti) {
-    const mentions = (sc) => (sc.regions || []).filter((r) => (r.title && instruction.includes(r.title)) || instruction.includes(r.id)).length;
-    if (!mentions(targetScreen)) {
-      const other = layout.screens.find((sc) => sc !== targetScreen && mentions(sc));
-      if (other) targetScreen = other;
-    }
-  }
+  // 말한 칸·화면이 지금 화면이 아니면 그 화면을 고친다 ("회원 목록을 맨 위로" 를 회비 현황 화면에서 말한 경우,
+  // "분석 화면에서 결과 칸을 그래프 아래로" 를 준비 화면에서 말한 경우). 대화 AI 가 정한 칸(targets)이 있으면 그것이 먼저
+  const targets = (Array.isArray(req.body?.targets) ? req.body.targets : []).map(String).filter((t) => ID_RE.test(t)).slice(0, 40);
+  if (isMulti) targetScreen = pickLayoutScreen(layout.screens, targetScreen, instruction, targets);
   const deskRegs = targetScreen.regions || [];
   if (!deskRegs.length) throw new Error('현재 화면에 배치할 영역이 없습니다');
   // 태블릿·휴대폰 배치를 보고 있으면 그 크기의 배치만 고친다 (컴퓨터 배치는 그대로)
@@ -1675,6 +1671,13 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   if (got.error) throw new Error(`AI 가 배치를 알맞게 주지 못해 그대로 두었습니다 (${got.error}). 요청을 조금 더 짧게 적어 다시 해 보세요`);
   const parsed = got.parsed;
   const nextGrid = layoutFromRows(parsed.layout || parsed, regs.map((r) => r.id));
+  // AI 가 그대로 둔 배치(칸 자리·크기·줄 수가 모두 같음)를 "조정 완료"라고 하지 않는다 — 저장도 백업도 하지 않고 그대로라고 알린다
+  const sameGrid = (nextGrid.cols || 12) === (g.cols || 12) && (nextGrid.rows || 12) === (g.rows || 12) && (device ? true : (nextGrid.fill !== false) === (g.fill !== false));
+  const samePlaces = regs.every((r) => { const p = nextGrid.regions.find((x) => x.id === r.id); return !p || (p.x === r.x && p.y === r.y && p.w === r.w && p.h === r.h); });
+  if (sameGrid && samePlaces) {
+    logger.event('layout-ai-adjust', { screen: targetScreen.id || 'main', device, instruction, changed: false });
+    return res.json({ layout, screenId: targetScreen.id || '', changed: false, summary: String(parsed.summary || '') });
+  }
 
   await project.backupLayout();
   if (device) {
@@ -1684,8 +1687,8 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
       regions: Object.fromEntries(regs.map((r) => { const p = nextGrid.regions.find((x) => x.id === r.id) || r; return [r.id, { x: p.x, y: p.y, w: p.w, h: p.h }]; })),
     };
     await project.saveLayout(layout);
-    logger.event('layout-ai-adjust', { screen: screenId || 'main', device, instruction });
-    return res.json({ layout, screenId: targetScreen.id || '', summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
+    logger.event('layout-ai-adjust', { screen: targetScreen.id || 'main', device, instruction });
+    return res.json({ layout, screenId: targetScreen.id || '', changed: true, summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
   }
   targetScreen.grid = { ...g, cols: nextGrid.cols || 12, rows: nextGrid.rows || 12, fill: nextGrid.fill !== false };
   targetScreen.regions = regs.map((r) => {
@@ -1697,8 +1700,8 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
     layout.regions = targetScreen.regions;
   }
   await project.saveLayout(layout);
-  logger.event('layout-ai-adjust', { screen: screenId || 'main', instruction });
-  res.json({ layout, screenId: targetScreen.id || '', summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
+  logger.event('layout-ai-adjust', { screen: targetScreen.id || 'main', instruction });
+  res.json({ layout, screenId: targetScreen.id || '', changed: true, summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
 }));
 
 // ── 화면 뼈대: 요구사항을 보고 영역에 들어갈 부품을 제안 (AI 가 없거나 실패하면 글에서 짐작) ──

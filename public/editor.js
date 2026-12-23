@@ -756,6 +756,21 @@ if (presetBar) {
   });
 }
 
+// 말로 배치 고치기의 답을 화면에 반영하고 알릴 글을 돌려준다.
+// 서버가 말한 칸·화면을 보고 다른 화면을 고쳤으면(r.screenId) 그 화면으로 옮겨 보여 주고,
+// AI 가 배치를 그대로 뒀으면(r.changed === false) "조정 완료"라고 하지 않는다
+// (2026-12-22 진짜 AI 검증: 아무것도 안 바뀌었는데 "✓ 배치 조정 완료"라고 했다)
+function applyLayoutAnswer(r, screenId) {
+  state.layout = r.layout;
+  state.bpView = null;
+  const same = r.changed === false;
+  const moved = Boolean(r.screenId && r.screenId !== screenId);
+  const title = moved ? getScreens(state.layout).find((x) => x.id === r.screenId)?.title || r.screenId : '';
+  if (moved && !same) state.activeScreenId = r.screenId;
+  if (same) return { ok: false, text: `↔ 배치는 그대로예요. AI 가 바꿀 곳을 찾지 못했어요${r.summary ? ` (${r.summary})` : ''}. 어느 칸을 어디로 옮길지 조금 더 자세히 적어 주세요.` };
+  return { ok: true, text: `✓ 배치 조정 완료${moved ? ` (말한 칸이 있는 '${title}' 화면을 고쳤어요)` : ''}: ${r.summary}` };
+}
+
 // 캔버스 하단 "말로 배치 고치기"
 async function runCanvasAiAdjust() {
   const inp = $('#canvasAiInput');
@@ -767,9 +782,9 @@ async function runCanvasAiAdjust() {
   try {
     const screenId = activeScreenOf(state.layout, state.activeScreenId).id;
     const r = await api('POST', '/api/layout/ai-adjust', { instruction, screenId });
-    state.layout = r.layout;
-    inp.value = '';
-    toast(`✨ ${r.summary}`);
+    const done = applyLayoutAnswer(r, screenId);
+    if (done.ok) inp.value = '';
+    toast(done.ok ? `✨ ${r.summary}` : done.text, !done.ok);
     reloadPreview();
     renderAll();
     fitCanvas();
@@ -2578,9 +2593,9 @@ async function runSmartEdit() {
     try {
       const screenId = activeScreenOf(state.layout, state.activeScreenId).id;
       const r = await api('POST', '/api/layout/ai-adjust', { instruction: text, screenId });
-      state.layout = r.layout;
-      inp.value = '';
-      toast(`✨ ${r.summary}`);
+      const done = applyLayoutAnswer(r, screenId);
+      if (done.ok) inp.value = '';
+      toast(done.ok ? `✨ ${r.summary}` : done.text, !done.ok);
       reloadPreview();
     } catch (e) { toast(e.message, true); }
     stopWfProgress();
@@ -6982,14 +6997,12 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
     } else if (execKind === 'layout') {
       const inDesign = $('#stage').dataset.view === 'design';
       const device = inDesign && state.device !== 'desktop' ? state.device : '';
-      const r = await api('POST', '/api/layout/ai-adjust', { instruction: execText, screenId, device });
-      state.layout = r.layout;
-      state.bpView = null;
-      const moved = r.screenId && r.screenId !== screenId;
-      if (moved) state.activeScreenId = r.screenId;
+      // 대화 AI 가 정한 칸(targets)도 함께 보낸다: 보고 있는 화면이 아닌 화면의 칸이면 서버가 그 화면을 고친다
+      const r = await api('POST', '/api/layout/ai-adjust', { instruction: execText, screenId, device, targets: targets.filter((t) => region(t)) });
+      const done = applyLayoutAnswer(r, screenId);
       renderAll();
       if (inDesign) fitCanvas();
-      pushLiveActivity('ok', `✓ 배치 조정 완료${moved ? ` (말한 칸이 있는 '${getScreens(state.layout).find((x) => x.id === r.screenId)?.title || r.screenId}' 화면을 고쳤어요)` : ''}: ${r.summary}`, { session: 'layout' });
+      pushLiveActivity(done.ok ? 'ok' : 'info', done.text, { session: 'layout' });
     } else if (targets.length === 1 && region(targets[0]) && !isContainer(region(targets[0])) && !/지워|지우|삭제|없애|빼\s*(?:줘|주세요)|필요\s*없/.test(execText)) {
       // (칸을 지우라는 말은 계획으로 보내 칸 통째로 지우기가 되게 한다)
       // 고칠 곳이 영역 하나로 정해졌으면 계획(AI 한 번 더 + 확인 클릭)을 건너뛰고 그 영역을 바로 고친다

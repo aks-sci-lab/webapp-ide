@@ -22,6 +22,49 @@ export function activeScreenOf(layout, screenId) {
   return list.find((s) => s.id === (screenId || layout?.activeScreen)) || list[0];
 }
 
+// 말로 배치를 고칠 때 어느 화면을 고칠지 고른다 (보고 있는 화면이 아닌 화면의 칸을 말하는 일이 흔하다).
+//  ① 대화 AI 가 고칠 칸(targets)을 알려 줬으면 그 칸이 가장 많이 있는 화면
+//  ② 말에 "분석 화면"처럼 화면 이름이 있으면 그 화면 (지금 화면 이름이 아닐 때)
+//  ③ 말에 든 칸 이름이 다른 화면에만 있으면 그 화면. 화면마다 똑같이 있는 이름("위 탭"·"머리글")은 세지 않는다
+//     (예전에는 "위 탭은 그대로" 한마디가 지금 화면에 걸려, 다른 화면을 고치라는 말인데 지금 화면의 칸 목록을 AI 에게 보냈다)
+//  그 밖에는 지금 보고 있는 화면. screens: [{ id, title, regions }], current: 그중 하나
+export function pickLayoutScreen(screens, current, instruction = '', targets = []) {
+  const list = Array.isArray(screens) ? screens : [];
+  if (list.length < 2) return current || list[0] || null;
+  const text = String(instruction || '');
+  const idsOf = (sc) => flatten(sc).map((x) => x.region.id);
+  const best = (score) => {
+    let top = null;
+    let max = 0;
+    for (const sc of list) {
+      const n = score(sc);
+      if (n > max || (n === max && n > 0 && sc === current)) { top = sc; max = n; }
+    }
+    return top;
+  };
+  // ① 대화 AI 가 준 칸
+  const want = new Set((targets || []).map(String));
+  if (want.size) {
+    const hit = best((sc) => idsOf(sc).filter((id) => want.has(id)).length);
+    if (hit) return hit;
+  }
+  // ② 화면 이름 ("분석 화면에서", "분석 탭의", "analysis 화면")
+  const esc = (v) => String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const named = (sc) => [sc.title, sc.id].filter(Boolean).some((n) => new RegExp(`${esc(n)}\\s*(화면|페이지|탭)`).test(text));
+  const byName = list.filter(named);
+  if (byName.length && !byName.includes(current)) return byName[0];
+  // ③ 그 화면에만 있는 칸 이름
+  const count = new Map();
+  for (const sc of list) for (const r of sc.regions || []) { const k = String(r.title || r.id); count.set(k, (count.get(k) || 0) + 1); }
+  const own = (sc) => (sc.regions || []).filter((r) => {
+    const title = String(r.title || '');
+    const byTitle = title && count.get(title) === 1 && text.includes(title);
+    return byTitle || text.includes(r.id);
+  }).length;
+  if (current && own(current)) return current;
+  return best(own) || current || list[0];
+}
+
 // 트리를 깊이 우선으로 펼친 목록 [{ region, parent, depth, screen }]
 export function flatten(container, depth = 0, out = [], screen = null) {
   if (depth === 0 && Array.isArray(container?.screens) && container.screens.length) {
