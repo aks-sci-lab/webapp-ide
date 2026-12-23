@@ -407,6 +407,20 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
     remove(key) { try { if (ls) ls.removeItem(NS + key); else delete mem[key]; } catch {} },
     keys() { return ls ? Object.keys(ls).filter((k) => k.startsWith(NS)).map((k) => k.slice(NS.length)) : Object.keys(mem); },
   };
+  // 🔑 이 기기에만 두는 자리: app.store.local.set('키', 값) 은 💾 백업 파일에 들어가지 않고, 백업을 불러와도 바뀌지 않는다
+  // (AI 키·기기마다 달라야 하는 설정처럼 다른 컴퓨터로 옮기면 안 되는 값. 2026-12 앱 5개 시뮬: "키는 백업에 넣지 마"를 지킬 방법이 없었음)
+  const LOCAL_NS = '__ideLocal:' + APP + ':';
+  const localMem = {};
+  A.store.local = {
+    get(key, fallback) {
+      try { const raw = ls ? ls.getItem(LOCAL_NS + key) : localMem[key]; return raw == null ? fallback : JSON.parse(raw); } catch { return fallback; }
+    },
+    set(key, value) {
+      const raw = JSON.stringify(value === undefined ? null : value);
+      try { if (ls) ls.setItem(LOCAL_NS + key, raw); else localMem[key] = raw; } catch (e) { console.warn('저장 공간이 부족합니다', e); A.emit('store:error', e); }
+    },
+    remove(key) { try { if (ls) ls.removeItem(LOCAL_NS + key); else delete localMem[key]; } catch {} },
+  };
   // 공유 상태 키를 브라우저에 자동 저장하고, 다음에 열 때 되살린다
   A.persist = (key, fallback) => {
     const saved = A.store.get(key);
@@ -416,11 +430,37 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
     return A.get(key);
   };
   const otherApp = (k) => k.startsWith('__ideStore:') && !k.startsWith(NS);
+  // 🔑 백업 파일에 넣지 않고, 백업에서 받지도 않는 것 (키는 그 기기 밖으로 나가지 않는다):
+  //  - app.store.local 로 둔 값('__ideLocal:…')과 기기 이름표('__ideAiDevice')는 통째로
+  //  - 💬 AI 채팅 설정('__ideAi:<앱>')의 key(AI 키·연결 코드·수업 코드), 📋 칠판에 모으기('__ideBoard:<앱>')의 code(수업 코드)는 그 값만
+  const deviceOnly = (k) => k.startsWith('__ideLocal:') || k === '__ideAiDevice';
+  const secretField = (k) => (k.startsWith('__ideAi:') ? 'key' : k.startsWith('__ideBoard:') ? 'code' : '');
+  const parseObj = (raw) => { try { const v = JSON.parse(raw); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; } };
+  // 백업에 담을 값: 비밀 값만 뺀다 (제공자·모델·하루 한도 같은 나머지 설정은 그대로)
+  const forBackup = (k, raw) => {
+    const f = secretField(k);
+    const v = f ? parseObj(raw) : null;
+    if (!v || !(f in v)) return raw;
+    delete v[f];
+    return JSON.stringify(v);
+  };
+  // 되살릴 값: 이 기기에 이미 연결해 둔 것(키·코드)이 있으면 그 설정을 통째로 그대로 둔다 (제공자와 키가 엇갈리지 않게).
+  // 없으면 파일의 설정에서 비밀 값만 버리고 받는다 (예전 백업 파일에 키가 들어 있어도 받지 않음)
+  const forRestore = (k, raw) => {
+    const f = secretField(k);
+    const v = f ? parseObj(raw) : null;
+    if (!v) return raw;
+    const curRaw = ls.getItem(k);
+    const cur = parseObj(curRaw);
+    if (cur && cur[f]) return curRaw;
+    delete v[f];
+    return JSON.stringify(v);
+  };
   A.backup = {
     snapshot() {
       const data = {};
       if (ls) {
-        for (const k of Object.keys(ls)) if (!otherApp(k) && k !== '__ide_probe') data[k] = ls.getItem(k);
+        for (const k of Object.keys(ls)) if (!otherApp(k) && !deviceOnly(k) && k !== '__ide_probe') data[k] = forBackup(k, ls.getItem(k));
       } else {
         Object.assign(data, Object.fromEntries(Object.entries(mem).map(([k, v]) => [NS + k, v])));
       }
@@ -446,7 +486,7 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       if (data?.kind !== 'webapp-backup' || !data.localStorage || typeof data.localStorage !== 'object') throw new Error('이 앱의 백업 파일이 아닙니다');
       if (data.app !== APP) throw new Error('다른 앱(' + String(data.app || '이름 없음').slice(0, 40) + ')의 백업 파일입니다');
       // 이 앱이 쓰는 칸만 되살린다: 다른 앱의 저장 칸이나 글자가 아닌 값은 건너뛴다
-      if (ls) for (const [k, v] of Object.entries(data.localStorage)) { if (otherApp(k) || k === '__ide_probe' || typeof v !== 'string') continue; try { ls.setItem(k, v); } catch {} }
+      if (ls) for (const [k, v] of Object.entries(data.localStorage)) { if (otherApp(k) || deviceOnly(k) || k === '__ide_probe' || typeof v !== 'string') continue; try { ls.setItem(k, forRestore(k, v)); } catch {} }
       A.emit('backup:restored', data);
       if (reload) location.reload();
       return true;
@@ -459,7 +499,7 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       const wrap = document.createElement('div');
       wrap.id = '__ideBackupFab';
       wrap.className = 'no-print';
-      wrap.innerHTML = '<button type="button" data-b="toggle" title="데이터 백업">💾</button><div data-b="menu" hidden><button type="button" data-b="save">백업 파일 저장</button><button type="button" data-b="load">백업 불러오기</button><button type="button" data-b="errors" hidden>오류 기록 저장</button><button type="button" data-b="outbox" hidden>📮 못 보낸 것</button><small data-b="last"></small><small>백업 파일에는 학생 정보가 그대로 들어 있어요. 학교 PC·개인 USB 등 안전한 곳에만 두세요.</small></div>';
+      wrap.innerHTML = '<button type="button" data-b="toggle" title="데이터 백업">💾</button><div data-b="menu" hidden><button type="button" data-b="save">백업 파일 저장</button><button type="button" data-b="load">백업 불러오기</button><button type="button" data-b="errors" hidden>오류 기록 저장</button><button type="button" data-b="outbox" hidden>📮 못 보낸 것</button><small data-b="last"></small><small>백업 파일에는 학생 정보가 그대로 들어 있어요. 학교 PC·개인 USB 등 안전한 곳에만 두세요. AI 키·수업 코드는 넣지 않아요(다른 기기에서는 다시 넣어요).</small></div>';
       const css = document.createElement('style');
       css.textContent = '#__ideBackupFab{position:fixed;right:max(14px, env(safe-area-inset-right, 0px));bottom:calc(14px + env(safe-area-inset-bottom, 0px));z-index:2147483000;font:13px system-ui,"Malgun Gothic",sans-serif}#__ideBackupFab>button{width:40px;height:40px;border-radius:50%;border:1px solid #ccd;background:#fff;color:#1f2330;box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:pointer;font-size:18px}#__ideBackupFab [data-b=menu]{position:absolute;right:0;bottom:48px;background:#fff;border:1px solid #ccd;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:150px;max-width:230px;box-shadow:0 4px 16px rgba(0,0,0,.16);color:#222}#__ideBackupFab [data-b=menu][hidden]{display:none}#__ideBackupFab [data-b=menu] button{border:0;background:#f3f4f8;color:#1f2330;border-radius:6px;padding:7px 10px;text-align:left;cursor:pointer}#__ideBackupFab small{color:#777;padding:2px 4px}#__ideBackupFab.over>button{opacity:.38}#__ideBackupFab.over:hover>button,#__ideBackupFab.over:focus-within>button,#__ideBackupFab.over>button[aria-expanded=true]{opacity:1}@media (max-width:600px){body{padding-bottom:60px}body:has(section[data-ide-bar=bottom]){padding-bottom:0}section:has(+section[data-ide-bar=bottom]){margin-bottom:52px}}';
       document.head.appendChild(css);
@@ -646,12 +686,12 @@ export function skillsCss(skills, moduleOverrides = {}) {
 // 영역을 만드는 AI 에게 줄 사용법 (켜 둔 스킬만)
 const GUIDE = {
   print: `- 🖨 인쇄: 인쇄용 CSS 가 자동으로 들어갑니다(버튼·파일 입력 숨김, 높이 고정 해제). 인쇄 버튼이 필요하면 app.print() (전체) 또는 app.print(['영역ID']) (그 영역만). 인쇄에서 빼고 싶은 요소는 class="no-print", 인쇄에만 보일 요소는 class="print-only".`,
-  backup: `- 💾 저장·백업: 데이터를 localStorage 에 직접 쓰지 말고 app.store.get(키, 기본값) / app.store.set(키, 값) 을 쓰세요(자동 저장, JSON 변환 포함). 공유 상태를 저장하려면 앱 시작 때 app.persist('키', 기본값) 한 번 → 이후 app.set('키', 값) 할 때마다 저장되고 새로고침해도 되살아납니다. 화면 오른쪽 아래 💾 버튼이 백업 파일 저장·불러오기를 이미 제공하므로 같은 버튼을 또 만들지 마세요. 필요하면 app.backup.download() / app.backup.restore() 를 호출하세요.`,
+  backup: `- 💾 저장·백업: 데이터를 localStorage 에 직접 쓰지 말고 app.store.get(키, 기본값) / app.store.set(키, 값) 을 쓰세요(자동 저장, JSON 변환 포함). 공유 상태를 저장하려면 앱 시작 때 app.persist('키', 기본값) 한 번 → 이후 app.set('키', 값) 할 때마다 저장되고 새로고침해도 되살아납니다. 화면 오른쪽 아래 💾 버튼이 백업 파일 저장·불러오기를 이미 제공하므로 같은 버튼을 또 만들지 마세요. 필요하면 app.backup.download() / app.backup.restore() 를 호출하세요. 💾 백업 파일에는 app.store·app.persist 로 저장한 것과 localStorage 에 직접 쓴 것이 모두 들어갑니다(다른 이름의 저장 자리를 지어내도 빠지지 않습니다). 다른 기기로 옮기면 안 되는 값(AI 키·비밀번호·기기마다 다른 설정)은 app.store.local.get(키, 기본값) / app.store.local.set(키, 값) / app.store.local.remove(키) 에 두세요 — 백업 파일에 들어가지 않고 백업을 불러와도 바뀌지 않습니다. 화면에 "백업에 들어가지 않아요"라고 적는 것은 이 자리에 둔 값뿐입니다. 💬 AI 채팅(app.ai)의 키는 그 모듈이 맡아 백업에서 빼므로 따로 저장하지 마세요.`,
   roster: `- 👥 명단 업로드: 파일을 직접 파싱하지 말고 await app.roster.upload() (파일 고르기 창 → 엑셀 xlsx·CSV·TSV 읽기) 또는 app.roster.fromText(붙여넣은 글) 을 쓰세요. 결과는 [{ name, number?, studentId?, grade?, class?, gender?, extra? }] 이고 app.set('roster', 목록) + app.emit('roster:loaded', 목록) 이 자동으로 됩니다. 다른 영역은 app.on('state:roster', fn) 으로 받으세요. 현재 명단: app.roster.get(), 이름만: app.roster.names().`,
   formScan: `- 📋 양식 분석: 사용자가 올린 학교 양식 파일을 const a = await app.form.upload() 로 분석하세요. a.sheets[0] = { title, headerRow, columns: [{ letter, name, type('number'|'date'|'name'|'text'|'empty'), samples }], dataRows, emptyRows }, a.summary = 한 줄 요약. 결과는 app.set('form', a) + app.emit('form:analyzed', a). 앱 데이터를 양식 열 순서대로 내보낼 때는 app.form.download(a, [{ 열이름: 값, ... }], '파일이름.csv'). 표 파일 읽기만 필요하면 await app.files.readTable(file) → { sheets: [{ name, rows: [[...]] }] }.`,
   grades: `- 📊 성적 합계·순위: 계산을 직접 짜지 말고 const r = app.grades.compute(행들, { items: ['국어','수학'] 또는 [{ key: '중간', weight: 30, max: 100 }, ...], grade: 'nine'(9등급) | 'five'(A~E) | [{ grade: 'A', min: 90 }, ...], by: 'total'|'average'|'weighted', blank: 'skip'|'zero' }) 를 쓰세요. 행들은 [{ name, 국어: 90, ... }] 또는 첫 줄이 머리글인 [[...]] (명단·표 파일에서 읽은 그대로). items 를 빼면 숫자 열을 스스로 찾습니다. r.rows 의 각 줄에 total, average, weighted(반영비율 환산), rank(동점 같은 등수), percentile, grade 가 붙고 석차순으로 정렬됩니다. r.summary[과목] = { count, mean, median, min, max, sd }. 결과는 app.set('grades', r) + app.emit('grades:computed', r) 가 자동. 파일에서 바로: await app.grades.upload(옵션). 내보내기용 표: app.grades.toCsv(r) → app.files.download('성적.csv', app.files.toCsv(표)).`,
   groups: `- 🎲 모둠·자리 배치: 섞기를 직접 짜지 말고 app.groups.make(명단, { count: 모둠수 } 또는 { size: 모둠당인원 }, + 선택 balance: 'gender', together: [['가','나']], apart: [['가','다']], seed) 를 쓰세요. 명단을 빼면 app.roster 명단을 씁니다(absent: true 인 학생 제외). 결과 { groups: [[학생...]], names: [['이름'...]], conflicts } 는 app.set('groups') + app.emit('groups:made') 가 자동. 자리표: const s = app.groups.seats(명단, { rows, cols, front: ['앞자리 이름'], fixed: { 이름: [행, 열] }, empty: [[행, 열]] }) → s.names (2차원, 빈 칸 null), app.groups.renderSeats('#자리표', s) 로 교탁이 있는 표를 그립니다. 한 명 뽑기: app.groups.pick(명단, 1).`,
-  timer: `- ⏱ 타이머: setInterval·requestAnimationFrame·performance.now() 로 직접 세지 말고 app.timer 를 쓰세요. app.timer.mount('#칸', { seconds: 300 }) 한 줄이면 큰 숫자·시작/멈춤·처음으로·1/3/5/10분 버튼·끝 소리가 다 그려집니다. 초시계는 { mode: 'stopwatch' }, 0.01초까지는 { mode: 'stopwatch', precision: 2 } → '00:01.23'(1 이면 0.1초). 횟수 세기(진자 10번 왕복 등)는 { mode: 'stopwatch', precision: 2, laps: 10 } → '한 번 세기' 버튼과 '3 / 10번'이 생기고 10번째에 저절로 멈춥니다. mount·create 는 둘 다 시계 t 를 돌려주고, 부를 때마다 따로 도는 새 시계입니다(비커마다 하나씩 id 를 달리). 같은 칸에 mount 를 다시 부르면 그 칸의 앞 시계는 조용히 치워지고(알림 없음), id 가 같으면 돌던 시계를 그대로 이어서 다시 그립니다 — 화면·단계를 다시 그릴 때 시간을 잃지 않으려면 같은 id 를 주세요. 직접 그릴 때는 const t = app.timer.create({ seconds: 60, id: '발표' }); t.start(), t.pause()(= t.stop()), t.reset(초), t.add(초), t.lap() → { n, ms, split, seconds, text }, t.laps, t.count, t.text() → '04:59'. 잰 값: t.ms() → 밀리초, t.elapsed → 초(괄호 없이). 알림: t.on('stop', i => …) 처럼 종류 하나만, 또는 t.on((종류, i) => …). 종류는 start·pause·stop(멈춤 누름, pause 바로 뒤)·lap(i.lap)·tick·end·reset. tick 은 도는 동안 0.25초마다(precision 1 이면 0.05초, 2 이면 0.03초) 오니 화면 글만 바꾸고 저장·그래프 다시 그리기 같은 무거운 일은 stop·lap 에서 하세요. end 는 카운트다운이 0 이 됐을 때만 옵니다 — { laps: 10 } 초시계는 10번째 세기에서 lap 다음에 pause·stop 이 오고 end 는 오지 않습니다. 듣기 그만 t.off(fn). i 는 { id, mode, running, ms, seconds(소수 2자리 초), elapsed(초), remaining, text, count, laps }. 다른 영역은 app.on('timer:stop', i => …) 처럼 받고 i.id 로 어느 시계인지 가립니다. 잰 값을 표에 넣을 때는 첫 번째 빈 칸에 넣고, 이미 값이 있는 칸은 "바꿀까요?"로 물은 뒤에만 덮어쓰며, 멈춤을 누르지 않았거나 0초인 값은 넣지 마세요. 시간 글자만: app.timer.format(초) → '01:05', app.timer.format(초, 2) → '01:05.00'.`,
+  timer: `- ⏱ 타이머: setInterval·requestAnimationFrame·performance.now() 로 직접 세지 말고 app.timer 를 쓰세요. app.timer.mount('#칸', { seconds: 300 }) 한 줄이면 큰 숫자·시작/멈춤·처음으로·1/3/5/10분 버튼·끝 소리가 다 그려집니다. 초시계는 { mode: 'stopwatch' }, 0.01초까지는 { mode: 'stopwatch', precision: 2 } → '00:01.23'(1 이면 0.1초). 횟수 세기(진자 10번 왕복 등)는 { mode: 'stopwatch', precision: 2, laps: 10 } → '한 번 세기' 버튼과 '3 / 10번'이 생기고 10번째에 저절로 멈춥니다. mount·create 는 둘 다 시계 t 를 돌려주고, 부를 때마다 따로 도는 새 시계입니다(비커마다 하나씩 id 를 달리). 같은 칸에 mount 를 다시 부르면 그 칸의 앞 시계는 조용히 치워지고(알림 없음), id 가 같으면 돌던 시계를 그대로 이어서 다시 그립니다 — 화면·단계를 다시 그릴 때 시간을 잃지 않으려면 같은 id 를 주세요. 직접 그릴 때는 const t = app.timer.create({ seconds: 60, id: '발표' }); t.start(), t.pause()(= t.stop()), t.reset(초), t.add(초), t.lap() → { n, ms, split, seconds, text }, t.laps, t.count, t.text() → '04:59'. 잰 값: t.ms() → 밀리초, t.elapsed → 초(괄호 없이). 알림: t.on('stop', i => …) 처럼 종류 하나만, 또는 t.on((종류, i) => …). 종류는 start·pause·stop(멈춤 누름, pause 바로 뒤)·lap(i.lap)·tick·end·reset. tick 은 도는 동안 0.25초마다(precision 1 이면 0.05초, 2 이면 0.03초) 오니 화면 글만 바꾸고 저장·그래프 다시 그리기 같은 무거운 일은 stop·lap 에서 하세요. end 는 카운트다운이 0 이 됐을 때만 옵니다 — { laps: 10 } 초시계는 10번째 세기에서 lap 다음에 pause·stop 이 오고 end 는 오지 않습니다. 듣기 그만 t.off(fn). i 는 { id, mode, running, ms, seconds(소수 2자리 초), elapsed(초), remaining, text, count, laps }. 다른 영역은 app.on('timer:stop', i => …) 처럼 받고 i.id 로 어느 시계인지 가립니다. 잰 값을 표에 넣을 때는 첫 번째 빈 칸에 넣고, 이미 값이 있는 칸은 "바꿀까요?"로 물은 뒤에만 덮어쓰며, 멈춤을 누르지 않았거나 0초인 값은 넣지 마세요. 시간 글자만: app.timer.format(초) → '01:05', app.timer.format(초, 2) → '01:05.00'. 새로 고치거나 실수로 닫았다 열어도 이어 가야 하는 시계(수업 타이머·발표 시간)는 { id: '발표', persist: true } 를 주세요 — 같은 id 로 다시 만들면 돌던 시간·남은 시간·센 횟수를 이어 받습니다(이 기기에 저장, id 가 꼭 있어야 하고 직접 저장 코드를 짜지 않음). 카운트다운이 끝나면 삐 소리가 기본으로 세 번 납니다 — 끝 알림 소리를 직접 내거나 조용해야 하면 { sound: false }.`,
 
   sheets: `- 🟩 구글 시트: 시트 주소를 코드에 적지 말고 app.sheets 를 쓰세요. 불러오기: const d = await app.sheets.read() → { rows: [[...]], objects: [{열: 값}] } (app.set('sheet', d) + 'sheets:loaded' 자동). 저장: await app.sheets.append([{ 이름, 점수 }, ...]) (실패하면 오류를 던지고 자동으로 모아 두었다가 다시 보냄, app.sheets.pending() 건수). 시트 주소가 아직 없으면(app.sheets.configured.read/.write 가 false) 교사용 '⚙ 시트 연결' 버튼을 두고 app.sheets.setup() 을 부르세요(주소 입력·Apps Script 코드 복사 창). 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음).`,
   qr: `- 🔳 QR 코드: 외부 QR 라이브러리·API 를 쓰지 말고 app.qr.render('#칸', 주소, { size: 200, caption: true }) 로 그리세요. SVG 글자: app.qr.svg(글, { size }), 캔버스: app.qr.canvas(글, { size }), PNG 저장 버튼: app.qr.download(글, '파일이름.png'). 오류 정정 { ecc: 'L'|'M'|'Q'|'H' } (기본 M). 인터넷 없이 됩니다.`,

@@ -137,11 +137,12 @@ export const PLAN_STATE_TEXT = {
 
 // ───────────── 고친 뒤 점검 한 줄 ─────────────
 // counts: countVerifyIssues(report) 가 준 것 · where: 점검한 곳 이름들 · quick: 눌러 보지 않고 빠르게만 봤는지
-export function checkLine(counts, { where = '', quick = false, stale = 0 } = {}) {
+// notPressed: 눌러 보려 했지만 실제 브라우저 검사를 못 했는지 (브라우저 없는 컴퓨터·웹 버전) — "문제없어요"만 보이면 눌러 본 줄 안다
+export function checkLine(counts, { where = '', quick = false, stale = 0, notPressed = false } = {}) {
   if (!counts) return { kind: 'err', text: '⚠ 고친 뒤 점검을 하지 못했어요. 위쪽 ✅ 점검을 눌러 직접 점검해 주세요.' };
   const n = Number(counts.totalErrors) || 0;
   // 바꿔 달라고 한 곳의 옛 점검 순서는 실패로 세지 않고 뺐다는 것만 알린다
-  const tail = `${where ? ` (${where})` : ''}${quick ? ' · 빠르게만 봤어요' : ''}${stale ? ` · 바꾼 곳의 옛 점검 순서 ${stale}개는 다음 ✅ 점검 때 새로 만들어요` : ''}`;
+  const tail = `${where ? ` (${where})` : ''}${quick ? ' · 빠르게만 봤어요' : notPressed ? ' · 글로 하는 검사만 했어요(눌러 보지는 못했어요)' : ''}${stale ? ` · 바꾼 곳의 옛 점검 순서 ${stale}개는 다음 ✅ 점검 때 새로 만들어요` : ''}`;
   return n
     ? { kind: 'err', text: `⚠ 고친 뒤 점검에서 ${n}가지를 찾았어요${tail}` }
     : { kind: 'ok', text: `✅ 고친 뒤 점검: 문제없어요${tail}` };
@@ -153,4 +154,20 @@ export const isCheckLine = (text) => /^(?:✅ 고친 뒤 점검:|⚠ 고친 뒤 
 export function mergeFocus(a, b) {
   if (!a || !b) return null; // 한쪽이 "전체"면 전체
   return { regions: [...new Set([...(a.regions || []), ...(b.regions || [])])], modules: [...new Set([...(a.modules || []), ...(b.modules || [])])] };
+}
+
+// AI 답 글 → 말풍선 HTML. ``` 로 감싼 코드는 <pre> 상자로(길면 그 상자 안에서만 스크롤), 나머지 글은 글자 그대로.
+// esc 는 부르는 쪽의 HTML 이스케이프 함수 — 코드도 글도 모두 esc 를 거친다 (AI 가 쓴 글을 HTML 로 넣지 않음).
+// ``` 바로 뒤의 낱말은 줄이 바뀔 때만 언어 이름으로 본다 (한 줄짜리 ```app.timer.mount("#t")``` 의 코드를 언어 이름으로 삼켜 지우지 않게).
+// 닫히지 않은 ``` 는(저장된 대화가 길이에서 잘린 때) 끝까지를 코드 상자로 그린다
+export function aiTextHtml(text, esc) {
+  let src = String(text ?? '');
+  if (!src.includes('```')) return esc(src);
+  if ((src.match(/```/g) || []).length % 2) src += '\n```';
+  const parts = src.split(/```(?:[\w+#.-]*\n)?([\s\S]*?)```/g); // [글, 코드, 글, 코드, …]
+  return parts.map((p, i) => {
+    if (i % 2) return p.trim() ? `<pre class="pl-code"><code>${esc(p.replace(/\n+$/, ''))}</code></pre>` : '';
+    // 상자 앞뒤의 빈 줄은 하나만 (말풍선이 pre-wrap 이라 줄바꿈이 그대로 빈 줄이 됨)
+    return esc(p.replace(i > 0 ? /^\n+/ : /^$/, '').replace(i < parts.length - 1 ? /\n+$/ : /^$/, ''));
+  }).join('');
 }

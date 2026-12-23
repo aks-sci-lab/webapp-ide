@@ -38,3 +38,12 @@
 #plStateBadge.waiting { animation: cf-wait-pulse 1.6s ease-in-out infinite; }
 @keyframes cf-wait-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent); } }
 @media (prefers-reduced-motion: reduce) { #plStateBadge.waiting { animation: none; } }
+
+/* 💬 AI 답 안의 코드(``` 블록): 말풍선 안의 상자 하나. 길거나 넓으면 상자 안에서만 스크롤 (말풍선·대화창 너비는 그대로) */
+.pl-ai-text .pl-code {
+  margin: 6px 0; padding: 8px 10px; border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 7%, transparent); border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  font: 12px/1.5 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  white-space: pre; overflow: auto; max-height: 320px; tab-size: 2; -webkit-overflow-scrolling: touch;
+}
+.pl-ai-text .pl-code code { font: inherit; background: none; padding: 0; }
