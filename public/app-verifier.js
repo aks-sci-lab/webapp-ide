@@ -212,6 +212,12 @@ export function renderVerifyReport(report, esc, chip) {
         ${report.browser.runtimeErrors.map((e) => `<div class="q-item">${e.region ? chip(e.region) : ''}<span class="err mono">${esc(e.message)}</span></div>`).join('')}
       </div>` : ''}
 
+    ${report.browser?.gatedScreens?.length ? `
+      <div class="q-group">
+        <b>🔒 조건을 채워야 들어갈 수 있는 화면 (${report.browser.gatedScreens.length}개)</b>
+        ${report.browser.gatedScreens.map((g) => `<div class="q-item"><span>"${esc(g.title || g.screen)}" 화면은 바로 들어가려 하면 앱이 "${esc(g.toTitle || g.to)}" 화면으로 돌려보내요.</span><span class="muted">${g.blank ? '화면만 열어 봤을 때는 아직 보이는 것이 없었어요. 조건을 채운 뒤에 그려지는 화면이면 괜찮아요.' : '문제가 아니에요. 화면만 열어서 칸이 그려졌는지 확인했어요.'} 조건을 채운 뒤의 동작은 아래 써 보는 순서가 확인해요.</span></div>`).join('')}
+      </div>` : ''}
+
     <div class="q-group">
       <b>🧪 시나리오 동작 테스트 (${c.testPass}/${c.testsTotal} 통과)</b>
       ${(report.browser?.testResults || []).map((t) => `
@@ -247,6 +253,9 @@ export function easyTestFail(t) {
   if ((mm = /^값이 "([\s\S]*)" 이 아님 \(실제: "([\s\S]*)"\)$/.exec(m))) what = `입력값이 "${mm[1]}" 이어야 하는데 "${mm[2]}" 이에요`;
   else if ((mm = /^"([\s\S]*)" 가 없음 \(실제: "([\s\S]*)"\)$/.exec(m))) what = `"${mm[1]}" 글이 보여야 하는데 없어요${mm[2] ? ` (지금 보이는 글: "${mm[2].slice(0, 40)}")` : ''}`;
   else if ((mm = /^(\d+)개가 아니라 (\d+)개$/.exec(m))) what = `${mm[1]}개가 있어야 하는데 ${mm[2]}개예요`;
+  else if ((mm = /^"([\s\S]*)" 화면에 들어가지 못함 — 앱이 "([\s\S]*)" 화면으로 돌려보냄/.exec(m))) what = `"${mm[1]}" 화면에 들어가지 못했어요 (앱이 "${mm[2]}" 화면으로 돌려보냈어요)`;
+  else if ((mm = /^고르기 상자에 "([\s\S]*)" 보기가 없음 \(지금 있는 보기: ([\s\S]*)\)$/.exec(m))) what = `고르기 상자에 "${mm[1]}" 보기가 없어요 (지금 있는 보기: ${mm[2].slice(0, 60)})`;
+  else if ((mm = /^입력칸이 "([\s\S]*)" 값을 받지 않음/.exec(m))) what = `입력칸이 "${mm[1]}" 값을 받지 않아요`;
   else if (/^요소를 찾지 못함/.test(m)) what = '눌러 보거나 확인할 단추·칸을 찾지 못했어요';
   else if (/^요소가 보이지 않음/.test(m)) what = '보여야 할 것이 화면에 안 보여요';
   else what = m.replace(/(?:^|\s)[#.][\w-]+(?:\[[^\]]*\])?/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || '기대한 대로 되지 않았어요';

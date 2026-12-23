@@ -3452,7 +3452,8 @@ app.post('/api/chat/harness/test', async (req, res) => {
 });
 
 // ── 동작 테스트 및 앱 통합 검증 ──
-const TEST_ACTIONS = ['navigate', 'role', 'click', 'type', 'wait', 'expectText', 'expectValue', 'expectVisible', 'expectCount'];
+// select: 고르기 상자에서 보이는 글(또는 값)이 value 인 보기를 고른다. type 도 고르기 상자에서는 같은 일을 한다 (lib/build.js STEP_HELPERS)
+const TEST_ACTIONS = ['navigate', 'role', 'click', 'type', 'select', 'wait', 'expectText', 'expectValue', 'expectVisible', 'expectCount'];
 // 지난 점검에서 "점검 순서가 틀렸던 것"(앱 코드에 없는 선택자를 찾음 등)을 기억해 두었다가 다음에 순서를 새로 만들 때 알려 준다.
 // 같은 질문을 같은 글로 다시 보내 같은 실수가 되풀이되던 것 (센서 실험 수업 시뮬레이션 2026-12-15)
 const TEST_PROBLEMS_FILE = '.sessions/test-problems.json';
@@ -3477,6 +3478,8 @@ app.get('/api/tests', wrap(async (req, res) => res.json({ tests: await project.r
 app.put('/api/tests', wrap(async (req, res) => {
   const list = (Array.isArray(req.body.tests) ? req.body.tests : []).map((t) => ({
     name: String(t.name || '테스트').slice(0, 80),
+    // auto: 칸이 그려지는지만 보는 기본 시험이라는 표시 (잠긴 화면은 화면만 열어서 봄). 화면에서 고쳐 저장해도 남긴다
+    ...(t.auto === true ? { auto: true } : {}),
     steps: (Array.isArray(t.steps) ? t.steps : []).filter((s) => TEST_ACTIONS.includes(s.action)).map((s) => ({ action: s.action, selector: String(s.selector || ''), value: String(s.value ?? '') })),
   }));
   await project.writeTests(list);

@@ -4506,6 +4506,7 @@ const TEST_ACTIONS = {
   role: '학생·선생님으로 보기',
   click: '클릭',
   type: '입력',
+  select: '고르기 상자에서 고르기',
   wait: '기다리기(ms)',
   expectText: '글자 포함 확인',
   expectValue: '값 확인',
@@ -4574,7 +4575,7 @@ $('#btnTests').addEventListener('click', async () => {
           ${t.steps.map((s, k) => `<div class="test-step">
               <select data-t="${i}" data-s="${k}" data-f="action">${Object.entries(TEST_ACTIONS).map(([a, l]) => `<option value="${a}" ${a === s.action ? 'selected' : ''}>${l}</option>`).join('')}</select>
               <input class="mono" data-t="${i}" data-s="${k}" data-f="selector" value="${esc(s.selector)}" placeholder="${s.action === 'wait' || s.action === 'navigate' ? '(필요 없음)' : '#id 또는 .class'}">
-              <input data-t="${i}" data-s="${k}" data-f="value" value="${esc(s.value)}" placeholder="${{ navigate: '화면 ID', role: 'student 또는 teacher', type: '입력할 글자', expectText: '포함돼야 할 글자', expectValue: '값', expectCount: '개수', wait: '300' }[s.action] || ''}">
+              <input data-t="${i}" data-s="${k}" data-f="value" value="${esc(s.value)}" placeholder="${{ navigate: '화면 ID', role: 'student 또는 teacher', type: '입력할 글자', select: '고를 보기의 글', expectText: '포함돼야 할 글자', expectValue: '값', expectCount: '개수', wait: '300' }[s.action] || ''}">
               <span class="step-res">${results[i]?.results[k] ? (results[i].results[k].ok ? `<span class="ok">✓ ${esc(results[i].results[k].msg)}</span>` : `<span class="err">✗ ${esc(results[i].results[k].msg)}</span>`) : ''}</span>
               <button type="button" class="btn small ghost" data-sdel="${i}:${k}">✕</button>
             </div>`).join('')}
