@@ -1,5 +1,5 @@
 // 웹앱 IDE 편집기: 레이아웃 캔버스 + 영역 인스펙터 + 바이브 코딩
-import { flatten, find, ancestors, containerAt, isContainer, fits, unionRect, sorted, DEFAULT_INNER_GRID, getScreens, activeScreenOf, stackBreakpoint } from './tree.js';
+import { flatten, find, ancestors, containerAt, isContainer, fits, unionRect, sorted, DEFAULT_INNER_GRID, getScreens, activeScreenOf, stackBreakpoint, compactRows, resizeInStack } from './tree.js';
 import { readTokens, setToken, addDarkFromLight, isColor, toHex6 } from './tokens.js';
 import { pickGeminiModel, pickOpenAiModel } from './model-picker.js';
 import { APP_TEMPLATES, THEME_PRESETS, FREE_STYLE_KITS, upsertStyleKitHead, detectStyleKit, applyThemeTokens, buildThemeBaseCss } from './templates.js';
@@ -153,12 +153,38 @@ async function runLimited(list, fn, limit, stop = () => false) {
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit || 1, list.length)) }, worker));
 }
 
+// 아직 서버에 닿지 않은 배치 고침이 있는지: 저장을 기다리는 중(0.4초)이거나 보내는 중
+// (기다리던 저장을 다른 곳에서 clearTimeout(saveTimer) 로 거두고 바로 보내기도 해서, 깃발 대신 "언제까지 기다리는 중인지"를 적어 둔다)
+let layoutHoldUntil = 0;
+let layoutSaving = 0;
 function saveLayout(immediate = false) {
   clearTimeout(saveTimer);
   syncBreakpoint();
-  const run = () => api('PUT', '/api/layout', state.layout).then(() => reloadPreview()).catch((e) => toast(e.message, true));
+  const run = () => {
+    layoutHoldUntil = 0;
+    layoutSaving++;
+    return api('PUT', '/api/layout', state.layout).then(() => reloadPreview()).catch((e) => toast(e.message, true)).finally(() => { layoutSaving--; });
+  };
   if (immediate) return run();
+  layoutHoldUntil = Date.now() + 450;
   saveTimer = setTimeout(run, 400);
+}
+// 칸을 끌고 있거나 방금 고친 배치가 아직 저장되지 않았으면, 파일이 바뀌었다는 알림이 와도 배치를 다시 읽어 덮지 않는다.
+// (앞서 저장한 것의 알림이 늦게 와서, 그 사이 0.5초쯤에 한 번 더 옮긴 것이 저장되기 전에 예전 배치로 덮여 사라지던 일)
+const layoutBusy = () => Boolean(state.drag) || layoutSaving > 0 || Date.now() < layoutHoldUntil;
+// 파일에 있는 배치를 다시 읽어 온다. 바쁘면 조금 뒤에 다시 (그 사이 지금 것이 저장되므로 그것을 읽게 된다)
+let layoutReloadTimer = null;
+async function reloadLayoutFromDisk() {
+  clearTimeout(layoutReloadTimer);
+  const later = () => { layoutReloadTimer = setTimeout(reloadLayoutFromDisk, 600); };
+  if (layoutBusy()) return later();
+  const fresh = await api('GET', '/api/layout').catch(() => null);
+  if (!fresh) return;
+  // 읽어 오는 사이에 사람이 칸을 옮겼으면 그쪽이 먼저다
+  if (layoutBusy()) return later();
+  state.layout = fresh;
+  renderAll();
+  fitCanvas();
 }
 
 async function loadRegion(id, force = false) {
@@ -229,7 +255,7 @@ function defaultBreakpoint(device) {
   if (device === 'tablet') {
     return { grid: { cols: g.cols, rows: g.rows, gap: g.gap, fill: g.fill }, regions: Object.fromEntries(host.regions.map((r) => [r.id, { x: r.x, y: r.y, w: r.w, h: r.h }])) };
   }
-  return stackBreakpoint(host.regions, { gap: g.gap });
+  return stackBreakpoint(host.regions, { gap: g.gap, grid: g });
 }
 
 // 가상 컨테이너의 좌표를 그 화면의 breakpoints 에 되쓴다 (저장 직전)
@@ -237,6 +263,13 @@ function syncBreakpoint() {
   if (!bpActive() || !state.bpView) return;
   const v = state.bpView;
   const host = v.host || bpHost();
+  // 📱 쌓는 배치(스크롤 페이지)는 빈 줄을 남기지 않는다: 칸을 줄이거나 옮기면 아래 칸이 따라 올라온다
+  // (예전에는 6줄 → 3줄로 줄이면 빈 줄 3개가 남아, 아래 칸을 하나하나 끌어 올려야 했다)
+  if (state.device === 'mobile' && !v.grid.fill) {
+    const packed = compactRows({ grid: v.grid, regions: v.regions }, { skip: v.regions.filter((r) => isOverlay(r)).map((r) => r.id), keepTail: true });
+    v.grid.rows = packed.grid.rows;
+    packed.regions.forEach((p, i) => { v.regions[i].y = p.y; });
+  }
   host.breakpoints ||= {};
   host.breakpoints[state.device] = { grid: { ...v.grid }, regions: Object.fromEntries(v.regions.map((c) => [c.id, { x: c.x, y: c.y, w: c.w, h: c.h }])) };
   v.saved = true;
@@ -246,6 +279,16 @@ function syncBreakpoint() {
 function isValid(rect, ignoreId) {
   const ignore = cur().regions.filter((r) => isOverlay(r)).map((r) => r.id);
   return fits(cur(), rect, ignoreId ? [ignoreId, ...ignore] : ignore);
+}
+// 📱 휴대폰 쌓는 배치에서 폭을 다 쓰는 칸의 높이만 바꾸는 끌기인지 (그러면 아래 칸을 밀거나 당긴다)
+function stackResizable(d) {
+  if (!d || d.mode !== 'resize' || !d.rect || !bpActive() || state.device !== 'mobile') return false;
+  const c = cur();
+  const o = d.orig;
+  return !c.grid.fill && o.x === 0 && o.w >= c.grid.cols && d.rect.w === o.w && d.rect.h !== o.h;
+}
+function stackResize(d) {
+  return stackResizable(d) && resizeInStack(cur(), d.id, d.rect.h);
 }
 
 // 대화상자만 담은 영역은 화면 칸을 차지하지 않는다 (캔버스 아래에 따로 표시)
@@ -368,7 +411,7 @@ function renderCanvas() {
     const d = state.drag;
     const live = d && d.id === r.id && d.rect ? { ...r, ...d.rect } : r;
     const isSwapTarget = d?.mode === 'move' && d.swapId === r.id;
-    const invalid = d && d.id === r.id && d.rect && !d.swapId && !isValid(d.rect, r.id);
+    const invalid = d && d.id === r.id && d.rect && !d.swapId && !stackResizable(d) && !isValid(d.rect, r.id);
     const prompt = state.files[r.id]?.prompt || '';
     const container = isContainer(r);
     const sel = state.selected === r.id ? ' selected' : state.multi.has(r.id) ? ' multi' : '';
@@ -542,7 +585,11 @@ canvas.addEventListener('click', async (ev) => {
 const LONG_PRESS_MS = 500;
 let longPress = null;
 const cancelLongPress = () => { if (longPress) { clearTimeout(longPress.timer); longPress = null; } };
-canvas.addEventListener('pointercancel', () => { cancelLongPress(); });
+// 끌기가 끊기면(다른 손짓에 넘어감 등) 놓았다는 신호가 오지 않으므로 여기서 끝낸다 (끌던 표시가 남고, 배치를 다시 읽는 일도 막힌다)
+canvas.addEventListener('pointercancel', () => {
+  cancelLongPress();
+  if (state.drag) { state.drag = null; renderCanvas(); }
+});
 canvas.addEventListener('contextmenu', (ev) => { if (ev.target.closest('.region') && (longPress || state.multi.size)) ev.preventDefault(); });
 canvas.addEventListener('pointerdown', (ev) => {
   if (ev.button !== 0) return;
@@ -673,6 +720,9 @@ canvas.addEventListener('pointerup', () => {
       saveLayout();
       toast(`"${a.title || a.id}" ↔ "${b.title || b.id}" 자리를 바꿨습니다`);
     }
+  } else if (stackResize(d)) {
+    // 📱 휴대폰 쌓는 배치: 높이만 바꾸면 아래 칸들이 함께 밀리거나 당겨진다 (resizeInStack)
+    saveLayout();
   } else if (d.rect && isValid(d.rect, d.id)) {
     const r = geoOf(d.id);
     const changed = r.x !== d.rect.x || r.y !== d.rect.y || r.w !== d.rect.w || r.h !== d.rect.h;
@@ -682,6 +732,8 @@ canvas.addEventListener('pointerup', () => {
     toast('다른 영역과 겹치거나 그리드를 벗어납니다', true);
   }
   renderAll();
+  // 📱 쌓는 배치는 줄 수가 바뀔 수 있다(빈 줄 없애기·아래 칸 밀기) → 캔버스 높이도 바로 맞춘다
+  if (bpActive()) fitCanvas();
 });
 
 // 원클릭 배치 프리셋 바
@@ -7120,11 +7172,7 @@ function startLiveWatch() {
     }
     // 파일 이름은 코딩을 모르는 사용자에게 뜻이 없다 → 전문가 모드에서만 남긴다
     if (document.body.classList.contains('pro-mode')) pushLiveActivity('ok', `↻ 파일 변경 감지: ${msg.file}`);
-    if (msg.file === 'layout.json') {
-      state.layout = await api('GET', '/api/layout').catch(() => state.layout);
-      renderAll();
-      fitCanvas();
-    }
+    if (msg.file === 'layout.json') await reloadLayoutFromDisk();
     reloadPreview();
   };
 }

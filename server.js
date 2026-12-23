@@ -1151,7 +1151,7 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
     const rows = phoneScreen ? Math.max(1, maxBottom) : Math.max(sc.layout?.rows || 12, maxBottom);
     // 📱 휴대폰 배치도 AI 가 정한 순서로 처음부터 만들어 둔다 (레이아웃 → 📱 에서 끌어서 바꿀 수 있음).
     // 휴대폰에서 쓰지 않는 화면(노트북·태블릿·전자칠판만)은 만들지 않는다 — 기본 쌓기는 빌드가 해 줌
-    const mobile = !devices.length || devices.includes('phone') ? stackBreakpoint(placedRegs, { order: Array.isArray(sc.phone) ? sc.phone : [], gap: cur.grid.gap ?? 8 }) : null;
+    const mobile = !devices.length || devices.includes('phone') ? stackBreakpoint(placedRegs, { order: Array.isArray(sc.phone) ? sc.phone : [], gap: cur.grid.gap ?? 8, grid: { cols, rows } }) : null;
     return {
       id: sc.id,
       title: sc.title || sc.id,
@@ -1637,7 +1637,7 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   if (!deskRegs.length) throw new Error('현재 화면에 배치할 영역이 없습니다');
   // 태블릿·휴대폰 배치를 보고 있으면 그 크기의 배치만 고친다 (컴퓨터 배치는 그대로)
   const bpSaved = device ? targetScreen.breakpoints?.[device] : null;
-  const bpBase = device ? (bpSaved?.regions ? bpSaved : device === 'mobile' ? stackBreakpoint(deskRegs, { gap: targetScreen.grid?.gap ?? 8 }) : { grid: targetScreen.grid || layout.grid, regions: Object.fromEntries(deskRegs.map((r) => [r.id, r])) }) : null;
+  const bpBase = device ? (bpSaved?.regions ? bpSaved : device === 'mobile' ? stackBreakpoint(deskRegs, { gap: targetScreen.grid?.gap ?? 8, grid: targetScreen.grid || layout.grid }) : { grid: targetScreen.grid || layout.grid, regions: Object.fromEntries(deskRegs.map((r) => [r.id, r])) }) : null;
   const regs = device ? deskRegs.map((r) => ({ ...r, ...(bpBase.regions[r.id] || {}) })) : deskRegs;
 
   const g = (device ? bpBase.grid : targetScreen.grid) || layout.grid || { cols: 12, rows: 12, fill: true, gap: 8 };
