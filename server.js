@@ -56,13 +56,13 @@ import { apiRequestAllowed } from './lib/access.js';
 import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, STOP_HEADER, STOP_ID_RE, projectMismatch, encodeProjectName } from './public/project-guard.js';
 import { createTraining } from './lib/training.js'; // [연수 모드] 연수 뒤 지울 줄
 import { Updater } from './lib/updater.js';
-import { makeBackup, restoreApps, backupFileName } from './lib/backup.js';
+import { makeBackup, restoreApps, backupFileName, uniqueAppName } from './lib/backup.js';
 import { createAiActivity } from './lib/ai-activity.js';
-import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
+import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource, SKILL_EASY } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
 import { buildFeatureMap, relatedRegions, regionLinksText, linkShapesText, mapText } from './lib/feature-map.js';
 import { buildProjectAgentsMd, writeAgentFiles } from './lib/agents-md.js';
-import { SKELETON_SYSTEM, parsePartsResponse, guessPartsFromText, normalizeParts } from './public/skeleton.js';
+import { SKELETON_SYSTEM, parsePartsResponse, guessPartsFromText, normalizeParts, dropAutoParts } from './public/skeleton.js';
 import { designPromptSection } from './public/design-tokens.js';
 import { ensureSemanticTokens } from './public/tokens.js';
 import { componentRefSection } from './lib/component-ref.js';
@@ -907,7 +907,7 @@ async function projectSummary(name) {
       checklistTotal: (wf.checklist || []).length,
       checklistVerified: (wf.checklist || []).filter((f) => f.verified).length,
       deployReady: Boolean(wf.deployReady),
-      // 마지막 점검이 글로 하는 검사만이었으면 false (🗂 프로젝트 카드가 "검증 통과" 대신 "코드만 점검"이라고 쓴다). 예전 프로젝트는 true
+      // 마지막 점검이 글로 하는 검사만이었으면 false (🗂 모든 앱 보기의 카드가 "✅ 점검 통과" 대신 "🟡 글로만 점검"이라고 쓴다). 예전 프로젝트는 true
       verifyPressed: wf.lastVerifyPressed !== false,
       updatedAt: wf.updatedAt || stat?.mtime?.toISOString() || null,
     };
@@ -924,7 +924,7 @@ app.get('/api/projects', wrap(async (req, res) => {
 
 app.post('/api/projects', wrap(async (req, res) => {
   const name = String(req.body.name || '').trim();
-  if ((await listProjects()).includes(name)) throw new Error('이미 있는 프로젝트입니다');
+  if ((await listProjects()).includes(name)) throw new Error('같은 이름의 앱이 이미 있어요. 다른 이름을 적어 주세요');
   const tpl = req.body.template;
   if (tpl && typeof tpl === 'object') {
     const baseLayout = { ...(tpl.layout || {}), name };
@@ -947,7 +947,7 @@ app.post('/api/projects', wrap(async (req, res) => {
 
 app.post('/api/projects/open', wrap(async (req, res) => {
   const name = String(req.body.name || '');
-  if (!(await listProjects()).includes(name)) throw new Error('없는 프로젝트입니다');
+  if (!(await listProjects()).includes(name)) throw new Error('그 앱을 찾지 못했어요. 🗂 모든 앱 보기에서 다시 골라 주세요');
   await openProject(name);
   res.json({ ok: true });
 }));
@@ -962,7 +962,7 @@ app.post('/api/projects/rename', wrap(async (req, res) => {
   const moveFolder = Boolean(newName) && newName !== oldName;
   if (!moveFolder && !title) throw new Error('새 이름을 적어 주세요');
   if (moveFolder) {
-    if ((await listProjects()).includes(newName)) throw new Error('이미 같은 이름의 앱이 있어요');
+    if ((await listProjects()).includes(newName)) throw new Error('같은 이름의 앱이 이미 있어요. 다른 이름을 적어 주세요');
     const dest = projectPath(newName);
     await fs.rename(project.root, dest);
     await openProject(newName);
@@ -999,13 +999,15 @@ async function copyProjectDir(src, dst, rel = '') {
 
 app.post('/api/projects/clone', wrap(async (req, res) => {
   const newName = String(req.body.newName || '').trim();
-  if (!newName) throw new Error('복제할 프로젝트 이름을 입력하세요');
-  if ((await listProjects()).includes(newName)) throw new Error('이미 같은 이름의 프로젝트가 있습니다');
+  // title: 앱 맨 위 제목 (폴더 이름에 못 쓰는 기호가 든 이름도 제목으로는 그대로). 없으면 폴더 이름과 같게
+  const title = String(req.body.title || '').trim().slice(0, 60) || newName;
+  if (!newName) throw new Error('복사본 이름을 적어 주세요');
+  if ((await listProjects()).some((n) => n.toLowerCase() === newName.toLowerCase())) throw new Error('같은 이름의 앱이 이미 있어요. 다른 이름을 적어 주세요');
   const dest = projectPath(newName);
   await copyProjectDir(project.root, dest);
   await openProject(newName);
   const layout = await project.getLayout();
-  layout.name = newName;
+  layout.name = title;
   await project.saveLayout(layout);
   logger.event('project-clone', { to: newName });
   res.json({ ok: true, name: newName });
@@ -1035,7 +1037,7 @@ app.post('/api/projects/reset', wrap(async (req, res) => {
 app.delete('/api/projects/:name', wrap(async (req, res) => {
   const name = String(req.params.name || '').trim();
   const list = await listProjects();
-  if (!list.includes(name)) throw new Error('없는 프로젝트입니다');
+  if (!list.includes(name)) throw new Error('없는 앱이에요');
   const trashDir = path.join(PROJECTS_DIR, '.trash');
   await fs.mkdir(trashDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -1048,6 +1050,45 @@ app.delete('/api/projects/:name', wrap(async (req, res) => {
     await openProject(rest[0] || 'my-app');
   }
   res.json({ ok: true, current: path.basename(project.root) });
+}));
+
+// ── 🗑 지운 앱 보기·되살리기 (🗂 모든 앱 보기 창 아래) ──
+// 지운 앱은 projects/.trash/<이름>-<지운 때> 폴더에 그대로 있습니다. 예전에는 "휴지통으로 옮겨 둔다"고만 하고
+// 되살리는 화면이 없었습니다 (초보 선생님 흐름 검증 2026-12-22). 지금 열린 앱은 읽지도 고치지도 않습니다
+// → 창 지킴이가 막지 않는 주소 (public/project-guard.js 의 FREE_ROUTES).
+const TRASH_ID_RE = /^([\p{L}\p{N}][\p{L}\p{N} ·_-]{0,59})-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/u;
+async function listTrash() {
+  const dir = path.join(PROJECTS_DIR, '.trash');
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const out = [];
+  for (const e of entries) {
+    const m = e.isDirectory() ? TRASH_ID_RE.exec(e.name) : null;
+    if (!m) continue;
+    let title = m[1];
+    let regionsCount = 0;
+    try {
+      const layout = JSON.parse(await fs.readFile(path.join(dir, e.name, 'layout.json'), 'utf8'));
+      title = String(layout.name || '').trim() || m[1];
+      regionsCount = flatten(layout).filter((x) => !x.region.regions?.length).length;
+    } catch { /* 배치 파일을 못 읽어도 이름만으로 보여 준다 */ }
+    out.push({ id: e.name, name: m[1], title, regionsCount, deletedAt: `${m[2]}T${m[3]}:${m[4]}:${m[5]}.${m[6]}Z` });
+  }
+  return out.sort((a, b) => (a.deletedAt < b.deletedAt ? 1 : a.deletedAt > b.deletedAt ? -1 : 0));
+}
+app.get('/api/projects/trash', wrap(async (req, res) => {
+  res.json({ list: await listTrash() });
+}));
+app.post('/api/projects/trash/restore', wrap(async (req, res) => {
+  const id = String(req.body?.id || '');
+  const item = TRASH_ID_RE.test(id) ? (await listTrash()).find((x) => x.id === id) : null;
+  if (!item) throw new Error('지운 앱 목록에 없는 앱이에요. 목록을 다시 열어 주세요');
+  // 그 사이 같은 이름의 앱을 새로 만들었으면 숫자를 붙여 살린다 (덮어쓰지 않음)
+  const taken = await listProjects();
+  let name = uniqueAppName(item.name, taken);
+  while (await fs.stat(path.join(PROJECTS_DIR, name)).then(() => true, () => false)) { taken.push(name); name = uniqueAppName(item.name, taken); }
+  await fs.rename(path.join(PROJECTS_DIR, '.trash', id), projectPath(name));
+  logger.event('project-untrash', { name });
+  res.json({ ok: true, name, title: item.title });
 }));
 
 // ── 📦 앱을 파일 하나로 저장(백업)·불러오기 (lib/backup.js) ──
@@ -1552,7 +1593,7 @@ app.post('/api/workflow/verify-features', wrap(async (req, res) => {
 // 기존 단일 HTML 앱 가져오기 → 새 프로젝트
 app.post('/api/import', wrap(async (req, res) => {
   const name = String(req.body.name || '').trim();
-  if ((await listProjects()).includes(name)) throw new Error('같은 이름의 프로젝트가 이미 있습니다');
+  if ((await listProjects()).includes(name)) throw new Error('같은 이름의 앱이 이미 있어요. 다른 이름을 적어 주세요');
   const result = importHtml(String(req.body.html || ''));
   if (!result.regions.length) throw new Error('<body> 안에서 가져올 내용을 찾지 못했습니다');
   const colors = ['#5b5bd6', '#e5484d', '#12a594', '#f76b15', '#8e4ec6', '#0090ff', '#d6409f', '#46a758'];
@@ -2065,7 +2106,7 @@ async function skillsState() {
   const wf = await workflowStore().read().catch(() => ({}));
   const layout = await project.getLayout();
   return {
-    catalog: SKILLS.map(({ id, icon, title, desc }) => ({ id, icon, title, desc })),
+    catalog: SKILLS.map(({ id, icon, title, desc }) => ({ id, icon, title, desc, easy: SKILL_EASY[id] || '' })),
     ...(await project.readSkills()),
     recommended: recommendSkills(`${wf.workload || ''}\n${layout.appPrompt || ''}`),
   };
@@ -2153,7 +2194,7 @@ app.post('/api/project/decisions/add', wrap(async (req, res) => {
 // 프로젝트 요청 → 영역별 작업 계획 (실행은 편집기가 단계마다 영역 생성 API 를 호출)
 app.post('/api/project/plan', wrap(async (req, res) => {
   const request = String(req.body.request || '').trim();
-  if (!request) throw new Error('프로젝트 요청을 입력하세요');
+  if (!request) throw new Error('무엇을 고칠지 적어 주세요');
   const layout = await project.getLayout();
   const regions = {};
   const overlays = await overlayIds(layout);
@@ -3522,6 +3563,8 @@ app.post('/api/guide/retheme', wrap(async (req, res) => {
   await workflowStore().write({ workload: sheetOk ? specToWorkload(spec) : appPrompt, deployReady: false });
   const layout = await project.getLayout();
   layout.appPrompt = appPrompt;
+  // 🦴 AI 가 옛 주제로 채운 뼈대(예시 글자)는 버린다 — 사람이 직접 넣은 부품이 든 칸은 그대로 (public/skeleton.js dropAutoParts)
+  const skeletonsDropped = dropAutoParts(flatten(layout).map((e) => e.region));
   await project.saveLayout(layout);
   // 옛 실험 틀의 안내 줄은 빼고, 남은 [실험 틀] 줄(계획이 새 주제로 적은 것)은 이름표를 바꿔 둔다
   // — 길잡이에서 디자인만 바꿔도 [실험 틀] 줄을 모두 지우고 고른 틀의 줄로 채우므로, 그대로 두면 새 주제의 규칙이 사라진다
@@ -3535,7 +3578,7 @@ app.post('/api/guide/retheme', wrap(async (req, res) => {
   await resetAppKey(project.root).catch(() => {}); // 주제가 통째로 바뀐 앱은 다른 앱: 옛 주제로 나눠 준 앱의 학생 기록 이름을 물려받지 않는다 (lib/app-key.js)
   const quality = await readProjectJson(QUALITY_FILE, null);
   if (quality?.brief || quality?.reviews?.length) await writeProjectJson(QUALITY_FILE, { ...quality, brief: null, reviews: [] });
-  logger.event('guide-retheme', { sheet: hasSheet, sheetOk, rewritten, error: sheetError || undefined });
+  logger.event('guide-retheme', { sheet: hasSheet, sheetOk, rewritten, skeletonsDropped, error: sheetError || undefined });
   res.json({ appPrompt, spec, decisions, sheet: hasSheet, sheetOk, rewritten, sheetError });
 }));
 
@@ -4074,7 +4117,7 @@ previewApp.get('/preview', wrap(async (req, res) => {
   const targetName = String(req.query.project || '').trim();
   let targetProject = project;
   if (targetName && targetName !== path.basename(project.root)) {
-    if (!(await listProjects()).includes(targetName)) throw new Error('없는 프로젝트입니다');
+    if (!(await listProjects()).includes(targetName)) throw new Error('그 앱을 찾지 못했어요. 🗂 모든 앱 보기에서 다시 골라 주세요');
     targetProject = new Project(projectPath(targetName));
   }
   const overrides = {};

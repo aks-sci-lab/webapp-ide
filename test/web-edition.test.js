@@ -295,6 +295,20 @@ test('웹 버전 엔진: 서버 코드가 일꾼 안에서 돌아 앱·칸·미�
     assert.equal(clis.status, 200);
     assert.ok(clis.json.clis.every((c) => !c.installed));
 
+    // 🗑 지운 앱 되살리기도 엔진 안에서 된다 (폴더 옮기기·목록 읽기 — 웹 버전은 지운 앱도 그 브라우저 저장 공간에 남는다)
+    // 열려 있지 않은 앱(위에서 파일로 불러온 "웹 시험앱 2")을 지웠다가 되살린다 → 보던 앱은 그대로
+    const gone = await eng.request('DELETE', `/api/projects/${encodeURIComponent('웹 시험앱 2')}`);
+    assert.equal(gone.status, 200, gone.text);
+    assert.equal(gone.json.current, '웹 시험앱');
+    const trash = (await eng.request('GET', '/api/projects/trash')).json.list;
+    assert.deepEqual(trash.map((x) => x.name), ['웹 시험앱 2']);
+    assert.equal(trash[0].regionsCount, 1);
+    const back = await eng.request('POST', '/api/projects/trash/restore', json({ id: trash[0].id }));
+    assert.equal(back.status, 200, back.text);
+    assert.equal(back.json.name, '웹 시험앱 2');
+    assert.ok((await eng.request('GET', '/api/projects')).json.list.includes('웹 시험앱 2'));
+    assert.deepEqual((await eng.request('GET', '/api/projects/trash')).json.list, []);
+
     // 저장 공간에 다 썼는지 · 얼마나 있는지
     assert.equal((await eng.control('flush')).ok, true);
     const info = await eng.control('info');

@@ -32,7 +32,7 @@ test('칸 AI 글 읽기: 설명 → 화면 모양 → 꾸미기 → 누르면 �
   assert.equal(s.part, 'html');
   assert.equal(s.lines.html, 1);
   assert.deepEqual(s.tail, ['<section class="att">', '  <h2>오늘 출석</h2>'], '끝나지 않은 마지막 줄도 보인다 (글자가 써지는 모습)');
-  assert.equal(s.say, '출석 칸을 만들었어요. 로 저장해요.', '제작기 알림 줄·코드 낱말·굵게 표시는 뺀다');
+  assert.equal(s.say, '출석 칸을 만들었어요. 저장해요.', '제작기 알림 줄·코드 낱말·굵게 표시는 뺀다');
   r.push('\n</section>\n```\n```css\n.att { color: red; }\n```\n```js\nconst a = 1;\nconst b = 2;\n');
   s = r.snapshot();
   assert.equal(s.part, 'js');
@@ -50,7 +50,8 @@ test('칸 AI 글 읽기: 설명 → 화면 모양 → 꾸미기 → 누르면 �
 });
 
 test('쉬운 말 정리 · JSON 조각에서 이름 뽑기 · 시간 글', () => {
-  assert.equal(cleanSay('<b>표</b>를 `x` 로 바꾸고 document.querySelector(".a") 를 attendance-list 에 붙였어요'), '표를 로 바꾸고 를 에 붙였어요');
+  // 코드 낱말은 뒤에 붙은 조사와 함께 뺀다 (예전에는 "표를 로 바꾸고 를 에 붙였어요"처럼 조사만 남았다). 짧은 기호(x)는 그대로
+  assert.equal(cleanSay('<b>표</b>를 `x` 로 바꾸고 document.querySelector(".a") 를 attendance-list 에 붙였어요'), '표를 x 로 바꾸고 붙였어요');
   const items = partialItems('{"screens":[{"title":"오늘 출결","regions":[{"id":"today-list","title":"오늘 출결"},{"title":"Summary"}]}],"checklist":[{"region":"today-list","name":"s1-main 넣기"},{"name":"출결 \\"버튼\\" 누르기"},{"region":"nope"}],"tests":[{"name":"출석 입력 후 목록에 추가되는', {
     resolve: (id) => (id === 'today-list' ? '오늘 출결 칸' : ''),
   });

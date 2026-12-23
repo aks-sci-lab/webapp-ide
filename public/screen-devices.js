@@ -10,10 +10,11 @@
 // 길잡이 요청서(.sessions/guide.json)의 화면에는 audience: 'teacher'|'student' 와 devices 를 함께 둔다.
 
 export const DEVICES = [
-  { id: 'phone', icon: '📱', label: '휴대폰', size: '세로 390px', viewports: ['phone'] },
-  { id: 'tablet', icon: '📟', label: '태블릿', size: '768~1024px', viewports: ['tablet-portrait', 'tablet-landscape'] },
-  { id: 'laptop', icon: '💻', label: '노트북', size: '1366×768', viewports: ['laptop'] },
-  { id: 'board', icon: '📺', label: '전자칠판', size: '1920×1080', viewports: ['desktop'] },
+  // size: 점검·AI 지시에 쓰는 크기, hint: 고르기 팝업에 보이는 쉬운 말 (예전에는 팝업에 "세로 390px · 768~1024px" 같은 숫자가 보였음)
+  { id: 'phone', icon: '📱', label: '휴대폰', size: '세로 390px', hint: '한 손에 드는 세로 화면', viewports: ['phone'] },
+  { id: 'tablet', icon: '📟', label: '태블릿', size: '768~1024px', hint: '손가락으로 누르는 화면', viewports: ['tablet-portrait', 'tablet-landscape'] },
+  { id: 'laptop', icon: '💻', label: '노트북', size: '1366×768', hint: '키보드가 있는 넓은 화면', viewports: ['laptop'] },
+  { id: 'board', icon: '📺', label: '전자칠판', size: '1920×1080', hint: '교실 앞 큰 화면', viewports: ['desktop'] },
 ];
 export const DEVICE_IDS = DEVICES.map((d) => d.id);
 export const deviceOf = (id) => DEVICES.find((d) => d.id === id) || null;

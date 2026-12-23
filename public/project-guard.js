@@ -39,6 +39,9 @@ const FREE_ROUTES = [
   ['GET', /^\/api\/projects\/[^/]+\/backup\/?$/],
   ['GET', /^\/api\/backup\/?$/],
   ['POST', /^\/api\/projects\/restore\/?$/],
+  // 🗑 지운 앱 보기·되살리기: 열린 앱은 그대로 두고 지운 앱 폴더만 제자리로 옮긴다
+  ['GET', /^\/api\/projects\/trash\/?$/],
+  ['POST', /^\/api\/projects\/trash\/restore\/?$/],
   ['POST', /^\/api\/log\/?$/],
   ['POST', /^\/api\/stop\/?$/],
   // 🆕 제작기 새 판은 열린 프로젝트와 상관없다 (lib/updater.js)

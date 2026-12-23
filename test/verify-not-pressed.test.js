@@ -63,12 +63,14 @@ test('점검 창: 눌러 보지 못했으면 초록 "모든 핵심 검증 통과
   assert.match(renderVerifyReport({ ...noBrowser, ok: false, syntaxErrors: [{ region: 'a', file: 'script.js', error: 'x' }] }, esc, chip), /verify-badge err/);
 });
 
-test('프로젝트 카드: 마지막 점검이 글로 하는 검사만이었으면 "검증 통과" 대신 "코드만 점검"', () => {
+// (2026-12-23 초보 선생님 흐름 고침 3차: 카드의 말을 "코드만 점검" → "글로만 점검"으로 — 화면 글에 코딩 용어를 쓰지 않음)
+test('프로젝트 카드: 마지막 점검이 글로 하는 검사만이었으면 "점검 통과" 대신 "글로만 점검"', () => {
   const card = (extra) => renderProjectHub({ current: 'x', esc, details: [{ name: 'my-app', title: '앱', regionsCount: 2, grid: { cols: 12, rows: 12 }, regions: [], workflowStep: 6, checklistTotal: 2, checklistVerified: 2, deployReady: true, ...extra }] });
-  assert.match(card({ verifyPressed: false }), /코드만 점검/);
-  assert.doesNotMatch(card({ verifyPressed: false }), /✅ 검증 통과/);
-  assert.match(card({ verifyPressed: true }), /✅ 검증 통과/);
-  assert.match(card({}), /✅ 검증 통과/, '예전 서버 답(값 없음)은 예전처럼');
+  assert.match(card({ verifyPressed: false }), /🟡 글로만 점검/);
+  assert.doesNotMatch(card({ verifyPressed: false }), /코드만/);
+  assert.doesNotMatch(card({ verifyPressed: false }), /✅ 점검 통과/);
+  assert.match(card({ verifyPressed: true }), /✅ 점검 통과/);
+  assert.match(card({}), /✅ 점검 통과/, '예전 서버 답(값 없음)은 예전처럼');
 });
 
 test('대화칸의 "고친 뒤 점검" 한 줄: 눌러 보지 못했으면 그렇게 적는다', async () => {

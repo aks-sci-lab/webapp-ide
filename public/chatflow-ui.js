@@ -68,6 +68,13 @@ export function planRunStep(uid, target, ok) {
   all[uid].done[String(target)] = ok ? 'ok' : 'fail';
   write(runKey(), all);
 }
+// 이어서·다시 고치기를 시작할 때: 다시 고칠 칸을 "아직 안 한 곳"으로 되돌린다 (또 멈추면 그 칸이 남은 곳으로 보이고, 카드에서 다시 이어서 고칠 수 있게)
+export function planRunReopen(uid, targets = []) {
+  const all = read(runKey(), {});
+  if (!uid || !all[uid]) return;
+  for (const t of targets) delete all[uid].done[String(t)];
+  write(runKey(), all);
+}
 export const planRun = (uid) => read(runKey(), {})[uid] || null;
 // 도중에 멈춘 계획에서 남은 칸 이름들 (다시 열었을 때 그 칸의 "고치는 중" 줄을 "끝났어요"라고 하지 않으려고)
 export function cutPlanTitles() {
@@ -76,10 +83,11 @@ export function cutPlanTitles() {
     .flatMap(([, run]) => (planCutInfo(run)?.left || []).map((s) => s.title || s.target));
 }
 // 도중에 멈춘 계획 카드 아래에 붙는 글과 단추 (대화칸의 계획 카드 안에 — 새 창을 띄우지 않는다)
-export function planCutHtml(uid) {
+// stopped: ⏹ 그만 고치기를 눌러 멈춘 계획 (창이 닫힌 것이 아니라서 "창이 닫힌 뒤에 마저 끝났을 수도"라는 말은 뺀다)
+export function planCutHtml(uid, { stopped = false } = {}) {
   const info = planCutInfo(planRun(uid));
   if (!info) return '<div class="pl-plan-cut"><span>고치기 전으로 돌아가려면 ↩ 되돌리기를, 남은 것은 아래 입력창에 다시 적어 주세요.</span></div>';
-  return `<div class="pl-plan-cut"><span>${esc(info.text)}${info.left.length ? ' 하던 칸은 창이 닫힌 뒤에 마저 끝났을 수도 있어요.' : ''}</span>
+  return `<div class="pl-plan-cut"><span>${esc(info.text)}${info.left.length && !stopped ? ' 하던 칸은 창이 닫힌 뒤에 마저 끝났을 수도 있어요.' : ''}</span>
     <div class="pl-plan-cut-btns">${info.left.length ? `<button type="button" class="cf-btn primary" data-cf-plan="resume" data-uid="${esc(uid)}">▶ 남은 ${info.left.length}곳 이어서 고치기</button>` : ''}
     <button type="button" class="cf-btn" data-cf-plan="leave" data-uid="${esc(uid)}">그대로 두기</button></div>
     <small>고치기 전으로 돌아가려면 ↩ 되돌리기에서 "계획 실행 전"을 고르면 돼요.</small></div>`;
@@ -207,8 +215,9 @@ export function initChatflow(h = {}) {
     const run = planRun(uid);
     const left = planCutInfo(run)?.left || [];
     if (!left.length) { markPlan(uid, 'left'); hooks.redraw?.(); return; }
-    // 이어서 고치기가 시작됐을 때만 표시를 바꾼다 (다른 고치기가 도는 중이면 그대로 두어 다시 누를 수 있게)
-    if (hooks.resumePlan?.({ uid, request: run.request, steps: left }) !== false) markPlan(uid, 'resumed');
+    // 카드 표시는 이어서 고치기를 맡은 쪽이 바꾼다: 도는 동안 "실행하는 중", 끝나면 "이어서 고쳤어요", 또 멈추면 다시 "멈춘 계획"
+    // (다른 고치기가 도는 중이라 시작하지 못했으면 그대로 두어 다시 누를 수 있게)
+    hooks.resumePlan?.({ uid, request: run.request, steps: left });
     hooks.redraw?.();
   });
 }

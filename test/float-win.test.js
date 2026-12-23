@@ -120,7 +120,16 @@ test('만든 앱: showModal 로 연 창은 가운데에 뜨고, 제목을 끌면
     await p.setViewportSize({ width: 420, height: 600 });
     await p.waitForTimeout(200);
     const b4 = await box();
-    assert.ok(b4.x <= 420 - 96 + 1, `좁아져도 제목 줄이 남음 (${Math.round(b4.x)})`);
+    assert.ok(b4.x >= -1 && b4.x + b4.width <= 420 + 1, `좁아지면 창이 통째로 화면 안으로 (${Math.round(b4.x)} ~ ${Math.round(b4.x + b4.width)})`);
+    // 아래·옆으로 세게 끌어도 창이 통째로 화면 안에 남는다 (단추가 화면 밖으로 사라지지 않게 — 초보 선생님 흐름 검증 2026-12-22)
+    const h4 = await p.locator('#d h3').boundingBox();
+    await drag(h4.x + 20, h4.y + 10, h4.x + 20 + 900, h4.y + 10 + 900);
+    const b5 = await box();
+    assert.ok(b5.x + b5.width <= 420 + 1 && b5.y + b5.height <= 600 + 1, `오른쪽 아래 끝에서 멈춤 (${Math.round(b5.x + b5.width)}, ${Math.round(b5.y + b5.height)})`);
+    const h5 = await p.locator('#d h3').boundingBox();
+    await drag(h5.x + 20, h5.y + 10, h5.x + 20 - 900, h5.y + 10 - 900);
+    const b6 = await box();
+    assert.ok(b6.x >= -1 && b6.y >= -1, `왼쪽 위 끝에서 멈춤 (${Math.round(b6.x)}, ${Math.round(b6.y)})`);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
@@ -139,10 +148,11 @@ test('만든 앱: 손가락으로 끌어도 옮겨지고 화면이 같이 밀리
     const cdp = await ctx.newCDPSession(p);
     const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
     await touch('touchStart', h.x + 30, h.y + 10);
-    for (let i = 1; i <= 6; i++) await touch('touchMove', h.x + 30 - i * 10, h.y + 10 + i * 30);
+    // 옆으로는 창이 통째로 화면 안에 남는 만큼만 움직이므로(390px 화면에 300px 창 → 45px) 그 안에서 끈다
+    for (let i = 1; i <= 6; i++) await touch('touchMove', h.x + 30 - i * 5, h.y + 10 + i * 30);
     await touch('touchEnd');
     const b1 = await p.locator('#d').boundingBox();
-    assert.equal(Math.round(b1.x - b0.x), -60);
+    assert.equal(Math.round(b1.x - b0.x), -30);
     assert.equal(Math.round(b1.y - b0.y), 180);
     assert.equal(await p.evaluate(() => scrollY), 0, '뒤 화면은 굴러가지 않음');
   } finally {

@@ -1,4 +1,4 @@
-// ☁️ 구글 드라이브 백업 창 — 🗂 프로젝트 맨 위 [☁️ 구글 드라이브]를 누르면 가운데 뜨는 창 (휴대폰·컴퓨터 같음, 제목을 끌어 옮김)
+// ☁️ 구글 드라이브 백업 창 — 🗂 모든 앱 보기 맨 위 [☁️ 구글 드라이브]를 누르면 가운데 뜨는 창 (휴대폰·컴퓨터 같음, 제목을 끌어 옮김)
 // 한 창 안에서 끝냅니다: 구글 계정 연결 → [☁️ 지금 드라이브에 저장] → 드라이브에 있는 백업 목록 → [불러오기] (그 자리에서 한 번 더 확인)
 // 드라이브와 말하는 것은 public/drive-backup.js, 백업 글은 설치판·웹판 같은 주소(/api/backup·/api/projects/restore)
 import { api, toast, esc } from './ui-core.js';
@@ -150,7 +150,7 @@ async function onRestore(id) {
     const r = await api('POST', '/api/projects/restore', { backup: data });
     const restored = r.restored || [];
     toast(`📂 앱 ${restored.length}개를 불러왔어요: ${restored.map((x) => x.title || x.name).join(', ')}`);
-    setStatus(`📂 앱 ${restored.length}개를 불러왔어요. 🗂 프로젝트 목록에서 열 수 있어요.`, 'ok');
+    setStatus(`📂 앱 ${restored.length}개를 불러왔어요. 🗂 모든 앱 보기에서 열 수 있어요.`, 'ok');
     busy = false;
     render();
     await opts.after?.(restored);

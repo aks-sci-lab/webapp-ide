@@ -11,7 +11,12 @@ import { movable, recenter } from './float-win.js';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let H = null; // editor.js 가 넘겨 주는 연결 고리
 let view = (() => { try { return localStorage.getItem('ide-skel-view') || 'skel'; } catch { return 'skel'; } })();
-let drawerOpen = (() => { try { return localStorage.getItem('ide-skel-drawer') !== '0'; } catch { return true; } })();
+// 🧰 부품 서랍: 넓은 화면(1600px 이상)의 전문가 모드에서만 처음부터 열려 있고, 그 밖에는 [🧰 부품]을 눌렀을 때만 연다
+// (처음부터 열려 있으면 1366px 배치 화면이 화면 목록·캔버스·서랍·대화 네 칸이 되어 캔버스가 화면의 40% 였고,
+//  전문가 모드에서는 오른쪽 칸까지 더해 캔버스가 100px 남짓이었다 — 초보 선생님 흐름 검증 2026-12-22).
+// 한 번이라도 열거나 닫았으면 그 뒤로는 그대로 따른다 ('1' 열림 · '0' 닫힘)
+let drawerPref = (() => { try { return localStorage.getItem('ide-skel-drawer'); } catch { return null; } })();
+const drawerIsOpen = () => (drawerPref === '1' || drawerPref === '0' ? drawerPref === '1' : document.body.classList.contains('pro-mode') && window.innerWidth >= 1600);
 let selectedKey = '';
 const undoStack = [];
 
@@ -142,8 +147,10 @@ export function effectiveParts(r, html = '') {
   const fromLive = partsFromHtml(liveHtml.get(r.id));
   return fromLive.length > fromCode.length ? fromLive : fromCode;
 }
+// 쉬운 모드 ↔ 전문가 모드를 바꾼 뒤: 서랍을 따로 열고 닫은 적이 없으면 처음 값이 모드를 따르므로 다시 맞춘다
+export function refreshSkelDrawer() { syncToolbar(); }
 export function skelDrawerSpace() {
-  return drawerOpen && view === 'skel' ? 232 : 0;
+  return drawerIsOpen() && view === 'skel' ? 232 : 0;
 }
 
 // 끌기·고치기 전에 "코드에서 읽은" 부품을 영역에 실제로 붙여 둔다
@@ -241,7 +248,7 @@ function compsHtml() {
   if (!list.length) return `${head}<div class="sk-comp-empty">부품을 누르고 <b>⭐ 공통 부품으로</b>를 고르면 여기에 생겨요. 원본을 한 번 고치면 쓰는 곳이 모두 바뀌어요.</div>`;
   return `${head}<div class="sk-comp-tiles">${list.map((c) => {
     const n = componentUsages(all, c.id).length;
-    return `<div class="sk-tile sk-comp-tile" data-skcomp="${esc(c.id)}" title="${esc(c.name)} — 영역 위로 끌어 놓기 · 누르면 원본 고치기">
+    return `<div class="sk-tile sk-comp-tile" data-skcomp="${esc(c.id)}" title="${esc(c.name)} — 칸 위로 끌어 놓기 · 누르면 원본 고치기">
       <div class="ic"><div>${partsHtml(c.parts)}</div></div>
       <div class="nm">⭐ ${esc(c.name)} <span class="muted">${n}곳</span></div></div>`;
   }).join('')}</div>`;
@@ -251,7 +258,7 @@ function refreshComps() {
   if (el) el.innerHTML = compsHtml();
 }
 function drawerHtml() {
-  const tiles = DRAWER_KINDS.map((t) => `<div class="sk-tile" data-skkind="${t}" title="${esc(PART_KINDS[t].name)} — 영역 위로 끌어 놓기 (누르면 고른 영역 맨 아래에 추가)">
+  const tiles = DRAWER_KINDS.map((t) => `<div class="sk-tile" data-skkind="${t}" title="${esc(PART_KINDS[t].name)} — 칸 위로 끌어 놓기 (누르면 고른 칸 맨 아래에 추가)">
       <div class="ic"><div>${partsHtml([normalizePart({ t, ...PART_KINDS[t].d() })])}</div></div>
       <div class="nm">${esc(PART_KINDS[t].name)}</div></div>`).join('');
   return `<div class="sk-drawer-head">🧰 부품 서랍<button type="button" data-skdrawer-close title="서랍 닫기">✕</button></div>
@@ -259,8 +266,8 @@ function drawerHtml() {
     <div class="sk-tiles-head">기본 부품</div>
     <div class="sk-tiles">${tiles}</div>
     <div class="sk-drawer-foot">
-      <button type="button" class="btn small" data-skfill-all style="width:100%;margin-bottom:6px">✨ 빈 영역 뼈대 모두 채우기</button>
-      영역을 만들 때 이 뼈대가 AI 에게 설계도로 함께 갑니다. 부품을 누르면 글자·개수를 고칠 수 있어요. <b>Ctrl+Z</b> 되돌리기
+      <button type="button" class="btn small" data-skfill-all style="width:100%;margin-bottom:6px">✨ 빈 칸 뼈대 모두 채우기</button>
+      칸을 만들 때 이 뼈대가 AI 에게 설계도로 함께 갑니다. 부품을 누르면 글자·개수를 고칠 수 있어요. <b>Ctrl+Z</b> 되돌리기
     </div>`;
 }
 
@@ -269,7 +276,7 @@ function mountToolbar() {
   if (!bar || bar.querySelector('.sk-viewseg')) return;
   const seg = document.createElement('div');
   seg.className = 'seg sk-viewseg';
-  seg.title = '영역 안을 어떻게 보여 줄지';
+  seg.title = '칸 안을 어떻게 보여 줄지';
   seg.innerHTML = `<button type="button" data-skview="skel">🦴 뼈대</button><button type="button" data-skview="box">▭ 상자</button>`;
   const tog = document.createElement('button');
   tog.type = 'button';
@@ -291,7 +298,7 @@ function mountToolbar() {
 }
 function syncToolbar() {
   document.querySelectorAll('[data-skview]').forEach((b) => b.classList.toggle('on', b.dataset.skview === view));
-  const show = drawerOpen && view === 'skel';
+  const show = drawerIsOpen() && view === 'skel';
   const dr = document.querySelector('#skDrawer');
   if (dr) dr.hidden = !show;
   const tog = document.querySelector('#btnSkDrawer');
@@ -458,13 +465,13 @@ function onUp() {
   if (p.src === 'code') p.src = 'me';
   selectedKey = p.k;
   commit();
-  if (from !== to) H.toast(`${josa(partName(p), '을/를')} ${josa(`"${to.title || to.id}"`, '으로/로')} 옮겼어요 · 영역을 다시 만들 때 반영돼요`);
+  if (from !== to) H.toast(`${josa(partName(p), '을/를')} ${josa(`"${to.title || to.id}"`, '으로/로')} 옮겼어요 · 칸을 다시 만들 때 반영돼요`);
 }
 function tap(d) {
   if (d.kind === 'comp') return openComponentSheet(d.cid);
   if (d.kind === 'tile') {
     const r = H.selected() && H.getRegion(H.selected());
-    if (!r || !H.canEdit()) return H.toast('부품을 영역 위로 끌어다 놓으세요 (영역을 먼저 고르면 눌러서 넣을 수도 있어요)');
+    if (!r || !H.canEdit()) return H.toast('부품을 칸 위로 끌어다 놓으세요 (칸을 먼저 고르면 눌러서 넣을 수도 있어요)');
     remember([r], '부품 추가');
     const p = normalizePart({ t: d.t, ...PART_KINDS[d.t].d() }, 'me');
     materialize(r).push(p);
@@ -487,8 +494,11 @@ function closeSheet() {
   win?.classList.remove('on');
   scrim?.classList.remove('on');
 }
+// 손가락으로 부품을 톡 눌러 창을 열면(손을 뗄 때 열림), 같은 누름의 click 이 막 뜬 창의 바로 그 자리 단추에 떨어진다
+// → 부품 종류가 저절로 바뀌거나(종류 단추) 창이 바로 닫혔다(바깥 가림막). 창이 뜬 직후의 click 한 번은 받지 않는다
+let sheetShownAt = 0;
 function showSheet() {
-  if (!win.classList.contains('on')) recenter(win);
+  if (!win.classList.contains('on')) { recenter(win); sheetShownAt = performance.now(); }
   win.classList.add('on');
   scrim.classList.add('on');
 }
@@ -512,7 +522,7 @@ function openPartSheet(rid, pk) {
   const render = () => {
     sheet.style.setProperty('--c', r.color || '#5b5bd6');
     sheet.innerHTML = `<h3><i></i>🦴 ${esc(partName(p))}</h3>
-      <div class="sub">${esc(r.title || r.id)} 영역 · ${PART_SOURCES[p.src] || ''}${editable ? '' : ' · 태블릿·모바일 배치에서는 보기만 됩니다'}</div>
+      <div class="sub">${esc(r.title || r.id)} 칸 · ${PART_SOURCES[p.src] || ''}${editable ? '' : ' · 태블릿·모바일 배치에서는 보기만 됩니다'}</div>
       <label class="sk-fld"><span>부품 종류</span><div class="sk-kindpick">${DRAWER_KINDS.map((t) => `<button type="button" data-skkindset="${t}" class="${t === p.t ? 'on' : ''}">${esc(PART_KINDS[t].name)}</button>`).join('')}</div></label>
       ${PART_KINDS[p.t].fields.map(fieldHtml).join('')}
       <label class="sk-fld"><span>AI 에게 덧붙일 말 <span class="muted">(선택)</span></span><textarea data-skf="note" placeholder="예: 누르면 가운데에 작은 창이 떠서 출결을 고름">${esc(p.note || '')}</textarea></label>
@@ -522,8 +532,8 @@ function openPartSheet(rid, pk) {
         <button type="button" class="btn small" data-skact="dup">⧉ 복제</button>
         <button type="button" class="btn small danger" data-skact="del">🗑 빼기</button>
         <span class="spacer"></span>
-        <button type="button" class="btn small" data-skact="mkcomp" title="이 부품을 원본으로 두고 다른 영역·화면에도 똑같이 넣기">⭐ 공통 부품으로</button>
-        <button type="button" class="btn small" data-skact="refill" title="요구사항을 보고 이 영역 뼈대를 새로 짭니다">✨ 영역 다시 짜기</button>
+        <button type="button" class="btn small" data-skact="mkcomp" title="이 부품을 원본으로 두고 다른 칸·화면에도 똑같이 넣기">⭐ 공통 부품으로</button>
+        <button type="button" class="btn small" data-skact="refill" title="요구사항을 보고 이 칸 뼈대를 새로 짭니다">✨ 칸 다시 짜기</button>
         <button type="button" class="btn small primary" data-skact="close">다 됐어요</button>
       </div>`;
     sheet.querySelectorAll('input, textarea, button[data-skact]:not([data-skact=close]), [data-skkindset]').forEach((el) => { if (!editable) el.disabled = true; });
@@ -616,8 +626,8 @@ const screenTitle = (sid) => {
 };
 const placeOf = (u) => `${screenTitle(u.screen) ? `${screenTitle(u.screen)} › ` : ''}${u.region.title || u.region.id}`;
 function openDrawer() {
-  if (drawerOpen && view === 'skel') return;
-  drawerOpen = true;
+  if (drawerIsOpen() && view === 'skel') return;
+  drawerPref = '1';
   view = 'skel';
   try { localStorage.setItem('ide-skel-drawer', '1'); localStorage.setItem('ide-skel-view', 'skel'); } catch {}
   syncToolbar();
@@ -635,11 +645,11 @@ function askComponentName(r, p) {
   sheet.style.setProperty('--c', r.color || '#5b5bd6');
   const draw = () => {
     sheet.innerHTML = `<h3><i></i>⭐ 공통 부품 만들기</h3>
-      <div class="sub">원본을 한 곳에 두고 여러 영역·화면에 똑같이 넣어요. 원본을 고치면 쓰는 곳이 모두 바뀌어요.</div>
+      <div class="sub">원본을 한 곳에 두고 여러 칸·화면에 똑같이 넣어요. 원본을 고치면 쓰는 곳이 모두 바뀌어요.</div>
       <label class="sk-fld"><span>이름</span><input type="text" id="skCompName" value="${esc(guess)}" maxlength="30" placeholder="예: 머리글, 학생 카드"></label>
       <label class="sk-fld"><span>무엇을 묶을까요?</span><div class="sk-kindpick">
         <button type="button" data-skwhole="0" class="${whole ? '' : 'on'}">이 부품만 (${esc(partName(p))})</button>
-        ${all.length > 1 ? `<button type="button" data-skwhole="1" class="${whole ? 'on' : ''}">이 영역 뼈대 전체 (${all.length}개)</button>` : ''}
+        ${all.length > 1 ? `<button type="button" data-skwhole="1" class="${whole ? 'on' : ''}">이 칸 뼈대 전체 (${all.length}개)</button>` : ''}
       </div></label>
       <div class="sk-comp-pre"><div class="sk-parts">${partsHtml(whole ? all : [p])}</div></div>
       <div class="sk-acts"><span class="spacer"></span>
@@ -677,7 +687,7 @@ function askComponentName(r, p) {
     closeSheet();
     openDrawer();
     commit();
-    H.toast(`⭐ ${josa(`"${name}"`, '을/를')} 만들었어요 · 부품 서랍 맨 위에서 다른 영역·화면으로 끌어 놓으세요`);
+    H.toast(`⭐ ${josa(`"${name}"`, '을/를')} 만들었어요 · 부품 서랍 맨 위에서 다른 칸·화면으로 끌어 놓으세요`);
   };
 }
 
@@ -702,7 +712,7 @@ function openInstanceSheet(rid, pk) {
       return `<label class="sk-fld"><span>${esc(partName(x))} · ${FIELD_LABEL[f] || f}</span><input type="text" data-ovk="${esc(x.k)}" data-ovf="${f}" value="${esc(valueOf(ov))}" placeholder="${esc(valueOf(x[f]))} (원본 그대로)"></label>`;
     }));
     sheet.innerHTML = `<h3><i></i>⭐ ${esc(c.name)}</h3>
-      <div class="sub">${esc(r.title || r.id)} 영역 · 공통 부품 · ${n}곳에서 씀${stale ? ' · <b>🔄 원본을 고친 뒤 아직 코드에 반영 안 됨</b>' : ''}</div>
+      <div class="sub">${esc(r.title || r.id)} 칸 · 공통 부품 · ${n}곳에서 씀${stale ? ' · <b>🔄 원본을 고친 뒤 아직 코드에 반영 안 됨</b>' : ''}</div>
       <div class="sk-comp-pre" id="skInstPre"><div class="sk-parts">${partsHtml(instanceParts(c, p.over))}</div></div>
       ${rows.length ? `<div class="sk-sub-h">이 곳만 글자 바꾸기 <span class="muted">(비우면 원본 글자)</span></div>${rows.join('')}` : ''}
       <div class="sk-acts">
@@ -754,7 +764,7 @@ function openInstanceSheet(rid, pk) {
     if (a === 'del') {
       parts.splice(i, 1);
       closeSheet();
-      H.toast('공통 부품을 이 영역에서 뺐어요 · Ctrl+Z 로 되돌리기');
+      H.toast('공통 부품을 이 칸에서 뺐어요 · Ctrl+Z 로 되돌리기');
     }
     commit();
   };
@@ -787,7 +797,7 @@ function openComponentSheet(cid) {
   const staleList = () => usagesOf(c.id).filter((u) => isStale(u.region, c, H.hasCode?.(u.region.id)));
   const staleBtn = () => {
     const n = staleList().length;
-    return `<button type="button" id="skCompStale" class="btn small${n ? ' primary' : ''}" data-skc="sync" ${n ? '' : 'disabled'} title="원본을 고친 뒤 이미 만든 영역 코드를 AI 가 새 모양으로 고칩니다">🔄 코드에 반영${n ? ` (${n}곳)` : ' 끝'}</button>`;
+    return `<button type="button" id="skCompStale" class="btn small${n ? ' primary' : ''}" data-skc="sync" ${n ? '' : 'disabled'} title="원본을 고친 뒤 이미 만든 칸 코드를 AI 가 새 모양으로 고칩니다">🔄 코드에 반영${n ? ` (${n}곳)` : ' 끝'}</button>`;
   };
   const draw = () => {
     const uses = usagesOf(c.id);
@@ -805,10 +815,10 @@ function openComponentSheet(cid) {
       ${adding ? `<div class="sk-kindpick sk-comp-add">${DRAWER_KINDS.map((t) => `<button type="button" data-skc-add="${t}">${esc(PART_KINDS[t].name)}</button>`).join('')}</div>` : '<button type="button" class="btn small" data-skc="add">＋ 부품 더하기</button>'}
       <label class="sk-fld"><span>AI 에게 덧붙일 말 <span class="muted">(선택 · 모든 곳에 함께 감)</span></span><textarea data-skc-note placeholder="예: 누르면 왼쪽에서 메뉴가 열림">${esc(c.note || '')}</textarea></label>
       <div class="sk-sub-h">쓰는 곳</div>
-      <div class="sk-row wrap sk-comp-uses">${uses.map((u) => `<button type="button" class="sk-pill" data-skc-go="${esc(u.region.id)}" data-skc-screen="${esc(u.screen || '')}">${esc(placeOf(u))}${isStale(u.region, c, H.hasCode?.(u.region.id)) ? ' 🔄' : ''}</button>`).join('') || '<span class="muted">아직 없어요 · 부품 서랍에서 영역으로 끌어 놓으세요</span>'}</div>
+      <div class="sk-row wrap sk-comp-uses">${uses.map((u) => `<button type="button" class="sk-pill" data-skc-go="${esc(u.region.id)}" data-skc-screen="${esc(u.screen || '')}">${esc(placeOf(u))}${isStale(u.region, c, H.hasCode?.(u.region.id)) ? ' 🔄' : ''}</button>`).join('') || '<span class="muted">아직 없어요 · 부품 서랍에서 칸으로 끌어 놓으세요</span>'}</div>
       <div class="sk-acts">
         ${staleBtn()}
-        <button type="button" class="btn small" data-skc="spread" title="화면마다 맨 위(아래 탭 바는 맨 아래) 영역에 넣기">📄 모든 화면에 넣기</button>
+        <button type="button" class="btn small" data-skc="spread" title="화면마다 맨 위(아래 탭 바는 맨 아래) 칸에 넣기">📄 모든 화면에 넣기</button>
         <button type="button" class="btn small danger" data-skc="remove">🗑 공통 부품 지우기</button>
         <span class="spacer"></span>
         <button type="button" class="btn small primary" data-skc="close">다 됐어요</button>
@@ -899,7 +909,7 @@ function spreadComponent(c) {
     const pick = [...leaves].sort((a, b) => (bottom ? (b.y + b.h) - (a.y + a.h) || a.x - b.x : a.y - b.y || a.x - b.x))[0];
     targets.push(pick);
   }
-  if (!targets.length) return H.toast(empty ? '영역이 있는 화면에는 이미 모두 들어 있어요 (영역이 없는 화면은 영역을 먼저 그려 주세요)' : '모든 화면에 이미 들어 있어요');
+  if (!targets.length) return H.toast(empty ? '칸이 있는 화면에는 이미 모두 들어 있어요 (칸이 없는 화면은 칸을 먼저 그려 주세요)' : '모든 화면에 이미 들어 있어요');
   remember(targets, `"${c.name}" 모든 화면에 넣기`);
   for (const r of targets) {
     const list = materialize(r);
@@ -909,7 +919,7 @@ function spreadComponent(c) {
   }
   commit();
   openComponentSheet(c.id);
-  H.toast(`⭐ ${josa(`"${c.name}"`, '을/를')} 화면 ${targets.length}곳에 넣었어요${empty ? ` · 영역이 없는 화면 ${empty}개는 건너뜀` : ''} · Ctrl+Z 로 되돌리기`);
+  H.toast(`⭐ ${josa(`"${c.name}"`, '을/를')} 화면 ${targets.length}곳에 넣었어요${empty ? ` · 칸이 없는 화면 ${empty}개는 건너뜀` : ''} · Ctrl+Z 로 되돌리기`);
 }
 
 async function removeComponent(c) {
@@ -930,7 +940,7 @@ async function removeComponent(c) {
 // 원본을 고친 뒤: 이미 코드가 있는 영역을 AI 가 새 모양으로 (이 부품 부분만) 고친다
 async function syncComponent(c, list) {
   if (!list.length || !H.regenerate) return;
-  if (!(await H.confirm(`⭐ ${josa(`"${c.name}"`, '을/를')} 쓰는 영역 ${list.length}곳을 AI 가 새 원본 모양으로 고칠게요.\n이 부품 부분만 바꾸고 나머지 기능·자료는 그대로 둡니다. (이전 코드는 자동 백업 · ↩ 되돌리기 가능)`, '🔄 반영하기'))) return;
+  if (!(await H.confirm(`⭐ ${josa(`"${c.name}"`, '을/를')} 쓰는 칸 ${list.length}곳을 AI 가 새 원본 모양으로 고칠게요.\n이 부품 부분만 바꾸고 나머지 기능·자료는 그대로 둡니다. (이전 코드는 자동 백업 · ↩ 되돌리기 가능)`, '🔄 반영하기'))) return;
   closeSheet();
   let ok = 0;
   for (let i = 0; i < list.length; i++) {
@@ -942,7 +952,7 @@ async function syncComponent(c, list) {
   }
   refreshComps();
   H.rerender();
-  H.toast(ok === list.length ? `⭐ "${c.name}" 새 모양을 ${ok}곳 모두에 반영했어요` : `${list.length}곳 중 ${ok}곳에 반영했어요 · 나머지는 영역을 눌러 다시 시도해 주세요`, ok !== list.length);
+  H.toast(ok === list.length ? `⭐ "${c.name}" 새 모양을 ${ok}곳 모두에 반영했어요` : `${list.length}곳 중 ${ok}곳에 반영했어요 · 나머지는 칸을 눌러 다시 시도해 주세요`, ok !== list.length);
 }
 
 // ── 요구사항으로 뼈대 채우기 ──
@@ -969,11 +979,11 @@ async function fillRegion(id, replace = false, quiet = false) {
 }
 async function fillAll() {
   const regs = H.currentRegions().filter((r) => !effectiveParts(r, H.htmlOf(r.id)).length);
-  if (!regs.length) return H.toast('비어 있는 영역이 없어요. 모든 영역에 뼈대가 있습니다');
-  H.toast(`빈 영역 ${regs.length}개의 뼈대를 채우는 중…`);
+  if (!regs.length) return H.toast('비어 있는 칸이 없어요. 모든 칸에 뼈대가 있습니다');
+  H.toast(`빈 칸 ${regs.length}개의 뼈대를 채우는 중…`);
   let n = 0;
   for (const r of regs) if (await fillRegion(r.id, false, true)) n++;
-  H.toast(`빈 영역 ${n}개에 뼈대를 채웠어요 · Ctrl+Z 로 하나씩 되돌리기`);
+  H.toast(`빈 칸 ${n}개에 뼈대를 채웠어요 · Ctrl+Z 로 하나씩 되돌리기`);
 }
 
 export function initSkeletonUi(hooks) {
@@ -993,6 +1003,12 @@ export function initSkeletonUi(hooks) {
   document.body.append(scrim, win);
   movable(win, '.sk-bar, .sk-sheet-in > h3');
   scrim.addEventListener('click', closeSheet);
+  document.addEventListener('click', (ev) => {
+    if (performance.now() - sheetShownAt > 450 || !(win.contains(ev.target) || ev.target === scrim)) return;
+    sheetShownAt = 0; // 한 번만
+    ev.stopPropagation();
+    ev.preventDefault();
+  }, true);
   document.addEventListener('pointerdown', onDown, true);
   document.addEventListener('pointermove', onMove);
   document.addEventListener('pointerup', onUp);
@@ -1007,8 +1023,8 @@ export function initSkeletonUi(hooks) {
       return H.rerender();
     }
     if (ev.target.closest('#btnSkDrawer') || ev.target.closest('[data-skdrawer-close]')) {
-      drawerOpen = !drawerOpen;
-      try { localStorage.setItem('ide-skel-drawer', drawerOpen ? '1' : '0'); } catch {}
+      drawerPref = drawerIsOpen() ? '0' : '1';
+      try { localStorage.setItem('ide-skel-drawer', drawerPref); } catch {}
       syncToolbar();
       return H.fit?.();
     }

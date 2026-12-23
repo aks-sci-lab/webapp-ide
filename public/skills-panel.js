@@ -37,12 +37,12 @@ async function openSkills(opts = {}) {
   $('#dlg').classList.add('wide');
   const draw = () => {
     $('#skillsBody').innerHTML = `
-      <p class="muted small-note">켜 둔 기능은 만든 앱(미리보기·내보내기)에 들어가고, 칸을 만드는 AI 에게 사용법이 함께 전달됩니다. 요구사항에 맞는 기능에는 <b>추천</b> 표시가 붙습니다.</p>
+      <p class="muted small-note">켜 둔 기능은 만든 앱에 들어가요. 화면에 보이는 기능은 켜면 어느 칸에 넣을지 물어봐요. 이 앱에 어울리는 기능에는 <b>추천</b> 표시가 붙어요.</p>
       <div class="skill-list">${st.catalog.map((k) => /* 켜고 끄기는 체크 칸·그림·이름만 (설명 글 속 "플래시 켜기" 같은 낱말을 눌러도 켜지던 것 — 2026-12-15 앱 5개 시뮬) */ `
         <div class="skill-card${st.enabled.includes(k.id) ? ' on' : ''}">
           <input type="checkbox" id="skill-on-${k.id}" data-skill="${k.id}" ${st.enabled.includes(k.id) ? 'checked' : ''}>
           <label class="skill-icon" for="skill-on-${k.id}">${k.icon}</label>
-          <span class="skill-text"><label class="skill-name" for="skill-on-${k.id}"><b>${esc(k.title)}</b></label>${st.recommended.includes(k.id) && !st.enabled.includes(k.id) ? ' <span class="badge-soft">추천</span>' : ''}<br><span class="muted">${esc(k.desc)}</span>
+          <span class="skill-text"><label class="skill-name" for="skill-on-${k.id}"><b>${esc(k.title)}</b></label>${st.recommended.includes(k.id) && !st.enabled.includes(k.id) ? ' <span class="badge-soft">추천</span>' : ''}<br><span class="muted">${esc(k.easy || k.desc)}</span>${k.easy ? `<details class="skill-more"><summary>자세히</summary><span class="muted">${esc(k.desc)}</span></details>` : ''}
           ${k.id === 'backup' ? `<br><span class="skill-opt"><input type="checkbox" data-opt="backupButton" ${st.options.backupButton ? 'checked' : ''}> 화면 오른쪽 아래에 💾 백업 버튼 보이기</span>` : ''}
           ${k.id === 'formScan' ? '<br><button type="button" class="btn small" data-form-analyze>📋 양식 파일 미리 분석하기</button>' : ''}
           ${k.id === 'aiChat' ? '<br><button type="button" class="btn small primary" data-class-open>🧑‍🏫 교실 모드 켜기 (학생 AI 는 이 컴퓨터가 대신)</button> <button type="button" class="btn small" data-bridge-open>💻 내 컴퓨터 AI (CLI) 연결 다리</button>' : ''}

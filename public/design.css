@@ -10,6 +10,9 @@
 @media (min-width: 900px) {
   .ds-sheet { right: 12px; top: 64px; bottom: 12px; width: 380px; transform: translateX(24px); }
   .ds-root.on .ds-sheet { transform: none; }
+  /* 창이 앱을 덮지 않게 편집 화면을 그만큼 좁힌다 (🧭 길잡이 확인 목록과 같은 방식). 창을 끌어 다른 곳에 두면 다시 넓게 */
+  body.ds-docked .workspace { margin-right: 404px; }
+  body.ds-docked:has(.ds-sheet.fw-moved) .workspace { margin-right: 0; }
 }
 @media (max-width: 899px) {
   .ds-sheet { left: 50%; top: 50%; width: min(520px, calc(100vw - 16px)); max-height: 70vh; max-height: 70dvh; transform: translate(-50%, -50%) scale(.96); }

@@ -127,13 +127,15 @@ export function planUidOf(options) {
 // 계획 카드 상태. done: { [uid]: 'ran'|'cancelled'|'running'|'left'|'resumed' } · current: 지금 기다리는 계획 { uid, ran } · latestUid: 대화에서 가장 아래 계획
 // 돌려주는 것: 'open'(누를 수 있음) | 'running' | 'ran' | 'cancelled' | 'old'(지난 계획·다시 켠 뒤 사라진 계획)
 //   | 'cut'(실행하다가 창·제작기가 닫혀 도중에 멈춤) | 'left'(멈춘 채 그대로 두기로 함) | 'resumed'(남은 곳을 이어서 고침)
+//   | 'stopped'(⏹ 그만 고치기를 눌러 멈춤 — 남은 곳 이어서 고치기 단추가 붙는다)
 // 'running' 으로 적힌 채 지금 실행 중인 계획이 아니면 끝난 것이 아니라 도중에 멈춘 것이다 — 예전에는 이것을 "✓ 실행했어요"로 보여 줘,
 // 3곳 가운데 1곳만 고쳐진 앱이 다 고쳐진 것처럼 보였다 (계획은 화면이 한 칸씩 시키므로 창을 닫으면 남은 칸은 시작되지 않는다)
 export function planCardState({ uid = '', done = {}, current = null, latestUid = '' } = {}) {
   if (!uid) return 'open';
-  if (done[uid] === 'running') return current?.uid === uid ? 'running' : 'cut';
+  // (이어서·다시 고치는 계획은 번호가 따로이고 처음 계획 카드의 번호를 baseUid 로 들고 있다)
+  if (done[uid] === 'running') return current && (current.uid === uid || current.baseUid === uid) ? 'running' : 'cut';
   if (done[uid] === 'ran') return 'ran';
-  if (done[uid] === 'left' || done[uid] === 'resumed') return done[uid];
+  if (done[uid] === 'left' || done[uid] === 'resumed' || done[uid] === 'stopped') return done[uid];
   if (done[uid] === 'cancelled') return 'cancelled';
   if (latestUid && uid !== latestUid) return 'old';
   if (!current || current.uid !== uid) return 'old';
@@ -144,6 +146,7 @@ export const PLAN_STATE_TEXT = {
   running: '⏳ 이 계획을 실행하는 중이에요…',
   ran: '✓ 실행했어요',
   cut: '⚠ 실행하다가 도중에 멈췄어요. 일부만 고쳐졌을 수 있어요.',
+  stopped: '⏹ 그만 고치기로 멈춘 계획이에요. 일부만 고쳐졌을 수 있어요.',
   left: '⚠ 도중에 멈춘 계획이에요 (그대로 두기로 했어요).',
   resumed: '↻ 도중에 멈춘 계획이에요. 남은 곳은 이어서 고쳤어요 (아래 결과 줄을 보세요).',
   cancelled: '✕ 취소한 계획이에요',

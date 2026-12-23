@@ -39,7 +39,7 @@ export function pickerHtml({ audience = 'student', devices = [], showAudience = 
     <div class="sd-seg" role="radiogroup">${['student', 'teacher'].map((a) => `<label class="sd-opt"><input type="radio" name="sd-aud" value="${a}" ${audience === a ? 'checked' : ''}><span>${L[a].icon} ${esc(L[a].label)}</span></label>`).join('')}</div>
     <p class="sd-help">${school ? '선생님 화면은 학생에게 숨겨지고 선생님 숫자로 열어요.' : '관리하는 사람 화면은 쓰는 사람에게 숨겨지고 숫자로 열어요.'}</p>` : ''}
     <p class="sd-q">어떤 기기에서 쓰나요? <small>여러 개 골라도 돼요</small></p>
-    <div class="sd-devs">${DEVICES.map((d) => `<label class="sd-opt dev"><input type="checkbox" name="sd-dev" value="${d.id}" ${on.has(d.id) ? 'checked' : ''}><span><b>${d.icon}</b>${esc(d.label)}<small>${esc(d.size)}</small></span></label>`).join('')}</div>
+    <div class="sd-devs">${DEVICES.map((d) => `<label class="sd-opt dev"><input type="checkbox" name="sd-dev" value="${d.id}" ${on.has(d.id) ? 'checked' : ''}><span><b>${d.icon}</b>${esc(d.label)}<small>${esc(d.hint || d.size)}</small></span></label>`).join('')}</div>
     <p class="sd-help">고른 기기 크기에 맞춰 만들고, 그 크기에서만 점검해요. 하나도 안 고르면 모든 크기로 점검해요.</p>
   </div>`;
 }

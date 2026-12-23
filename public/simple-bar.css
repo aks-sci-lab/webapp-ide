@@ -14,7 +14,7 @@ body:not(.pro-mode) #btnCompactPr { display: none !important; }
 .more-root { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
 .more-scrim { position: absolute; inset: 0; background: rgba(15, 18, 30, .35); opacity: 0; transition: opacity .2s; }
 .more-sheet {
-  position: absolute; left: 50%; top: 50%; width: min(720px, calc(100vw - 16px)); max-height: 82vh; max-height: 82dvh;
+  position: absolute; left: 50%; top: 50%; width: min(920px, calc(100vw - 16px)); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px);
   display: flex; flex-direction: column; overflow: hidden;
   transform: translate(-50%, -50%) scale(.96); opacity: 0; visibility: hidden;
   transition: transform .18s ease, opacity .18s ease, visibility 0s linear .18s;
@@ -28,7 +28,15 @@ body:not(.pro-mode) #btnCompactPr { display: none !important; }
 .more-grab::before { content: ''; width: 40px; height: 4px; border-radius: 3px; background: var(--line, #ddd); }
 .more-head { flex: none; display: flex; align-items: center; justify-content: space-between; margin: 0 -18px 4px; padding: 0 18px 6px; }
 .more-head b { font-size: 16px; }
-.more-body { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0 -18px; padding: 0 18px 2px; }
+/* 아래에 카드가 더 있으면(작은 화면) 아래쪽에 옅은 그림자가 보임 — 끝까지 굴리면 사라짐 */
+.more-body {
+  flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0 -18px; padding: 0 18px 2px;
+  background:
+    linear-gradient(var(--panel, #fff) 30%, transparent) center top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--panel, #fff) 70%) center bottom / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, .22), transparent) center top / 100% 10px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, .22), transparent) center bottom / 100% 10px no-repeat scroll;
+}
 .more-body h4 { margin: 14px 0 8px; font-size: 12.5px; color: var(--muted, #777); font-weight: 600; }
 .more-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .more-card {
