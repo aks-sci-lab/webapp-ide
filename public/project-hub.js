@@ -22,9 +22,12 @@ function fmtDate(iso) {
 }
 
 // top: 목록 맨 위에 붙일 줄 (📦 파일로 저장·불러오기 — public/backup-ui.js 의 backupBarHtml)
-export function renderProjectHub({ current, details = [], query = '', esc, top = '' }) {
+// fresh: 방금 파일에서 불러온 앱 이름들 — 🆕 표시를 붙이고 목록 맨 앞에 둔다 (불러온 앱이 어디 있는지 찾지 않아도 되게)
+export function renderProjectHub({ current, details = [], query = '', esc, top = '', fresh = [] }) {
   const q = String(query || '').trim().toLowerCase();
-  const list = details.filter((p) => !q || p.name.toLowerCase().includes(q) || (p.title || '').toLowerCase().includes(q));
+  const isFresh = (p) => fresh.includes(p.name);
+  const list = details.filter((p) => !q || p.name.toLowerCase().includes(q) || (p.title || '').toLowerCase().includes(q))
+    .map((p, i) => ({ p, i })).sort((a, b) => (isFresh(b.p) - isFresh(a.p)) || (a.i - b.i)).map((x) => x.p);
   const stepLabel = (n) => WF_STEPS.find((s) => s.n === n)?.short || '① 워크로드';
 
   return `${top}
@@ -35,11 +38,12 @@ export function renderProjectHub({ current, details = [], query = '', esc, top =
     <div class="proj-grid">
       ${list.map((p) => {
         const isCur = p.name === current;
-        return `<div class="proj-card ${isCur ? 'current' : ''}">
+        return `<div class="proj-card ${isCur ? 'current' : ''}${isFresh(p) ? ' fresh' : ''}">
           ${miniGridHtml(p, esc)}
           <div class="proj-meta">
             <div class="proj-title-row">
               <b>${esc(p.title || p.name)}</b>
+              ${isFresh(p) ? '<span class="badge-soft fresh">🆕 방금 불러옴</span>' : ''}
               ${isCur ? '<span class="badge-soft">현재 열림</span>' : ''}
               ${p.deployReady ? (p.verifyPressed === false ? '<span class="badge-soft" title="글로 하는 검사만 통과했어요. 실제로 눌러 보는 검사는 하지 못했어요">🟡 코드만 점검</span>' : '<span class="badge-soft" style="color:var(--ok)">✅ 검증 통과</span>') : ''}
             </div>

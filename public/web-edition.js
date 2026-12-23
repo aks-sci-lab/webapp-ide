@@ -107,12 +107,27 @@ async function ensureSingleTab() {
   };
   if (await takeLock()) return true;
   return new Promise((resolve) => {
-    cover(`<h2>다른 탭에서 쓰고 있어요</h2><p>웹앱제작기는 한 번에 한 탭에서만 쓸 수 있어요 (같은 앱을 두 곳에서 고치다 섞이지 않게).</p><button type="button" class="we-btn primary" id="weHere">여기서 쓰기</button><p class="we-small">누르면 다른 탭은 저장을 마치고 쉬어요.</p>`)
-      .querySelector('#weHere').addEventListener('click', async (ev) => {
+    let done = false;
+    const got = (ok) => { if (!done) { done = true; resolve(ok); } };
+    // 먼저 쓰던 탭이 닫히거나 놓으면 누르지 않아도 저절로 넘어온다 — 줄을 서서 기다린다
+    // (예전에는 먼저 탭을 닫아도 이 글이 그대로 남아 "여기서 쓰기"를 눌러야 했다, 2026-12-22 진짜 AI 검증)
+    const waiting = new AbortController();
+    navigator.locks.request(LOCK_NAME, { signal: waiting.signal }, (lock) => {
+      if (!lock || done) return undefined;
+      got(true);
+      return new Promise((release) => { releaseLock = release; });
+    }).catch(() => {});
+    cover(`<h2>다른 탭에서 쓰고 있어요</h2><p>웹앱제작기는 한 번에 한 탭에서만 쓸 수 있어요 (같은 앱을 두 곳에서 고치다 섞이지 않게).</p><button type="button" class="we-btn primary" id="weHere">여기서 쓰기</button><p class="we-small">다른 탭을 닫으면 여기로 저절로 넘어와요. 누르면 다른 탭은 저장을 마치고 쉬어요.</p>`)
+      .querySelector('#weHere').addEventListener('click', (ev) => {
         ev.target.disabled = true;
         ev.target.textContent = '옮겨 오는 중…';
         chan.postMessage({ t: 'please-release' });
-        resolve((await takeLock({ wait: true })) || (await stealLock()));
+        // 놓아 주면 위에서 줄 선 요청이 받는다. 3초 안에 놓지 않으면 넘겨받는다
+        setTimeout(async () => {
+          if (done) return;
+          waiting.abort();
+          got(await stealLock());
+        }, 3000);
       });
   });
 }

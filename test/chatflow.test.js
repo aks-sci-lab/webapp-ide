@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import {
   buildStageIndex, buildStageList, interruptedBuild, isConnectionError, appHasOwnTabs,
   planAskReason, planWorkCount, planWhyLine, planUidOf, planCardState, PLAN_STATE_TEXT, checkLine, isCheckLine, mergeFocus, planCutInfo, isCutRunLine,
+  BUILD_START_MARK, layoutCardState, LAYOUT_CARD_TEXT, oldOption, isLayoutOption,
 } from '../public/chatflow.js';
+import { modeMismatch } from '../public/smart-router.js';
 import { buildSpec } from '../public/guide.js';
 import { startGuideMockAi } from './fixtures/guide-mock-ai.js';
 import { findChromium } from './fixtures/browser.js';
@@ -150,6 +152,52 @@ test('도중에 멈춘 계획: 무엇이 됐고 무엇이 남았는지 · 지난
   assert.equal(isCutRunLine([{ kind: 'run', ts: before, text: '✨ 표 고치는 중…' }, { kind: 'ok', ts: before, text: '✓' }], 0, 2000), false);
 });
 
+test('지난 선택 단추: 만들기를 시작한 배치 카드·새 배치가 나온 옛 카드는 누를 수 없고, 대화가 이어진 답의 선택지는 지난 선택지', () => {
+  const layoutOpts = [{ title: '✨ 이 배치로 앱 만들기', action: 'build-app' }, { title: '🔄 배치 다시 잡기', action: 'relayout' }, { title: '📱 휴대폰 배치 보기', action: 'show-phone' }];
+  const card = { kind: 'ai', text: '화면 3개로 배치를 잡았어요', options: layoutOpts };
+  assert.ok(isLayoutOption(layoutOpts[0]) && isLayoutOption(layoutOpts[1]) && !isLayoutOption(layoutOpts[2]));
+  // 방금 나온 배치: 누를 수 있다 (뒤에 진행 줄·알림이 있어도)
+  assert.equal(layoutCardState([{ kind: 'user', text: '실험 앱' }, card], 1), '');
+  assert.equal(layoutCardState([card, { kind: 'ok', text: '📱 휴대폰 배치도 잡았어요' }, { kind: 'run', text: '배치를 확인하는 중…' }], 0), '');
+  // 이 배치로 만들기를 시작했다 (끝났든 멈췄든) → 다시 누를 수 없다. 대화 기록만 보므로 새로 고쳐도 같다
+  const built = [card, { kind: 'run', text: `${BUILD_START_MARK}… (칸마다 만들기 → 점검 → 고치기)` }, { kind: 'ok', text: '✓ 앱을 만들었습니다' }];
+  assert.equal(layoutCardState(built, 0), 'built');
+  assert.match(LAYOUT_CARD_TEXT.built, /만들기를 시작했어요/);
+  // 다시 잡아 새 배치가 나왔다 → 옛 카드는 지난 배치, 새 카드는 누를 수 있다. 새 배치로 만들면 둘 다 닫힌다
+  const again = [card, { kind: 'run', text: '배치를 다시 잡는 중…' }, { ...card, text: '더 단순하게 다시 잡았어요' }];
+  assert.equal(layoutCardState(again, 0), 'old');
+  assert.equal(layoutCardState(again, 2), '');
+  const againBuilt = [...again, { kind: 'run', text: `${BUILD_START_MARK}…` }];
+  assert.equal(layoutCardState(againBuilt, 0), 'old');
+  assert.equal(layoutCardState(againBuilt, 2), 'built');
+  // 배치 카드가 아니면 상관없다
+  assert.equal(layoutCardState([{ kind: 'ai', text: '네', options: [{ title: '그대로', action: 'noop' }] }, { kind: 'run', text: `${BUILD_START_MARK}…` }], 0), '');
+  assert.equal(layoutCardState(null, 0), '');
+
+  // 그 밖의 선택지: 뒤에 사람 말이나 AI 답이 이어졌으면 지난 선택지 (누르면 한 번 묻는다)
+  const ask = { kind: 'ai', text: '두 가지 방법이 있어요', options: [{ title: '기록 칸 아래에', prompt: '기록 칸 아래에 표를 만들어 주세요' }, { title: '그대로 두기', action: 'noop' }, { title: '점검하기', action: 'verify' }] };
+  const fresh = [{ kind: 'user', text: '표를 어디에 둘까?' }, ask, { kind: 'ok', text: '↻ 파일이 바뀌었어요' }];
+  assert.equal(oldOption(fresh, 1, ask.options[0]), false, '방금 나온 답의 선택지는 그대로 누른다');
+  const moved = [...fresh, { kind: 'user', text: '글씨를 키울 수 있어?' }, { kind: 'ai', text: '네' }];
+  assert.equal(oldOption(moved, 1, ask.options[0]), true);
+  assert.equal(oldOption(moved, 1, ask.options[1]), false, '"그대로 두기"는 언제 눌러도 된다');
+  assert.equal(oldOption(moved, 1, ask.options[2]), false, '점검 창을 여는 것도 언제 눌러도 된다');
+  // 배치 카드·계획 카드는 저마다의 상태가 따로 있다
+  assert.equal(oldOption([card, { kind: 'user', text: '음' }], 0, layoutOpts[0]), false);
+  const plan = { kind: 'ai', text: '계획', options: [{ title: '이 계획대로 실행', action: 'run-plan', planUid: 'p1' }, { title: '다음부터는 묻지 않고', action: 'autorun-on', planUid: 'p1' }, { title: '취소', action: 'cancel-plan' }] };
+  for (const o of plan.options) assert.equal(oldOption([plan, { kind: 'user', text: '그런데' }, { kind: 'ai', text: '네' }], 0, o), false);
+});
+
+test('보내기 방식과 적은 글이 어긋나는지: "질문만"인데 고쳐 달라는 말 · "바로 수정"인데 묻는 말', () => {
+  for (const t of ['버튼을 파란색으로 바꿔줘', '버튼을 파란색으로 바꿔 줘.', '점수 표를 만들어 주세요', '이 칸은 지워줘!', '제목을 더 크게 키워줘 ', '버튼을 크게 해줘', '차이가 잘 보이게 색을 진하게 해 주세요']) assert.equal(modeMismatch(t, 'question'), 'edit-in-question', t);
+  for (const t of ['이 화면은 어떻게 동작해?', '점수는 어디에 저장돼?', '바꿔 주면 어떻게 돼?', '왜 버튼이 안 눌려', '어떻게 쓰는지 알려줘', '두 방법의 차이를 설명해 주세요', '어울리는 색을 추천해줘']) assert.equal(modeMismatch(t, 'question'), '', t);
+  for (const t of ['이 화면은 어떻게 동작해?', '저장은 어디에 되나요?', '어떻게 쓰는지 알려줘']) assert.equal(modeMismatch(t, 'edit'), 'question-in-edit', t);
+  for (const t of ['버튼을 파란색으로 바꿔줘', '글씨가 작아 보이는데 키워줘', '어떻게 보이는지 미리보기를 넣어줘', '추천하는 색으로 바꿔줘', '버튼을 크게 해줘']) assert.equal(modeMismatch(t, 'edit'), '', t);
+  // 자동일 때는 묻지 않는다 (AI 가 알아서 가른다)
+  for (const t of ['버튼을 파란색으로 바꿔줘', '이 화면은 어떻게 동작해?', '']) assert.equal(modeMismatch(t, 'auto'), '', t);
+  assert.equal(modeMismatch('', 'question'), '');
+});
+
 test('고친 뒤 점검 한 줄 · 연달아 고친 곳 합치기 · 앱에 탭이 있는지', () => {
   const ok = checkLine({ totalErrors: 0 }, { where: '오늘 출결' });
   assert.equal(ok.kind, 'ok');
@@ -252,6 +300,103 @@ test('브라우저: 만들다가 멈춘 앱은 다시 열면 "멈춘 곳부터 �
   } finally {
     await browser?.close();
     await srv.stop();
+  }
+});
+
+// 2026-12-22 진짜 AI 검증: 대화 한 줄로 앱을 다 만든 뒤에도(새로 고친 뒤에도) "✨ 이 배치로 앱 만들기"·"🔄 배치 다시 잡기"가 그대로 눌려
+// 45분 걸려 만든 앱을 통째로 다시 만들 수 있었고, 방식 단추를 "질문만"에 둔 채 "만들어 줘"를 보내면 아무것도 바뀌지 않았으며,
+// 📐 배치 보기에서 새로 고치면 대화 기록이 맨 위(옛 대화)부터 보였다
+test('브라우저: 만들기를 시작한 배치 카드는 새로 고쳐도 다시 눌리지 않고, 지난 선택지는 한 번 묻고, "질문만"에서 고쳐 달라는 글은 보내기 전에 묻는다 · 최근 대화부터 보인다', async (t) => {
+  if (!chromium) return t.skip('띄울 수 있는 브라우저 없음');
+  const ai = await startGuideMockAi({ jargonFirst: false });
+  const srv = await startServer();
+  let browser;
+  try {
+    await srv.api('PUT', '/api/settings', { provider: 'local', localUrl: ai.url, localKey: 'sim', localModel: 'sim-guide' });
+    await seedApp(srv, ['today-list', 'summary-table', 'roster-edit']);
+    const say = (body) => srv.api('POST', '/api/chat/memory', body);
+    await say({ kind: 'user', text: '우리 반 출결 앱을 만들어 줘' });
+    await say({ kind: 'ai', text: '화면 2개, 칸 3개로 배치를 잡았어요.', options: [
+      { title: '✨ 이 배치로 앱 만들기', desc: '칸마다 만들고 점검까지 해요', action: 'build-app' },
+      { title: '🔄 배치 다시 잡기', desc: '다른 모양으로', action: 'relayout', prompt: '우리 반 출결 앱' },
+      { title: '📱 휴대폰 배치 보기', action: 'show-phone' },
+    ] });
+    browser = await chromium.launch(process.env.IDE_BROWSER ? { executablePath: process.env.IDE_BROWSER } : {});
+    const page = await (await browser.newContext({ viewport: { width: 1366, height: 768 } })).newPage();
+    const errs = [];
+    page.on('pageerror', (e) => errs.push(e.message));
+    await page.addInitScript(() => { try { if (!sessionStorage.getItem('t-view')) { localStorage.setItem('ide-view', 'preview'); sessionStorage.setItem('t-view', '1'); } } catch {} });
+    await page.goto(srv.base, { waitUntil: 'networkidle' });
+    const card = page.locator('#plLiveLog .pl-item.ai').first();
+    assert.equal(await card.locator('.pl-opt-btn', { hasText: '이 배치로 앱 만들기' }).count(), 1, '방금 나온 배치는 누를 수 있다');
+    assert.equal(await card.locator('.pl-plan-state').count(), 0);
+
+    // 이 배치로 만들기를 시작한 줄이 기록에 남으면(다 만든 뒤) 새로 고쳐도 "만들기·다시 잡기"는 사라지고 상태만 보인다
+    await say({ kind: 'run', text: `${BUILD_START_MARK}… (칸마다 만들기 → 점검 → 고치기)` });
+    await say({ kind: 'ok', text: '✓ 앱을 만들었습니다' });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('#plLiveLog .pl-item.ai .pl-plan-state');
+    assert.match(await card.locator('.pl-plan-state').innerText(), /이 배치로 앱 만들기를 시작했어요/);
+    assert.equal(await card.locator('.pl-opt-btn', { hasText: '이 배치로 앱 만들기' }).count(), 0, '다 만든 뒤에는 다시 만들기 단추가 없다');
+    assert.equal(await card.locator('.pl-opt-btn', { hasText: '배치 다시 잡기' }).count(), 0, '다 만든 앱의 배치를 새로 잡는 단추도 없다');
+    assert.equal(await card.locator('.pl-opt-btn', { hasText: '휴대폰 배치 보기' }).count(), 1, '보기만 하는 단추는 남는다');
+
+    // 선택지가 있는 답 뒤에 대화가 이어지면 지난 선택지: 흐리게 보이고, 누르면 한 번 묻는다
+    await say({ kind: 'user', text: '표를 어디에 둘까?' });
+    await say({ kind: 'ai', text: '두 가지 방법이 있어요.', options: [{ title: '모아 보기 아래에 두기', prompt: '모아 보기 칸 아래에 표를 만들어 주세요' }, { title: '그대로 두기', action: 'noop' }] });
+    await page.reload({ waitUntil: 'networkidle' });
+    const pick = page.locator('#plLiveLog .pl-opt-btn', { hasText: '모아 보기 아래에 두기' });
+    await pick.waitFor();
+    assert.equal(await pick.evaluate((el) => el.classList.contains('old')), false, '방금 나온 답의 선택지는 그대로');
+    await say({ kind: 'user', text: '그런데 글씨를 키울 수 있어?' });
+    await say({ kind: 'ai', text: '네, 🎨 디자인에서 키울 수 있어요.' });
+    await page.reload({ waitUntil: 'networkidle' });
+    await pick.waitFor();
+    assert.equal(await pick.evaluate((el) => el.classList.contains('old')), true, '대화가 이어진 뒤에는 지난 선택지');
+    const lines = await page.locator('#plLiveLog .pl-item').count();
+    await pick.click();
+    await page.waitForSelector('#dlg[open]');
+    assert.match(await page.locator('#dlgContent').innerText(), /지난 선택지예요[\s\S]*모아 보기 아래에 두기[\s\S]*지금 실행할까요/);
+    await page.click('#dlg button[value="cancel"]');
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('#plLiveLog .pl-item').count(), lines, '취소하면 아무 일도 하지 않는다');
+
+    // 보내기 방식을 "질문만"에 둔 채 고쳐 달라고 적으면 보내기 전에 묻는다. 취소하면 적은 글이 남는다
+    await page.click('[data-pp-mode="question"]');
+    assert.match(await page.getAttribute('#previewPromptInput', 'placeholder'), /질문만/, '입력칸 안내 글이 지금 방식을 알려 준다');
+    await page.fill('#previewPromptInput', '버튼을 크게 해줘');
+    await page.press('#previewPromptInput', 'Enter');
+    await page.waitForSelector('.gd-pop-card');
+    assert.match(await page.locator('.gd-pop-card').innerText(), /지금은 "💬 질문만" 으로 되어 있어요[\s\S]*고쳐 달라는 말로 보여요[\s\S]*고쳐 달라고 보내기[\s\S]*질문으로 보내기/);
+    await page.click('.gd-pop-card [data-pop="cancel"]');
+    await page.waitForTimeout(200);
+    assert.equal(await page.inputValue('#previewPromptInput'), '버튼을 크게 해줘');
+    assert.equal(await page.locator('[data-pp-mode].on').getAttribute('data-pp-mode'), 'question', '취소하면 방식도 그대로');
+    assert.equal(await page.locator('#plLiveLog .pl-item').count(), lines, '보내지 않았다');
+    // 묻는 글은 "질문만"에서 그냥 보낸다 (팝업 없음) → 방식은 그대로 질문만
+    // "고쳐 달라고 보내기"를 고르면 방식이 자동으로 바뀌고 그대로 보낸다
+    await page.press('#previewPromptInput', 'Enter');
+    await page.waitForSelector('.gd-pop-card');
+    await page.click('.gd-pop-card [data-pop="0"]');
+    await page.waitForFunction(() => document.querySelector('[data-pp-mode].on')?.dataset.ppMode === 'auto');
+    assert.doesNotMatch(await page.getAttribute('#previewPromptInput', 'placeholder'), /질문만/);
+    await page.waitForFunction(() => [...document.querySelectorAll('#plLiveLog .pl-item.user')].some((el) => /버튼을 크게 해줘/.test(el.textContent)), null, { timeout: 30000 });
+    await page.waitForFunction(() => !document.querySelector('#btnPreviewPromptRun')?.disabled && /^(대기 중|🙋 계획 확인 기다림)$/.test(document.querySelector('#plStateBadge')?.textContent || ''), null, { timeout: 90000 });
+
+    // 📐 배치 보기(대화칸이 캔버스 옆으로 옮겨짐)에서 새로 고쳐도 최근 대화부터 보인다
+    for (let i = 1; i <= 6; i++) { await say({ kind: 'user', text: `질문 ${i}: 이 칸은 어떻게 쓰나요?` }); await say({ kind: 'ai', text: `답 ${i}: 위에서부터 차례로 누르면 됩니다. 기록은 이 기기에만 남아요.` }); }
+    await page.evaluate(() => localStorage.setItem('ide-view', 'design'));
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForFunction(() => document.querySelector('#stage')?.dataset.view === 'design' && document.querySelectorAll('#plLiveLog .pl-item').length > 8);
+    await page.waitForTimeout(400);
+    const sc = await page.evaluate(() => { const b = document.querySelector('#plLiveLog'); return { top: b.scrollTop, max: b.scrollHeight - b.clientHeight, inDesign: Boolean(b.closest('#designChat')) }; });
+    assert.ok(sc.inDesign && sc.max > 100, `배치 보기의 대화칸이 넘칠 만큼 길다 (${JSON.stringify(sc)})`);
+    assert.ok(sc.top >= sc.max - 2, `가장 아래(최근 대화)가 보인다 (${JSON.stringify(sc)})`);
+    assert.deepEqual(errs, []);
+  } finally {
+    await browser?.close();
+    await srv.stop();
+    ai.server.close();
   }
 });
 

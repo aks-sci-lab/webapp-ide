@@ -67,7 +67,7 @@ import { ensureSemanticTokens } from './public/tokens.js';
 import { componentRefSection } from './lib/component-ref.js';
 import {
   WorkflowStore, PROPOSE_LAYOUT_SYSTEM, buildProposeLayoutPrompt, parseProposeResponse,
-  DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist, distributeBatches, agreedSoFar,
+  DISTRIBUTE_PROMPTS_SYSTEM, buildDistributePrompt, parseDistributeResponse, reconcileChecklist, distributeBatches, agreedSoFar, DISTRIBUTE_BATCH_DEEP,
   checkDistributePlan, PLAN_REVIEW_SYSTEM, buildPlanReviewPrompt, parsePlanReview, applyPlanReview,
   REFINE_WORKLOAD_SYSTEM, buildRefineWorkloadPrompt, regionContract,
 } from './lib/workflow.js';
@@ -932,14 +932,20 @@ app.get('/api/projects/:name/backup', wrap(async (req, res) => {
 app.get('/api/backup', wrap(async (req, res) => {
   const names = await listProjects();
   if (!names.length) throw new Error('저장할 앱이 없어요');
-  const data = await makeBackup({ projectsDir: PROJECTS_DIR, names });
-  logger.event('project-backup', { all: true, count: names.length });
-  sendBackup(res, data, backupFileName(`웹앱제작기 앱 ${names.length}개`));
+  // 아직 아무것도 만들지 않은 빈 앱(처음 켜면 생기는 기본 앱)은 넣지 않는다 — 불러오는 쪽에 빈 앱이 하나씩 늘던 것
+  const data = await makeBackup({ projectsDir: PROJECTS_DIR, names, skipEmpty: true });
+  if (!data.apps.length) throw new Error('아직 만든 앱이 없어요. 앱을 만든 뒤에 저장해 주세요.');
+  logger.event('project-backup', { all: true, count: data.apps.length, skippedEmpty: data.skipped.length });
+  res.setHeader('X-IDE-Backup-Apps', String(data.apps.length));
+  sendBackup(res, data, backupFileName(`웹앱제작기 앱 ${data.apps.length}개`));
 }));
 app.post('/api/projects/restore', wrap(async (req, res) => {
-  const restored = await restoreApps({ projectsDir: PROJECTS_DIR, data: req.body?.backup, existing: await listProjects() });
-  logger.event('project-restore', { count: restored.length });
-  res.json({ ok: true, restored });
+  const existing = await listProjects();
+  // 같은 제목의 앱이 있으면 불러온 앱 제목에 숫자를 붙이려고 지금 있는 제목을 모은다 (읽지 못한 앱은 건너뜀)
+  const existingTitles = (await Promise.all(existing.map((n) => projectSummary(n).then((d) => d?.title || '', () => '')))).filter(Boolean);
+  const restored = await restoreApps({ projectsDir: PROJECTS_DIR, data: req.body?.backup, existing, existingTitles });
+  logger.event('project-restore', { count: restored.length, skippedEmpty: restored.skippedEmpty });
+  res.json({ ok: true, restored, skippedEmpty: restored.skippedEmpty || 0 });
 }));
 
 // ── 3대 세션 (통합 · 다중 영역별 · 검증) ──
@@ -1282,7 +1288,9 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const skillsSec = skillsPromptSection(await project.readSkills().catch(() => null));
   // 칸이 많으면 화면 차례대로 묶어 나눠 묻는다 (한 답이 너무 커서 시간 초과로 멈추지 않게).
   // 끝난 묶음은 workflow.json 에 적어 두어, 중간에 멈췄다가 "이어서 만들기" 를 누르면 남은 묶음만 묻는다
-  const batches = distributeBatches(layout);
+  // ✨ 꼼꼼하게로 설계서가 붙은 요청은 지시가 길어지므로 더 작게 묶는다 (한 답이 기다림 한도에 닿지 않게)
+  const deepPlan = workload.includes(BRIEF_HEAD) || String(wf.workload || '').includes(BRIEF_HEAD);
+  const batches = deepPlan ? distributeBatches(layout, DISTRIBUTE_BATCH_DEEP, DISTRIBUTE_BATCH_DEEP) : distributeBatches(layout);
   const distKey = crypto.createHash('sha1').update(JSON.stringify([workload, decisions, leaves.map((r) => [r.id, r.title || '', r.summary || ''])])).digest('hex').slice(0, 16);
   const done = batches.length > 1 && wf.distPartial?.key === distKey && Array.isArray(wf.distPartial.done) ? wf.distPartial.done.slice(0, batches.length) : [];
   for (let bi = 0; bi < batches.length; bi++) {
@@ -1372,7 +1380,8 @@ app.post('/api/workflow/verify-features', wrap(async (req, res) => {
     const auto = await generateAutoTests(project);
     if (auto.length) await project.writeTests(auto);
   }
-  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false });
+  // ⏹ 그만하기를 누르면 떠 있는 점검 브라우저도 바로 끝낸다 (멈춤 신호를 넘김)
+  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, signal: requestContext.getStore()?.signal });
   await attachFieldErrors(report);
   await rememberTestProblems(report);
   const layout = await project.getLayout();
@@ -3480,7 +3489,8 @@ app.post('/api/quality/review', wrap(async (req, res) => {
   }
   const sk = await project.readSkills().catch(() => ({ enabled: [] }));
   // 점검: 직접 눌러 보기는 만들기 끝에 이미 돌았으므로 빼고, 실행 오류·화면 크기·그림만 (빠르게)
-  const verify = await verifyProject(project, { runBrowser: true, explore: false, viewports: true, viewportShots: true }).catch((e) => ({ error: e.message }));
+  const verify = await verifyProject(project, { runBrowser: true, explore: false, viewports: true, viewportShots: true, signal: requestContext.getStore()?.signal }).catch((e) => ({ error: e.message }));
+  stillHere(); // ⏹ 멈췄으면 여기서 끝 (점검 오류를 삼키고 검토 AI 로 넘어가지 않게)
   const all = verify?.viewport?.shots || [];
   // 화면마다 그 화면을 쓰는 기기 크기의 그림부터 (휴대폰에서만 쓰는 화면은 휴대폰, 칠판 화면은 노트북·전자칠판)
   const shots = pickShots(all, 8).map((s) => ({ ...s, path: `verify-shots/${s.file}` }));
@@ -3688,7 +3698,7 @@ app.post('/api/tests/generate', wrap(async (req, res) => {
     ? `\n심층 시나리오 작성 기준:
 - 단순 렌더링 확인만 하지 말고, 실제 사용자 흐름(입력 → 버튼 클릭 → 결과 텍스트/목록/상태 변화 확인)을 끝까지 검증하세요.
 - ${multiScreen ? '모든 주요 화면마다 최소 1개 이상 시나리오를 포함하세요.' : '핵심 기능마다 정상 흐름과 예외(빈 입력/잘못된 값) 흐름을 모두 포함하세요.'}
-- 각 시나리오는 3~6단계로 구체적으로 작성하세요.`
+- 각 시나리오는 3~6단계로 구체적으로 작성하세요 (화면 이동·역할 바꾸기·잠금 풀기 같은 준비 단계는 세지 않습니다 — 준비가 필요하면 더 길어도 됩니다).`
     : '';
   const prompt = `다음 웹앱의 요구사항과 각 영역 HTML·JS 를 보고, 핵심 사용자 동작을 검증하는 시나리오 테스트 ${targetCount}를 JSON 배열로 작성하세요.${workloadNote}
 반드시 HTML 에 실제로 존재하는 CSS 선택자(#id, .class, [data-...], section[data-region="..."] 등)만 사용하세요.
@@ -3755,7 +3765,7 @@ app.post('/api/verify', wrap(async (req, res) => {
     focus = { changed: f.regions, modules: f.modules, regions: relatedRegions(map, f.regions, { modules: f.modules, direction: 'out' }), total: Object.keys(map.regions).length };
     if (!focus.regions.length) focus = null;
   }
-  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, ...(focus ? { focus: focus.regions, viewports: false, changed: focus.changed } : {}) });
+  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, signal: requestContext.getStore()?.signal, ...(focus ? { focus: focus.regions, viewports: false, changed: focus.changed } : {}) });
   if (focus) report.focus = focus;
   await rememberTestProblems(report);
   // 바꾼 칸의 옛 값을 기다리던 점검 순서는 빼 둔다 (다음 ✅ 점검 시작 때 새로 짬). 그대로 두면 고칠 때마다 헛실패

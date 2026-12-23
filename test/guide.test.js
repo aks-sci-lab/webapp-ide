@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   APP_KINDS, KIND_QUESTIONS, questionsFor, buildSpec, normalizeSpec, specToWorkload, suggestDesign, normalizeDesign,
   designTokens, upsertDesignCss, upsertDesignDecisions, detectVague, plainWords, checkGuideQuestions, fixPromptFor, FIX_REASONS,
-  EXTRA_SCREENS,
+  EXTRA_SCREENS, COMMON_QUESTIONS,
 } from '../public/guide.js';
 import { checkChatResponse, runChatHarness } from '../lib/chat-harness.js';
 import { SKILLS } from '../public/skills.js';
@@ -59,6 +59,33 @@ test('요청서: AI 가 준 화면을 쓰고, 정리(normalize)해도 내용이 
   assert.deepEqual(n.screens[0].items.map((i) => i.text), s.screens[0].items.map((i) => i.text));
   assert.equal(normalizeSpec({ design: { mood: '없는 것' } }).design.mood, 'calm');
   assert.equal(normalizeSpec({ skills: ['backup', '<script>'] }).skills.join(), 'backup');
+});
+
+// 2026-12-22 진짜 AI 검증: 기능 고르기 카드의 설명이 70자에서, AI 에게 주는 기능 목록이 80자에서 낱말 가운데서 끊겼고,
+// 요청서 "알아 둘 점"(사람도 읽는 글)에 "버튼 높이 44px 이상" 같은 코딩 말이 있었다
+test('쉬운 글: 기능 설명은 낱말 가운데서 끊기지 않고, 요청서 "알아 둘 점"에 px 같은 코딩 말이 없다', async () => {
+  const { firstSentence } = await import('../public/clip-text.js');
+  assert.equal(firstSentence('짧은 글입니다. 둘째 문장.'), '짧은 글입니다.');
+  assert.equal(firstSentence('실험용 0.01초 초시계와 횟수 세기가 들어 있습니다. 다음 문장.'), '실험용 0.01초 초시계와 횟수 세기가 들어 있습니다.', '소수점에서 끊지 않는다');
+  assert.equal(firstSentence(''), '');
+  assert.equal(firstSentence(null), '');
+  for (const k of SKILLS) {
+    const first = String(k.desc || '').split(/(?<=[.。])\s|(?<=니다\.)/)[0];
+    const short = firstSentence(k.desc, 70);
+    assert.ok(short.length <= 71, `${k.id}: ${short.length}자`);
+    if (first.length <= 70) { assert.equal(short, first, k.id); continue; }
+    assert.ok(short.endsWith('…'), `${k.id}: 줄였으면 말줄임표가 붙는다 — ${short}`);
+    const body = short.slice(0, -1);
+    assert.ok(first.startsWith(body), k.id);
+    assert.match(first.slice(body.length), /^[\s·/,;]/, `${k.id}: 낱말 사이에서 끊는다 — "${short}"`);
+    assert.doesNotMatch(body, /[\s·/,;]$/, `${k.id}: 말줄임표 앞에 쉼표·빈칸이 남지 않는다`);
+    // AI 에게 주는 기능 목록(160자)에는 첫 문장이 온전히 들어간다
+    assert.equal(firstSentence(k.desc, 160), first, `${k.id}: 첫 문장 ${first.length}자`);
+  }
+  // 요청서 "알아 둘 점"에 들어가는 보기 글: 사람도 읽으므로 px 같은 말을 쓰지 않는다
+  for (const q of [...COMMON_QUESTIONS, ...Object.values(KIND_QUESTIONS).flat()]) {
+    for (const o of q.options || []) assert.doesNotMatch(String(o.text || ''), /\d\s*px\b/i, `${q.id}/${o.id}: ${o.text}`);
+  }
 });
 
 test('디자인: 칠판·학생이면 큰 글씨, 공통 CSS 블록은 한 번만 들어가고 다시 고르면 바뀐다', () => {

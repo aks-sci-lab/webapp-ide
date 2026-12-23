@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeBackup, checkBackup, restoreApps, uniqueAppName, safeAppName, backupFileName, BACKUP_FORMAT } from '../lib/backup.js';
+import { makeBackup, checkBackup, restoreApps, uniqueAppName, uniqueTitle, isEmptyApp, isUntouchedDefaultApp, safeAppName, backupFileName, BACKUP_FORMAT } from '../lib/backup.js';
 
 const tmpDirs = [];
 const tmp = (name) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), `backup-${name}-`)); tmpDirs.push(d); return d; };
@@ -80,6 +80,82 @@ test('백업 불러오기: 같은 이름이 있으면 덮어쓰지 않고 " 2" �
   assert.equal(safeAppName('../../etc'), 'etc');
   assert.equal(safeAppName('🧪'), '');
   assert.match(backupFileName('a/b:c'), /^a b c-백업-\d{4}-\d{2}-\d{2}\.json$/);
+});
+
+// 2026-12-22 진짜 AI 검증: "모두 파일로 저장"에 처음 켜면 생기는 빈 기본 앱(my-app)이 함께 실려 불러오는 쪽에 "my-app 2" 가 늘었고,
+// 같은 앱을 다시 불러오면 제목이 똑같은 카드가 둘 생겨 작은 폴더 이름 줄로만 가려야 했다
+test('백업: 아직 아무것도 만들지 않은 빈 앱은 "모두 저장"에 넣지 않고, 불러올 때도 건너뛴다', async () => {
+  const fresh = { 'layout.json': JSON.stringify({ name: '내 웹앱', appPrompt: '', mode: 'grid', grid: { cols: 12, rows: 12 }, regions: [] }), 'AGENTS.md': '# 안내', 'shared/global.css': '', 'shared/app.js': '', 'shared/head.html': '' };
+  assert.equal(isEmptyApp(fresh), true, '처음 켜면 생기는 기본 앱');
+  assert.equal(isEmptyApp({ ...fresh, 'workflow.json': '{"step":1,"workload":""}', '.chat-memory.json': '{"items":[],"prs":[]}' }), true, '열어 보기만 한 앱');
+  // 무엇이든 만들기 시작했으면 빈 앱이 아니다
+  assert.equal(isEmptyApp({ ...fresh, 'layout.json': JSON.stringify({ name: '출석부', regions: [{ id: 'a', title: '명단', x: 0, y: 0, w: 12, h: 6 }] }) }), false, '칸이 있다');
+  assert.equal(isEmptyApp({ ...fresh, 'layout.json': JSON.stringify({ name: '출석부', regions: [], screens: [{ id: 's1', regions: [{ id: 'a' }] }] }) }), false, '화면 안에 칸이 있다');
+  assert.equal(isEmptyApp({ ...fresh, 'layout.json': JSON.stringify({ name: '출석부', appPrompt: '우리 반 출석부', regions: [] }) }), false, '앱 설명을 적었다');
+  assert.equal(isEmptyApp({ ...fresh, 'regions/a/view.html': '<p>안녕</p>' }), false, '칸 코드가 있다');
+  assert.equal(isEmptyApp({ ...fresh, 'workflow.json': '{"workload":"용수철 실험 앱"}' }), false, '만들 앱을 적어 두었다');
+  assert.equal(isEmptyApp({ ...fresh, 'guide.json': '{"spec":{"title":"대여 장부"}}' }), false, '길잡이 요청서가 있다');
+  assert.equal(isEmptyApp({ ...fresh, '.chat-memory.json': '{"items":[{"kind":"user","text":"안녕"}]}' }), false, '대화가 있다');
+  assert.equal(isEmptyApp({ ...fresh, 'decisions.md': '- 버튼은 크게' }), false, '결정 메모가 있다');
+  assert.equal(isEmptyApp({ 'layout.json': '{깨짐' }), false, '읽지 못한 앱을 빈 앱이라고 단정하지 않는다');
+
+  // 빼는 것은 손대지 않은 "기본" 앱뿐: 사람이 이름을 지어 준 앱은 아직 비어 있어도 남긴다 (이름도 사람이 넣은 것)
+  const named = { ...fresh, 'layout.json': JSON.stringify({ name: '실험 기록장', appPrompt: '', regions: [] }) };
+  assert.equal(isEmptyApp(named), true);
+  assert.equal(isUntouchedDefaultApp(named, '실험 기록장'), false, '이름을 지어 준 빈 앱');
+  assert.equal(isUntouchedDefaultApp(fresh, 'my-app'), true);
+  assert.equal(isUntouchedDefaultApp({ ...fresh, 'layout.json': JSON.stringify({ name: '내 웹앱 2', regions: [] }) }, 'my-app 2'), true, '불러오며 숫자가 붙은 기본 앱');
+  assert.equal(isUntouchedDefaultApp({ ...fresh, 'decisions.md': '- 버튼은 크게' }, 'my-app'), false, '기본 이름이어도 손댄 앱');
+
+  // 모두 저장: 빈 기본 앱은 빠지고, 무엇을 뺐는지 알려 준다 (파일에는 적지 않음). 앱 하나만 저장할 때는 빈 앱도 그대로
+  const src = tmp('empty-src');
+  writeApp(path.join(src, 'my-app'), fresh);
+  writeApp(path.join(src, '실험 기록장'), named);
+  assert.deepEqual((await makeBackup({ projectsDir: src, names: ['my-app', '실험 기록장'], skipEmpty: true })).apps.map((a) => a.name), ['실험 기록장']);
+  writeApp(path.join(src, '출석부'), { 'layout.json': JSON.stringify({ name: '우리 반 출석부', regions: [{ id: 'a', title: '명단', x: 0, y: 0, w: 12, h: 6 }] }), 'regions/a/view.html': '<p>명단</p>' });
+  const all = await makeBackup({ projectsDir: src, names: ['my-app', '출석부'], skipEmpty: true });
+  assert.deepEqual(all.apps.map((a) => a.name), ['출석부']);
+  assert.deepEqual(all.skipped, ['my-app']);
+  assert.equal('skipped' in JSON.parse(JSON.stringify(all)), false);
+  assert.deepEqual((await makeBackup({ projectsDir: src, names: ['my-app'] })).apps.map((a) => a.name), ['my-app']);
+
+  // 불러오기: 예전 판이 만든 파일(빈 앱이 섞임)에서는 빈 앱을 건너뛴다. 빈 앱만 든 파일은 그대로 불러온다
+  const old = await makeBackup({ projectsDir: src, names: ['my-app', '출석부'] });
+  const dest = tmp('empty-dest');
+  writeApp(path.join(dest, 'my-app'), fresh);
+  const restored = await restoreApps({ projectsDir: dest, data: JSON.parse(JSON.stringify(old)), existing: ['my-app'], existingTitles: ['내 웹앱'] });
+  assert.deepEqual(restored.map((r) => r.name), ['출석부']);
+  assert.equal(restored.skippedEmpty, 1);
+  assert.deepEqual(fs.readdirSync(dest).sort(), ['my-app', '출석부'], '"my-app 2" 가 생기지 않는다');
+  const onlyEmpty = await restoreApps({ projectsDir: dest, data: JSON.parse(JSON.stringify(await makeBackup({ projectsDir: src, names: ['my-app'] }))), existing: ['my-app', '출석부'], existingTitles: [] });
+  assert.deepEqual(onlyEmpty.map((r) => r.name), ['my-app 2']);
+  assert.equal(onlyEmpty.skippedEmpty, 0);
+});
+
+test('백업 불러오기: 같은 제목의 앱이 있으면 불러온 앱의 제목에도 숫자를 붙여 목록에서 가려 볼 수 있게 한다', async () => {
+  assert.equal(uniqueTitle('용수철 진동 실험', []), '용수철 진동 실험');
+  assert.equal(uniqueTitle('용수철 진동 실험', ['용수철 진동 실험']), '용수철 진동 실험 2');
+  assert.equal(uniqueTitle('용수철 진동 실험', ['용수철 진동 실험', ' 용수철 진동 실험 2 ']), '용수철 진동 실험 3');
+  assert.equal(uniqueTitle('Lab', ['lab']), 'Lab 2', '큰·작은 글자만 다른 제목도 같은 제목');
+  assert.equal(uniqueTitle('', ['']), '');
+  const long = '가'.repeat(60);
+  assert.equal(uniqueTitle(long, [long]).length, 60, '60자를 넘기지 않는다');
+
+  const dest = tmp('title');
+  const app = (title) => ({ 'layout.json': JSON.stringify({ name: title, regions: [{ id: 'a', title: '기록', x: 0, y: 0, w: 12, h: 6 }] }), 'regions/a/view.html': '<p>기록</p>' });
+  writeApp(path.join(dest, '용수철'), app('용수철 진동 실험'));
+  const data = { format: BACKUP_FORMAT, version: 1, apps: [
+    { name: '용수철', title: '용수철 진동 실험', files: app('용수철 진동 실험') },
+    { name: '대여', title: '실험 기구 대여 장부', files: app('실험 기구 대여 장부') },
+    { name: '용수철', title: '용수철 진동 실험', files: app('용수철 진동 실험') },
+  ] };
+  const restored = await restoreApps({ projectsDir: dest, data, existing: ['용수철'], existingTitles: ['용수철 진동 실험'] });
+  assert.deepEqual(restored.map((r) => [r.name, r.title]), [['용수철 2', '용수철 진동 실험 2'], ['대여', '실험 기구 대여 장부'], ['용수철 3', '용수철 진동 실험 3']]);
+  const nameOf = (dir) => JSON.parse(fs.readFileSync(path.join(dest, dir, 'layout.json'), 'utf8')).name;
+  assert.equal(nameOf('용수철'), '용수철 진동 실험', '원래 앱은 그대로');
+  assert.equal(nameOf('용수철 2'), '용수철 진동 실험 2', '앱 맨 위 제목(layout.json)도 함께 바뀐다');
+  assert.equal(nameOf('대여'), '실험 기구 대여 장부', '겹치지 않는 제목은 그대로');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dest, '용수철 2', 'layout.json'), 'utf8')).regions.length, 1, '배치는 그대로');
 });
 
 test('백업 불러오기: 앱 폴더 밖에 쓰거나 빼는 폴더를 되살리는 자리는 건너뛰고, 틀린 파일은 쉬운 말로 알린다', async () => {

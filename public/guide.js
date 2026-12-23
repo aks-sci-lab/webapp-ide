@@ -285,7 +285,7 @@ export const COMMON_QUESTIONS = [
     { id: 'students', label: '쓰는 사람만', icon: '🧒', desc: '학생·손님이 직접', text: '관리자 없이 쓰는 사람(학생·손님·회원)이 직접 쓰는 앱. 글은 짧고 쉽게, 버튼은 크게', design: 'big' },
   ], ['me']),
   Q('device', '주로 어디서 열까요?', 'many', [
-    { id: 'phone', label: '휴대폰', icon: '📱', text: '휴대폰 세로 화면에서 한 손으로 쓰기 쉽게(버튼 높이 44px 이상, 옆으로 밀리는 화면 없이)', design: 'phone' },
+    { id: 'phone', label: '휴대폰', icon: '📱', text: '휴대폰 세로 화면에서 한 손으로 쓰기 쉽게(버튼은 손가락으로 누르기 좋게 크게, 옆으로 밀리는 화면 없이)', design: 'phone' },
     { id: 'tablet', label: '태블릿', icon: '📟', text: '태블릿 가로·세로 화면 모두에서 보기 좋게' },
     { id: 'pc', label: '컴퓨터', icon: '💻', text: '컴퓨터 화면에서 넓게 보기' },
     { id: 'tv', label: '큰 화면(TV·칠판)', icon: '📺', text: 'TV·전자칠판·매장 모니터에 띄워 멀리서도 보이게(글씨 크게)', design: 'big' },

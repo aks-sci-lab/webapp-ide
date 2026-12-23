@@ -233,6 +233,11 @@ test('웹 버전 엔진: 서버 코드가 일꾼 안에서 돌아 앱·칸·미�
     assert.match(settings.json.projectDir, /^\/data\/projects\//);
     assert.equal(settings.json.browserFound, false, '웹 버전에는 띄울 브라우저 프로그램이 없어요');
 
+    // 아직 아무것도 만들지 않았으면(처음 켜면 생기는 빈 기본 앱뿐) "모두 저장"은 빈 파일을 주지 않고 쉬운 말로 알린다
+    const none = await eng.request('GET', '/api/backup');
+    assert.equal(none.status, 400);
+    assert.match(none.json.error, /아직 만든 앱이 없어요/);
+
     // 새 앱 → 칸 → 코드
     assert.equal((await eng.request('POST', '/api/projects', json({ name: '웹 시험앱' }))).status, 200);
     const list = (await eng.request('GET', '/api/projects')).json;
@@ -266,8 +271,13 @@ test('웹 버전 엔진: 서버 코드가 일꾼 안에서 돌아 앱·칸·미�
     const restored = await eng.request('POST', '/api/projects/restore', json({ backup: backup.json }));
     assert.equal(restored.status, 200, restored.text);
     assert.deepEqual(restored.json.restored.map((r) => r.name), ['웹 시험앱 2']);
+    // 모두 저장: 아직 아무것도 만들지 않은 빈 기본 앱(my-app)은 넣지 않는다 (불러오는 쪽에 빈 앱이 늘던 것)
     const all = await eng.request('GET', '/api/backup');
-    assert.deepEqual(all.json.apps.map((a) => a.name).sort(), ['my-app', '웹 시험앱', '웹 시험앱 2']);
+    assert.deepEqual(all.json.apps.map((a) => a.name).sort(), ['웹 시험앱', '웹 시험앱 2']);
+    assert.equal(all.headers['x-ide-backup-apps'], '2');
+    // 같은 제목의 앱이 이미 있으니 불러온 앱은 제목에도 숫자가 붙어 목록에서 가려 볼 수 있다
+    const titles = all.json.apps.map((a) => a.title).sort();
+    assert.equal(new Set(titles).size, 2, `제목이 서로 달라요: ${titles}`);
 
     // 이 컴퓨터의 프로그램이 있어야 하는 기능은 "웹 버전에서는 아직 안 돼요" (빈 "됐어요"가 아니라)
     const agent = await eng.request('POST', '/api/agent/run', json({}));
@@ -385,10 +395,16 @@ test('웹 버전: 실제 브라우저에서 열리고, 새로 고쳐도 남고, 
     assert.ok(list.includes('브라우저 시험앱'), `새로 고친 뒤 목록: ${list}`);
     // 화면의 내려받기 링크(/api/…)도 엔진이 답한다
     const backup = await page.evaluate(async () => {
-      const res = await window.__webEdition.engineFetch('GET', '/api/backup');
+      const res = await window.__webEdition.engineFetch('GET', `/api/projects/${encodeURIComponent('브라우저 시험앱')}/backup`);
       return { status: res.status, format: (await res.json()).format };
     });
     assert.deepEqual(backup, { status: 200, format: 'webapp-ide-backup' });
+    // "모두 저장": 손대지 않은 빈 기본 앱(my-app)은 빼고, 이름을 지어 준 앱은 아직 비어 있어도 싣는다
+    const all = await page.evaluate(async () => {
+      const res = await window.__webEdition.engineFetch('GET', '/api/backup');
+      return { ok: res.ok, apps: ((await res.json()).apps || []).map((a) => a.name) };
+    });
+    assert.deepEqual(all, { ok: true, apps: ['브라우저 시험앱'] });
     // 두 번째 탭은 "다른 탭에서 쓰고 있어요"로 기다린다 (같은 저장 공간을 둘이 동시에 고치지 않게)
     const page2 = await ctx.newPage();
     page2.on('pageerror', (e) => errors.push(e.message));
@@ -400,6 +416,15 @@ test('웹 버전: 실제 브라우저에서 열리고, 새로 고쳐도 남고, 
     await ready(page2);
     await page.waitForSelector('#weHere', { timeout: 20000 });
     assert.ok((await page2.evaluate(async () => (await (await fetch('/api/projects')).json()).list)).includes('브라우저 시험앱'));
+    // 쓰던 탭을 닫으면, 기다리던 탭은 누르지 않아도 저절로 넘어온다 (예전에는 "다른 탭에서 쓰고 있어요"가 그대로 남아 눌러야 했다)
+    const page3 = await ctx.newPage();
+    page3.on('pageerror', (e) => errors.push(e.message));
+    await page3.goto(`${base}/`);
+    await page3.waitForSelector('#weHere', { timeout: 20000 });
+    assert.match(await page3.locator('#weCover').innerText(), /다른 탭을 닫으면 여기로 저절로 넘어와요/);
+    await page2.close();
+    await ready(page3);
+    assert.ok((await page3.evaluate(async () => (await (await fetch('/api/projects')).json()).list)).includes('브라우저 시험앱'), '넘어온 탭에서 그대로 쓸 수 있어요');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

@@ -11,14 +11,14 @@ import { renderWorkflowPanel, WORKLOAD_EXAMPLES } from './workflow-panel.js';
 import { renderProjectHub } from './project-hub.js';
 import { backupBarHtml, handleHubBackupClick, saveAppBackup } from './backup-ui.js';
 import { LAYOUT_PRESETS, applyLayoutPreset, findSwapTarget, swapRegionGeometry, findSplitters, applySplitterMove } from './layout-magic.js';
-import { classifySmartRequest } from './smart-router.js';
+import { classifySmartRequest, modeMismatch } from './smart-router.js';
 import { $, api, esc, toast, clientLog, setToastContext, dialog, confirmBox, promptBox } from './ui-core.js';
 import { initHistoryPanels } from './history-panels.js';
 import { initSkillsPanel } from './skills-panel.js';
 import { SKILLS, skillApiName, skillUsedInCode } from './skills.js';
 import { initFeatureMap, openFeatureMap } from './feature-map-ui.js';
 import { initFieldErrorsPanel, refreshFieldErrorBadge } from './field-errors-panel.js';
-import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat, guideResume, guideState, guideSpecChanged } from './guide-ui.js';
+import { initGuide, openGuide, refineVagueRequest, updateStartCard, guideFromChat, guideResume, guideState, guideSpecChanged, popChoice } from './guide-ui.js';
 import { stepGist, stripCodeTokens, josa } from './easy-words.js';
 import { qualityBrief, qualityPolish, DEFAULT_ROUNDS } from './quality-ui.js';
 import { initDesignUi } from './design-ui.js';
@@ -26,7 +26,7 @@ import { initShare, openShare, shareLine } from './share-ui.js';
 import { mountSheetsNote, sheetsLinkedLine } from './sheets-link-ui.js';
 import { initClassMode, refreshClassChip } from './class-relay-ui.js';
 import { initAgent } from './agent-ui.js';
-import { appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError, isCutRunLine } from './chatflow.js';
+import { appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError, isCutRunLine, BUILD_START_MARK, isLayoutOption, layoutCardState, LAYOUT_CARD_TEXT, oldOption } from './chatflow.js';
 import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo, planRunStart, planRunStep, planCutHtml, cutPlanTitles } from './chatflow-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { initUpdate, openUpdate } from './update-ui.js';
@@ -4273,13 +4273,29 @@ function placeChat(view) {
       hint.textContent = '💬 만들 앱을 한 줄로 적으면 AI 가 화면·칸 배치(컴퓨터·태블릿·휴대폰)를 잡아 줍니다. 배치를 말로 고쳐도 됩니다.';
       dock.append(hint, panel, bar);
     }
-    if (inp) inp.placeholder = chatHint(!needsAutoLayout() ? 'layoutFix' : 'layoutNew');
   } else if (panel.parentElement === dock) {
     $('.preview-main')?.append(panel);
     $('#previewWrap')?.append(bar);
     dock.replaceChildren();
-    if (inp) inp.placeholder = chatHint('preview');
   }
+  syncChatHint();
+  scrollChatEnd();
+}
+// 입력칸 안내 글: 보내기 방식을 "질문만"·"바로 수정"으로 눌러 두었으면 그것부터 알려 주고, 아니면 보는 화면에 맞는 예시
+function syncChatHint() {
+  const inp = $('#previewPromptInput');
+  if (!inp) return;
+  if (previewPromptMode !== 'auto') { inp.placeholder = chatHint(previewPromptMode); return; }
+  if ($('#previewLivePanel')?.parentElement === $('#designChat')) inp.placeholder = chatHint(!needsAutoLayout() ? 'layoutFix' : 'layoutNew');
+  else inp.placeholder = chatHint('preview');
+}
+// 대화 기록은 가장 아래(최근 말)부터 보이게. 대화칸을 다른 자리로 옮기면 굴린 자리가 맨 위로 돌아가서,
+// 📐 배치 보기에서 새로 고치면 옛 대화부터 보였다 (2026-12-22 진짜 AI 검증). 옮긴 뒤·그린 뒤에 한 번 더 맞춘다.
+function scrollChatEnd() {
+  const box = $('#plLiveLog');
+  if (!box) return;
+  box.scrollTop = box.scrollHeight;
+  requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
 }
 
 // 대화 입력칸 안내 글. 좁은 화면·손가락 화면은 짧게 — 휴대폰에는 Shift 가 없고, 긴 안내는 칸을 넘쳐 잘렸다 (2026-12-15 MCP 전체 검사)
@@ -4287,6 +4303,8 @@ const CHAT_HINTS = {
   preview: ['💬 질문하거나 수정할 내용을 적고 Enter · 줄 바꿈은 Shift+Enter (예: 이 화면은 어떻게 동작해? / 버튼 파란색으로 바꿔줘)', '💬 질문하거나 고칠 내용을 적어 주세요'],
   layoutFix: ['💬 배치를 말로 고치기 (예: 기록 칸을 오른쪽으로, 휴대폰에서 연결 버튼을 맨 위로)', '💬 배치를 말로 고치기 (예: 기록 칸을 위로)'],
   layoutNew: ['💬 만들 앱을 적어 주세요 (예: 블루투스로 온도 센서를 읽는 실험 앱)', '💬 만들 앱을 한 줄로 적어 주세요'],
+  question: ['💬 지금은 "질문만" 이에요 — 물어보면 답만 하고 앱은 바꾸지 않아요 (고치려면 보내기 방식을 "자동"으로)', '💬 질문만 해요 (앱은 안 바꿔요)'],
+  edit: ['✨ 지금은 "바로 수정" 이에요 — 적은 대로 곧바로 고쳐요 (물어보려면 보내기 방식을 "자동"으로)', '✨ 적은 대로 바로 고쳐요'],
 };
 function chatHint(kind) {
   const small = window.matchMedia?.('(max-width: 760px), (pointer: coarse)')?.matches;
@@ -5074,6 +5092,7 @@ async function renderProjects() {
 $('#btnProjectHub')?.addEventListener('click', async () => {
   let data = await api('GET', '/api/projects');
   let query = '';
+  let fresh = []; // 방금 파일에서 불러온 앱 (🆕 표시 · 목록 맨 앞)
   const pending = dialog(`🗂 프로젝트 목록 (${data.list.length}개)`, `<div id="hubBody"></div>`, '닫기');
   $('#dlg').classList.add('wide');
 
@@ -5081,7 +5100,7 @@ $('#btnProjectHub')?.addEventListener('click', async () => {
     const box = $('#hubBody');
     if (!box) return;
     const details = data.details?.length ? data.details : (data.list || []).map((name) => ({ name, title: name, regionsCount: 0, grid: { cols: 12, rows: 12 }, regions: [], workflowStep: 1 }));
-    box.innerHTML = renderProjectHub({ current: data.current, details, query, esc, top: backupBarHtml() });
+    box.innerHTML = renderProjectHub({ current: data.current, details, query, esc, top: backupBarHtml(), fresh });
   };
 
   $('#hubBody').addEventListener('input', (ev) => {
@@ -5098,7 +5117,15 @@ $('#btnProjectHub')?.addEventListener('click', async () => {
     const b = ev.target.closest('button');
     if (!b) return;
     // 📦 파일로 저장·불러오기 (public/backup-ui.js)
-    if (await handleHubBackupClick(b, { after: async () => { data = await api('GET', '/api/projects'); $('#dlgTitle').textContent = `🗂 프로젝트 목록 (${data.list.length}개)`; draw(); renderProjects(); } })) return;
+    if (await handleHubBackupClick(b, { after: async (restored) => {
+      data = await api('GET', '/api/projects');
+      $('#dlgTitle').textContent = `🗂 프로젝트 목록 (${data.list.length}개)`;
+      fresh = (restored || []).map((x) => x.name);
+      query = ''; // 찾기 글 때문에 불러온 앱이 가려지지 않게
+      draw();
+      $('#hubBody .proj-card.fresh')?.scrollIntoView({ block: 'nearest' });
+      renderProjects();
+    } })) return;
     if (b.id === 'hubNewProj') {
       $('#dlg').close();
       return $('#btnNewProject')?.click();
@@ -6280,7 +6307,8 @@ function setLiveState(text, active = false, { busy = active } = {}) {
   const b = $('#plStateBadge');
   const was = liveBusy;
   liveBusy = Boolean(busy);
-  if (was && !liveBusy) setTimeout(renderLivePanel, 0);
+  // 일이 끝나면 위쪽 AI 알약의 오늘 횟수도 맞춘다 (질문을 여러 번 해도 새로 고치기 전에는 0회로 남아 있었다)
+  if (was && !liveBusy) { setTimeout(renderLivePanel, 0); refreshQuotaBadge(); }
   if (!b) return;
   b.textContent = text;
   b.style.background = active ? 'var(--accent)' : '';
@@ -6340,16 +6368,27 @@ function renderLivePanel() {
         ${pState === 'cut' ? planCutHtml(pUid) : ''}
       </div>`;
       }
-      const opts = (a.options || []).map((o, oi) => `
-        <button type="button" class="pl-opt-btn ${o.action === 'autorun-on' ? 'quiet' : ''}" data-pl-opt="${idx}:${oi}">
+      // 배치 제안 카드: 이 배치로 만들기를 시작했거나 아래에 새 배치가 있으면 "만들기·다시 잡기" 단추를 치우고 상태만 (다 만든 뒤에도 눌려 앱을 통째로 다시 만들던 것)
+      const lState = layoutCardState(liveActivities, idx);
+      // 지난 선택지(그 뒤에 대화가 이어진 답의 선택지)는 흐리게 — 누르면 한 번 묻는다. 함께 있던 "그대로 두기"도 같이 흐리게
+      const anyOld = (a.options || []).some((o) => oldOption(liveActivities, idx, o));
+      const opts = (a.options || []).map((o, oi) => {
+        if (lState && isLayoutOption(o)) return '';
+        const asks = oldOption(liveActivities, idx, o);
+        const old = anyOld && (asks || ['noop', 'focus-input'].includes(o.action));
+        return `
+        <button type="button" class="pl-opt-btn ${o.action === 'autorun-on' ? 'quiet' : ''}${old ? ' old' : ''}" data-pl-opt="${idx}:${oi}"${asks ? ' title="지난 선택지예요. 누르면 한 번 더 물어봐요"' : ''}>
           <b><span class="badge-soft">${actionLabel[o.action] || '▶ 선택'}</span> ${esc(o.title)}</b>
           ${o.desc ? `<span>${esc(o.desc)}</span>` : ''}
-        </button>`).join('');
+        </button>`;
+      }).join('');
+      const lStateHtml = lState ? `<div class="pl-plan-state ${lState === 'built' ? 'ran' : 'old'}">${esc(LAYOUT_CARD_TEXT[lState])}</div>` : '';
       const aiHead = a.replyType === 'clarify' ? '🤔 AI가 의견을 묻습니다' : a.replyType === 'plan' ? '🧭 고칠 계획' : a.replyType === 'execute' ? '⚡ 바로 할게요' : '🤖 AI 응답';
       return `<div class="pl-item ai ${a.replyType === 'clarify' || a.replyType === 'plan' ? 'clarify' : ''}">
         <div><time>${esc(fmtTime(a.ts))}</time><b>${aiHead}</b></div>
         <div class="pl-ai-text">${esc(a.text)}</div>
-        ${opts ? `<div class="pl-opts"><span class="muted" style="font-size:11px">${a.replyType === 'plan' ? '이 방향으로 진행할까요?' : a.replyType === 'clarify' ? '원하는 방향을 고르거나 아래에 직접 답하세요:' : '진행방향을 선택하세요:'}</span>${opts}</div>` : ''}
+        ${lStateHtml}
+        ${opts.trim() ? `<div class="pl-opts"><span class="muted" style="font-size:11px">${lState ? '' : anyOld ? '지난 선택지예요 (새로 부탁하려면 아래 입력창에 적어 주세요):' : a.replyType === 'plan' ? '이 방향으로 진행할까요?' : a.replyType === 'clarify' ? '원하는 방향을 고르거나 아래에 직접 답하세요:' : '진행방향을 선택하세요:'}</span>${opts}</div>` : ''}
       </div>`;
     }
     // 쉬운 모드: "[세션 전달 완료 · rec-table] view.html: <div id=…>" 같은 코드 말 대신 어느 칸을 고쳤는지만
@@ -6385,7 +6424,7 @@ function renderLivePanel() {
     i = j;
   }
   box.innerHTML = (prHtml + itemsHtml) || '<span class="muted">아래 입력창에 <b>수정 요청</b>이나 <b>질문</b>을 적으면 변경 진행 상황과 AI 답변·진행방향 선택지가 여기에 표시됩니다.</span>';
-  box.scrollTop = box.scrollHeight;
+  scrollChatEnd();
 }
 // 휴대폰 너비에서 대화 현황 칸은 머리를 눌러 접고 펼친다 (AI 답이 오면 저절로 펼침)
 $('#previewLivePanel .pl-head')?.addEventListener('click', (ev) => {
@@ -6438,23 +6477,35 @@ function renderPreviewTarget() {
     boxEl.innerHTML = `<span><b>🎯 ${pro ? '선택 요소' : '고른 곳'}</b>: ${esc(title)} ${pro ? `<code class="mono">${what}</code>` : `· ${what}`}</span><button type="button" class="btn tiny ghost" id="plClearTarget">해제</button>`;
   }
 }
+// 보내기 방식(자동 · 💬 질문만 · ✨ 바로 수정) 고르기. 방식은 눌러 둔 채로 남으므로, 자동이 아닐 때는 입력칸 안내 글로도 알려 준다
+function setPromptMode(mode) {
+  previewPromptMode = ['question', 'edit'].includes(mode) ? mode : 'auto';
+  document.querySelectorAll('[data-pp-mode]').forEach((b) => b.classList.toggle('on', b.dataset.ppMode === previewPromptMode));
+  const btn = $('#btnPreviewPromptRun');
+  if (btn) btn.textContent = previewPromptMode === 'question' ? '💬 질문하기' : previewPromptMode === 'edit' ? '✨ 수정 실행' : '✨ 전송';
+  $('#previewPromptBar')?.setAttribute('data-mode', previewPromptMode);
+  syncChatHint();
+}
 document.addEventListener('click', async (ev) => {
   if (ev.target.id === 'ppClearTarget' || ev.target.id === 'plClearTarget') {
     state.inspected = null;
     renderPreviewTarget();
   }
   const modeBtn = ev.target.closest?.('[data-pp-mode]');
-  if (modeBtn) {
-    previewPromptMode = modeBtn.dataset.ppMode || 'auto';
-    document.querySelectorAll('[data-pp-mode]').forEach((b) => b.classList.toggle('on', b.dataset.ppMode === previewPromptMode));
-    const btn = $('#btnPreviewPromptRun');
-    if (btn) btn.textContent = previewPromptMode === 'question' ? '💬 질문하기' : previewPromptMode === 'edit' ? '✨ 수정 실행' : '✨ 전송';
-  }
+  if (modeBtn) setPromptMode(modeBtn.dataset.ppMode);
   const optBtn = ev.target.closest?.('[data-pl-opt]');
   if (optBtn) {
     const [aiIdx, optIdx] = optBtn.dataset.plOpt.split(':').map(Number);
     const opt = liveActivities[aiIdx]?.options?.[optIdx];
     if (!opt) return;
+    // 지난 배치 카드의 "만들기·다시 잡기"는 누르지 못한다 (화면이 다시 그려지기 전에 눌린 때를 위해 여기서도 막음)
+    if (isLayoutOption(opt)) {
+      const st = layoutCardState(liveActivities, aiIdx);
+      if (st) { renderLivePanel(); return toast(LAYOUT_CARD_TEXT[st], true); }
+      if (proj.wfBusy || proj.running) return toast('지금 만드는 중이에요. 끝난 뒤에 눌러 주세요', true);
+    }
+    // 지난 선택지(그 뒤에 대화가 이어진 것)는 한 번 묻고 실행한다
+    if (oldOption(liveActivities, aiIdx, opt) && !(await confirmBox(`지난 선택지예요.\n"${String(opt.title || '').slice(0, 60)}"\n\n지금 실행할까요?`, '네, 실행'))) return;
     if (opt.action === 'module' && opt.module) {
       // 기능을 빼면서 그 기능을 쓰던 칸도 함께 정리 (끄기만 하면 칸에 버튼·호출이 남는다)
       const tg = (opt.targets || []).filter((id) => region(id));
@@ -6927,7 +6978,8 @@ async function autoLayoutFromRequest(text, { feedback = '' } = {}) {
 
 async function buildFromLayout() {
   setLiveState('앱 만드는 중…', true);
-  pushLiveActivity('run', '🚀 이 배치로 앱을 만드는 중… (칸마다 만들기 → 점검 → 고치기)', { session: 'integrated' });
+  // 이 줄이 대화 기록에 남아야 위의 배치 카드가 "이미 만들기를 시작했어요"로 바뀐다 (public/chatflow.js layoutCardState)
+  pushLiveActivity('run', `${BUILD_START_MARK}… (칸마다 만들기 → 점검 → 고치기)`, { session: 'integrated' });
   // 🔭 길잡이와 같은 "만드는 중" 진행판을 옆(휴대폰은 아래)에 띄운다: 칸이 채워지는 모습을 보며 기다리게. 다 만들면 진행판은 닫힘
   let ran = false;
   let error = '';
@@ -6964,6 +7016,22 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const btn = $('#btnPreviewPromptRun');
   let text = (overrideText || inp?.value || '').trim();
   if (!text) return toast('질문하거나 수정할 내용을 아래 입력창에 적어 주세요', true);
+  // 눌러 둔 보내기 방식과 적은 글이 어긋나면 보내기 전에 한 번 묻는다 ("질문만"인 줄 모르고 "만들어 줘"를 보내면 아무것도 바뀌지 않던 것)
+  if (!overrideText && !overrideMode) {
+    const miss = modeMismatch(text, previewPromptMode);
+    if (miss) {
+      const toEdit = miss === 'edit-in-question';
+      const pick = await popChoice({
+        title: toEdit ? '지금은 "💬 질문만" 으로 되어 있어요' : '지금은 "✨ 바로 수정" 으로 되어 있어요',
+        sub: `“${text.length > 60 ? `${text.slice(0, 60)}…` : text}” — ${toEdit ? '고쳐 달라는 말로 보여요.' : '물어보는 말로 보여요.'} 어떻게 보낼까요?`,
+        options: toEdit
+          ? [{ icon: '✨', label: '고쳐 달라고 보내기 (추천)', desc: '보내기 방식을 "자동"으로 바꾸고, 적은 대로 앱을 고쳐요.' }, { icon: '💬', label: '질문으로 보내기', desc: '앱은 바꾸지 않고 AI 의 답만 들어요.' }]
+          : [{ icon: '💬', label: '질문으로 보내기 (추천)', desc: '보내기 방식을 "자동"으로 바꾸고, 앱은 바꾸지 않은 채 답만 들어요.' }, { icon: '✨', label: '그대로 고치기로 보내기', desc: '적은 글을 고칠 내용으로 보고 앱을 고쳐요.' }],
+      });
+      if (pick < 0) return; // 취소: 적은 글은 그대로 둔다
+      if (pick === 0) setPromptMode('auto');
+    }
+  }
   const forceMode = overrideMode || previewPromptMode;
   // 승인을 기다리는 계획이 있는데 새 말을 치면 그 계획이 조용히 사라지던 것: 먼저 실행할지 묻는다
   if (!overrideText && forceMode !== 'question' && proj.plan?.uid && !proj.plan.ran && (proj.plan.steps?.length || proj.plan.newRegions?.length)) {
