@@ -6298,7 +6298,8 @@ function setLiveState(text, active = false, { busy = active } = {}) {
   const b = $('#plStateBadge');
   const was = liveBusy;
   liveBusy = Boolean(busy);
-  if (was && !liveBusy) setTimeout(renderLivePanel, 0);
+  // 일이 끝나면 위쪽 AI 알약의 오늘 횟수도 맞춘다 (질문을 여러 번 해도 새로 고치기 전에는 0회로 남아 있었다)
+  if (was && !liveBusy) { setTimeout(renderLivePanel, 0); refreshQuotaBadge(); }
   if (!b) return;
   b.textContent = text;
   b.style.background = active ? 'var(--accent)' : '';

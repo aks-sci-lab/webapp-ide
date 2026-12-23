@@ -412,6 +412,15 @@ test('웹 버전: 실제 브라우저에서 열리고, 새로 고쳐도 남고, 
     await ready(page2);
     await page.waitForSelector('#weHere', { timeout: 20000 });
     assert.ok((await page2.evaluate(async () => (await (await fetch('/api/projects')).json()).list)).includes('브라우저 시험앱'));
+    // 쓰던 탭을 닫으면, 기다리던 탭은 누르지 않아도 저절로 넘어온다 (예전에는 "다른 탭에서 쓰고 있어요"가 그대로 남아 눌러야 했다)
+    const page3 = await ctx.newPage();
+    page3.on('pageerror', (e) => errors.push(e.message));
+    await page3.goto(`${base}/`);
+    await page3.waitForSelector('#weHere', { timeout: 20000 });
+    assert.match(await page3.locator('#weCover').innerText(), /다른 탭을 닫으면 여기로 저절로 넘어와요/);
+    await page2.close();
+    await ready(page3);
+    assert.ok((await page3.evaluate(async () => (await (await fetch('/api/projects')).json()).list)).includes('브라우저 시험앱'), '넘어온 탭에서 그대로 쓸 수 있어요');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
