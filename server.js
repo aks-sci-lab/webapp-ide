@@ -72,7 +72,7 @@ import {
 import { pruneStaleTests } from './lib/stale-tests.js';
 import { MISSING_SYSTEM, buildMissingPrompt, checkMissing } from './public/guide-missing.js';
 import { planFromWorkload, applyScreenPlan, normalizeDevices, phoneOnly, stackRegions, guessScreenPlan } from './public/screen-devices.js';
-import { BRIEF_SYSTEM, BRIEF_HEAD, mustHaveTestGuide, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore } from './lib/quality.js';
+import { BRIEF_SYSTEM, BRIEF_HEAD, mustHaveTestGuide, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore, digestApp } from './lib/quality.js';
 
 const GENERATE_ATTEMPTS = 3;
 const pick = (f) => ({ html: f.html, css: f.css, js: f.js });
@@ -3368,17 +3368,22 @@ app.post('/api/quality/review', wrap(async (req, res) => {
     }
   }
   const previous = (q.reviews || []).at(-1) || null;
+  // 그림을 검토자가 어떻게 보는지: 질문에 붙임 / 구독 CLI 는 작업 폴더(앱 폴더)의 그림 파일을 스스로 엶 / 볼 길 없음(무료 한도 모드·웹 버전)
+  const seeShots = images.length ? 'attached' : shots.length && settings.provider === 'cli' && !isWebEdition() ? 'files' : 'none';
+  // 코드 예산: 검토는 앱 전체를 봐야 하므로 넉넉히 (무료 한도 모드는 분당 한도가 작아 예전 크기)
+  const budget = settings.freeMode?.enabled ? 60000 : 100000;
+  const cutIds = digestApp(regions, budget).cut.map((c) => c.id);
   const r = await askChecked({
-    prompt0: buildReviewPrompt({ brief: q.brief, workload: wf.workload || '', regions, modules: await enabledModuleLines(), verify, shots, round, previous }),
+    prompt0: buildReviewPrompt({ brief: q.brief, workload: wf.workload || '', regions, modules: await enabledModuleLines(), verify, shots, images: seeShots, round, previous, budget }),
     system: REVIEW_SYSTEM, purpose: 'quality-review', images,
-    check: (v) => checkReview(v, { targets: regions.map((x) => x.id), modules: sk.enabled || [], brief: q.brief, screens: getScreens(layout).length > 1 ? getScreens(layout).map((s) => ({ id: s.id, title: s.title || s.id })) : [] }),
+    check: (v) => checkReview(v, { targets: regions.map((x) => x.id), modules: sk.enabled || [], brief: q.brief, fullCode: !cutIds.length, screens: getScreens(layout).length > 1 ? getScreens(layout).map((s) => ({ id: s.id, title: s.title || s.id })) : [] }),
   });
   if (!r.value) throw new Error('검토 답을 읽지 못했어요');
   const steps = r.value.done ? [] : reviewToSteps(r.value, { round });
   const newRegions = (r.value.newRegions || []).filter((n) => steps.some((st) => st.target === n.id));
-  const entry = { round, at: new Date().toISOString(), scores: r.value.scores, avg: avgScore(r.value.scores), met: r.value.met, missing: r.value.missing, unsure: r.value.unsure || [], issues: r.value.issues, newRegions, done: r.value.done || !steps.length, images: images.length };
+  const entry = { round, at: new Date().toISOString(), scores: r.value.scores, avg: avgScore(r.value.scores), met: r.value.met, missing: r.value.missing, unsure: r.value.unsure || [], issues: r.value.issues, newRegions, done: r.value.done || !steps.length, images: images.length, shots: seeShots === 'none' ? 0 : shots.length, seeShots, cut: cutIds };
   await writeProjectJson(QUALITY_FILE, { ...q, reviews: [...(q.reviews || []).filter((x) => x.round < round), entry] });
-  logger.event('quality-review', { round, avg: entry.avg, missing: entry.missing, issues: entry.issues.length, newRegions: newRegions.length, images: images.length, attempts: r.attempts });
+  logger.event('quality-review', { round, avg: entry.avg, met: entry.met.length, missing: entry.missing, unsure: entry.unsure.length, issues: entry.issues.length, newRegions: newRegions.length, images: images.length, seeShots, cut: cutIds, attempts: r.attempts });
   res.json({ review: entry, steps: steps.filter((st) => !r.value.newRegions?.some((n) => n.id === st.target) || newRegions.some((n) => n.id === st.target)), newRegions, request: `🔍 다듬기 ${round}번째: ${entry.issues.slice(0, 3).map((i) => i.problem).filter(Boolean).join(' / ')}`.slice(0, 300) });
 }));
 

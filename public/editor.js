@@ -2172,7 +2172,8 @@ async function runPlan() {
     ? `\n${ok}단계 완료. 🗺 기능 지도로 고친 곳과 이어진 곳만 다시 점검합니다…\n`
     : `\n${ok}단계 완료. 🧪 검증 세션으로 바통을 넘겨 통합 검증을 실행합니다…\n`);
   setLiveState('고친 것 확인 중…', true);
-  pushLiveActivity('run', `🔎 ${ok ? `${ok}곳 고쳤어요. ` : ''}고친 것이 잘 되는지 직접 눌러 보며 확인하는 중… (앱이 크면 몇 분 걸려요)`, { session: 'integrated' });
+  // 🌐 웹 버전은 눌러 보는 검사를 못 하므로 "눌러 보며"라고 하지 않는다
+  pushLiveActivity('run', `🔎 ${ok ? `${ok}곳 고쳤어요. ` : ''}${window.__WEB_STANDALONE__ ? '고친 것을 글로 점검하는 중… (웹 버전에서는 눌러 보는 검사를 못 해요)' : '고친 것이 잘 되는지 직접 눌러 보며 확인하는 중… (앱이 크면 몇 분 걸려요)'}`, { session: 'integrated' });
   let vr = null;
   try {
     vr = await runVerifySession({ focus });
@@ -2358,7 +2359,9 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
   for (let round = 1; round <= VERIFY_MAX_ROUNDS; round++) {
     if (proj.wfAborted) break;
     ranRounds = round;
-    startWfProgress(`🔬 [2단계/2] 실제로 눌러 보며 점검하는 중… (${round}번째 · 많아야 ${VERIFY_MAX_ROUNDS}번)`);
+    startWfProgress(window.__WEB_STANDALONE__
+      ? `🔬 [2단계/2] 글로 한 번 더 점검하는 중… (웹 버전에서는 눌러 보는 검사를 못 해요 · ${round}번째)`
+      : `🔬 [2단계/2] 실제로 눌러 보며 점검하는 중… (${round}번째 · 많아야 ${VERIFY_MAX_ROUNDS}번)`);
     renderInspector();
     vr = await api('POST', '/api/workflow/verify-features', { runBrowser: true });
     proj.wf = vr.workflow;
@@ -3996,7 +3999,9 @@ function liveVerifyNews(report, label) {
 function liveReviewNews(review, round) {
   if (!review) return;
   const issues = (review.issues || []).map((i) => i.problem).filter(Boolean);
-  liveNews('🔍', `다듬기 ${round}번째 살펴보기${review.avg != null ? `: 점수 ${review.avg}/10` : ''}${issues.length ? ` · 고칠 곳 ${issues.length}곳 (${issues.slice(0, 2).join(' / ').slice(0, 80)})` : ' · 더 고칠 곳이 없어요'}`);
+  // 무엇을 보고 살폈는지도 (화면 그림 없이 코드만 본 때가 있다 — 웹 버전·무료 한도 모드)
+  const saw = review.seeShots === 'none' ? ' · 화면 그림 없이 코드만 봄' : review.shots ? ` · 화면 그림 ${review.shots}장도 봄` : '';
+  liveNews('🔍', `다듬기 ${round}번째 살펴보기${review.avg != null ? `: 점수 ${review.avg}/10` : ''}${issues.length ? ` · 고칠 곳 ${issues.length}곳 (${issues.slice(0, 2).join(' / ').slice(0, 80)})` : ' · 더 고칠 곳이 없어요'}${saw}`);
 }
 // 미리보기에서 그 칸 보여 주기 (🗺 기능 지도·진행판 칸 알약)
 function showRegionInPreview(rid, sid) {
