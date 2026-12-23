@@ -24,6 +24,7 @@ import * as cli from './lib/cli.js';
 import * as aiBridge from './lib/ai-bridge.js';
 import * as classRelay from './lib/class-relay.js';
 import * as cliSetup from './lib/cli-setup.js';
+import { createCliLogin, definiteLogin } from './lib/cli-login.js';
 import { Logger, requestContext, redact, usageTokens, usageCost } from './lib/logger.js';
 import { Snapshots, describeLayoutChange } from './lib/snapshots.js';
 import { runAgentTask, agentReady, isAgentRunning } from './lib/agent-mode.js';
@@ -531,7 +532,9 @@ app.put('/api/settings', wrap(async (req, res) => {
   if (Number(b.logKeepDays) >= 1) s.logKeepDays = Math.min(365, Math.round(Number(b.logKeepDays)));
   logger.enabled = s.logging !== false;
   await saveSettings(s);
-  res.json({ ok: true });
+  // 저장한 AI 가 바로 쓸 수 있는지 함께 알려 준다 (구독 CLI 를 골랐는데 로그인이 안 됐으면 화면이 그 자리에서 알림)
+  await settleCliLogin(s, 2500);
+  res.json({ ok: true, aiStatus: aiConnectionStatus(s) });
 }));
 
 // ── 📱 AI 설정을 QR 로 다른 기기에 (웹 버전에서만 — public/ai-transfer.js, 화면은 public/ai-transfer-ui.js) ──
@@ -669,9 +672,23 @@ async function todayUsageSummary() {
   return { day: today, calls, tokens, byProvider };
 }
 
+// 💻 구독 CLI 의 로그인 상태 (lib/cli-login.js): 프로그램만 깔고 로그인하지 않았는데 "🟢 연결됨"으로 보이지 않게.
+// 아는 길은 셋: 상태 명령(아래 settleCliLogin·⚙ 설정의 ② 로그인 확인), 진짜 AI 호출의 성공·로그인 오류(callSingleProvider).
+// 직접 적은 명령(cliCommand)과 🌐 웹 버전(AI 연결에 물음)은 여기서 보지 않는다.
+const cliLogin = createCliLogin({ check: (id) => cliSetup.loginStatus(id) });
+const cliLoginTracked = (s) => !isWebEdition() && s.provider === 'cli' && !String(s.cliCommand || '').trim() && Boolean(s.cliPreset);
+const cliNeedsLogin = (s) => !isWebEdition() && !String(s.cliCommand || '').trim() && cliLogin.known(s.cliPreset) === false;
+// 상태를 보여 주기 직전에: 모르거나 "안 됨"이 낡았으면 다시 확인한다 (잠깐만 기다림 — 방금 로그인한 것을 바로 알아보게)
+async function settleCliLogin(s, waitMs = 1500) {
+  if (!cliLoginTracked(s) || !cli.cliPresent({ preset: s.cliPreset })) return;
+  await cliLogin.settle(s.cliPreset, waitMs);
+}
+
 function aiConnectionStatus(s0) {
   const s = training.applySettings(s0); // [연수 모드]
   const ready = Boolean(PROVIDER_READY[s.provider]?.(s));
+  // 프로그램은 있는데 로그인만 안 된 것: 화면이 "🟠 AI 로그인 필요"와 무엇을 누를지(hint)를 보여 준다
+  const needLogin = !ready && cliLoginTracked(s) && cliNeedsLogin(s) && cli.cliPresent({ preset: s.cliPreset });
   const labelMap = {
     cli: isWebEdition() ? `💻 내 컴퓨터 AI (${bridgeClient.bridgeCli(s.cliPreset)})` : `로컬 CLI (${s.cliPreset || 'codex'})`,
     gemini: `Gemini (${s.geminiModel || '미선택'})`,
@@ -679,7 +696,7 @@ function aiConnectionStatus(s0) {
     local: `OpenAI/로컬 (${s.localModel || '미선택'})`,
     training: `🎓 연수 (${s.model})`, // [연수 모드]
   };
-  return { ready, provider: s.provider, label: labelMap[s.provider] || s.provider };
+  return { ready, provider: s.provider, label: labelMap[s.provider] || s.provider, ...(needLogin ? { need: 'login', hint: cli.cliLoginMessage(s.cliPreset) } : {}) };
 }
 
 // ── [연수 모드] 기간 한정 연수 (lib/training.js). 연수가 끝나면 이 묶음째 지워도 됨 ──
@@ -697,6 +714,7 @@ app.post('/api/training/relay', (req, res) => training.handleRelay(req, res));
 
 app.get('/api/quota', wrap(async (req, res) => {
   const s = await getSettings();
+  await settleCliLogin(s);
   res.json({ ...(await todayUsageSummary()), freeMode: normalizeFreeMode(s.freeMode), aiStatus: aiConnectionStatus(s) });
 }));
 
@@ -1462,10 +1480,15 @@ const bridgeStatus = async (withLogin = true) => {
     code: bridge ? bridge.code : cfg.code,
     autoStart: Boolean(cfg.autoStart),
     allowOrigins: bridge ? bridge.allowOrigins : cfg.allowOrigins || [],
-    clis: bridge ? await bridge.clis(withLogin) : await aiBridge.detectClis({}, undefined, { withLogin }),
+    clis: noteCliLogins(bridge ? await bridge.clis(withLogin) : await aiBridge.detectClis({}, undefined, { withLogin }), withLogin),
     log: bridge ? bridge.log().slice(-20) : [],
   };
 };
+// ⚙ 설정 창이 ② 로그인을 확인할 때마다 그 결과를 기억한다 (로그인하자마자 위 막대가 🟢 로 바뀌게)
+function noteCliLogins(clis, withLogin) {
+  if (withLogin) for (const c of clis || []) if (c.installed && 'loggedIn' in c) cliLogin.set(c.id, definiteLogin(c));
+  return clis;
+}
 async function startAiBridge() {
   if (bridge) return bridge;
   try {
@@ -2184,7 +2207,8 @@ const PROVIDER_READY = {
   local: (s) => Boolean(s.localModel && s.localUrl),
   // 고르기만 하고 설치하지 않은 CLI 는 "연결됨" 이 아니다 (이 컴퓨터에 그 프로그램이 있는지 본다 — lib/cli.js cliPresent)
   // 🌐 웹 버전은 프로그램을 띄울 수 없어서, 이 컴퓨터의 "AI 연결"과 허락 창으로 짝을 맺었을 때만 (lib/bridge-client.js)
-  cli: (s) => (isWebEdition() ? bridgeClient.validBridgeToken(s.bridgeToken) : cli.cliPresent({ preset: s.cliPreset, command: s.cliCommand })),
+  // 프로그램이 있어도 로그인이 안 된 것이 분명하면 연결된 것이 아니다 (cliNeedsLogin — 모를 때는 막지 않음)
+  cli: (s) => (isWebEdition() ? bridgeClient.validBridgeToken(s.bridgeToken) : cli.cliPresent({ preset: s.cliPreset, command: s.cliCommand }) && !cliNeedsLogin(s)),
   claude: (s) => Boolean(claudeKey(s) && s.model),
   training: (s) => Boolean(s.training), // [연수 모드]
 };
@@ -2245,6 +2269,7 @@ async function* callSingleProvider(settings, ctx, meta) {
       if (ev.type === 'final') {
         finished = true;
         rec.finish({ text: ev.text, usage: ev.usage });
+        if (cliLoginTracked(settings)) cliLogin.set(settings.cliPreset, true); // 답을 받았으니 로그인 된 것
       }
       // 멈췄거나 프로젝트가 바뀌었으면 답을 넘기지 않는다 → 부른 쪽의 저장 코드까지 가지 않는다.
       // (여기서 던지면 for await 가 제공자 쪽 정리(finally)를 불러 CLI·스트림도 함께 끝난다)
@@ -2255,6 +2280,7 @@ async function* callSingleProvider(settings, ctx, meta) {
   } catch (err0) {
     // 멈춤 신호로 끊긴 것은 제공자마다 오류 글이 달라서 같은 말로 바꾼다
     const err = (signal?.aborted && err0?.code !== 'stopped' && leftWhy()) || err0;
+    if (err0?.code === 'cli-login' && cliLoginTracked(settings)) cliLogin.set(settings.cliPreset, false); // 위 막대가 🟠 AI 로그인 필요로
     if (!finished) rec.finish({ error: errorMessage(err) });
     finished = true;
     throw err;
@@ -3213,7 +3239,9 @@ const readGuide = async () => {
 
 app.get('/api/guide', wrap(async (req, res) => {
   const s = await getSettings();
-  res.json({ ...(await readGuide()), aiReady: Boolean(PROVIDER_READY[training.applySettings(s).provider]?.(training.applySettings(s))) }); // [연수 모드] applySettings
+  await settleCliLogin(s);
+  // aiHint: 연결이 덜 된 까닭을 알 때(구독 CLI 로그인) 무엇을 누르면 되는지 한 줄
+  res.json({ ...(await readGuide()), aiReady: Boolean(PROVIDER_READY[training.applySettings(s).provider]?.(training.applySettings(s))), aiHint: aiConnectionStatus(s).hint || '' }); // [연수 모드] applySettings
 }));
 
 // 질문 만들기: 정해 둔 종류는 질문 모음을 쓰고, 직접 적은 말이 있으면 AI 에게 그 앱에 맞는 질문을 더 받는다.

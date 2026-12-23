@@ -5873,7 +5873,9 @@ $('#btnSettings').addEventListener('click', async () => {
     if (ev.target.dataset.preset) $('#setLocalUrl').value = ev.target.dataset.preset;
   });
 
-  if (!(await pending)) { settingsSaved?.(false); return; }
+  // 설정 창이 닫힌 것을 알린다: ⚙️ AI 연결하기로 건너온 길잡이의 멈춘 창이 다시 돌아온다 (guide-ui.js)
+  const settingsClosed = (saved) => document.dispatchEvent(new CustomEvent('ide:settings-closed', { detail: { saved } }));
+  if (!(await pending)) { settingsSaved?.(false); settingsClosed(false); return; }
   const body = {
     provider: $('#setProvider').value,
     model: $('#setModel').value,
@@ -5902,13 +5904,16 @@ $('#btnSettings').addEventListener('click', async () => {
   if ($('#setKey').value.trim()) body.apiKey = $('#setKey').value.trim();
   if ($('#setGeminiKey').value.trim()) body.geminiKey = $('#setGeminiKey').value.trim();
   if ($('#setLocalKey').value.trim()) body.localKey = $('#setLocalKey').value.trim();
-  await api('PUT', '/api/settings', body);
+  const savedAs = await api('PUT', '/api/settings', body);
   state.aiProvider = body.provider || ''; state.aiFree = !!body.freeMode?.enabled;
   if (state.aiFree) state.parallelMode = false;
   refreshQuotaBadge();
   reloadPreview();
-  toast('설정을 저장했습니다');
+  // 구독 CLI 를 골랐는데 로그인이 안 돼 있으면 저장한 그 자리에서 알린다 (예전에는 🟢 로 보이다가 만들 때에야 영어 오류가 났음)
+  if (savedAs?.aiStatus?.need === 'login') toast(`설정은 저장했어요. 다만 ${savedAs.aiStatus.hint}`, true);
+  else toast('설정을 저장했습니다');
   settingsSaved?.(true);
+  settingsClosed(true);
 });
 
 // 📱 다른 기기에서 AI 설정을 받아 넣었을 때 (ai-transfer-ui.js): 저장할 때와 같이 위쪽 AI 표시·한 번에 만들 칸 수를 맞춘다
@@ -5927,7 +5932,8 @@ async function refreshQuotaBadge() {
     const ai = q.aiStatus;
     const cap = fm.enabled && fm.dailyLimit > 0 ? `/${fm.dailyLimit}` : '';
     if (ai && !ai.ready) {
-      el.textContent = '🟠 AI 연결 필요';
+      // 프로그램은 있는데 로그인만 안 된 구독 CLI 는 "로그인 필요"라고 따로 알린다 (예전에는 🟢 로 보였음)
+      el.textContent = ai.need === 'login' ? '🟠 AI 로그인 필요' : '🟠 AI 연결 필요';
       el.classList.add('ai-warn');
       el.classList.remove('ai-ready', 'free-on', 'near-cap');
     } else {
@@ -5939,7 +5945,7 @@ async function refreshQuotaBadge() {
       el.classList.toggle('near-cap', Boolean(fm.enabled && fm.dailyLimit > 0 && q.calls >= fm.dailyLimit * 0.8));
     }
     const tk = q.tokens ? ` · 토큰 약 ${(q.tokens / 1000).toFixed(1)}K` : '';
-    el.title = `현재 AI: ${ai?.label || '-'} · 오늘(${q.day}) ${q.calls}회${tk} (클릭해서 AI 설정)`;
+    el.title = ai?.hint ? `${ai.hint} (눌러서 AI 설정 열기)` : `현재 AI: ${ai?.label || '-'} · 오늘(${q.day}) ${q.calls}회${tk} (클릭해서 AI 설정)`;
   } catch {}
 }
 $('#quotaBadge')?.addEventListener('click', () => $('#btnSettings')?.click());

@@ -499,8 +499,10 @@ function renderBuild() {
   if (G.buildErr) {
     // 칸을 만들다가 멈췄으면 처음부터 다시 하지 않고 남은 칸만 이어서 만들 수 있게
     const left = hooks.interrupted?.();
+    // ⚙️ AI 연결하기에 다녀와 AI 가 연결됐으면(✓ 로 시작하는 글) 오류 모양 대신 다음에 누를 것을 알려 준다
+    const fixed = G.buildErr.startsWith('✓');
     return {
-      body: `<div class="gd-wait err"><b>😥 만들다가 멈췄어요</b>${left ? `<p class="gd-left"><b>${esc(left.text)}</b> ${esc(left.keep)}</p>` : ''}<p>${esc(G.buildErr)}</p></div>`,
+      body: `<div class="gd-wait ${fixed ? '' : 'err'}"><b>${fixed ? '👍 이제 다시 해 볼 수 있어요' : '😥 만들다가 멈췄어요'}</b>${left ? `<p class="gd-left"><b>${esc(left.text)}</b> ${esc(left.keep)}</p>` : ''}<p>${esc(G.buildErr)}</p></div>`,
       foot: `${/AI|연결|키|모델/.test(G.buildErr) ? '<button type="button" class="gd-btn" data-gd="openSettings">⚙️ AI 연결하기</button>' : ''}<button type="button" class="gd-btn ghost" data-gd="backToSpec">요청서로</button>${left
         ? '<button type="button" class="gd-btn primary" data-gd="resumeBuild">▶ 멈춘 곳부터 이어서 만들기</button>'
         : '<button type="button" class="gd-btn primary" data-gd="build">다시 해 보기</button>'}`,
@@ -694,7 +696,8 @@ async function startBuild() {
   progTimer = setInterval(() => G.step === 'build' && !G.buildErr && render(), 800);
   try {
     const st = await api('GET', '/api/guide');
-    if (!st.aiReady) throw new Error('AI 가 연결되어 있지 않아요. ⚙️ 설정에서 AI 를 연결한 뒤 "다시 해 보기"를 눌러 주세요. 요청서는 저장해 두었어요.');
+    // aiHint: 까닭을 알 때(구독 CLI 에 로그인이 안 됨)는 그 안내를 그대로
+    if (!st.aiReady) throw new Error(`${st.aiHint || 'AI 가 연결되어 있지 않아요. 아래 [⚙️ AI 연결하기]에서 AI 를 연결한 뒤 "다시 해 보기"를 눌러 주세요.'} 요청서는 저장해 두었어요.`);
     const r = await api('POST', '/api/guide/apply', { spec: G.spec });
     G.spec = r.spec;
     G.stage = '화면을 설계하는 중…';
@@ -715,7 +718,8 @@ async function startBuild() {
     G.mini = false;
     buildLive.end({ ok: false, aborted: e.name === 'AbortError', error: e.message });
     // 진행 목록이 오류 글로 바뀌기만 해서, 다른 곳을 보던 선생님이 한참 뒤에 알던 것: 알림도 함께 띄운다
-    if (e.name !== 'AbortError') toast('😥 만들다가 멈췄어요. 아래 창의 "이어서 만들기"로 계속할 수 있어요', true);
+    // 알림은 창에 실제로 있는 단추 이름으로 (한 칸도 못 만들었으면 "다시 해 보기", 만들던 칸이 있으면 "멈춘 곳부터 이어서 만들기")
+    if (e.name !== 'AbortError') toast(hooks.interrupted?.() ? '😥 만들다가 멈췄어요. 길잡이 창의 "▶ 멈춘 곳부터 이어서 만들기"로 계속할 수 있어요' : '😥 만들지 못하고 멈췄어요. 길잡이 창에서 까닭을 보고 "다시 해 보기"를 눌러 주세요', true);
     render();
   }
 }
@@ -799,7 +803,7 @@ export async function guideResume(run, opts = {}) {
     G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
     G.mini = false;
     buildLive.end({ ok: false, aborted: e.name === 'AbortError', error: e.message });
-    if (e.name !== 'AbortError') toast('😥 또 멈췄어요. 아래 창에서 다시 이어서 만들 수 있어요', true);
+    if (e.name !== 'AbortError') toast('😥 또 멈췄어요. 길잡이 창에서 까닭을 보고 다시 이어서 만들 수 있어요', true);
     render();
   }
 }
@@ -929,7 +933,7 @@ async function onClick(ev) {
   if (a === 'mini') { G.mini = !G.mini; render(); return hooks.onSheet?.(); }
   if (a === 'liveCode') { setLiveCodeOn(!liveCodeOn()); return render(); }
   if (a === 'resumeBuild') return hooks.resume?.();
-  if (a === 'openSettings') { closeSheet(); return $('#btnSettings')?.click(); }
+  if (a === 'openSettings') { G.fromPause = true; closeSheet(); return $('#btnSettings')?.click(); } // 설정 창을 닫으면 이 멈춘 창으로 돌아온다 (backFromSettings)
   if (a === 'backToSpec') { G.step = 'spec'; G.buildErr = ''; return render(); }
   if (a === 'renameApp') {
     const r = await pop({ title: '앱 이름', input: { value: G.spec.title, placeholder: '예) 우리 반 출결부' }, okLabel: '바꾸기' });
@@ -1391,6 +1395,20 @@ export function initGuide(h = {}) {
 }
 
 export const guideState = () => ({ step: G.step, building: G.building, spec: G.spec, open: Boolean(sheet && !sheet.hidden), mini: Boolean(G.mini) });
+
+// ⚙️ AI 연결하기로 설정 창에 다녀오면 멈춘 창으로 돌아온다 (예전에는 창이 사라져 "다시 해 보기"를 누를 곳이 없었음).
+// AI 가 연결됐으면 오류 글 대신 다음에 누를 단추를 알려 주고, 아직이면 무엇이 남았는지(로그인 등)를 보여 준다
+async function backFromSettings() {
+  if (!G.fromPause) return;
+  G.fromPause = false;
+  if (G.building || !G.buildErr || G.step !== 'build') return;
+  const st = await api('GET', '/api/guide').catch(() => ({}));
+  G.aiReady = Boolean(st.aiReady);
+  if (st.aiReady) G.buildErr = `✓ AI 를 연결했어요. 아래 "${hooks.interrupted?.() ? '▶ 멈춘 곳부터 이어서 만들기' : '다시 해 보기'}"를 눌러 주세요.`;
+  else if (st.aiHint) G.buildErr = `${st.aiHint} 요청서는 저장해 두었어요.`;
+  if (!sheet || sheet.hidden) openSheet(); else render();
+}
+if (typeof document !== 'undefined') document.addEventListener('ide:settings-closed', backFromSettings);
 
 // 요청서가 길잡이 밖에서 바뀌었을 때(대화로 앱의 주제를 통째로 바꿈): 길잡이가 들고 있던 옛 요청서를 새것으로 바꾼다.
 // (그대로 두면 길잡이를 다시 열 때 옛 요청서가 보이고, 카드에 표를 하면 옛 요청서가 다시 저장됨)
