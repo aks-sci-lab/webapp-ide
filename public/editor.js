@@ -6584,7 +6584,7 @@ async function applyPlanRetheme(pl) {
   if (!pl?.appAbout) return;
   pushLiveActivity('run', '📝 앱의 주제가 바뀌어서, 앱 설명과 요청서부터 새 주제로 다시 쓰는 중…', { session: 'integrated' });
   try {
-    const r = await api('POST', '/api/guide/retheme', { about: pl.appAbout, request: pl.request || proj.request || '' });
+    const r = await api('POST', '/api/guide/retheme', { about: pl.appAbout, request: pl.request || proj.request || '' }, proj.wfAbortCtrl?.signal);
     // 화면이 들고 있는 값도 함께 바꾼다 (안 그러면 다음 배치 저장이 옛 앱 설명을 도로 덮어씀)
     if (state.layout) state.layout.appPrompt = r.appPrompt;
     proj.appPrompt = r.appPrompt;
@@ -6595,6 +6595,7 @@ async function applyPlanRetheme(pl) {
         : '📝 앱 설명은 새 주제로 바꿨지만, 요청서 카드는 고쳐 쓰지 못했어요. 🧭 길잡이의 요청서에 옛 주제 카드가 남아 있으니 한 번 봐 주세요.';
     pushLiveActivity(r.sheet && !r.sheetOk ? 'err' : 'ok', line, { session: 'integrated' });
   } catch (e) {
+    if (e?.name === 'AbortError' || proj.wfAborted) return; // 멈춤을 눌렀으면 알림 없이 (멈춘 것은 실행 쪽이 알림)
     pushLiveActivity('err', `📝 앱 설명을 새 주제로 바꾸지 못했어요 (${e.message}). 칸 고치기는 계속할게요.`, { session: 'integrated' });
   }
 }

@@ -1624,15 +1624,16 @@ process.on('exit', () => { try { classRoom?.close(); } catch {} });
 app.get('/api/layout', wrap(async (req, res) => res.json(await project.getLayout())));
 // ↩ 되돌리기: 칸을 끌어 옮기거나 지우는 것처럼 배치만 바꾸는 저장도 되돌릴 지점을 남긴다.
 // (예전에는 없어서, 칸 자리를 바꾼 뒤 ↩ 를 누르면 그 일이 아니라 한참 전의 "계획 실행 전"으로 돌아가 새 화면이 통째로 사라졌음)
-// 색·크기를 이어서 조금씩 바꾸는 동안(5초 안)은 처음 한 번만 남긴다.
+// 한 번의 손질이 저장을 여러 번 부르기도 하므로, 지점을 남기고 5초 안에 온 저장은 같은 손질로 본다
+// (5초는 마지막으로 **지점을 남긴 때**부터 센다 — 저장마다 다시 세면, 쉬지 않고 칸을 옮기는 동안 지점이 하나도 더 생기지 않는다)
 let layoutSnapAt = { root: '', at: 0 };
 async function snapshotBeforeLayoutSave(next) {
   const what = describeLayoutChange(await project.getLayout(), next);
   if (!what) return;
   const now = Date.now();
-  const burst = layoutSnapAt.root === project.root && now - layoutSnapAt.at < 5000;
+  if (layoutSnapAt.root === project.root && now - layoutSnapAt.at < 5000) return;
   layoutSnapAt = { root: project.root, at: now };
-  if (!burst) await snapshots().create(`${what} 전`, { auto: true, kind: 'layout' });
+  await snapshots().create(`${what} 전`, { auto: true, kind: 'layout' });
 }
 app.put('/api/layout', wrap(async (req, res) => {
   await snapshotBeforeLayoutSave(req.body).catch(() => {}); // 되돌릴 지점을 못 남겨도 저장은 한다
@@ -3672,7 +3673,7 @@ ${regions.join('\n\n')}
   let guessed = guessedSelectors(generated, appCorpus);
   let dropped = [];
   if (guessed.length) {
-    const again = await askTests(`${prompt}\n\n${guessRepairNote(guessed)}`, 'tests-gen-repair').catch((err) => { stillHere(); return null; });
+    const again = await askTests(`${prompt}\n\n${guessRepairNote(guessed)}`, 'tests-gen-repair').catch(() => { stillHere(); return null; }); // 멈췄으면 여기서 끝, AI 오류면 처음 받은 순서로 이어 감
     if (again?.length && guessedSelectors(again, appCorpus).length < guessed.length) generated = again;
     guessed = guessedSelectors(generated, appCorpus);
     dropped = guessed.map((g) => g.name);
