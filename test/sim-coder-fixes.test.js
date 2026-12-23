@@ -175,6 +175,10 @@ test('나눠 주기: USB 앱에는 USB 이야기를, 첫 설명은 앱이 쓰는
   const cls = shareWhy({ https: true, camera: true, bluetooth: false, sensor: false, serial: false, ai: false, board: true });
   assert.match(cls, /교실 모드/);
   assert.match(cls, /두 가지를 함께/);
+  // 교실 모드 창·만든 앱과 같은 말: "안 돼요"가 아니라 "주변 기기 연결을 허용해야 이어져요, 묻지 않는 기기는 막혀요"
+  assert.match(cls, /주변 기기\(로컬 네트워크\)에 연결.*허용/);
+  assert.match(cls, /아이폰·아이패드/);
+  assert.doesNotMatch(cls, /안 되거나 막힐 수 있어요|어느 쪽으로 줘도 하나가 막힐/);
   assert.match(shareWhy({ https: false, serial: true }), /USB 선\(시리얼\)/);
   // 받침에 맞는 은/는 ("AI 질문는" 이 아니라 "AI 질문은")
   assert.match(shareWhy({ ai: true }), /AI 질문은 https/);

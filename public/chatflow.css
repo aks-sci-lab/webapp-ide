@@ -2,6 +2,10 @@
 .pl-plan-why { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
 .pl-plan-state { font-size: 12px; font-weight: 700; padding: 6px 8px; border-radius: 8px; background: var(--code-bg); color: var(--muted); }
 .pl-plan-state.ran { color: var(--ok); background: color-mix(in srgb, var(--ok) 9%, var(--panel)); }
+.pl-plan-state.cut, .pl-plan-state.left { color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--panel)); }
+.pl-plan-cut { display: grid; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 1.5; }
+.pl-plan-cut-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.pl-plan-cut small { color: var(--muted); }
 .pl-plan-state.running { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
 .pl-item.plan-closed { border-color: var(--line); background: var(--panel); }
 .pl-item.plan-closed .pl-ai-text { color: var(--muted); }

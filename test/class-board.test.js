@@ -80,6 +80,33 @@ test('중계: 지우기는 선생님 컴퓨터에서 보낸 것만, 칠판·결�
   } finally { r.close(); }
 });
 
+// 수업 현장 검증(2026-12-23): 교실 모드를 켠 채 다른 앱으로 수업을 이어 가니, 칠판 이름(results·reports)이 같은 두 앱의 결과가 섞였다
+test('중계: 앱마다 따로 모은다 — 이름 없이 낸 것(예전에 내보낸 앱)은 함께 보이고, 선생님 판은 앱 이름을 안다', async () => {
+  const r = await start();
+  const read = (app) => fetch(`http://127.0.0.1:${r.port}/class/board?code=${r.code}&board=results${app === undefined ? '' : '&app=' + encodeURIComponent(app)}`).then((x) => x.json());
+  try {
+    await post(r, '/class/submit', { code: r.code, device: 'devaaaa1', who: '진자 1모둠', board: 'results', app: '진자의 주기 실험', data: { g: 9.72 } });
+    await post(r, '/class/submit', { code: r.code, device: 'devaaaa1', who: '식는 물 1모둠', board: 'results', app: '식는 물 온도 실험', data: { k: 0.237 } });
+    await post(r, '/class/submit', { code: r.code, device: 'devbbbb2', who: '예전 앱 모둠', board: 'results', data: { 평균: 1 } });
+    assert.deepEqual((await read('진자의 주기 실험')).items.map((i) => i.who).sort(), ['예전 앱 모둠', '진자 1모둠'], '다른 앱 결과는 안 보임');
+    assert.deepEqual((await read('식는 물 온도 실험')).items.map((i) => i.who).sort(), ['식는 물 1모둠', '예전 앱 모둠']);
+    assert.equal((await read()).items.length, 3, '앱 이름을 안 보내는 예전 앱의 칠판은 예전처럼 모두 봄');
+    assert.equal((await read('없는 앱')).items.length, 1);
+    // 같은 기기가 두 앱에 낸 것은 서로 바꾸지 않는다
+    assert.equal(r.stats().results, 3);
+    // 선생님 판: 앱 이름과 함께 (이름 없이 낸 것은 '')
+    assert.deepEqual(r.boards().map((b) => [b.app, b.name, b.count]), [['', 'results', 1], ['식는 물 온도 실험', 'results', 1], ['진자의 주기 실험', 'results', 1]]);
+    assert.deepEqual(r.boardItems('results', '진자의 주기 실험').map((i) => i.who), ['진자 1모둠']);
+    assert.equal(r.boardItems('results').length, 3);
+    // 새 반 시작(비우기)은 그 앱에 보이는 것만
+    await post(r, '/class/board', { code: r.code, board: 'results', app: '진자의 주기 실험', clear: true });
+    assert.deepEqual((await read()).items.map((i) => i.who), ['식는 물 1모둠']);
+    // 앱 이름은 짧게 다듬는다
+    assert.equal(checkSubmit({ board: 'results', data: 1, app: '  여러\n줄  ' + 'ㄱ'.repeat(200) }).value.app.length, LIMITS.appChars);
+    assert.equal(checkSubmit({ board: 'results', data: 1 }).value.app, '');
+  } finally { r.close(); }
+});
+
 test('모듈: 목록에 있고, 사용법이 AI 에게 가고, 길잡이의 전자칠판 보기가 켠다', () => {
   const m = MODULES.find((x) => x.id === 'classBoard');
   assert.ok(m);
@@ -198,8 +225,14 @@ test('앱(진짜 브라우저): 수업 코드가 없고 구글 시트가 연결�
     await s2.evaluate(() => app.board.send('results', { 평균: 2 }, { who: '2모둠' }));
     await s1.evaluate(() => app.board.send('results', { 평균: 1.5 }, { who: '1모둠' }));
     await s1.evaluate(() => app.board.send('other', { 평균: 9 }, { who: '1모둠' }));
-    assert.deepEqual(rows[0], ['시각', '칠판', '이름', '기기', '자료']);
+    // 앞 다섯 칸은 앱이 다시 읽는 칸(이미 쓰던 시트·예전에 내보낸 앱과 같은 차례), 뒤 세 칸은 선생님이 시트에서 읽으라고 붙인 칸
+    assert.deepEqual(rows[0], ['시각', '칠판', '이름', '기기', '자료', '낸 때', '앱', '내용']);
     assert.equal(rows.length, 5);
+    assert.deepEqual(rows[1].slice(1, 3), ['results', '1모둠']);
+    assert.equal(JSON.parse(rows[1][4]).평균, 1, '자료 칸은 앱이 다시 읽는 모양 그대로');
+    assert.equal(rows[1][6], '모둠 앱');
+    assert.equal(rows[1][7], '평균: 1', '내용 칸은 사람이 읽는 글');
+    assert.doesNotMatch(String(rows[1][5]), /T\d\d:\d\d:\d\d\.\d+Z$/, '낸 때는 기계 시각(UTC)이 아니라 이 기기 시각 글');
     const items = await tv.evaluate(() => app.board.read('results'));
     assert.deepEqual(items.map((i) => [i.who, i.data.평균]).sort(), [['1모둠', 1.5], ['2모둠', 2]], '기기마다 마지막에 낸 것');
     // 시트에서는 지울 수 없어 이 화면에서만 감춘다
@@ -207,6 +240,35 @@ test('앱(진짜 브라우저): 수업 코드가 없고 구글 시트가 연결�
     assert.equal(out.onlyHere, true);
     assert.deepEqual((await tv.evaluate(() => app.board.read('results'))).map((i) => i.who), ['1모둠']);
     assert.equal(await tv.evaluate(() => app.get('sheet')), undefined, '조용히 읽기: 앱의 시트 상태를 건드리지 않음');
+    // 지난 수업 코드가 남아 있다가 걸러진 기기(낡은 코드 표시) + 시트 연결: 말없이 시트로만 가지 않게 연결 줄에 알리고, 낼 때 한 번 새 코드를 묻는다
+    assert.equal(await s2.evaluate(() => app.board.statusText()), '🟩 구글 시트로 모으는 중');
+    await s2.evaluate(() => { localStorage.setItem('__ideBoard:모둠 앱', JSON.stringify({ stale: 'UWNNPWFHQWDDQ' })); });
+    assert.match(await s2.evaluate(() => app.board.statusText()), /구글 시트로 모으는 중 · ⚠ 수업 코드가 바뀌었어요/);
+    const sending = s2.evaluate(() => app.board.send('results', { 평균: 3 }, { who: '2모둠' }));
+    const dlg = s2.locator('dialog.ide-board-dlg');
+    await dlg.waitFor();
+    assert.match(await dlg.locator('.ide-board-msg').innerText(), /수업 코드가 바뀌었어요.*닫으면 구글 시트로 보내요/);
+    await dlg.locator('[data-b=cancel]').click();
+    assert.deepEqual(await sending, { sent: true, via: 'sheets' }, '닫으면 시트로 보낸다');
+    assert.deepEqual(await s2.evaluate(() => app.board.send('results', { 평균: 4 }, { who: '2모둠' })), { sent: true, via: 'sheets' }, '두 번째부터는 묻지 않는다');
+    assert.equal(await s2.locator('dialog.ide-board-dlg').count(), 0);
+    // 시트에 닿지 못할 때: 몇 초마다 다시 읽다 실패해도 영어 오류 글("Failed to fetch")이나 'sheets:error' 가 학생 화면으로 가지 않는다
+    await tv.evaluate(() => {
+      window.__errs = []; window.__sheetErrs = [];
+      app.on('board:error', (e) => window.__errs.push(e.message));
+      app.on('sheets:error', (e) => window.__sheetErrs.push(e.message));
+    });
+    sheet.closeAllConnections();
+    await new Promise((ok) => sheet.close(ok));
+    await tv.evaluate(() => { app.board.watch('results', () => {}); });
+    await tv.waitForFunction(() => window.__errs.length > 0, null, { timeout: 15000 });
+    const seen = await tv.evaluate(() => ({ errs: window.__errs, sheetErrs: window.__sheetErrs }));
+    assert.match(seen.errs[0], /구글 시트에 닿지 못했어요/);
+    assert.doesNotMatch(seen.errs.join(' '), /Failed to fetch|시트 불러오기/);
+    assert.deepEqual(seen.sheetErrs, [], '조용히 읽기는 sheets:error 를 내지 않는다');
+    const kept = await tv.evaluate(() => app.board.send('results', { 평균: 5 }, { who: '3모둠' }));
+    assert.equal(kept.queued, true, '닿지 못하면 이 기기에 보관한다');
+    assert.deepEqual(await tv.evaluate(() => window.__sheetErrs), []);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); web.close(); sheet.close(); }
 });
@@ -279,4 +341,146 @@ test('앱(진짜 브라우저): 칠판에 코드를 넣으면 "연결됐어요"�
     assert.equal(last.ask, '위 보고서를 평가하세요');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); web.close(); r.close(); }
+});
+
+// 수업 현장 검증(2026-12-23): 지난 수업 코드가 남은 기기 — 화면은 "🟢 연결됨"(낡은 코드), 앱이 낡은 코드로 몇 초마다 물어 스스로 잠기고,
+// 맞는 새 코드를 넣어도 "5분 뒤 다시"만 나왔다. 여러 칸이 같은 칠판을 따로 읽어 1분 읽기 한도에도 닿았다.
+test('앱(진짜 브라우저): 지난 수업 코드가 남아 있으면 한 번만 물어보고 멈춰 새 코드를 묻는다 · 같은 칠판을 여러 칸이 봐도 한 줄로 읽는다', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
+  const r = await start();
+  // 선생님 컴퓨터 앞에 세는 문: 어떤 길로 몇 번 왔는지 (학생 기기가 낡은 코드로 계속 묻는지 보려고)
+  const hits = [];
+  const gate = http.createServer((q, res) => {
+    const chunks = [];
+    q.on('data', (c) => chunks.push(c));
+    q.on('end', async () => {
+      const u = new URL(q.url, 'http://x');
+      const bodyText = Buffer.concat(chunks).toString('utf8');
+      let code = u.searchParams.get('code') || '';
+      try { code = code || JSON.parse(bodyText || '{}').code || ''; } catch { /* 본문 없음 */ }
+      if (q.method !== 'OPTIONS') hits.push({ path: u.pathname, code, app: u.searchParams.get('app') });
+      const out = await fetch(`http://127.0.0.1:${r.port}${q.url}`, { method: q.method, headers: { 'Content-Type': 'application/json' }, ...(q.method === 'POST' ? { body: bodyText } : {}) });
+      res.writeHead(out.status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' });
+      res.end(await out.text());
+    });
+  });
+  await new Promise((ok) => gate.listen(0, '127.0.0.1', ok));
+  const url = `http://127.0.0.1:${gate.address().port}`;
+  const skills = { enabled: ['classBoard', 'aiChat'] };
+  const html = appHtml(skills);
+  const web = http.createServer((q0, res) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(html); });
+  await new Promise((ok) => web.listen(0, '127.0.0.1', ok));
+  const browser = await chromium.launch(process.env.IDE_BROWSER ? { executablePath: process.env.IDE_BROWSER } : {});
+  const OLD = 'ABCDEFGHJKMNP';
+  try {
+    const errors = [];
+    const ctx = await browser.newContext();
+    // 지난 수업에 넣은 코드가 칠판 쪽과 AI 쪽에 모두 남아 있는 기기
+    await ctx.addInitScript(({ old, url }) => {
+      if (!localStorage.getItem('__seeded')) {
+        localStorage.setItem('__seeded', '1');
+        localStorage.setItem('__ideBoard:모둠 앱', JSON.stringify({ code: old, url }));
+        localStorage.setItem('__ideAi:모둠 앱', JSON.stringify({ provider: 'teacher', key: old, url }));
+      }
+      window.addEventListener('DOMContentLoaded', () => {});
+    }, { old: OLD, url });
+    const page = await ctx.newPage();
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`http://127.0.0.1:${web.address().port}/`);
+    // 칸 세 개가 같은 칠판을 본다 (모둠 비교·진행판·결과 표)
+    await page.evaluate(() => {
+      window.seen = [0, 0, 0];
+      window.errs = [];
+      window.ready = [];
+      app.on('board:error', (e) => window.errs.push(e.message));
+      app.on('board:ready', (e) => window.ready.push(e.state));
+      for (let i = 0; i < 3; i++) app.board.watch('results', (items) => { window.seen[i] = items.length + 1; }, { every: 1500 });
+    });
+    await page.waitForFunction(() => app.board.state === 'stale');
+    await new Promise((ok) => setTimeout(ok, 3500));
+    const oldHits = hits.filter((h) => h.code === OLD).length;
+    assert.ok(oldHits >= 1 && oldHits <= 2, `낡은 코드로는 한두 번만 묻고 멈춤 (실제 ${oldHits}번)`);
+    assert.equal(await page.evaluate(() => app.board.code), '', '낡은 코드를 "연결됨"으로 보여 주지 않음');
+    assert.match(await page.evaluate(() => app.board.statusText()), /수업 코드가 바뀌었어요/);
+    assert.match((await page.evaluate(() => window.errs)).join(' '), /수업 코드가 바뀌었어요/);
+    assert.equal(await page.evaluate(() => app.ai.configured), false, 'AI 쪽도 같은 낡은 코드는 쓰지 않음');
+    // 내기를 누르면 새 코드를 묻는 창이 뜨고(까닭 한 줄), 맞는 코드를 넣으면 바로 보내진다
+    const sending = page.evaluate(() => app.board.send('results', { 평균: 3.2 }, { who: '1모둠' }).then((x) => x, (e) => ({ error: e.message })));
+    await page.waitForSelector('dialog.ide-board-dlg[open] input');
+    assert.match(await page.textContent('dialog.ide-board-dlg .ide-board-msg'), /수업 코드가 바뀌었어요/);
+    assert.equal(await page.inputValue('dialog.ide-board-dlg input'), '', '낡은 코드를 미리 채워 두지 않음');
+    // 주소는 코드에서 나오므로(192.168.0.7) 시험에서는 닿지 않는다 → "닿지 못했어요" 뒤 한 번 더 누르면 저장해 둠.
+    // 여기서는 선생님 컴퓨터가 이 컴퓨터라, 창을 닫고 시험용 주소와 함께 넣는다
+    await page.evaluate(({ code, url }) => { app.board.config({ code, url }); document.querySelector('dialog.ide-board-dlg [data-b=cancel]').click(); }, { code: r.code, url });
+    assert.deepEqual(await sending, { sent: true, via: 'teacher' });
+    await page.waitForFunction(() => app.board.state === 'connected');
+    assert.match(await page.evaluate(() => app.board.statusText()), /^🟢 연결됨 · 수업 코드 /);
+    await page.waitForFunction(() => window.seen.every((n) => n === 2), null, { timeout: 8000 });
+    assert.deepEqual((await page.evaluate(() => window.ready)).slice(-1), ['connected']);
+    // 세 칸이 봐도 읽기는 한 줄: 4초 동안 1.5초마다 한 번꼴 (칸마다 따로면 3배)
+    const before = hits.filter((h) => h.path === '/class/board').length;
+    await new Promise((ok) => setTimeout(ok, 4000));
+    const reads = hits.filter((h) => h.path === '/class/board').length - before;
+    assert.ok(reads >= 2 && reads <= 4, `읽기는 한 줄로 묶임 (4초에 ${reads}번)`);
+    assert.ok(hits.filter((h) => h.path === '/class/board').every((h) => h.app === '모둠 앱'), '앱 이름을 함께 보냄');
+    // 중계는 이 기기를 잠그지 않았다
+    assert.equal((await fetch(`http://127.0.0.1:${r.port}/class/hello?code=${r.code}`)).status, 200);
+
+    // 새로 고쳐도 낡은 코드로 다시 묻지 않는다
+    const n0 = hits.filter((h) => h.code === OLD).length;
+    await page.reload();
+    await page.waitForFunction(() => app.board.state === 'connected');
+    assert.equal(hits.filter((h) => h.code === OLD).length, n0);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); web.close(); gate.close(); r.close(); }
+});
+
+test('앱(진짜 브라우저): 코드 창 — 닿지 않으면 한 번 더 눌러 저장해 두고, 넣었는데 연결이 안 된 것과 안 넣은 것을 가려 말한다', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
+  const html = appHtml({ enabled: ['classBoard', 'aiChat'] });
+  const web = http.createServer((q0, res) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(html); });
+  await new Promise((ok) => web.listen(0, '127.0.0.1', ok));
+  const browser = await chromium.launch(process.env.IDE_BROWSER ? { executablePath: process.env.IDE_BROWSER } : {});
+  try {
+    const page = await (await browser.newContext()).newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    // 수업 코드에서 나오는 주소(192.168.0.7:47816)로 가는 요청은 닿지 않는 것으로 (교실 모드가 꺼져 있을 때처럼)
+    await page.route('http://192.168.0.7:47816/**', (route) => route.abort('connectionrefused'));
+    await page.goto(`http://127.0.0.1:${web.address().port}/`);
+    // 안 넣고 닫으면: "넣지 않아"
+    let sending = page.evaluate(() => app.board.send('results', { 평균: 1 }, { who: '1모둠' }).then((x) => x, (e) => ({ error: e.message })));
+    await page.waitForSelector('dialog.ide-board-dlg[open] input');
+    await page.click('dialog.ide-board-dlg [data-b=cancel]');
+    assert.match((await sending).error, /수업 코드를 넣지 않아/);
+    // 넣었는데 닿지 않아 닫으면: "연결하지 못해"
+    const code = (await start({ port: 0 }).then((r) => { r.close(); return r.code; }));
+    sending = page.evaluate(() => app.board.send('results', { 평균: 1 }, { who: '1모둠' }).then((x) => x, (e) => ({ error: e.message })));
+    await page.waitForSelector('dialog.ide-board-dlg[open] input');
+    await page.fill('dialog.ide-board-dlg input', code);
+    await page.click('dialog.ide-board-dlg button.primary');
+    await page.waitForFunction(() => /닿지 못했어요/.test(document.querySelector('dialog.ide-board-dlg .ide-board-msg').textContent));
+    assert.match(await page.textContent('dialog.ide-board-dlg .ide-board-msg'), /한 번 더 누르세요/);
+    await page.click('dialog.ide-board-dlg [data-b=cancel]');
+    assert.match((await sending).error, /연결하지 못해 내지 못했어요/);
+    assert.equal(await page.evaluate(() => app.board.code), '', '확인하지 못한 코드는 저장하지 않음');
+    // 한 번 더 누르면 그 코드로 저장해 두고, 낸 것은 이 기기에 보관 (연결되면 저절로 보냄)
+    sending = page.evaluate(() => app.board.send('results', { 평균: 1 }, { who: '1모둠' }).then((x) => x, (e) => ({ error: e.message })));
+    await page.waitForSelector('dialog.ide-board-dlg[open] input');
+    await page.fill('dialog.ide-board-dlg input', code);
+    await page.click('dialog.ide-board-dlg button.primary');
+    await page.waitForFunction(() => /한 번 더 누르세요/.test(document.querySelector('dialog.ide-board-dlg .ide-board-msg').textContent));
+    await page.click('dialog.ide-board-dlg button.primary');
+    const kept = await sending;
+    assert.equal(kept.queued, true);
+    assert.equal(await page.evaluate(() => app.board.state), 'saved');
+    assert.match(await page.evaluate(() => app.board.statusText()), /선생님 컴퓨터를 찾는 중/);
+    assert.equal(await page.evaluate(() => app.board.pending('results')), 1);
+    assert.equal(await page.evaluate(() => app.board.pending('reports')), 0);
+    // 💬 AI 의 [연결 지우기]는 칠판 쪽 코드도 함께 지운다
+    await page.evaluate(() => { app.ai.setup(); });
+    await page.waitForSelector('dialog.ide-ai-dlg[open]');
+    await page.click('dialog.ide-ai-dlg button[value=clear]');
+    await page.waitForFunction(() => app.board.state === 'none');
+    assert.equal(await page.evaluate(() => app.board.code), '');
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); web.close(); }
 });

@@ -108,6 +108,8 @@ const PURPOSE_WORDS = {
   'feature-names': '기능 이름 붙이기', 'describe-workload': '요청 정리', 'skeleton-read': '칸 모양 읽기',
 };
 export const purposeWord = (p) => PURPOSE_WORDS[String(p || '').replace(/-repair$/, '')] || 'AI 작업';
+// 여러 번에 나눠 묻는 일이면 몇 번째인지 (칸이 많은 앱은 "칸마다 할 일 나누기"를 화면 묶음마다 따로 물어 수십 분이 걸린다)
+export const partWord = (part) => (Array.isArray(part) && part.length === 2 && part[1] > 1 ? ` · ${part[1]}묶음 가운데 ${part[0]}번째` : '');
 
 // ───────────── 시간 ─────────────
 export function fmtSecs(sec) {
@@ -296,7 +298,7 @@ export function createBuildLive({ now = () => Date.now() } = {}) {
       } else {
         const items = partialItems(ev.tail || '', { resolve });
         const prev = st.ai && st.ai.id === ev.id ? st.ai : null;
-        st.ai = { id: ev.id, purpose: ev.purpose, word: purposeWord(ev.purpose), chars: Number(ev.chars) || 0, startedAt: prev?.startedAt || now(), items: mergeItems(prev?.items, items) };
+        st.ai = { id: ev.id, purpose: ev.purpose, word: `${purposeWord(ev.purpose)}${partWord(ev.part)}`, chars: Number(ev.chars) || 0, startedAt: prev?.startedAt || now(), items: mergeItems(prev?.items, items) };
       }
       changed();
     },

@@ -124,12 +124,16 @@ export function planUidOf(options) {
   return (options || []).find((o) => o?.action === 'run-plan')?.planUid || '';
 }
 
-// 계획 카드 상태. done: { [uid]: 'ran'|'cancelled'|'running' } · current: 지금 기다리는 계획 { uid, ran } · latestUid: 대화에서 가장 아래 계획
+// 계획 카드 상태. done: { [uid]: 'ran'|'cancelled'|'running'|'left'|'resumed' } · current: 지금 기다리는 계획 { uid, ran } · latestUid: 대화에서 가장 아래 계획
 // 돌려주는 것: 'open'(누를 수 있음) | 'running' | 'ran' | 'cancelled' | 'old'(지난 계획·다시 켠 뒤 사라진 계획)
+//   | 'cut'(실행하다가 창·제작기가 닫혀 도중에 멈춤) | 'left'(멈춘 채 그대로 두기로 함) | 'resumed'(남은 곳을 이어서 고침)
+// 'running' 으로 적힌 채 지금 실행 중인 계획이 아니면 끝난 것이 아니라 도중에 멈춘 것이다 — 예전에는 이것을 "✓ 실행했어요"로 보여 줘,
+// 3곳 가운데 1곳만 고쳐진 앱이 다 고쳐진 것처럼 보였다 (계획은 화면이 한 칸씩 시키므로 창을 닫으면 남은 칸은 시작되지 않는다)
 export function planCardState({ uid = '', done = {}, current = null, latestUid = '' } = {}) {
   if (!uid) return 'open';
-  if (done[uid] === 'running' && current?.uid === uid) return 'running';
-  if (done[uid] === 'ran' || done[uid] === 'running') return 'ran';
+  if (done[uid] === 'running') return current?.uid === uid ? 'running' : 'cut';
+  if (done[uid] === 'ran') return 'ran';
+  if (done[uid] === 'left' || done[uid] === 'resumed') return done[uid];
   if (done[uid] === 'cancelled') return 'cancelled';
   if (latestUid && uid !== latestUid) return 'old';
   if (!current || current.uid !== uid) return 'old';
@@ -139,8 +143,58 @@ export function planCardState({ uid = '', done = {}, current = null, latestUid =
 export const PLAN_STATE_TEXT = {
   running: '⏳ 이 계획을 실행하는 중이에요…',
   ran: '✓ 실행했어요',
+  cut: '⚠ 실행하다가 도중에 멈췄어요. 일부만 고쳐졌을 수 있어요.',
+  left: '⚠ 도중에 멈춘 계획이에요 (그대로 두기로 했어요).',
+  resumed: '↻ 도중에 멈춘 계획이에요. 남은 곳은 이어서 고쳤어요 (아래 결과 줄을 보세요).',
   cancelled: '✕ 취소한 계획이에요',
   old: '지난 계획이에요. 다시 하려면 아래 입력창에 새로 적어 주세요.',
+};
+
+// 도중에 멈춘 계획에서 무엇이 됐고 무엇이 남았는지. run = { steps: [{ target, title, prompt }], done: { [target]: 'ok'|'fail' } } (chatflow-ui.js 가 이 기기에 적어 둔 것)
+// 돌려주는 것: { total, okTitles, left: [{ target, title, prompt }], text } 또는 null(적어 둔 것이 없음)
+export function planCutInfo(run) {
+  const steps = Array.isArray(run?.steps) ? run.steps.filter((s) => s && s.target) : [];
+  if (!steps.length) return null;
+  const done = run.done && typeof run.done === 'object' ? run.done : {};
+  const name = (s) => `"${s.title || s.target}"`;
+  const okTitles = steps.filter((s) => done[s.target] === 'ok').map(name);
+  const left = steps.filter((s) => !done[s.target]);
+  const failed = steps.filter((s) => done[s.target] === 'fail').map(name);
+  const parts = [
+    okTitles.length ? `${steps.length}곳 가운데 ${okTitles.length}곳(${okTitles.join(', ')})만 고쳤어요.` : `${steps.length}곳 가운데 아직 한 곳도 고치지 못했어요.`,
+    left.length ? `남은 곳: ${left.map(name).join(', ')}.` : '',
+    failed.length ? `못 고친 곳: ${failed.join(', ')}.` : '',
+  ].filter(Boolean);
+  return { total: steps.length, okTitles, left, text: parts.join(' ') };
+}
+
+// 지난번에 남은 진행 줄("… 고치는 중…")을 다시 열었을 때 "— 끝났어요"라고 해도 되는지.
+// 뒤에 결과 줄이 하나도 없이 맨 끝에 남은 줄이거나, 도중에 멈춘 계획의 남은 칸 줄이면 끝난 것이 아니다.
+// list: 대화 기록 · openedAt: 이 창을 연 때(그 전에 생긴 줄만 봄) · cutTitles: 도중에 멈춘 계획에서 남은 칸 이름들
+// 돌려주는 것: 'cut'(이 기기에 적어 둔 기록으로 도중에 멈춘 것을 앎) · 'lost'(결과 줄이 남아 있지 않음 — 도중에 멈춘 것 같음) · ''(끝났거나 이 창에서 생긴 줄)
+// 줄이 생긴 때는 at(숫자, 화면이 붙임)을 본다 — 화면의 ts 는 "09:59:45" 같은 글이라 때를 알 수 없다
+export function cutRunLineKind(list, idx, openedAt, cutTitles = []) {
+  const a = list?.[idx];
+  if (!a || a.kind !== 'run') return '';
+  const t = typeof a.at === 'number' ? a.at : typeof a.ts === 'number' ? a.ts : Date.parse(a.ts);
+  if (!(t < openedAt)) return '';
+  const later = list.slice(idx + 1);
+  const m = /^🔧 \d+\/\d+ "(.+?)" 고치는 중/.exec(String(a.text || ''));
+  if (m) {
+    if (cutTitles.includes(m[1])) return 'cut';
+    // 계획의 한 단계: 그 칸의 결과 줄(✓ "칸" 칸을 고쳤어요 · ✗ "칸" … · ＝ "칸" …)이 뒤에 있어야 끝난 것.
+    // 여러 칸을 함께 고칠 때는 진행 줄(1/3·2/3·3/3)이 먼저 다 적히고 결과가 뒤따라와서, "뒤에 결과 줄이 하나라도 있으면 끝"으로 보면
+    // 1곳만 고쳐진 채 꺼진 계획의 3/3 줄도 "끝났어요"가 됐다 (수업 현장 검증의 그 기록으로 다시 확인)
+    return later.some((x) => (x.kind === 'ok' || x.kind === 'err') && String(x.text || '').includes(`"${m[1]}"`)) ? '' : 'lost';
+  }
+  return later.some((x) => ['ok', 'err', 'ai', 'user'].includes(x.kind)) ? '' : 'lost';
+}
+export const isCutRunLine = (list, idx, openedAt, cutTitles = []) => Boolean(cutRunLineKind(list, idx, openedAt, cutTitles));
+// 지난 진행 줄 뒤에 붙일 말
+export const RUN_LINE_END = {
+  '': ' — 끝났어요',
+  cut: ' — 도중에 멈췄어요 (창이나 제작기가 닫혔어요)',
+  lost: ' — 도중에 멈춘 것 같아요 (결과가 남아 있지 않아요)',
 };
 
 // ───────────── 지난 선택 단추 ─────────────

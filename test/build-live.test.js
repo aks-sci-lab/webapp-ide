@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createStreamReader, cleanSay, partialItems, purposeWord, fmtSecs, etaSec, etaText, createBuildLive } from '../public/build-live.js';
+import { createStreamReader, cleanSay, partialItems, purposeWord, partWord, fmtSecs, etaSec, etaText, createBuildLive } from '../public/build-live.js';
 import { previewItems } from '../public/build-live-ui.js';
 import { createAiActivity, livePurpose } from '../lib/ai-activity.js';
 import { buildSpec } from '../public/guide.js';
@@ -383,4 +383,29 @@ test('브라우저: 이어서 만드는 동안 "만드는 중" 창은 미리보�
     await srv.stop();
     ai.server.close();
   }
+});
+
+// 칸이 많은 앱: "칸마다 할 일 나누기"를 화면 묶음마다 따로 묻는다 → 몇 번째 묶음인지 보여 준다 (35분 동안 같은 글이던 것)
+test('여러 번에 나눠 묻는 계획: 서버가 몇 번째인지 싣고, 진행판이 "N묶음 가운데 M번째"로 보여 준다', () => {
+  const act = createAiActivity({ now: () => 0 });
+  const got = [];
+  act.subscribe((ev) => got.push(ev));
+  act.begin({ purpose: 'plan', part: [2, 5] }).end(true);
+  assert.deepEqual(got[0].part, [2, 5]);
+  assert.deepEqual(got[1].part, [2, 5]);
+  // 한 번에 묻는 작은 앱·이상한 값은 싣지 않는다
+  for (const part of [[1, 1], [3, 2], ['2', '5'], [0, 4], [1, 2, 3], '2/5']) {
+    got.length = 0;
+    act.begin({ purpose: 'plan', part }).end(true);
+    assert.equal('part' in got[0], false, JSON.stringify(part));
+  }
+  assert.equal(partWord([2, 5]), ' · 5묶음 가운데 2번째');
+  assert.equal(partWord(undefined), '');
+  assert.equal(partWord([1, 1]), '');
+  const live = createBuildLive({ now: () => 0 });
+  live.begin({ title: '교실 앱' });
+  live.ai({ id: 'ai1', purpose: 'plan', part: [2, 5], chars: 10, tail: '' });
+  assert.equal(live.snapshot().ai.word, '화면과 할 일 계획 · 5묶음 가운데 2번째');
+  live.ai({ id: 'ai2', purpose: 'plan-review', chars: 0, tail: '' });
+  assert.equal(live.snapshot().ai.word, '계획 다시 보기');
 });

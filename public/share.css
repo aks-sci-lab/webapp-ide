@@ -29,6 +29,15 @@
 .share-row .btn.primary { margin-left: auto; }
 .share-facts { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; line-height: 1.5; }
 .share-facts li { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); word-break: break-all; }
+/* 🟩 구글 시트 주소 넣는 카드 (sheets-link-ui.js — 내보내기 창·나눠 주기 창 안에 펼쳐짐) */
+.sheets-note { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 13px; line-height: 1.5; margin-bottom: 8px; }
+.sheets-note.need { background: #fff6e0; border-color: #f1d48a; }
+.sheets-note p { margin: 0 0 6px; }
+.sheets-note summary { cursor: pointer; font-weight: 600; }
+.sheets-note details[open] summary { margin-bottom: 8px; }
+.sheets-note-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.sheets-note-in { display: grid; gap: 4px; margin-top: 8px; }
+.sheets-note-in input { width: 100%; box-sizing: border-box; font: 13px ui-monospace, monospace; }
 .share-warn { background: #fff6e0; border: 1px solid #f1d48a; border-radius: 10px; padding: 8px 10px; font-size: 13px; }
 .share-block { background: #ffeef0; border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--line)); border-radius: 10px; padding: 8px 10px; font-size: 13px; line-height: 1.5; }
 .share-result { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 16px; align-items: start; }

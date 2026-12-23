@@ -111,6 +111,26 @@ test('중계: AI 가 실패하면 학생에게는 사정을 숨기고, 1분 횟�
   } finally { r.close(); }
 });
 
+// 수업 현장 검증(2026-12-23): 지난 수업 코드가 남은 기기가 같은 코드로 몇 초마다 물어 스스로 "틀린 코드 10번" 잠금에 걸렸고,
+// 그 5분 동안 맞는 새 코드도 통하지 않았다. 같은 틀린 코드를 되풀이하는 것은 한 번으로 세고, 서로 다른 틀린 코드(맞히려는 시도)만 센다
+test('중계: 같은 틀린 코드를 되풀이해도 잠기지 않고, 서로 다른 틀린 코드 10개는 잠긴다', async () => {
+  let t = 1000;
+  const r = await start({ now: () => t });
+  const hello = (code) => fetch(`http://127.0.0.1:${r.port}/class/hello?code=${code}`).then((x) => x.status);
+  try {
+    for (let i = 0; i < LIMITS.badCodes * 4; i++) assert.equal(await hello('ABCDEFGHJKMNP'), 401, '낡은 코드는 거절하되 잠그지 않음');
+    assert.equal(await hello(r.code), 200, '맞는 새 코드는 바로 통함');
+    // 붙임표·소문자만 다른 같은 코드도 한 가지로 센다
+    for (let i = 0; i < 12; i++) assert.equal(await hello(i % 2 ? 'abcd-efgh-jkmnp' : 'ABCD-EFGH-JKMNP'), 401);
+    assert.equal(await hello(r.code), 200);
+    // 서로 다른 코드를 넣어 보는 것은 그대로 막는다 (앞에서 센 한 가지에 9가지를 더하면 10)
+    for (let i = 0; i < LIMITS.badCodes - 1; i++) assert.equal(await hello('WRONG' + i), 401);
+    assert.equal(await hello(r.code), 429, '잠긴 동안은 맞는 코드도 막힘');
+    t += LIMITS.lockMs + 1;
+    assert.equal(await hello(r.code), 200);
+  } finally { r.close(); }
+});
+
 test('앱(진짜 브라우저): 🧑‍🏫 선생님 컴퓨터로 물으면 질문만 가고 답이 온다. 키는 어디에도 없다', { skip: !chromium && '띄울 수 있는 브라우저 없음' }, async () => {
   const got = [];
   const r = await start({ ask: async (a) => { got.push(a); return '선생님 컴퓨터가 답했어요'; } });
@@ -159,8 +179,14 @@ test('앱(진짜 브라우저): 🧑‍🏫 선생님 컴퓨터로 물으면 질
     // 코드가 틀리면 쉬운 말로 알려 주고 다시 보내지 않는다
     await page.evaluate(({ url }) => localStorage.setItem('__ideAi:교실 앱', JSON.stringify({ provider: 'teacher', key: 'ABCDEFGHJKMNP', url })), { url: `http://127.0.0.1:${r.port}` });
     const bad = await page.evaluate(() => app.ai.ask('안녕').then((x) => x, (e) => ({ text: e.message })));
-    assert.match(bad.text, /수업 코드가 맞지 않습니다/);
+    assert.match(bad.text, /수업 코드가 바뀌었습니다.*새 코드/);
     assert.equal(got.length, 1);
+    // 거절된 코드(지난 수업 코드)는 적어 두고 다시 쓰지 않는다: "연결 안 됨"으로 돌아가 새 코드를 묻고, 선생님 컴퓨터에 또 묻지 않는다
+    assert.equal(await page.evaluate(() => app.ai.configured), false);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('__ideBoard:교실 앱')).stale), 'ABCDEFGHJKMNP');
+    const again = await page.evaluate(() => app.ai.ask('안녕'));
+    assert.equal(again.needsSetup, true);
+    assert.match(again.text, /수업 코드를 넣어 주세요/);
     // 선생님이 끄면: 닿지 않는다는 안내
     r.close();
     await page.evaluate(({ code, url }) => localStorage.setItem('__ideAi:교실 앱', JSON.stringify({ provider: 'teacher', key: code, url })), { code: r.code, url: `http://127.0.0.1:${r.port}` });

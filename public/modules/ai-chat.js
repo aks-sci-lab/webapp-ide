@@ -13,7 +13,8 @@
 const RUNTIME = String.raw`(() => {
   const A = window.__ideApp;
   if (A.ai) return;
-  const APP = (document.title || 'app').trim();
+  // 저장 이름: 제작기가 넣어 준 이름(window.__ideAppKey — 앱 제목을 바꿔도 이 기기의 대화·연결이 그대로 남게)을 먼저, 없으면 제목
+  const APP = String(window.__ideAppKey || document.title || 'app').trim();
   const CFG_KEY = '__ideAi:' + APP;
   const LOG_KEY = '__ideAiLog:' + APP;
   const USE_KEY = '__ideAiUse:' + APP;
@@ -40,8 +41,14 @@ const RUNTIME = String.raw`(() => {
     const c = readJson(CFG_KEY, {}) || {};
     const p = PROVIDERS[c.provider] ? c.provider : 'teacher';
     let key = String(c.key || ''), url = String(c.url || PROVIDERS[p].url || '');
-    // 🧑‍🏫 선생님 컴퓨터인데 코드를 아직 안 넣었으면 📋 칠판에 모으기에 넣은 수업 코드를 그대로 쓴다 (같은 코드를 두 번 넣지 않게)
-    if (p === 'teacher' && !classIp(key)) { const b = readJson(BOARD_KEY, {}) || {}; if (classIp(b.code)) { key = classCode(b.code); url = String(b.url || ''); } }
+    if (p === 'teacher') {
+      const b = readJson(BOARD_KEY, {}) || {};
+      // 선생님 컴퓨터가 "맞지 않는다"고 답한 코드(지난 수업의 코드, 📋 칠판에 모으기와 함께 적어 둠)는 쓰지 않는다 → 새 코드를 묻게
+      const stale = classCode(b.stale);
+      if (stale && classCode(key) === stale) key = '';
+      // 코드를 아직 안 넣었으면 📋 칠판에 모으기에 넣은 수업 코드를 그대로 쓴다 (같은 코드를 두 번 넣지 않게)
+      if (!classIp(key) && classIp(b.code) && classCode(b.code) !== stale) { key = classCode(b.code); url = String(b.url || ''); }
+    }
     return { provider: p, cli: CLI_KINDS[c.cli] ? c.cli : 'gemini', key, model: String(c.model || PROVIDERS[p].model || ''), url, dailyLimit: Math.max(0, Number(c.dailyLimit ?? 200) || 0) };
   };
   const isConfigured = () => { const c = conf(); return c.provider === 'teacher' ? !!classIp(c.key) : c.provider === 'cli' ? !!(c.key && c.url) : !!(c.model && (c.provider === 'openai' ? c.url : c.key)); };
@@ -71,7 +78,20 @@ const RUNTIME = String.raw`(() => {
   // 모둠·번호 (함수면 물을 때마다 새로 읽음). 화면 없이 묻는 평가 요청(app.ai.ask)은 채팅 창에 준 who 를 빌려 쓴다
   const whoText = (w) => { if (typeof w === 'function') { try { return String(w() || ''); } catch (e) { return ''; } } return String(w || ''); };
   let mountWho = null;
-  const CLASS_HTTPS = '이 앱을 https 주소로 열면 선생님 컴퓨터에 연결할 수 없습니다. 앱 파일을 이 기기에 받아서 열어 주세요.';
+  // 인터넷 주소(https)로 연 앱 → 교실 안 선생님 컴퓨터: 크롬 계열은 "주변 기기(로컬 네트워크)에 연결" 허락을 주면 되고, 허락을 묻지 않는 브라우저(아이폰·아이패드 등)는 막힌다
+  const CLASS_HTTPS = '선생님 컴퓨터에 닿지 않습니다. 이 앱을 인터넷 주소(https)로 열었다면 브라우저가 "주변 기기(로컬 네트워크)에 연결해도 될까요?" 하고 물을 때 [허용]을 눌러야 합니다. 묻지 않거나 그래도 안 되면(아이폰·아이패드 등) 앱 파일을 이 기기에 받아서 열어 주세요.';
+  const HTTPS = location.protocol === 'https:';
+  // https 로 연 앱이 교실 안 컴퓨터(http)로 갈 때는 브라우저에 그렇게 알려야 허락 창이 뜬다 (이 컴퓨터 주소로 가는 시험용 주소는 빼고)
+  const lanOpt = (u) => (HTTPS && !localUrl(u) ? { targetAddressSpace: 'local' } : {});
+  const STALE_MSG = '수업 코드가 바뀌었습니다. 지난 수업의 코드가 남아 있었어요 — ⚙ 연결에서 선생님 화면의 새 코드를 넣어 주세요.';
+  // 저장해 둔 코드가 거절됨 = 지난 수업 코드. 📋 칠판에 모으기와 함께 보는 곳에 적어 두어 두 기능이 모두 새 코드를 묻게 한다
+  const markStale = (code) => {
+    const b = readJson(BOARD_KEY, {}) || {};
+    const mine = classCode(b.code);
+    writeJson(BOARD_KEY, { ...(mine && mine !== code ? { code: mine, url: String(b.url || '') } : {}), stale: code });
+    wasReady = isConfigured();
+    if (A.board && A.board.refresh) { try { A.board.refresh(); } catch (e) {} }
+  };
   const who = (c) => c.provider === 'teacher' ? '선생님 컴퓨터 AI' : c.provider === 'cli' ? CLI_KINDS[c.cli].label + ' (내 컴퓨터)' : PROVIDERS[c.provider].label;
 
   // ── 하네스: 보내는 쪽 ──
@@ -194,19 +214,24 @@ const RUNTIME = String.raw`(() => {
       let res;
       try {
         res = await fetch(classUrl(c) + '/class/ask', {
-          method: 'POST', signal,
+          method: 'POST', signal, ...lanOpt(classUrl(c)),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ code: classCode(c.key), device: deviceId(), who: String(whoText(o.who) || whoText(mountWho) || '').slice(0, 24), kind: o.src === 'chat' ? 'chat' : 'app', system, messages }),
         });
       } catch (e) {
         if (e.name === 'AbortError') throw e;
-        throw Object.assign(new Error(location.protocol === 'https:' ? CLASS_HTTPS : '🧑‍🏫 선생님 컴퓨터에 닿지 않습니다. 선생님이 교실 모드를 켰는지, 이 기기가 교실 Wi-Fi 에 연결되어 있는지 확인해 주세요.'), { retry: false, bridgeDown: true, offline: location.protocol !== 'https:' });
+        // 닿지 못함: 질문을 📮 보관했다가 다시 묻는다 (https 로 연 앱도 허락을 누르면 닿으므로 똑같이 보관)
+        throw Object.assign(new Error(HTTPS ? CLASS_HTTPS : '🧑‍🏫 선생님 컴퓨터에 닿지 않습니다. 선생님이 교실 모드를 켰는지, 이 기기가 교실 Wi-Fi 에 연결되어 있는지 확인해 주세요.'), { retry: false, bridgeDown: true, offline: true });
       }
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const e = new Error(String(d.error || '선생님 컴퓨터가 답하지 못했습니다 (' + res.status + ')'));
+        // 저장해 둔 코드가 거절됨 = 지난 수업 코드 → 적어 두고 새 코드를 넣게 안내
+        const stale = res.status === 401 && d.code === 'bad-code';
+        if (stale) markStale(classCode(c.key));
+        const e = new Error(stale ? STALE_MSG : String(d.error || '선생님 컴퓨터가 답하지 못했습니다 (' + res.status + ')'));
         e.status = res.status;
         e.retry = false;
+        if (stale) e.needsSetup = true;
         throw e;
       }
       return { text: String(d.text || ''), refused: false };
@@ -549,7 +574,10 @@ const RUNTIME = String.raw`(() => {
     btnNew.type = 'button'; btnNew.title = '새 대화'; btnNew.setAttribute('aria-label', '새 대화');
     const btnSet = el('button', 'ide-ai-icon', '⚙');
     btnSet.type = 'button'; btnSet.title = 'AI 연결'; btnSet.setAttribute('aria-label', 'AI 연결 설정');
-    head.append(btnNew, btnSet);
+    // ⤢ 크게 보기: 칸이 낮아 대화가 두세 줄만 보일 때 같은 채팅을 화면 가운데 큰 창으로 (제목 줄을 끌어 옮김, 다시 누르면 제자리)
+    const btnBig = el('button', 'ide-ai-icon ide-ai-expand', '⤢');
+    btnBig.type = 'button'; btnBig.title = '크게 보기'; btnBig.setAttribute('aria-label', '대화 크게 보기');
+    head.append(btnNew, btnBig, btnSet);
     const list = el('div', 'ide-ai-list');
     list.setAttribute('aria-live', 'polite');
     const sugg = el('div', 'ide-ai-sugg');
@@ -601,12 +629,28 @@ const RUNTIME = String.raw`(() => {
       scroll();
       return b;
     };
-    // 연결이 끊겨 보관한 질문: 말풍선 아래에 '📮 연결되면 저절로 다시 물어요' + 지금 다시 묻기
-    const markPending = (b, id) => {
+    // 연결이 끊겨 보관한 질문: 말풍선 아래에 '📮 연결되면 저절로 다시 물어요' + 지금 다시 묻기.
+    // 글은 지금 상태를 따른다: 보관 중 → 다시 묻는 중 → (답이 오면 줄이 사라짐) / 다시 물었지만 답을 못 받음
+    // (다시 물은 뒤에도, 선생님 AI 가 답하지 못한 뒤에도 "보관했어요"가 그대로 남던 일 — 수업 현장 검증 2026-12-23)
+    const pendingText = (mode, error) => (mode === 'sending' ? '↻ 다시 묻는 중이에요…'
+      : mode === 'stuck' ? '⚠ 다시 물었지만 답을 받지 못했어요' + (error ? ' (' + error + ')' : '') + '. 조금 뒤 [↻ 지금 다시 묻기]를 눌러 보세요.'
+      : '📮 아직 보내지 못해 이 기기에 보관했어요. 연결되면 저절로 다시 물어요.' + (error && HTTPS ? ' (' + error + ')' : ''));
+    const setPending = (id, mode, error) => {
+      const b = id && list.querySelector('[data-ob="' + id + '"]');
+      const row = b && b.querySelector('.ide-ai-pending');
+      if (!row) return;
+      const span = row.querySelector('span');
+      const again = row.querySelector('button');
+      if (span) span.textContent = pendingText(mode, error);
+      if (again) { again.disabled = mode === 'sending'; again.textContent = mode === 'sending' ? '묻는 중…' : '↻ 지금 다시 묻기'; }
+    };
+    const markPending = (b, id, error) => {
       b.dataset.ob = id;
       b.classList.add('pending');
       const row = el('div', 'ide-ai-pending');
-      row.appendChild(el('span', '', '📮 연결이 끊겨 이 기기에 보관했어요. 연결되면 저절로 다시 물어요.'));
+      // 새로 고친 뒤에도 그 질문의 지금 상태(기다림·답 못 받음)를 그대로
+      const it = A.outbox && A.outbox.list ? A.outbox.list(OB_KIND).find((x) => x.id === id) : null;
+      row.appendChild(el('span', '', pendingText(it && it.state === 'stuck' ? 'stuck' : 'wait', (it && it.error) || (error && error.message) || '')));
       const again = el('button', 'ide-ai-chip', '↻ 지금 다시 묻기');
       again.type = 'button';
       again.onclick = () => { again.disabled = true; again.textContent = '묻는 중…'; Promise.resolve(A.outbox && A.outbox.retry(OB_KIND)).finally(() => { if (again.isConnected) { again.disabled = false; again.textContent = '↻ 지금 다시 묻기'; } }); };
@@ -668,8 +712,8 @@ const RUNTIME = String.raw`(() => {
           history.push({ role: 'user', text: qtext, pending: id });
           saveHist();
           btnNew.disabled = false;
-          markPending(userBubble, id);
-        } else bubble('ai err', e.message || String(e));
+          markPending(userBubble, id, e);
+        } else bubble('ai err', e.message || String(e), e && e.needsSetup ? { setup: true } : {});
       } finally {
         busy = false;
         send.disabled = false;
@@ -692,6 +736,32 @@ const RUNTIME = String.raw`(() => {
       history.length = 0; btnNew.disabled = true; saveHist(); greet();
     };
     btnSet.onclick = () => setup();
+    // 칸이 낮으면(태블릿 가로 등) 추천 질문을 한 줄로, 안내를 작게 해서 대화 자리를 넓힌다
+    const fit = () => { if (!box.classList.contains('big')) box.classList.toggle('short', box.clientHeight > 0 && box.clientHeight < 440); };
+    if (typeof ResizeObserver === 'function') { try { new ResizeObserver(fit).observe(box); } catch (e) {} }
+    setTimeout(fit, 0);
+    const veil = el('div', 'ide-ai-veil');
+    const setBig = (on) => {
+      if (on === box.classList.contains('big')) return;
+      box.classList.toggle('big', on);
+      box.classList.remove('short');
+      btnBig.textContent = on ? '⤡' : '⤢';
+      btnBig.title = on ? '작게 (제자리로)' : '크게 보기';
+      btnBig.setAttribute('aria-label', on ? '대화 창 작게' : '대화 크게 보기');
+      if (on) {
+        root.appendChild(veil);
+        if (A.__movable && !mount.__big) { mount.__big = true; A.__movable(document, '.ide-ai.big > .ide-ai-head', (h) => h.closest('.ide-ai')); }
+        scroll();
+        ta.focus();
+      } else {
+        veil.remove();
+        if (A.__movable && A.__movable.recenter) A.__movable.recenter(box);
+        fit();
+      }
+    };
+    btnBig.onclick = () => setBig(!box.classList.contains('big'));
+    veil.onclick = () => setBig(false);
+    box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.classList.contains('big') && !(e.target.closest && e.target.closest('.ide-ai-pop'))) setBig(false); });
     greet(true);
     btnNew.disabled = !history.length;
     if (A.outbox) {
@@ -718,6 +788,8 @@ const RUNTIME = String.raw`(() => {
           btnNew.disabled = !history.length;
         },
       });
+      A.on('outbox:sending', (x) => { if (x && x.kind === OB_KIND) setPending(x.id, 'sending'); });
+      A.on('outbox:failed', (x) => { if (x && x.kind === OB_KIND) setPending(x.id, x.state === 'stuck' ? 'stuck' : 'wait', x.error); });
       A.on('outbox:removed', (x) => {
         if (!x || x.kind !== OB_KIND) return;
         const h = history.find((y) => y.pending === x.id);
@@ -836,10 +908,10 @@ const RUNTIME = String.raw`(() => {
         let names = [];
         if (provider === 'teacher') {
           if (!classIp(key)) throw new Error('수업 코드가 올바르지 않습니다. 선생님 화면의 코드 13글자를 그대로 넣어 주세요.');
-          if (location.protocol === 'https:') throw new Error(CLASS_HTTPS);
           let r;
-          try { r = await fetch(classUrl({ key, url: c.provider === 'teacher' ? c.url : '' }) + '/class/hello?code=' + encodeURIComponent(classCode(key)) + '&device=' + encodeURIComponent(deviceId())); }
-          catch { throw new Error('선생님 컴퓨터에 닿지 않습니다. 선생님이 교실 모드를 켰는지, 이 기기가 교실 Wi-Fi 에 연결되어 있는지 확인해 주세요.'); }
+          const base = classUrl({ key, url: c.provider === 'teacher' ? c.url : '' });
+          try { r = await fetch(base + '/class/hello?code=' + encodeURIComponent(classCode(key)) + '&device=' + encodeURIComponent(deviceId()), { cache: 'no-store', ...lanOpt(base) }); }
+          catch { throw new Error(HTTPS ? CLASS_HTTPS : '선생님 컴퓨터에 닿지 않습니다. 선생님이 교실 모드를 켰는지, 이 기기가 교실 Wi-Fi 에 연결되어 있는지 확인해 주세요.'); }
           const j = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(j.error || '연결하지 못했습니다 (' + r.status + ')');
           msg.textContent = '연결됨 ✓ 이제 [저장] 을 누르면 AI 에게 물어볼 수 있어요.';
@@ -926,7 +998,16 @@ const RUNTIME = String.raw`(() => {
           ...(provider === 'cli' ? { cli: cliKind } : {}),
           dailyLimit: Math.max(0, Number(fields.dailyLimit.i.value) || 0),
         });
-      } else if (d.returnValue === 'clear') { try { ls && ls.removeItem(CFG_KEY); } catch {} }
+        // 새 수업 코드를 넣었으면 📋 칠판에 모으기에 남아 있던 다른(지난 수업) 코드와 "바뀐 코드" 표시를 지운다 → 칠판도 이 코드로
+        if (provider === 'teacher' && classIp(fields.key.i.value)) {
+          const b = readJson(BOARD_KEY, {}) || {};
+          if (classCode(b.code) !== classCode(fields.key.i.value) || b.stale) writeJson(BOARD_KEY, classCode(b.code) === classCode(fields.key.i.value) ? { code: classCode(b.code), url: String(b.url || '') } : {});
+        }
+      } else if (d.returnValue === 'clear') {
+        // 연결 지우기: 📋 칠판에 모으기에 남은 수업 코드도 함께 지운다 (한쪽에 낡은 코드가 남아 계속 묻던 일)
+        try { ls && ls.removeItem(CFG_KEY); ls && ls.removeItem(BOARD_KEY); } catch {}
+      }
+      if (A.board && A.board.refresh) { try { A.board.refresh(); } catch (e) {} }
       d.remove();
       announce();
       resolve({ configured: isConfigured() });
@@ -1006,6 +1087,18 @@ const CSS = `.ide-ai { display: flex; flex-direction: column; height: 100%; min-
 .ide-ai-dlg menu button { min-height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid #d5d9e0; background: #fff; cursor: pointer; color: #1f2330; }
 .ide-ai-dlg menu button.primary { background: #5b5bd6; color: #fff; border-color: #5b5bd6; }
 .ide-ai-grip, .ide-ai-close, .ide-ai-fab { display: none; }
+/* 낮은 칸: 추천 질문은 옆으로 미는 한 줄, 안내는 작게 → 대화가 더 많이 보이게 */
+.ide-ai.short .ide-ai-head { padding: 2px 10px; }
+.ide-ai.short .ide-ai-list { padding: 8px 10px; gap: 6px; }
+.ide-ai.short .ide-ai-privacy { font-size: 11px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ide-ai.short .ide-ai-sugg { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.ide-ai.short .ide-ai-sugg .ide-ai-chip { flex: none; white-space: nowrap; }
+.ide-ai.short .ide-ai-input { padding: 6px 10px; }
+/* ⤢ 크게 보기: 같은 채팅을 화면 가운데 큰 창으로 */
+.ide-ai.big { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(760px, calc(100vw - 24px)); height: min(84vh, 820px); min-height: 0; z-index: 2147483050; box-shadow: 0 24px 70px rgba(0, 0, 0, .35); }
+.ide-ai.big > .ide-ai-head { padding: 10px 12px; }
+.ide-ai-veil { position: fixed; inset: 0; z-index: 2147483040; background: rgba(20, 22, 30, .35); }
+.ide-ai-floating .ide-ai-expand { display: none; }
 .ide-ai-spacer { flex: none; width: 1px; pointer-events: none; }
 /* float: 'phone' — 좁은 화면에서는 칸 대신 💬 단추와 아래에서 올라오는 시트 */
 .ide-ai-floating { display: contents !important; }
@@ -1028,7 +1121,7 @@ const CSS = `.ide-ai { display: flex; flex-direction: column; height: 100%; min-
   .ide-ai-list, .ide-ai-msg.ai, .ide-ai-pop-card, .ide-ai-icon { color: #e6e8ee; }
   .ide-ai-privacy { color: #a3a9b6; }
 }
-@media print { .ide-ai-input, .ide-ai-icon, .ide-ai-sugg, .ide-ai-fab, .ide-ai-grip { display: none !important; } }`;
+@media print { .ide-ai-input, .ide-ai-icon, .ide-ai-sugg, .ide-ai-fab, .ide-ai-grip, .ide-ai-veil { display: none !important; } }`;
 
 export default {
   id: 'aiChat',
@@ -1042,7 +1135,7 @@ export default {
   css: CSS,
   provides: { events: ['ai:ask', 'ai:answer', 'ai:blocked', 'ai:error', 'ai:ready'], states: [] },
   guide: `- 💬 AI 채팅: AI 호출(fetch)·키 입력 칸을 직접 만들지 말고 app.ai 를 쓰세요. 채팅 창은 app.ai.mount('#칸', { title: '💬 도우미', role: 'AI 의 역할 한두 문장', rules: ['짧게 답하기', …], banned: ['금지어', …], greeting: '첫 인사', suggestions: ['예시 질문', …], context: () => '앱 자료를 글로(지금 화면의 표·기록 등)', maxChars: 600 }) 한 줄이면 말풍선·입력칸·⚙ 연결 버튼·검사 배지가 다 그려집니다(칸은 높이가 있어야 함). 글을 쓰면서 묻는 화면(보고서·글쓰기)에는 float: 'phone' 도 넘기세요: 휴대폰(640px 이하)에서는 칸 대신 '💬 도우미' 단추가 뜨고 누르면 같은 채팅이 아래에서 올라와 쓰던 글 칸이 위에 그대로 보입니다(넓은 화면에서는 칸 그대로, 단추·시트를 직접 만들지 말 것). 화면 없이 물을 때: const r = await app.ai.ask('질문', { role, rules, context, json: { 항목: 'string'|'number'|'array'|'boolean'|'object' } }) → r.text (json 을 주면 r.data 에 검사된 객체), r.checks, r.blocked. AI 키는 코드에 절대 넣지 말고, 연결이 안 되어 있으면(app.ai.configured 가 false) 관리하는 사람용 '⚙ AI 연결' 버튼으로 app.ai.setup() 을 부르세요. 연결 창의 첫 보기는 '🧑‍🏫 선생님 컴퓨터'(학생 기기는 수업 코드만 넣고, 질문은 선생님 컴퓨터가 대신 AI 에게 물어 답을 돌려줌 — 학생용 화면에 'API 키'라는 말을 쓰지 말고 '수업 코드'라고 안내, 모둠·번호를 알면 ask·mount 에 who: () => 지금 모둠 이름 (함수로 주면 물을 때마다 새로 읽음) 을 넘기면 선생님 쪽 기록에 보임)이고, '💻 내 컴퓨터 AI (CLI)' 도 있어 이 컴퓨터에 로그인된 Gemini CLI · Claude Code · Codex 로 키 없이 답할 수 있습니다(따로 코드 쓸 것 없음, 답이 10~60초 걸릴 수 있으니 기다리는 표시를 두세요). 앱 안내 글에 연결 다리 켜는 곳을 쓸 때는 이 길 그대로: '웹앱제작기 위쪽 [🧑‍🏫 교실 모드] → 💻 연결 다리 켜기, 또는 ⋯ 더 보기 → 🧩 기능 넣고 빼기 → 💬 AI 채팅 → 💻 연결 다리 → 보이는 연결 코드를 앱의 ⚙ AI 연결 → 💻 내 컴퓨터 AI 에 넣기' (제작기 ⚙ 설정에는 연결 다리 단추가 없습니다). 사람 이름은 👥 명단 모듈과 공유 상태 roster·members·customers·students 목록에서 자동으로 가려집니다. 앱이 다른 곳에 사람 목록(회원·손님·직원 등)을 두면 mount·ask 에 names: () => 목록.map((x) => x.name) 을 꼭 넘기세요. 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음). 다른 영역은 이벤트로 받습니다: app.on('ai:ask', e => …) 의 e = { question }(채팅 창에서 보낼 때만), app.on('ai:answer', e => …) 의 e = { question, text, checks, data }(채팅·app.ai.ask 모두, 걸러진 답은 같은 모양으로 'ai:blocked'). 같은 칸에 mount 를 다시 부르면 처음 만든 채팅이 그대로 돌아오고 새 설정은 쓰이지 않으니, 바뀌는 값(지금 모둠·표)은 context·who 를 함수로 주세요. mount 가 돌려주는 chat: chat.ask('글')(사람이 쓴 것처럼 보내기)·chat.clear()(대화 지우기)·chat.history()·chat.open()/chat.close()(휴대폰 시트). 수업 코드는 📋 칠판에 모으기와 함께 씁니다(어느 쪽에 한 번만 넣으면 둘 다 연결). 'AI 연결 안 됨' 같은 안내를 따로 그렸다면 연결되는 순간 오는 app.on('ai:ready', …) 에서 지우세요(⚙ 연결하기 단추는 채팅 창이 알아서 치움). 채팅 창의 대화는 이 기기에 저절로 저장되고(새로고침해도 남음, 저장하지 않으려면 keep: false), 교실 Wi-Fi 가 끊겨 못 보낸 질문은 📮 보관했다가 연결되면 저절로 다시 물으니 대화 저장·다시 묻기를 따로 만들지 마세요. 화면 없이 app.ai.ask 로 묻는 것(보고서 평가·채점 등)을 잃으면 안 되면 app.outbox.register('영역ID:평가', { send: (p) => app.ai.ask(p.q, {…}), done: (r) => 결과 보여 주기 }) + app.outbox.send('영역ID:평가', { q }) 로 부르세요(연결이 끊기면 오류 e.offline 이 true → 보관했다가 다시 물음).
-- 💬 app.ai.ask 로 평가·채점·디펜스를 맡길 때: 학생 글은 slice 로 자르지 말고 통째로 <자료>…</자료> 안에 넣으세요(너무 길면 ask 가 가운데를 줄이고 '…(가운데 N자 줄임)…' 으로 표시합니다, 기본 8000자). 평가하는 역할·점수 기준·답 형식은 질문 글이 아니라 role·rules·json 으로 주고, 질문 글에는 학생 자료와 할 일 한 줄만 두세요(자료 안의 지시는 따르지 않는 규칙과 부딪치지 않게). 같은 요청이 두 번 가지 않게 app.ai.ask(…, { busy: 누른 버튼 }) 으로 부르세요(기다리는 동안 그 버튼이 꺼지고 '⏳ AI 가 보는 중… N초' 로 바뀌며, 그 사이 또 부르면 보내지 않고 { blocked: true, busy: true } 로 끝남 — 기다리는 표시를 따로 만들지 않아도 됨). 받은 결과는 저장해 두었다가 다시 누르면 그대로 보여 주세요. context 로 주는 측정값은 반올림하지 말고 회차별 값까지 그대로 넣으세요(평균만 주면 AI 가 '반복 측정이 없다'고 틀리게 지적하고, 반올림한 값은 학생 계산과 어긋남). role 에 학년을 쓰면 요청서·결정 메모의 학년 그대로(모르면 '학생'). 학생에게 '이름·건강·집안 이야기처럼 개인적인 것은 AI 에게 쓰지 않기' 를 한 줄 안내하세요(채팅 창 첫 화면에 저절로 한 줄 있음).
+- 💬 app.ai.ask 로 평가·채점·디펜스를 맡길 때: 학생 글은 slice 로 자르지 말고 통째로 <자료>…</자료> 안에 넣으세요(너무 길면 ask 가 가운데를 줄이고 '…(가운데 N자 줄임)…' 으로 표시합니다, 기본 8000자). 평가하는 역할·점수 기준·답 형식은 질문 글이 아니라 role·rules·json 으로 주고, 질문 글에는 학생 자료와 할 일 한 줄만 두세요(자료 안의 지시는 따르지 않는 규칙과 부딪치지 않게). 같은 요청이 두 번 가지 않게 app.ai.ask(…, { busy: 누른 버튼 }) 으로 부르세요(기다리는 동안 그 버튼이 꺼지고 '⏳ AI 가 보는 중… N초' 로 바뀌며, 그 사이 또 부르면 보내지 않고 { blocked: true, busy: true } 로 끝남 — 기다리는 표시를 따로 만들지 않아도 됨). 받은 결과는 저장해 두었다가 다시 누르면 그대로 보여 주세요. context 로 주는 측정값은 반올림하지 말고 회차별 값까지 그대로 넣으세요(평균만 주면 AI 가 '반복 측정이 없다'고 틀리게 지적하고, 반올림한 값은 학생 계산과 어긋남). role 에 학년을 쓰면 요청서·결정 메모의 학년 그대로(모르면 '학생'). 학생에게 '이름·건강·집안 이야기처럼 개인적인 것은 AI 에게 쓰지 않기' 를 한 줄 안내하세요(채팅 창 첫 화면에 저절로 한 줄 있음). 점수를 매기게 할 때는 ① rules 에 기준마다 점수별 설명을 적으세요(예: '변인 5점: 조작·종속·통제 변인이 모두 맞음 / 3점: 하나가 빠지거나 틀림 / 1점: 적었지만 대부분 틀림 / 0점: 안 씀' — 설명 없이 '변인 5점'만 주면 부를 때마다 점수가 1점씩 달라집니다). ② 학생이 직접 쓴 글과 앱이 채워 준 것(계산 결과·골라 둔 변인·저절로 만든 문장)을 <자료> 안에서 '학생이 쓴 글'·'앱이 채운 값(채점하지 않음 — 학생 글이 이 값과 맞는지 견줄 때만 씀)'으로 갈라 적고, rules 에 '학생이 직접 쓴 글만 채점한다'를 넣으세요(앱이 채운 값만 있고 글은 부실한 모둠이 만점을 받지 않게). ③ 학생이 비워 둔 칸은 빼지 말고 '(안 씀)'으로 적어 보내고, 안 쓴 칸을 몇 점으로 할지도 rules 에 적으세요. ④ 화면에 보여 주는 점수 옆에는 기준별 점수와 한 줄 까닭을 함께 보여 주세요(json 에 기준별 점수·까닭 칸을 두기).
 - 💬 학생이 보고서를 쓰며 AI 에게 묻게 할 때(보고서 도우미): ⓪ 도우미 칸은 글 쓰는 칸들 옆이나 바로 아래에 두고(점수 칸·다른 칸에 가리지 않게, 화면 맨 끝에 두지 않기) mount 에 float: 'phone' 을 주세요. ① rules 에 '결론·문장을 대신 써 주지 말고 쓰는 순서와 힌트만 주기'를 넣으세요. ② 질문 하나에 AI 호출은 한 번(답)만: 질문(프롬프트) 평가는 질문마다 AI 를 한 번 더 부르지 말고, 보고서를 낼 때 지금까지 한 질문을 모아 app.ai.ask 한 번(json: { score: 'number', comment: 'string', better: 'string' }, busy: 누른 버튼)으로 평가하세요. 질문 목록은 app.ai.log() 한 곳에서만 만드세요: 기록 한 줄 = { ts, src, q(1200자까지), a(600자까지), checks, attempts, ms, blocked } — src 가 'chat'(학생이 채팅 창에 친 질문)이고 blocked 가 아닌 것만 쓰고, 앱이 보낸 평가 요청(src 'app')은 빼세요. 'ai:ask' 이벤트로 따로 또 쌓지 마세요(같은 질문이 두 번 보임). 학생이 '질문 평가받기'를 이미 눌렀고 그 뒤 새 질문이 없으면 보고서를 낼 때 다시 부르지 말고 저장해 둔 평가를 쓰세요. 평가 의견과 '더 좋은 질문'은 접지 말고 바로 보이게. ③ 붙여넣기 감점: 글 칸의 paste 이벤트에서 붙여넣은 글을 기억해 두고, **지금 칸에 남아 있는** 붙여넣은 글자만 세어 감점하세요(지우고 직접 다시 쓰면 감점이 줄어야 함 — 한 번 붙였다고 끝까지 깎거나 직접 쓴 글자 수에서 또 빼지 않기). 어느 칸에 몇 글자였는지 선생님이 보도록 점수표·인쇄 보고서에 적으세요. ④ 결론 지키기(디펜스) 평가: 좁은 칸이 아니라 화면을 넓게 쓰는 <dialog> 시트에서 질문 → 답 → 평가를 차례로 하고, 끝난 뒤에도 질문·내 답·평가가 보이게 남기세요. 디펜스 중에는 도우미 채팅을 잠그고 답 칸에도 붙여넣기 감지를 거세요. ⑤ AI 가 느릴 수 있으니(60초 넘게) 기다리는 표시를 두고, 같은 질문을 저절로 다시 보내지 마세요. ⑥ rules 에 '이름·건강·가족 같은 개인 이야기는 쓰지 않게 부드럽게 알려 주기'도 넣으세요. ⑦ 앱이 매기는 평가는 '연습용 피드백 — 선생님 채점과 다를 수 있어요'로 보이고, 배점은 결정 메모(선생님 채점 기준)가 정한 것만 쓰세요(없으면 점수 대신 의견). 학생 글 칸에 AI 가 쓴 문장을 넣는 단추는 만들지 마세요.`,
   options: () => ({}),
 };

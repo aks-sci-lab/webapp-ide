@@ -106,7 +106,8 @@ test('school app simulation: real browser verify catches planted bugs without bl
     // B7 모둠 결과가 새로고침에 사라짐 → 경고
     assert.ok(ex.groups.reloadWarnings.length >= 1);
     // B8 async 처리기 실패 → 그 영역 오류
-    assert.ok(ex.share.errors.some((e) => /Apps Script/.test(e.message)));
+    // (2026-12-23: 학생 화면에 코드 말이 뜨지 않게 글을 바꿈 — "Apps Script 웹 앱 주소가 없습니다. app.sheets.setup() …" → "구글 시트 연결 주소가 아직 없어요 …")
+    assert.ok(ex.share.errors.some((e) => /구글 시트 연결 주소/.test(e.message)), JSON.stringify(ex.share.errors));
     // 저장하지 않는 입력칸(학급 외 다른 영역)은 다른 영역이 저장했다고 오류가 되면 안 된다
     for (const id of ['header', 'roster']) {
       assert.deepEqual(ex[id].errors, [], id);
