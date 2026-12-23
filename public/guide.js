@@ -692,6 +692,15 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
   };
 }
 
+// 앱 이름이 사람이 직접 지은 이름인지: 한글·띄어쓰기가 든 이름이면 그렇다고 보고 요청서 제목으로 그대로 쓴다(없으면 '').
+// 처음 열리는 앱의 기본 이름("내 웹앱")은 지은 이름이 아니다 → AI 가 지어 준 이름을 쓰게
+// (2026-12-22: 기본 앱에서 길잡이를 쓰면 AI 가 지은 이름이 버려지고 "내 웹앱"이 앱 이름이 됐다. 서버는 "내 웹앱"을 이름 없음으로 봄)
+export const DEFAULT_APP_NAMES = ['내 웹앱', '내 앱'];
+export function ownAppName(name) {
+  const n = String(name || '').trim();
+  return n && !DEFAULT_APP_NAMES.includes(n) && /[^\x00-\x7F]|\s/.test(n) ? n.slice(0, 40) : '';
+}
+
 export function normalizeSpec(raw) {
   const s = raw && typeof raw === 'object' ? raw : {};
   const screens = (Array.isArray(s.screens) ? s.screens : []).slice(0, 6).map((sc, i) => ({
