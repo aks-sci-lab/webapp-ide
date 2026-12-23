@@ -113,7 +113,7 @@ export function createProjectGuard({ fetch: rawFetch, ask, reload, origin = '', 
         if (init?.keepalive) return res;
         // 이 창이 방금 직접 그 프로젝트로 옮겼다: 옮기기 전에 떠난 요청이 늦게 닿은 것이라 물을 것이 없다
         if (info.current === mine) return res;
-        asking ||= Promise.resolve(ask({ mine, current: info.current })).finally(() => { asking = null; });
+        asking ||= Promise.resolve(ask({ mine, current: info.current, mineTitle: String(info.yoursTitle || ''), currentTitle: String(info.currentTitle || '') })).finally(() => { asking = null; });
         if ((await asking) === 'reopen') {
           const back = await rawFetch('/api/projects/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: mine }) }).catch(() => null);
           if (back?.ok) return send(); // 이 창의 프로젝트를 다시 열었으니 하던 일을 한 번 더 보낸다
@@ -134,8 +134,17 @@ export function createProjectGuard({ fetch: rawFetch, ask, reload, origin = '', 
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// 팝업에 보일 두 이름: 앱 제목이 있으면 제목을 쓴다 (폴더 이름 "my-app" 은 선생님이 지은 이름이 아니라서 무슨 앱인지 알 수 없었다).
+// 두 앱의 제목이 같으면(복사본) 폴더 이름을 붙여 가른다
+export function guardNames({ mine, current, mineTitle, currentTitle }) {
+  const a = String(mineTitle || '').trim() || String(mine || '');
+  const b = String(currentTitle || '').trim() || String(current || '');
+  return a === b && mine !== current ? { mine: `${a} (${mine})`, current: `${b} (${current})` } : { mine: a, current: b };
+}
+
 // 어느 프로젝트로 계속할지 고르는 팝업. 다른 대화상자가 열려 있어도 그 내용을 지우지 않게 따로 작은 창을 띄운다
-function askWhichProject({ mine, current }) {
+function askWhichProject(names) {
+  const { mine, current } = guardNames(names);
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'tch-pin';

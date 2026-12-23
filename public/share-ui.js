@@ -1,7 +1,9 @@
-// 📲 학생에게 나눠 주기: 만든 앱을 https 주소에 올리고 큰 QR 로 보여 준다 (서버 쪽: lib/share.js)
+// 📲 나눠 주기: 만든 앱을 https 주소에 올리고 큰 QR 로 보여 준다 (서버 쪽: lib/share.js)
+// (창 제목은 "나눠 주기" — 혼자 쓰는 앱·동료 선생님에게 주는 앱도 여기로 오므로 "학생에게"를 뺐다)
 // 한 팝업 안에서 차례로: 방법 고르기 → (처음 한 번) 열쇠 넣기 → 무엇이 어디로 가는지 확인 → 올리기 → 큰 QR
 import { $, api, esc, toast, dialog } from './ui-core.js';
 import { QR_RUNTIME } from './skills-more.js';
+import { mountSheetsNote } from './sheets-link-ui.js';
 
 const STANDALONE = () => Boolean(window.__WEB_STANDALONE__);
 
@@ -50,7 +52,7 @@ export function initShare() {
 }
 
 export async function openShare(view) {
-  const pending = dialog('📲 학생에게 나눠 주기', '<div id="shareBox" class="share-box"><p class="muted">불러오는 중…</p></div>', '닫기');
+  const pending = dialog('📲 나눠 주기 (주소 · QR)', '<div id="shareBox" class="share-box"><p class="muted">불러오는 중…</p></div>', '닫기');
   const dlg = $('#dlg');
   dlg.classList.add('share-dlg');
   pending.then(() => dlg.classList.remove('share-dlg'));
@@ -73,7 +75,9 @@ const WHY = `<p class="share-why">📷 카메라·센서·블루투스는 <b>htt
   그래서 앱을 인터넷 주소에 올리고, 학생은 QR 을 찍어 바로 열게 해요.</p>`;
 
 // 앱이 쓰는 것에 맞춘 첫 설명 (서버 /api/share 의 uses). 교실 모드 시트·내보내기 창과 같은 말을 한다:
-// 카메라·센서·블루투스 → 주소(https), 선생님 컴퓨터(교실 모드)와 주고받기 → 파일 그대로, USB 선 → 컴퓨터에서만
+// 카메라·센서·블루투스 → 주소(https), 선생님 컴퓨터(교실 모드)와 주고받기 → 파일 그대로가 가장 쉽고 주소로 열면 "주변 기기 연결" 허락이 필요, USB 선 → 컴퓨터에서만
+// (교실 모드 창·만든 앱의 코드 창과 같은 말: 예전에는 창마다 "안 돼요 / 막힐 수 있어요 / 허용하면 돼요"로 달랐다 — 2026-12-23 수업 현장 검증)
+export const LAN_ALLOW = '브라우저가 <b>"주변 기기(로컬 네트워크)에 연결"</b>을 물을 때 <b>허용</b>을 눌러야 이어져요. 묻지 않는 기기(아이폰·아이패드 등)에서는 막혀요';
 // 받침에 따라 은/는 ("AI 질문는"처럼 틀리지 않게. 한글로 끝나지 않으면 '는')
 const topic = (w) => { const c = String(w).trim().slice(-1).charCodeAt(0); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? '은' : '는'; };
 
@@ -85,8 +89,8 @@ export function shareWhy(u) {
   else out.push('이 앱은 카메라·센서를 쓰지 않아서 <b>📦 내보낸 파일 하나</b>를 메신저·USB 로 보내도 휴대폰·노트북에서 그대로 열려요. 주소와 QR 로 주는 것이 편하면 여기서 올리세요.');
   if (u.ai || u.board) {
     const what = [u.board && '칠판에 결과 모으기', u.ai && 'AI 질문'].filter(Boolean).join('·');
-    out.push(`🧑‍🏫 <b>선생님 컴퓨터(교실 모드)</b>와 주고받는 ${what}${topic(what)} https 주소로 올린 앱에서는 안 되거나 막힐 수 있어요. 같은 교실 Wi-Fi 에서 쓰면 <b>📦 내보낸 파일을 그대로</b> 나눠 주세요.`);
-    if (u.https) out.push('이 앱은 두 가지를 함께 써서 어느 쪽으로 줘도 하나가 막힐 수 있어요: 노트북·크롬북이면 📦 파일로, 휴대폰의 카메라·센서가 꼭 필요하면 주소로 올리세요.');
+    out.push(`🧑‍🏫 <b>선생님 컴퓨터(교실 모드)</b>와 주고받는 ${what}${topic(what)} https 주소로 올린 앱에서는 ${LAN_ALLOW}. 같은 교실 Wi-Fi 에서 쓰면 <b>📦 내보낸 파일을 그대로</b> 나눠 주는 것이 가장 쉬워요.`);
+    if (u.https) out.push('이 앱은 두 가지를 함께 써요. 휴대폰의 카메라·센서가 꼭 필요하면 <b>주소로 올리고</b>, 학생이 처음 열 때 "주변 기기 연결"을 허용하게 하세요(안드로이드·크롬북·윈도우의 크롬·엣지). 아이폰·아이패드는 주소로 열면 측정은 되지만 선생님 컴퓨터와는 이어지지 않아요. 노트북·크롬북만 쓰면 📦 파일로 주면 둘 다 돼요.');
   }
   if (u.serial) out.push('🔌 <b>USB 선(시리얼)</b> 연결은 컴퓨터(윈도우·크롬북·맥)의 크롬·엣지에서만 돼요. 휴대폰·태블릿은 주소로 올려도 안 돼요 — 노트북이면 📦 내보낸 파일을 그대로 줘도 돼요.');
   return `<div class="share-why">${out.map((t) => `<p>${t}</p>`).join('')}</div>`;
@@ -104,7 +108,7 @@ export function shareLine(u) {
   } else {
     out.push('이 앱은 카메라·센서를 쓰지 않아 아래 <b>파일 하나</b>를 메신저·USB 로 보내도 휴대폰·노트북에서 열려요. 주소와 QR 로 주는 것이 편하면 여기서 올려요.');
   }
-  if (u.ai || u.board) out.push('🧑‍🏫 교실 모드로 선생님 컴퓨터와 주고받는 앱은 주소로 올리면 막힐 수 있어요 — 같은 교실 Wi-Fi 에서 파일을 그대로 나눠 주세요.');
+  if (u.ai || u.board) out.push('🧑‍🏫 교실 모드로 선생님 컴퓨터와 주고받는 앱을 주소로 올리면, 학생 기기에서 "주변 기기(로컬 네트워크)에 연결"을 허용해야 이어져요(아이폰·아이패드는 막혀요). 같은 교실 Wi-Fi 에서는 파일을 그대로 나눠 주는 것이 가장 쉬워요.');
   if (u.serial) out.push('🔌 USB 선(시리얼) 연결은 컴퓨터의 크롬·엣지에서만 돼요.');
   return out.join('<br>');
 }
@@ -154,13 +158,28 @@ function showToken(id) {
     <label>복사한 열쇠 붙여 넣기
       <input type="password" id="shareToken" autocomplete="off" spellcheck="false" placeholder="${id === 'github' ? 'ghp_…' : 'nfp_…'}">
     </label>
-    <p class="muted small-note">열쇠는 이 컴퓨터 설정 파일에만 저장되고, 만든 앱에는 들어가지 않아요. 설정에서 언제든 지울 수 있어요.</p>
+    <p class="muted small-note">열쇠는 이 컴퓨터 설정 파일에만 저장되고, 만든 앱에는 들어가지 않아요. 이 창에서 언제든 바꾸거나 지울 수 있어요.</p>
     <div class="share-row">
       <button type="button" class="btn ghost" data-share-back>← 다른 방법</button>
+      ${st.info.tokens?.[id] ? '<button type="button" class="btn ghost" id="shareTokenDrop">넣어 둔 열쇠 지우기</button>' : ''}
       <button type="button" class="btn primary" id="shareTokenOk">확인하고 다음</button>
     </div>
     <p id="shareMsg" class="small-note"></p>`);
   bindBack();
+  // 넣어 둔 열쇠 지우기: 이 컴퓨터 설정에서만 지운다 (이미 올린 앱 주소는 그대로 열림)
+  $('#shareTokenDrop')?.addEventListener('click', async (ev) => {
+    ev.currentTarget.disabled = true;
+    try {
+      await api('POST', '/api/share/token', { provider: id, token: '' });
+      st.info.tokens[id] = false;
+      st.info.accounts[id] = '';
+      toast(`${p.name} 열쇠를 이 컴퓨터에서 지웠어요`);
+      showChoose();
+    } catch (e) {
+      $('#shareMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`;
+      ev.currentTarget.disabled = false;
+    }
+  });
   const go = async () => {
     const token = $('#shareToken').value.trim();
     if (!token) return $('#shareToken').focus();
@@ -203,14 +222,22 @@ async function showConfirm(id) {
       <li>👀 <b>볼 수 있는 사람</b>: 주소를 아는 누구나 앱을 열 수 있어요 (기록은 못 봐요).</li>
     </ul>
     ${(prep.warnings || []).map((w) => `<p class="share-warn">⚠ ${esc(w)}</p>`).join('')}
+    <div id="shareSheetsNote" hidden></div>
     ${blocked ? `<div class="share-block">⛔ <b>올릴 수 없어요</b>: ${prep.blockers.map((b) => esc(b.title) + (b.where ? ` <span class="muted">(${esc(b.where)})</span>` : '')).join('<br>')}
-      <br><span class="muted">앱 안에 넣은 AI 열쇠·비밀번호를 빼고(🛠 도구 → 🛡 보안 점검) 다시 해 주세요.</span></div>` : ''}
+      <br><span class="muted">주소에 올리면 주소를 아는 누구나 앱 속 글을 볼 수 있어서, 열쇠·비밀번호가 적힌 앱은 올리지 않아요. 아래 단추로 어디에 적혀 있는지 보고, 지운 뒤 다시 해 주세요.</span>
+      <br><button type="button" class="btn small" data-share-security>🛡 어디에 있는지 보기</button></div>` : ''}
     <div class="share-row">
       <button type="button" class="btn ghost" data-share-back>← 다른 방법</button>
+      <button type="button" class="btn ghost" id="shareRekey" title="열쇠가 바뀌었거나 기간이 끝났을 때 새 열쇠를 넣어요">🔑 열쇠 바꾸기</button>
       <button type="button" class="btn primary" id="shareGo" ${blocked ? 'disabled' : ''}>📤 ${prev ? '같은 주소에 다시 올리기' : '올리고 QR 만들기'}</button>
     </div>
     <p id="shareMsg" class="small-note"></p>`);
   bindBack();
+  $('#shareRekey')?.addEventListener('click', () => showToken(id));
+  // 🟩 구글 시트로 모으는 앱인데 주소가 없으면 올리기 전에 여기서 넣는다. 넣으면 다시 살펴본다(올라갈 파일·알림이 바뀌므로)
+  if (!STANDALONE()) mountSheetsNote($('#shareSheetsNote'), { onSaved: () => showConfirm(id) }).catch(() => {});
+  // 🛡 보안 점검은 이미 있는 입구(#btnSecurity)를 그대로 누른다 — 쉬운 모드에서는 그 단추가 보이지 않아 "🛠 도구 →" 안내가 통하지 않았다
+  $('[data-share-security]')?.addEventListener('click', () => { $('#dlg').classList.remove('share-dlg'); $('#btnSecurity')?.click(); });
   $('#shareGo')?.addEventListener('click', async (ev) => {
     const b = ev.currentTarget;
     b.disabled = true;

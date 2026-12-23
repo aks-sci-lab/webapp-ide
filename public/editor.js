@@ -23,10 +23,11 @@ import { stepGist, stripCodeTokens, josa } from './easy-words.js';
 import { qualityBrief, qualityPolish, DEFAULT_ROUNDS } from './quality-ui.js';
 import { initDesignUi } from './design-ui.js';
 import { initShare, openShare, shareLine } from './share-ui.js';
+import { mountSheetsNote, sheetsLinkedLine } from './sheets-link-ui.js';
 import { initClassMode, refreshClassChip } from './class-relay-ui.js';
 import { initAgent } from './agent-ui.js';
-import { answerHtml, appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError, BUILD_START_MARK, isLayoutOption, layoutCardState, LAYOUT_CARD_TEXT, oldOption } from './chatflow.js';
-import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo } from './chatflow-ui.js';
+import { answerHtml, appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError, cutRunLineKind, RUN_LINE_END, BUILD_START_MARK, isLayoutOption, layoutCardState, LAYOUT_CARD_TEXT, oldOption } from './chatflow.js';
+import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo, planRunStart, planRunStep, planCutHtml, cutPlanTitles } from './chatflow-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { initUpdate, openUpdate } from './update-ui.js';
 import { mountBridgeLink } from './bridge-link-ui.js';
@@ -2109,6 +2110,7 @@ async function runPlan({ afterBackup } = {}) {
     proj.status[i] = 'running';
     projLog(`⏳ ${esc(stepTarget(s))} …\n`);
     const res = await editModule(s.target.slice(7), s.prompt, { quietFail: true });
+    planRunStep(plan.uid, s.target, res.ok);
     proj.status[i] = res.ok ? 'done' : 'error';
     if (res.ok) ok++;
     else failStep(s, res.error);
@@ -2125,6 +2127,7 @@ async function runPlan({ afterBackup } = {}) {
     } catch (e) {
       res = { ok: false, error: e.message };
     }
+    planRunStep(plan.uid, s.target, res.ok);
     proj.status[i] = res.ok ? 'done' : 'error';
     if (res.ok) ok++;
     else failStep(s, res.error);
@@ -2150,6 +2153,7 @@ async function runPlan({ afterBackup } = {}) {
     const res = await generateRegion(s.target, s.prompt, projectRequest, { why: liveStepWhy(s) });
     // AI 가 코드를 그대로 돌려줬으면 고친 것으로 세지 않는다 (앱 5개 시뮬레이션: "✓ 계획대로 고쳤어요"인데 분석 칸 0줄 바뀜)
     const same = res.ok && res.same && !res.pending;
+    planRunStep(plan.uid, s.target, res.ok && !same); // 어디까지 했는지 이 기기에 적어 둔다 (도중에 창이 닫히면 남은 곳을 알려 주려고)
     proj.status[i] = res.ok && !same ? 'done' : 'error';
     if (res.ok && !same) ok++;
     else if (same) failStep(s, UNCHANGED_NOTE, { same: true });
@@ -2450,6 +2454,7 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
         pushLiveActivity('ok', msg, { session: 'integrated' });
       }
       if (pc?.modulesTurnedOn?.length) proj.wfBuildLog += `<span class="ok">🧩 칸 지시가 쓰는 기능을 켰습니다: ${esc(pc.modulesTurnedOn.join(', '))}</span>\n`;
+      if (pc?.sheetsLinked) proj.wfBuildLog += `<span class="ok">${esc(sheetsLinkedLine(pc.sheetsLinked))}</span>\n`;
       for (const i of (pc?.remaining || []).filter((x) => x.level === 'error')) proj.wfBuildLog += `<span class="err">⚠ 계획에 남은 점: ${esc(i.text)}</span>\n`;
     }
 
@@ -5372,6 +5377,7 @@ $('#btnExport').addEventListener('click', async () => {
         <span class="muted" id="expShareWhy">카메라·센서·블루투스를 쓰는 앱은 파일로 보내면 <b>휴대폰</b>에서 안 켜져요. 여기서 주소와 QR 을 만들어요.<br>노트북·컴퓨터(크롬·엣지)는 아래 파일 하나로도 됩니다. 블루투스 장치는 아이폰·아이패드에서는 어떤 방법으로도 연결되지 않아요(안드로이드·윈도우·크롬북·맥의 크롬·엣지만).</span></span>
     </button>
     <div id="expPinNote" hidden></div>
+    <div id="expSheetsNote" hidden></div>
     <div id="expLocalBox" class="wf-fold" style="margin-bottom:8px">
       <span class="muted small-note">🔍 이 앱을 파일 하나로 열 수 있는지 살펴보는 중…</span>
     </div>
@@ -5584,6 +5590,8 @@ $('#btnExport').addEventListener('click', async () => {
     box.style.marginBottom = '8px';
     box.innerHTML = '<span class="small-note">🔑 이 앱에는 <b>선생님 화면</b>이 있어서, 파일을 만들 때 선생님 화면을 여는 <b>숫자 4개</b>를 정해요. 학생은 이 숫자 없이 선생님 화면을 열 수 없어요.</span>';
   }).catch(() => {});
+  // 🟩 구글 시트로 모으는 앱인데 시트 주소가 아직 없으면, 파일을 만들기 전에 여기서 넣게 한다 (sheets-link-ui.js)
+  mountSheetsNote($('#expSheetsNote')).catch(() => {});
   // 📲 카드 글을 이 앱에 맞게: 카메라·센서·블루투스를 안 쓰는 앱에 "휴대폰에서 안 켜져요"를 늘 보여 주던 것 (웹에 올리는 판은 /api/share 가 없어 처음 글 그대로)
   if (!window.__WEB_STANDALONE__) api('GET', '/api/share').then((st) => {
     const line = shareLine(st?.uses);
@@ -6297,6 +6305,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
 
 // ───────────── 미리보기 하단 수정·질문 프롬프트 & 오른쪽 실시간 진행·AI 대화 패널 (PR 영구 저장) ─────────────
 let liveActivities = [];
+const PAGE_OPENED_AT = Date.now(); // 이 창을 연 때: 그 전에 생긴 진행 줄은 지난번 것 (도중에 멈춘 줄을 "끝났어요"라고 하지 않으려고)
 let prSummaries = [];
 let chatHistory = [];
 let previewPromptMode = 'auto';
@@ -6311,7 +6320,8 @@ function fmtTime(ts) {
 function applyChatMemory(mem) {
   if (!mem) return;
   prSummaries = Array.isArray(mem.prs) ? mem.prs : [];
-  liveActivities = (Array.isArray(mem.items) ? mem.items : []).map((it) => ({ ...it, ts: fmtTime(it.ts) }));
+  // at: 줄이 생긴 때(숫자). 화면의 ts 는 "09:59:45" 같은 글이라, 지난번에 남은 진행 줄인지 가릴 때는 at 을 본다 (chatflow.js cutRunLineKind)
+  liveActivities = (Array.isArray(mem.items) ? mem.items : []).map((it) => ({ ...it, at: Date.parse(it.ts) || 1, ts: fmtTime(it.ts) }));
   chatHistory = liveActivities
     .filter((a) => a.kind === 'user' || a.kind === 'ai')
     .slice(-10)
@@ -6375,6 +6385,7 @@ function renderLivePanel() {
       </div>
     </details>`).join('');
   const pro = document.body.classList.contains('pro-mode');
+  const cutTitles = cutPlanTitles(); // 도중에 멈춘 계획에서 남은 칸 (그 칸의 진행 줄을 "끝났어요"라고 하지 않는다)
   const parts = liveActivities.map((a, idx) => {
     if (!pro && /^↻ 파일 변경 감지/.test(String(a.text || ''))) return null;
     const work = !['user', 'ai', 'err'].includes(a.kind) && !isCheckLine(a.text); // 점검 결과 줄은 작업 기록에 접지 않는다
@@ -6388,6 +6399,7 @@ function renderLivePanel() {
         <div><time>${esc(fmtTime(a.ts))}</time><b>🧭 고칠 계획</b></div>
         <div class="pl-ai-text">${answerHtml(a.text)}</div>
         <div class="pl-plan-state ${pState}">${esc(PLAN_STATE_TEXT[pState])}</div>
+        ${pState === 'cut' ? planCutHtml(pUid) : ''}
       </div>`;
       }
       // 배치 제안 카드: 이 배치로 만들기를 시작했거나 아래에 새 배치가 있으면 "만들기·다시 잡기" 단추를 치우고 상태만 (다 만든 뒤에도 눌려 앱을 통째로 다시 만들던 것)
@@ -6423,7 +6435,7 @@ function renderLivePanel() {
     if (a.kind === 'err' && typeof a.retry === 'function') return `<div class="pl-item err"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-retry="${idx}">${esc(a.retryLabel || '↻ 다시 하기')}</button></div>`;
     // 진행 줄(…하는 중): 일이 끝났거나 뒤에 다른 진행 줄이 왔으면 끝난 줄로 (시간 어림 "(1~3분)" 도 뺀다)
     if (a.kind === 'run' && (!liveBusy || liveActivities.slice(idx + 1).some((x) => x.kind === 'run'))) {
-      const doneText = `${String(a.text || '').replace(/\s*\((?:한 곳에 )?[0-9~]+분(?:쯤 걸려요)?\)\s*$/, '').replace(/\s*…\s*$/, '')}${/중$/.test(String(a.text || '').replace(/\s*\([^)]*\)\s*$/, '').replace(/\s*…\s*$/, '')) ? ' — 끝났어요' : ''}`;
+      const doneText = `${String(a.text || '').replace(/\s*\((?:한 곳에 )?[0-9~]+분(?:쯤 걸려요)?\)\s*$/, '').replace(/\s*…\s*$/, '')}${/중$/.test(String(a.text || '').replace(/\s*\([^)]*\)\s*$/, '').replace(/\s*…\s*$/, '')) ? RUN_LINE_END[liveBusy ? '' : cutRunLineKind(liveActivities, idx, PAGE_OPENED_AT, cutTitles)] : ''}`;
       return `<div class="pl-item run done"><time>${esc(fmtTime(a.ts))}</time>${esc(doneText)}</div>`;
     }
     return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)}</div>`;
@@ -6457,7 +6469,7 @@ function pushLiveActivity(kind, text, extra = {}) {
   if (kind === 'ai' || kind === 'err') $('#previewLivePanel')?.classList.remove('folded');
   const now = new Date();
   const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-  liveActivities.push({ kind, ts, text, ...extra });
+  liveActivities.push({ kind, ts, at: now.getTime(), text, ...extra });
   if (liveActivities.length > 50) liveActivities.shift();
   renderLivePanel();
   if (!extra.skipPersist) {
@@ -6658,6 +6670,7 @@ function startPlanRun(startText) {
   if (!pl || pl.ran) return;
   pl.ran = true;
   markPlan(pl.uid, 'running');
+  planRunStart(pl.uid, { request: pl.request || proj.request || '', steps: (pl.steps || []).filter((s) => s.enabled && s.valid).map((s) => ({ target: s.target, title: region(s.target)?.title || stepTarget(s), prompt: s.prompt })) });
   setLiveState('계획 실행 중…', true);
   pushLiveActivity('run', startText, { session: 'integrated' });
   // 규칙 메모는 "고치기 전 백업"을 남긴 뒤에 적는다: ↩ 되돌리기로 이 고치기를 취소하면 함께 적은 규칙도 없던 일이 되게
@@ -6759,13 +6772,14 @@ async function applyPlanRetheme(pl) {
   }
 }
 // ↻ 계획에서 못 고친 단계만 다시: 새 계획으로 세워 같은 길(실행 → 고친 뒤 점검)로 돌린다
-function retryPlanSteps(pl, failedSteps) {
-  if (proj.running) return toast('지금 다른 고치기가 진행 중이에요. 끝난 뒤 다시 눌러 주세요', true);
+// startText: 처음 줄 (도중에 멈춘 계획을 이어서 할 때는 "못 고친"이 아니라 "남은")
+function retryPlanSteps(pl, failedSteps, startText = '') {
+  if (proj.running) { toast('지금 다른 고치기가 진행 중이에요. 끝난 뒤 다시 눌러 주세요', true); return false; }
   // 지난번에 코드가 그대로였던 칸은 그 사실을 알려 주고 다시 시킨다 (같은 답이 또 오지 않게)
   const steps = failedSteps.map((f) => ({ ...f.s, enabled: true, valid: true, ...(f.same ? { prompt: `${f.s.prompt}\n\n[다시 하기] 지난번에 이 칸의 코드가 하나도 바뀌지 않았고, 사용자는 아직 화면에서 바뀐 것을 보지 못했습니다. 위 요청이 화면에 보이도록 코드를 실제로 고쳐 주세요.` } : {}) }));
   if (!steps.length) return toast('다시 할 단계가 없어요', true);
   proj.plan = { ...pl, uid: `${pl.uid || 'plan'}-r${Date.now().toString(36)}`, steps, newRegions: [], featureMoves: [], removeRegions: [], deleteRegions: [], layout: null, memo: null, appAbout: '', ran: false };
-  return startPlanRun(`↻ 못 고친 ${steps.length}가지를 다시 고치는 중…`);
+  return startPlanRun(startText || `↻ 못 고친 ${steps.length}가지를 다시 고치는 중…`);
 }
 
 // 🗺 고친 곳과 기능 지도로 이어진 곳만 다시 점검하고 결과를 대화 기록에 한 줄로 남긴다
@@ -7183,6 +7197,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
         }),
       ];
       if (pl.modulesTurnedOn?.length) lines.push(`🧩 계획이 쓰는 기능을 켰습니다: ${pl.modulesTurnedOn.join(', ')}`);
+      if (pl.sheetsLinked) lines.push(sheetsLinkedLine(pl.sheetsLinked));
       lines.push(...structural, ...blocked, ...planMemoLines(pl));
       if (!nWork) lines.push('(변경할 세부 단계가 비어 있습니다. 요청을 조금 더 구체적으로 적어 주세요.)');
       pushLiveActivity('ai', lines.join('\n'), {
@@ -7429,6 +7444,13 @@ async function boot() {
     countIssues: (r) => countVerifyIssues(r),
     regionTitle: (id) => region(id)?.title || id,
     busy: () => state.busy.size > 0 || state.verify.running || proj.running || proj.wfBusy,
+    // 도중에 멈춘 계획: 남은 칸만 새 계획으로 세워 같은 길(실행 → 고친 뒤 점검)로 이어서 고친다
+    resumePlan: ({ uid, request, steps }) => {
+      const left = steps.filter((s) => s.target === 'shared:css' || String(s.target).startsWith('module:') || region(s.target));
+      if (!left.length) { toast('남은 칸을 찾지 못했어요. 아래 입력창에 다시 적어 주세요', true); return false; }
+      return retryPlanSteps({ uid, request, summary: '' }, left.map((s) => ({ s })), `▶ 남은 ${left.length}곳을 이어서 고치는 중…`) !== false;
+    },
+    redraw: () => renderLivePanel(),
     building: () => proj.wfBusy || guideState().building,
     sheetOpen: () => guideState().open,
     buildState: () => (wfReady ? { wf: proj.wf, leafIds: allRegions().filter((r) => !isContainer(r)).map((r) => r.id), built: allRegions().filter((r) => hasCode(r.id)).map((r) => r.id) } : null),

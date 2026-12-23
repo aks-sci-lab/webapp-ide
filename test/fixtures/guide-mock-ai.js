@@ -49,7 +49,7 @@ export function startGuideMockAi({ jargonFirst = true, hook = null, cors = false
         ? { summary: '틀린 답', edits: [{ file: 'js', find: '이런 글은 코드에 없음', replace: 'x' }] }
         : { summary: '채팅 창 테두리를 초록색으로, 제목 줄에 표시를 붙였어요', edits: [
           { file: 'css', find: 'border: 1px solid #dfe3ea; border-radius: 14px;', replace: 'border: 3px solid #0f9d6b; border-radius: 14px;' },
-          { file: 'js', find: "const APP = (document.title || 'app').trim();", replace: "const APP = (document.title || 'app').trim(); // 이 프로젝트용으로 고침" },
+          { file: 'js', find: "const APP = String(window.__ideAppKey || document.title || 'app').trim();", replace: "const APP = String(window.__ideAppKey || document.title || 'app').trim(); // 이 프로젝트용으로 고침" },
         ] });
     } else if (/기획 도우미/.test(sys) && /눌러서 고르는/.test(sys)) {
       kind = 'guide';

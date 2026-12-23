@@ -7,7 +7,7 @@
 //  - ⋯ 더 보기의 카드, 🧩 기능 넣고 빼기의 카드 단추도 같은 시트를 연다 (카드 단추는 바로 켠다).
 import { $, api, esc, toast } from './ui-core.js';
 import { movable, recenter } from './float-win.js';
-import { dataLines, classRecordText } from './class-record.js';
+import { dataLines, classRecordText, boardLabel } from './class-record.js';
 
 let st = null; // 마지막으로 읽은 상태
 let busy = false;
@@ -18,7 +18,8 @@ let usesAi = false; // 💬 AI 채팅을 쓰는가 (학생 앱의 ⚙ AI 연결 
 let usesBoard = false; // 📋 칠판에 모으기를 쓰는가 (🔗 수업 코드 넣기)
 let lastKey = '';
 // 다시 그려도 사람이 펼친 곳·보던 칠판은 그대로 (5초마다 다시 그리면서 접히던 문제)
-const view = { chat: true, app: false, board: '', items: null, itemsKey: '', confirmOff: false, answers: new Set() };
+// board = 보고 있는 칠판 이름, boardApp = 그 결과를 낸 앱 이름('' 는 예전에 내보낸 앱)
+const view = { chat: true, app: false, board: '', boardApp: '', items: null, itemsKey: '', confirmOff: false, answers: new Set() };
 
 const hhmm = (t) => new Date(t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
 const isOpen = () => Boolean(root?.classList.contains('on'));
@@ -71,6 +72,7 @@ function tellInterrupted() {
   d.innerHTML = `<h3>⚠ 교실 모드가 꺼졌어요</h3>
     <p>제작기를 다시 켜면서 교실 모드도 꺼졌어요${it.startedAt ? ` (${hhmm(it.startedAt)}에 켰고, ${hhmm(it.until)}까지 켜 둘 예정이었어요)` : ''}. 지금은 학생 기기의 AI 질문·칠판 내기가 이 컴퓨터에 닿지 않아요.</p>
     <p><b>다시 켜면 수업 코드가 바뀌어요.</b> 학생·칠판 기기에서 새 코드를 다시 넣어야 해요 (📺 크게 보기로 칠판에 띄우면 편해요).</p>
+    <p class="muted small-note">꺼지기 전에 칠판에 모였던 결과는 이 컴퓨터에 남아 있지 않아요. 학생 기기에 적은 것은 그대로 있으니, 새 코드를 넣은 뒤 <b>한 번 더 내면</b> 다시 모여요.</p>
     <form method="dialog" class="class-actions"><button value="later" class="btn">그대로 두기</button><span class="spacer"></span><button value="start" class="btn primary">🧑‍🏫 다시 켜기</button></form>`;
   document.body.appendChild(d);
   d.addEventListener('close', async () => {
@@ -149,7 +151,17 @@ function codePlace() {
 const bridgeRow = () => (usesAi ? `<div class="class-bridge-row"><span class="muted small-note">💻 선생님 혼자 <b>이 컴퓨터에서</b> 여는 앱이면 교실 모드 없이 <b>연결 다리</b>로 이 컴퓨터의 구독 AI(Claude Code·Gemini 등)를 쓸 수 있어요.</span><button type="button" class="btn small" data-class-bridge>💻 연결 다리 열기</button></div>` : '');
 
 function statusKey() {
-  return JSON.stringify([st, busy, view.confirmOff, view.board, view.itemsKey]);
+  return JSON.stringify([st, busy, view.confirmOff, view.board, view.boardApp, view.itemsKey]);
+}
+
+// 낸 결과 묶음 단추: 앱이 여럿이면(교실 모드를 켠 채 다른 앱으로 수업) 앱 이름마다 한 줄, 칠판 이름은 읽는 말(결과·보고서)로
+function boardChips(boards) {
+  const apps = [...new Set(boards.map((b) => b.app || ''))];
+  const chip = (b) => `<button type="button" class="btn small ${view.board === b.name && view.boardApp === (b.app || '') ? 'primary' : ''}" data-class-board="${esc(b.name)}" data-class-app="${esc(b.app || '')}">${esc(boardLabel(b.name))} · ${b.count}개</button>`;
+  if (apps.length <= 1 && !apps[0]) return `<div class="class-board-chips">${boards.map(chip).join('')}</div>`;
+  // 보여 주는 이름은 지금 앱 제목(title), 묶는 기준은 제목을 바꿔도 그대로인 저장 이름(app)
+  const label = (a) => boards.find((b) => (b.app || '') === a && b.title)?.title || a || '예전에 내보낸 앱';
+  return apps.map((a) => `<div class="class-board-chips"><span class="class-board-app">${esc(label(a))}</span>${boards.filter((b) => (b.app || '') === a).map(chip).join('')}</div>`).join('');
 }
 
 function logItem(l, i, prefix) {
@@ -176,11 +188,12 @@ function draw() {
   const many = st.addresses.length > 1;
   if (!st.running) {
     box.innerHTML = `
-      ${st.interrupted ? `<p class="class-warn">⚠ 제작기를 다시 켜면서 교실 모드가 꺼졌어요. 다시 켜면 <b>새 수업 코드</b>가 나와요 — 학생·칠판 기기에서 새 코드를 다시 넣어 주세요.</p>` : ''}
+      ${st.interrupted ? `<p class="class-warn">⚠ 제작기를 다시 켜면서 교실 모드가 꺼졌어요. 다시 켜면 <b>새 수업 코드</b>가 나와요 — 학생·칠판 기기에서 새 코드를 다시 넣어 주세요. 꺼지기 전에 모였던 결과는 남아 있지 않아서, 학생이 한 번 더 내야 다시 모여요.</p>` : ''}
       <p class="class-lead">켜면 학생 기기의 <b>💬 AI 질문</b>을 이 컴퓨터가 대신 물어 답을 돌려주고, 모둠이 <b>📋 칠판에 낸 결과</b>를 모아 전자칠판 화면에 보여 줘요. AI 키·로그인은 이 컴퓨터 밖으로 나가지 않습니다.</p>
       ${!st.aiReady ? '<p class="class-warn">먼저 AI 를 연결해 주세요. 연결이 없으면 학생 질문에 답하지 못합니다. <button type="button" class="btn small" data-class-settings>⚙ AI 연결하러 가기</button></p>' : ''}
       ${none ? '<p class="class-warn">이 컴퓨터가 교실 Wi-Fi(또는 랜)에 연결되어 있지 않습니다. 연결한 뒤 다시 열어 주세요.</p>' : ''}
-      ${many ? `<label class="class-addr">교실 Wi-Fi 주소 고르기 <select data-class-address>${st.addresses.map((a) => `<option value="${esc(a.address)}">${esc(a.address)} (${esc(a.name)})</option>`).join('')}</select></label>` : ''}
+      ${many ? `<label class="class-addr">교실 Wi-Fi 주소 고르기 <select data-class-address>${st.addresses.map((a) => `<option value="${esc(a.address)}">${esc(a.address)} (${esc(a.name)})</option>`).join('')}</select></label>
+      <p class="muted small-note">이 컴퓨터에 연결이 여러 개(무선·유선 등) 있어요. 학생 기기와 <b>같은 공유기(Wi-Fi)</b>에 물린 쪽을 고르세요. 모르겠으면 첫 번째로 켜 보고, 학생 기기가 연결되지 않으면 끈 뒤 다른 것으로 다시 켜면 됩니다.</p>` : ''}
       <button type="button" class="btn primary class-big-btn" data-class="start" ${busy || none ? 'disabled' : ''}>${busy ? '켜는 중…' : '🧑‍🏫 교실 모드 켜기'}</button>
       <p class="muted small-note">켜면 <b>수업 코드</b>가 나옵니다. 3시간 뒤 저절로 꺼지고, 다시 켜면 코드가 바뀝니다 (제작기를 껐다 켜도 꺼지고 코드가 바뀌어요). 처음 켤 때 컴퓨터가 "네트워크 접근을 허용할까요?" 하고 물으면 <b>허용</b>을 눌러 주세요.</p>
       ${bridgeRow()}`;
@@ -195,10 +208,10 @@ function draw() {
     <div class="class-code-row"><code class="class-code">${esc(st.code)}</code>
       <button type="button" class="btn small" data-class-big>📺 크게 보기</button>
       <button type="button" class="btn small" data-class-copy>복사</button></div>
-    <p class="muted small-note">학생 앱의 ${codePlace()}에 이 코드를 한 번만 넣으면 ${usesAi && usesBoard ? 'AI 질문과 칠판 내기가 함께 ' : ''}연결돼요. 학생 기기와 이 컴퓨터가 같은 교실 Wi-Fi 여야 해요. 앱은 받은 파일을 그대로 열면 됩니다 (https 주소로 올린 앱에서는 교실 모드가 안 돼요). <b>${hhmm(st.until)}</b>에 저절로 꺼지고, 제작기를 껐다 켜도 꺼져 코드가 바뀝니다.</p>
+    <p class="muted small-note">학생 앱의 ${codePlace()}에 이 코드를 한 번만 넣으면 ${usesAi && usesBoard ? 'AI 질문과 칠판 내기가 함께 ' : ''}연결돼요. 학생 기기와 이 컴퓨터가 같은 교실 Wi-Fi 여야 해요. 앱은 받은 파일을 그대로 열면 됩니다. 인터넷 주소(https)로 올린 앱은 브라우저가 "주변 기기(로컬 네트워크)에 연결해도 될까요?" 하고 물을 때 <b>허용</b>을 눌러야 하고, 묻지 않는 기기(아이폰·아이패드 등)에서는 막히니 파일로 열어 주세요. <b>${hhmm(st.until)}</b>에 저절로 꺼지고, 제작기를 껐다 켜도 꺼져 코드가 바뀝니다 (수업마다 새 코드를 넣어야 해요).</p>
     <div class="class-stats">
       <span>📱 연결된 기기 <b>${s.devices || 0}</b>대</span>
-      <span>📺 칠판 화면 <b>${s.boardScreens || 0}</b>대 보는 중</span>
+      <span title="모인 결과를 지금 보여 주고 있는 화면 수 (전자칠판과, 모둠 비교 칸이 있는 학생 기기)">📺 모인 결과를 보는 화면 <b>${s.boardScreens || 0}</b>대</span>
       <span>💬 학생 질문 <b>${s.chat || 0}</b>번</span>
       ${s.app ? `<span>🧮 앱 평가 요청 <b>${s.app}</b>번</span>` : ''}
       <span>📋 낸 결과 <b>${s.results || 0}</b>개</span>
@@ -211,7 +224,7 @@ function draw() {
     ${appAsk.length ? `<details class="class-sec" data-sec="app" ${view.app ? 'open' : ''}><summary>🧮 앱이 보낸 평가·디펜스 요청 (${appAsk.length}개) — 학생이 친 질문이 아니에요</summary>
       <ul class="class-log">${appAsk.map((l, i) => logItem(l, i, 'a')).join('')}</ul></details>` : ''}
     <div class="class-sec class-boards"><b>📋 칠판에 낸 결과</b>
-      ${boards.length ? `<div class="class-board-chips">${boards.map((b) => `<button type="button" class="btn small ${view.board === b.name ? 'primary' : ''}" data-class-board="${esc(b.name)}">${esc(b.name)} · ${b.count}개</button>`).join('')}</div>` : '<p class="muted small-note">아직 낸 결과가 없어요. 모둠이 앱에서 "칠판에 내기"·"보고서 내기"를 누르면 여기와 칠판 화면에 모여요.</p>'}
+      ${boards.length ? boardChips(boards) : '<p class="muted small-note">아직 낸 결과가 없어요. 모둠이 앱에서 "칠판에 내기"·"보고서 내기"를 누르면 여기와 칠판 화면에 모여요.</p>'}
       ${view.board && view.items ? `<ul class="class-items">${view.items.length ? view.items.map((it) => `<li><div class="class-li-head"><span class="muted">${hhmm(it.at)}</span> <b>${esc(it.who || '이름 없음')}</b></div><pre class="class-data">${esc(dataLines(it.data).join('\n'))}</pre></li>`).join('') : '<li class="muted">비어 있어요.</li>'}</ul>` : ''}
     </div>
     ${view.confirmOff ? `<div class="class-confirm"><p><b>교실 모드를 끌까요?</b><br>${offNote ? `끄면 학생 질문 기록 ${s.asked || 0}개와 칠판에 낸 결과 ${s.results || 0}개가 이 컴퓨터에서 지워져요. 채점에 쓰려면 먼저 파일로 받아 두세요.` : '학생 기기의 AI 질문과 칠판 내기가 멈춰요.'}</p>
@@ -227,7 +240,7 @@ const tick = () => {
   // 시트가 열려 있으면 5초, 닫혀 있으면 위쪽 단추만 20초마다
   poll = setTimeout(async () => {
     try {
-      st = await api('GET', `/api/class-relay${view.board && isOpen() ? `?board=${encodeURIComponent(view.board)}` : ''}`);
+      st = await api('GET', `/api/class-relay${view.board && isOpen() ? `?board=${encodeURIComponent(view.board)}&app=${encodeURIComponent(view.boardApp)}` : ''}`);
       if (view.board && st.items) { const k = JSON.stringify(st.items); if (k !== view.itemsKey) { view.items = st.items; view.itemsKey = k; } }
       paintChip();
       if (isOpen()) draw();
@@ -241,16 +254,16 @@ async function call(body) {
   try {
     st = await api('POST', '/api/class-relay', body);
     if (body.action === 'start' && st.running) toast(`교실 모드를 켰어요. 수업 코드 ${st.code}`);
-    if (body.action === 'stop') { view.board = ''; view.items = null; view.itemsKey = ''; view.answers.clear(); }
+    if (body.action === 'stop') { view.board = ''; view.boardApp = ''; view.items = null; view.itemsKey = ''; view.answers.clear(); }
   } catch (e) { toast(e.message, true); }
   finally { busy = false; view.confirmOff = false; lastKey = ''; draw(); paintChip(); tick(); }
 }
 
-async function showBoard(name) {
-  if (view.board === name) { view.board = ''; view.items = null; view.itemsKey = ''; lastKey = ''; draw(); return; }
-  view.board = name; view.items = null; view.itemsKey = '';
+async function showBoard(name, app = '') {
+  if (view.board === name && view.boardApp === app) { view.board = ''; view.boardApp = ''; view.items = null; view.itemsKey = ''; lastKey = ''; draw(); return; }
+  view.board = name; view.boardApp = app; view.items = null; view.itemsKey = '';
   try {
-    const r = await api('GET', `/api/class-relay?board=${encodeURIComponent(name)}`);
+    const r = await api('GET', `/api/class-relay?board=${encodeURIComponent(name)}&app=${encodeURIComponent(app)}`);
     st = r; view.items = r.items || []; view.itemsKey = JSON.stringify(view.items);
   } catch (e) { toast(e.message, true); view.board = ''; }
   lastKey = ''; draw();
@@ -282,7 +295,7 @@ async function onClick(ev) {
   }
   if (t.closest('[data-class-settings]')) { closeSheet(); $('#btnSettings')?.click(); return; }
   const bd = t.closest('[data-class-board]');
-  if (bd) return showBoard(bd.dataset.classBoard);
+  if (bd) return showBoard(bd.dataset.classBoard, bd.dataset.classApp || '');
   if (t.closest('[data-class-save]')) { try { await saveRecord(); } catch (e) { toast(e.message, true); } return; }
   const off = t.closest('[data-class-off]');
   if (off) {

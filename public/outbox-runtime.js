@@ -12,7 +12,9 @@ export const OUTBOX_RUNTIME = String.raw`/* 📮 보낼 것 대기함 */
 (() => {
   const A = window.__ideApp;
   if (!A || A.outbox) return;
-  const APP = (document.title || 'app').trim();
+  // 저장 이름: 제작기가 넣어 준 이름(window.__ideAppKey — 앱 제목을 바꿔도 보관한 것이 그대로 남게)을 먼저, 없으면 제목. 파일 이름에는 지금 제목
+  const APP = String(window.__ideAppKey || document.title || 'app').trim();
+  const TITLE = String(document.title || APP).trim();
   const KEY = '__ideOutbox:' + APP;
   const ls = (() => { try { const s = window.localStorage; s.getItem(KEY); return s; } catch (e) { return null; } })();
   let mem = [];
@@ -75,6 +77,8 @@ export const OUTBOX_RUNTIME = String.raw`/* 📮 보낼 것 대기함 */
         if (!force && (it.state === 'stuck' || it.nextAt > now)) { blocked.add(it.kind); continue; }
         if (!load().some((x) => x.id === it.id)) continue; // 그사이 다른 창이 보냈거나 사람이 뺌
         let result;
+        // 다시 보내기 시작·실패를 알린다 (화면이 "보관했어요"만 계속 보여 주지 않게: 보내는 중 → 보냄 / 못 보냄)
+        A.emit('outbox:sending', { id: it.id, kind: it.kind, label: it.label });
         try {
           result = await h.send(it.payload, { id: it.id, late: true });
         } catch (e) {
@@ -88,6 +92,7 @@ export const OUTBOX_RUNTIME = String.raw`/* 📮 보낼 것 대기함 */
             cur.nextAt = Date.now() + BACKOFF[Math.min(cur.tries - 1, BACKOFF.length - 1)] * 1000;
             save(list);
           }
+          A.emit('outbox:failed', { id: it.id, kind: it.kind, label: it.label, error: plain(e), state: net ? 'wait' : 'stuck' });
           blocked.add(it.kind);
           continue;
         }
@@ -164,9 +169,9 @@ export const OUTBOX_RUNTIME = String.raw`/* 📮 보낼 것 대기함 */
       const items = load().filter((x) => !id || x.id === id).map(({ kind, label, payload, at }) => ({ kind, label, payload, savedAt: new Date(at).toISOString() }));
       const d = new Date();
       const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
-      const name = APP.replace(/[\\/:*?"<>|]+/g, ' ').trim() + '-못보낸것-' + stamp + '.json';
+      const name = TITLE.replace(/[\\/:*?"<>|]+/g, ' ').trim() + '-못보낸것-' + stamp + '.json';
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify({ kind: 'webapp-outbox', app: APP, items }, null, 2)], { type: 'application/json' }));
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ kind: 'webapp-outbox', app: TITLE, items }, null, 2)], { type: 'application/json' }));
       a.download = name;
       document.body.appendChild(a); a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -302,4 +307,4 @@ export const OUTBOX_RUNTIME = String.raw`/* 📮 보낼 것 대기함 */
 })();`;
 
 // 영역을 만드는 AI 에게 줄 사용법 (늘 들어 있는 기능이므로 런타임 약속에 함께 붙인다)
-export const OUTBOX_GUIDE = `- 📮 바깥으로 보내기(연결이 끊겨도 잃지 않게): 교실 Wi-Fi 는 자주 끊깁니다. 결과 내기·제출·다른 서버로 보내기처럼 바깥으로 보내는 것은 fetch 를 바로 부르지 말고 app.outbox 로: 시작할 때 app.outbox.register('영역ID:종류', { label: '📤 결과 내기', send: async (내용) => { const r = await fetch(…); if (!r.ok) throw new Error('…'); return 결과; }, done: (결과, 내용) => { 보낸 뒤 할 일 } }) 한 번, 보낼 때 const r = await app.outbox.send('영역ID:종류', 내용, { label: '1모둠 결과' }). 연결이 끊겨 실패하면 이 기기에 보관하고 연결이 돌아오면 저절로 차례대로 다시 보냅니다(r.queued 가 true — "연결되면 저절로 보내요"라고만 알리고 오류로 다루지 마세요). done 은 바로 보냈을 때도, 나중에 다시 보냈을 때도 불리니 보낸 뒤 할 일은 done 한 곳에. 못 보낸 것 알림·다시 보내기·파일로 저장 화면은 런타임이 이미 띄우므로 따로 만들지 마세요. 💬 app.ai 채팅과 🟩 app.sheets.append 는 이미 이렇게 합니다. 보낼 내용과 학생이 쓴 글·측정값은 보내기 전에 먼저 app.store/app.persist 로 이 기기에 저장해 두세요.`;
+export const OUTBOX_GUIDE = `- 📮 바깥으로 보내기(연결이 끊겨도 잃지 않게): 교실 Wi-Fi 는 자주 끊깁니다. 결과 내기·제출·다른 서버로 보내기처럼 바깥으로 보내는 것은 fetch 를 바로 부르지 말고 app.outbox 로: 시작할 때 app.outbox.register('영역ID:종류', { label: '📤 결과 내기', send: async (내용) => { const r = await fetch(…); if (!r.ok) throw new Error('…'); return 결과; }, done: (결과, 내용) => { 보낸 뒤 할 일 } }) 한 번, 보낼 때 const r = await app.outbox.send('영역ID:종류', 내용, { label: '1모둠 결과' }). 연결이 끊겨 실패하면 이 기기에 보관하고 연결이 돌아오면 저절로 차례대로 다시 보냅니다(r.queued 가 true — "연결되면 저절로 보내요"라고만 알리고 오류로 다루지 마세요). done 은 바로 보냈을 때도, 나중에 다시 보냈을 때도 불리니 보낸 뒤 할 일(화면의 "⏳ 연결되면 보내요" 글을 "보냈어요"로 바꾸기 포함)은 done 한 곳에 — 보관 글을 화면에 남겼다면 done 에서 꼭 지우고, 새로 고친 뒤에는 app.outbox.count('영역ID:종류') 가 0 이면 보관 글을 되살리지 마세요. 못 보낸 것 알림·다시 보내기·파일로 저장 화면은 런타임이 이미 띄우므로 따로 만들지 마세요. 💬 app.ai 채팅과 🟩 app.sheets.append 는 이미 이렇게 합니다. 보낼 내용과 학생이 쓴 글·측정값은 보내기 전에 먼저 app.store/app.persist 로 이 기기에 저장해 두세요.`;

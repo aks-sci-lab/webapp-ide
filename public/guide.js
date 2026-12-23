@@ -238,7 +238,7 @@ export const KIND_QUESTIONS = {
       { id: 'sound', label: '마이크로 소리', icon: '🎤', desc: '크기 dB·높이 Hz', feature: '마이크로 소리 크기(dB)와 높이(진동수 Hz) 재기(마이크 없으면 연습용 소리)', screen: 'measure', skills: ['micSound'] },
       { id: 'light', label: '빛 세기', icon: '💡', desc: '빛 센서·카메라', feature: '휴대폰으로 빛의 세기 재기(빛 센서가 없으면 카메라 밝기로 어림, 연습용 값)', screen: 'measure', skills: ['lightMeter'] },
       { id: 'repeat', label: '여러 번 재서 평균', icon: '🔁', feature: '같은 조건을 여러 번 재서 평균 (몇 번인지는 실험 틀을 따름)', screen: 'measure', skills: ['labGraph'] },
-      { id: 'timer', label: '시간 재며 측정', icon: '⏱', feature: '측정용 초시계·타이머(정해진 시간마다 값 적기 알림)', screen: 'measure', skills: ['timer'] },
+      { id: 'timer', label: '시간 재며 측정', icon: '⏱', feature: '측정용 초시계·타이머(이 실험에 맞게: 걸린 시간 재기, 또는 정해진 시간마다 값 적기 알림)', screen: 'measure', skills: ['timer'] },
       { id: 'photo', label: '사진·관찰 메모', icon: '📷', feature: '관찰 사진 한 장과 짧은 메모 붙이기(작게 줄여 저장)', screen: 'measure' },
     ], ['type', 'repeat']),
     Q('graph', '결과는 어떻게 분석할까요?', 'many', [

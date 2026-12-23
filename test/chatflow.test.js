@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   buildStageIndex, buildStageList, interruptedBuild, isConnectionError, appHasOwnTabs,
-  planAskReason, planWorkCount, planWhyLine, planUidOf, planCardState, PLAN_STATE_TEXT, checkLine, isCheckLine, mergeFocus,
+  planAskReason, planWorkCount, planWhyLine, planUidOf, planCardState, PLAN_STATE_TEXT, checkLine, isCheckLine, mergeFocus, planCutInfo, isCutRunLine, cutRunLineKind, RUN_LINE_END,
   BUILD_START_MARK, layoutCardState, LAYOUT_CARD_TEXT, oldOption, isLayoutOption,
 } from '../public/chatflow.js';
 import { modeMismatch } from '../public/smart-router.js';
@@ -109,11 +109,75 @@ test('계획 카드: 왜 묻는지 · 지우는 계획은 묻지 않고 실행�
   assert.equal(st({ current: { uid: 'p1', ran: true }, done: { p1: 'running' } }), 'running');
   assert.equal(st({ current: { uid: 'p1', ran: true }, done: { p1: 'ran' } }), 'ran');
   assert.equal(st({ current: null, done: { p1: 'ran' } }), 'ran', '다시 연 뒤에도 실행한 계획');
-  assert.equal(st({ current: null, done: { p1: 'running' } }), 'ran', '실행 중에 창을 닫았다 열어도 다시 누르게 하지 않는다');
+  // 실행 중에 창·제작기가 닫혔다 열리면: 처음부터 다시 누르게 하지는 않지만, "✓ 실행했어요"라고도 하지 않는다 (일부만 고쳐졌을 수 있음)
+  assert.equal(st({ current: null, done: { p1: 'running' } }), 'cut');
+  assert.equal(st({ current: { uid: 'p2' }, done: { p1: 'running' } }), 'cut');
+  assert.equal(st({ current: null, done: { p1: 'left' } }), 'left');
+  assert.equal(st({ current: null, done: { p1: 'resumed' } }), 'resumed');
+  assert.doesNotMatch(PLAN_STATE_TEXT.cut, /실행했어요/);
+  for (const k of ['cut', 'left', 'resumed']) assert.ok(PLAN_STATE_TEXT[k]);
   assert.equal(st({ current: null, done: { p1: 'cancelled' } }), 'cancelled');
   assert.equal(st({ current: null }), 'old', '다시 연 뒤 사라진 계획');
   assert.equal(planCardState({ uid: 'p1', latestUid: 'p9', current: { uid: 'p9' } }), 'old', '아래에 새 계획이 있음');
   for (const k of ['running', 'ran', 'cancelled', 'old']) assert.ok(PLAN_STATE_TEXT[k]);
+});
+
+test('도중에 멈춘 계획: 무엇이 됐고 무엇이 남았는지 · 지난 진행 줄을 "끝났어요"라고 하지 않기', () => {
+  const run = { steps: [{ target: 'prep', title: '실험 준비', prompt: 'a' }, { target: 'graph', title: '그래프', prompt: 'b' }, { target: 'report', title: '보고서', prompt: 'c' }], done: { prep: 'ok' } };
+  const info = planCutInfo(run);
+  assert.equal(info.total, 3);
+  assert.deepEqual(info.left.map((s) => s.target), ['graph', 'report']);
+  assert.match(info.text, /3곳 가운데 1곳\("실험 준비"\)만 고쳤어요\. 남은 곳: "그래프", "보고서"\./);
+  assert.match(planCutInfo({ steps: run.steps, done: {} }).text, /아직 한 곳도 고치지 못했어요/);
+  assert.match(planCutInfo({ steps: run.steps, done: { prep: 'ok', graph: 'fail', report: 'ok' } }).text, /못 고친 곳: "그래프"/);
+  assert.equal(planCutInfo(null), null);
+  assert.equal(planCutInfo({ steps: [] }), null);
+
+  // 함께 시작한 세 칸의 진행 줄 뒤에 한 칸의 결과 줄만 온 채 제작기가 꺼졌다 (2026-12-23 수업 현장 검증에서 본 모습)
+  const before = 1000;
+  const list = [
+    { kind: 'run', ts: before, text: '⚡ 계획대로 3가지를 고치는 중…' },
+    { kind: 'run', ts: before, text: '🔧 1/3 "실험 준비" 고치는 중… (한 곳에 1~3분쯤 걸려요)' },
+    { kind: 'run', ts: before, text: '🔧 2/3 "그래프" 고치는 중… (한 곳에 1~3분쯤 걸려요)' },
+    { kind: 'run', ts: before, text: '🔧 3/3 "보고서" 고치는 중… (한 곳에 1~3분쯤 걸려요)' },
+    { kind: 'ok', ts: before, text: '✓ "실험 준비" 칸을 고쳤어요' },
+  ];
+  const cut = ['그래프', '보고서'];
+  assert.equal(isCutRunLine(list, 1, 2000, cut), false, '끝난 칸의 줄은 끝난 줄');
+  assert.equal(isCutRunLine(list, 2, 2000, cut), true);
+  assert.equal(isCutRunLine(list, 3, 2000, cut), true);
+  assert.equal(isCutRunLine(list, 3, 500, cut), false, '이 창에서 생긴 줄은 건드리지 않는다');
+  // 이 기기에 적어 둔 것이 없는 예전 기록(다른 기기·예전 판에서 멈춘 계획)도: 그 칸의 결과 줄이 뒤에 없으면 끝난 것이 아니다
+  assert.equal(isCutRunLine(list, 1, 2000), false);
+  assert.equal(isCutRunLine(list, 2, 2000), true);
+  assert.equal(isCutRunLine(list, 3, 2000), true);
+  // 남은 곳을 이어서 고친 뒤에는(그 칸의 결과 줄이 뒤에 생김) 끝난 줄이 된다
+  const resumed = [...list, { kind: 'run', ts: 3000, text: '🔧 1/2 "그래프" 고치는 중…' }, { kind: 'ok', ts: 3000, text: '✓ "그래프" 칸을 고쳤어요' }, { kind: 'err', ts: 3000, text: '✗ "보고서" 칸을 못 고쳤어요: 시간 초과' }];
+  assert.equal(isCutRunLine(resumed, 2, 4000), false);
+  assert.equal(isCutRunLine(resumed, 3, 4000), false, '못 고쳤다는 결과 줄이 있으면 그 줄이 말해 준다');
+
+  // 진짜 대화 기록의 모양 그대로 (수업 현장 검증에서 제작기가 꺼진 그 기록): 화면의 ts 는 "09:59:49" 같은 글이고 때는 at 에 있다.
+  // 두 칸씩 함께 고치다가 2/3 만 끝나고 3/3 을 시작한 뒤 꺼졌다 → 1/3 과 3/3 은 끝난 것이 아니다
+  const at = Date.parse('2026-12-23T00:59:49.000Z');
+  const real = [
+    { kind: 'run', ts: '09:59:49', at, text: '⚡ 계획대로 3가지를 고치는 중…' },
+    { kind: 'run', ts: '09:59:49', at, text: '🔧 1/3 "결과 계산" 고치는 중… (한 곳에 1~3분쯤 걸려요)' },
+    { kind: 'run', ts: '09:59:49', at, text: '🔧 2/3 "칠판 연결·결과 내기" 고치는 중… (한 곳에 1~3분쯤 걸려요)' },
+    { kind: 'handoff', ts: '10:02:16', at: at + 147000, text: "[세션 전달 완료 · prep-board] '📋 칠판에 결과 내기' 를 누르면 이제 '결과 계산' 칸(graph-result)" },
+    { kind: 'ok', ts: '10:02:54', at: at + 185000, text: '✓ "칠판 연결·결과 내기" 칸을 고쳤어요' },
+    { kind: 'run', ts: '10:02:54', at: at + 185000, text: '🔧 3/3 "보고서 인쇄·내기" 고치는 중… (한 곳에 1~3분쯤 걸려요)' },
+  ];
+  const opened = at + 3600000;
+  assert.deepEqual([1, 2, 5].map((i) => cutRunLineKind(real, i, opened)), ['lost', '', 'lost']);
+  assert.deepEqual([1, 2, 5].map((i) => cutRunLineKind(real, i, opened, ['결과 계산', '보고서 인쇄·내기'])), ['cut', '', 'cut'], '이 기기에 적어 둔 기록이 있으면 분명히 말한다');
+  assert.deepEqual([1, 2, 5].map((i) => cutRunLineKind(real, i, at - 1000)), ['', '', ''], '이 창에서 생긴 줄');
+  assert.equal(cutRunLineKind([{ kind: 'run', ts: '09:59:49', text: '🔧 1/3 "결과 계산" 고치는 중…' }], 0, opened), '', '때를 모르는 줄은 건드리지 않는다');
+  assert.match(RUN_LINE_END.cut, /도중에 멈췄어요/);
+  assert.match(RUN_LINE_END.lost, /도중에 멈춘 것 같아요/);
+  assert.equal(RUN_LINE_END[''], ' — 끝났어요');
+  // 뒤에 결과 줄이 하나도 없이 맨 끝에 남은 진행 줄도 끝난 것이 아니다
+  assert.equal(isCutRunLine([{ kind: 'run', ts: before, text: '✨ 표 고치는 중…' }], 0, 2000), true);
+  assert.equal(isCutRunLine([{ kind: 'run', ts: before, text: '✨ 표 고치는 중…' }, { kind: 'ok', ts: before, text: '✓' }], 0, 2000), false);
 });
 
 test('지난 선택 단추: 만들기를 시작한 배치 카드·새 배치가 나온 옛 카드는 누를 수 없고, 대화가 이어진 답의 선택지는 지난 선택지', () => {
