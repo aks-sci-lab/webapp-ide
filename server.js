@@ -443,19 +443,41 @@ function keepSheetLinks(spec, stored) {
   }
   return spec;
 }
+// 길잡이에서 고르던 것(draft)이 남아 있을 수 있는 앱 (폴더 → 표시). 칸 코드가 바뀌면 — 요청서를 손보다 말고 대화·이어 만들기로 앱이 먼저 나아간 것 —
+// draft 를 지워, 그 뒤로는 요청서가 다시 앱을 따라가게 한다 (지우지 않으면 "손보는 중"으로 남아 영영 맞추지 않음)
+const guideDraftRoots = new Set();
+async function dropGuideDraft(p) {
+  if (!p?.root || !guideDraftRoots.has(p.root)) return;
+  guideDraftRoots.delete(p.root);
+  const file = path.join(p.root, '.sessions', 'guide.json');
+  try {
+    const cur = JSON.parse(await fs.readFile(file, 'utf8'));
+    if (!cur?.draft) return;
+    const { draft: _draft, ...rest } = cur;
+    await fs.writeFile(file, JSON.stringify(rest, null, 2), 'utf8');
+    logger.event('guide-draft-dropped', { project: path.basename(p.root), step: _draft.step });
+    scheduleSheetSync(p);
+  } catch {}
+}
+// 배치를 통째로 새로 반영할 때: 요청서 화면이 옛 배치 화면과 맺어 둔 짝을 버리고(새 화면과는 제목으로 다시 맺음),
+// 길잡이에서 고르던 것(draft)도 지운다 — 이제부터는 요청서가 앱을 따라간다.
+// (draft 는 요청서를 적용할 때가 아니라 여기서 지운다: 화면 설계에서 멈추면 새로 고쳐도 요청서 단계로 돌아오고, 그동안 손보던 요청서를 옛 앱에 맞추지 않게)
 async function unlinkSheetScreens() {
   const cur = await readGuide();
-  if (!cur.spec?.screens?.some((sc) => sc.layoutId)) return;
-  await writeProjectJson(GUIDE_FILE, { ...cur, spec: { ...cur.spec, screens: cur.spec.screens.map(({ layoutId, ...sc }) => sc) } });
+  const linked = Boolean(cur.spec?.screens?.some((sc) => sc.layoutId));
+  if (!linked && !cur.draft) return;
+  const { draft: _draft, ...rest } = cur;
+  await writeProjectJson(GUIDE_FILE, { ...rest, ...(linked ? { spec: { ...cur.spec, screens: cur.spec.screens.map(({ layoutId, ...sc }) => sc) } } : {}) });
 }
 async function syncSheetScreens(p) {
   const file = path.join(p.root, '.sessions', 'guide.json');
   let cur = null;
   try { cur = JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; }
   if (!cur?.spec?.screens?.length) return null;
-  // 길잡이에서 요청서를 손보는 중이면(만들기를 시작하면 지워지는 draft 가 요청서 단계) 맞추지 않는다:
-  // 지금은 요청서가 앱보다 앞서 있고, 곧 요청서대로 다시 만든다 (맞추면 방금 고친 화면 이름·지운 화면이 앱 것으로 되돌아감)
-  if (cur.draft?.step === 'spec') return null;
+  // 길잡이에서 요청서를 손보는 중이면 맞추지 않는다 — 고르던 것(draft)이 요청서 단계이거나, 디자인·넣을 기능으로 한 걸음 돌아가 있어도
+  // 그 요청서를 그대로 다시 볼 때(specFresh). 지금은 요청서가 앱보다 앞서 있고, 곧 요청서대로 다시 만든다
+  // (맞추면 방금 고친 화면 이름·더한 화면이 앱 것으로 되돌아감). draft 는 새 배치를 반영하거나 칸 코드가 바뀌면 지워진다
+  if (cur.draft && (cur.draft.step === 'spec' || cur.draft.specFresh)) return null;
   const layout = await p.getLayout();
   const r = syncSpecScreens(cur.spec, liveScreensOf(layout));
   if (!r) return null;
@@ -486,7 +508,9 @@ async function openProject(name, layout) {
     logger.event('change', { project: name, ...e });
     if (AGENTS_SYNC_KINDS.has(e.kind)) scheduleAgentsSync(p);
     if (e.kind === 'layout' || e.kind === 'layout-undo') scheduleSheetSync(p);
+    if (e.kind === 'region-file' && e.file !== FILES.prompt) dropGuideDraft(p);
   };
+  guideDraftRoots.add(p.root); // 남아 있는지는 칸 코드가 처음 바뀔 때 파일을 보고 안다
   // 예전 판에서 만든 앱: 대화로 화면을 더하거나 기기를 바꿨는데 요청서가 옛 화면 목록 그대로일 수 있다 → 열 때 한 번 맞춘다 (같으면 아무것도 안 씀)
   scheduleSheetSync(p);
   project = p;
@@ -1291,7 +1315,7 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
     delete nextLayout.devices;
   }
 
-  // 배치가 통째로 새로 바뀐다: 요청서 화면이 옛 배치 화면과 맺어 둔 짝은 버리고, 새 화면과는 제목으로 다시 맺는다 (syncSheetScreens)
+  // 배치가 통째로 새로 바뀐다: 요청서 화면이 옛 배치 화면과 맺어 둔 짝과 길잡이에서 고르던 것은 버리고, 새 화면과는 제목으로 다시 맺는다 (syncSheetScreens)
   await unlinkSheetScreens();
   await project.saveLayout(nextLayout);
   for (const r of activeRegions) {
@@ -3449,7 +3473,7 @@ app.put('/api/guide', wrap(async (req, res) => {
   const next = { ...cur };
   // draft 만 보낼 때(아직 요청서가 없는 단계)는 요청서를 건드리지 않는다. 예전처럼 아무것도 없이 부르면 빈 요청서를 저장
   if (b.spec || !('draft' in b)) next.spec = keepSheetLinks(normalizeSpec(b.spec), cur.spec);
-  if ('draft' in b) { const d = normalizeGuideDraft(b.draft); if (d) next.draft = d; else delete next.draft; }
+  if ('draft' in b) { const d = normalizeGuideDraft(b.draft); if (d) { next.draft = d; guideDraftRoots.add(project.root); } else delete next.draft; }
   await writeProjectJson(GUIDE_FILE, { ...next, updatedAt: new Date().toISOString() });
   // 이미 만든 앱이면 저장한 요청서의 화면 목록을 지금 앱에 다시 맞춘다 (화면 쪽이 들고 있던 옛 요청서로 덮어쓴 경우).
   // 길잡이에서 요청서를 손보는 중(draft 가 요청서 단계)에는 맞추지 않는다 — syncSheetScreens
@@ -3485,10 +3509,8 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
     // 처음 쓰는 사람: AI 대화도 쉬운 말로 (하네스 설정을 따로 저장한 적이 없을 때만)
     if (!(await readProjectJson(HARNESS_FILE, null))) await writeProjectJson(HARNESS_FILE, normalizeHarness({ tone: 'easy' }));
   }
-  // 만들기를 시작하면 길잡이에서 고르던 것(draft)은 지운다: 이제부터는 요청서가 앱을 따라간다 (syncSheetScreens).
-  // 멈춘 뒤 요청서로 돌아가 다시 손보면 화면이 draft 를 다시 저장한다
-  const { draft: _draft, ...kept } = cur;
-  await writeProjectJson(GUIDE_FILE, { ...(designOnly ? cur : kept), spec: keepSheetLinks(spec, cur.spec), ...(designOnly ? {} : { startedAt: new Date().toISOString() }), updatedAt: new Date().toISOString() });
+  // 길잡이에서 고르던 것(draft)은 그대로 둔다 — 새 배치를 반영할 때(apply-layout 의 unlinkSheetScreens) 지운다
+  await writeProjectJson(GUIDE_FILE, { ...cur, spec: keepSheetLinks(spec, cur.spec), ...(designOnly ? {} : { startedAt: new Date().toISOString() }), updatedAt: new Date().toISOString() });
   logger.event('guide-apply', { designOnly, kind: spec.kind, screens: spec.screens.length, items: spec.screens.reduce((n, s) => n + s.items.length, 0), skills, design: spec.design });
   res.json({ spec, workload, decisions, skillsAdded: skills || [] });
 }));

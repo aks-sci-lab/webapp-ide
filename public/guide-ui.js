@@ -673,7 +673,15 @@ async function findMissing() {
   if (G.step === 'spec') render();
 }
 
-const saveSpec = () => api('PUT', '/api/guide', { spec: G.spec }).catch(() => {});
+// 요청서 단계에서는 "요청서를 손보는 중"이라는 것(draft)도 한 번에 보낸다 — 서버가 손보는 중인 요청서를 앱 화면에 맞추지 않게 (server.js syncSheetScreens)
+const saveSpec = () => {
+  const d = draftOf();
+  if (!d) return api('PUT', '/api/guide', { spec: G.spec }).catch(() => {});
+  clearTimeout(draftTimer);
+  draftSent = JSON.stringify(d);
+  G.saved = { ...(G.saved || {}), draft: d, spec: G.spec };
+  return api('PUT', '/api/guide', { spec: G.spec, draft: d }).catch(() => { draftSent = ''; });
+};
 
 // ───────────── 고르던 것 저장 · 이어서 하기 ─────────────
 // 길잡이에서 고르던 것(종류·틀·답·넣을 기능·디자인·어느 단계)을 요청서와 함께 이 앱에 남긴다 (.sessions/guide.json 의 draft).
@@ -800,7 +808,7 @@ async function startBuild() {
   G.building = true;
   G.buildErr = '';
   G.polishErr = false;
-  // 만들기를 시작하면 서버가 "고르던 것"을 지운다 (/api/guide/apply) → 멈춘 뒤 요청서로 돌아가면 다시 저장하게
+  // 새 배치를 반영하면 서버가 "고르던 것"을 지운다 (apply-layout) → 멈춘 뒤 요청서로 돌아가면 다시 저장하게
   clearTimeout(draftTimer);
   draftSent = '';
   if (G.saved) G.saved = { ...G.saved, draft: null };

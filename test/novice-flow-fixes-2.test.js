@@ -23,6 +23,7 @@ import { recommendSkills, keywordHit, skillsRuntime } from '../public/skills.js'
 import { buildSystem, builderGuide, builderPlaces, findBuilderPlace, checkChatResponse, BUILDER_GUIDE_NAMES } from '../lib/chat-harness.js';
 import { MORE_GROUPS, BAR_ITEMS, PLACE_TARGETS } from '../public/simple-bar.js';
 import { syncSpecScreens, specToWorkload, normalizeSpec, normalizeGuideDraft, draftQuestions, withAiQuestions, questionsFor, labQuestions } from '../public/guide.js';
+import { answerHtml } from '../public/chatflow.js';
 import { Project } from '../lib/project.js';
 import { buildApp } from '../lib/build.js';
 import { findChromium } from './fixtures/browser.js';
@@ -377,6 +378,13 @@ test('대화 AI 의 "📍 열기" 선택지: 화면 목록에 있는 곳만 열�
   assert.ok(!PLACE_TARGETS.includes('#pmReset'));
 });
 
+test('대화 AI 답의 굵게 표시(**글**)는 별표 없이 굵은 글로, 그 밖의 글자는 그대로 보인다', () => {
+  assert.equal(answerHtml('**↩ 되돌리기**로 되살릴 수 있어요.\n1. 위 막대의 **⋯ 더 보기**를 눌러요.'), '<b>↩ 되돌리기</b>로 되살릴 수 있어요.\n1. 위 막대의 <b>⋯ 더 보기</b>를 눌러요.');
+  assert.equal(answerHtml('<img src=x onerror=alert(1)> **<b>굵게</b>**'), '&lt;img src=x onerror=alert(1)&gt; <b>&lt;b&gt;굵게&lt;/b&gt;</b>', '화면에 코드로 들어가지 않는다');
+  assert.equal(answerHtml('2 ** 3 은 8, 별표 하나 * 는 그대로'), '2 ** 3 은 8, 별표 하나 * 는 그대로');
+  assert.equal(answerHtml(null), '');
+});
+
 // ───────────── 요청서가 지금 앱을 따라간다 ─────────────
 const sheet = () => normalizeSpec({
   kind: 'lab', title: '용수철 실험실',
@@ -535,13 +543,20 @@ test('서버: 화면을 더하거나 이름·기기를 바꾸면 요청서와 �
     await new Promise((r) => setTimeout(r, 1700));
     assert.ok((await call('GET', '/api/guide')).spec.screens.every((sc) => !sc.layoutId), '손보는 중에는 그대로');
 
-    // ③ 만들기를 시작하면(요청서 적용) 고르던 것은 지워지고, 그다음부터 앱 화면과 제목이 같은 것끼리 짝을 적어 둔다 (글은 그대로)
+    // ③ 만들기: 요청서를 적용할 때는 고르던 것이 아직 남고(화면 설계에서 멈추면 새로 고쳐도 요청서로 돌아오게),
+    //    새 배치를 반영하면 그때 지운다. 그다음부터 앱 화면과 제목이 같은 것끼리 짝을 적어 둔다 (글은 그대로)
     const applied = await call('POST', '/api/guide/apply', { spec: sheet() });
     assert.match(applied.workload, /화면 3개 \(이 순서·이 이름 그대로\)/);
-    assert.equal((await call('GET', '/api/guide')).draft, undefined, '만들기를 시작하면 고르던 것은 지운다');
-    layout.screens[0].regions[0].h = 3; // 칸 크기를 바꿔 저장 (만드는 동안의 배치 저장)
-    await call('PUT', '/api/layout', layout);
+    assert.equal((await call('GET', '/api/guide')).draft.step, 'spec');
+    const proposed = {
+      screens: layout.screens.map((sc) => ({ id: sc.id, title: sc.title, audience: sc.audience, devices: sc.devices, layout: { cols: 12, rows: 12, regions: [{ id: `${sc.id}-main`, x: 0, y: 0, w: 12, h: 12 }] } })),
+      regions: layout.screens.map((sc) => ({ id: `${sc.id}-main`, title: sc.title, screen: sc.id, purpose: `${sc.title} 본문` })),
+    };
+    await call('POST', '/api/workflow/apply-layout', { proposed, keepSkills: true });
+    assert.equal((await call('GET', '/api/guide')).draft, undefined, '새 배치를 반영하면 고르던 것은 지운다');
     await until('앱 화면과 짝 맺기', async () => (await call('GET', '/api/guide')).spec.screens.every((sc) => sc.layoutId));
+    Object.assign(layout, await call('GET', '/api/layout'));
+    assert.deepEqual(layout.screens.map((sc) => sc.id), ['class', 'measure', 'result']);
     assert.equal((await call('GET', '/api/workflow')).workload, applied.workload);
     // ✨ 꼼꼼하게가 요구사항 글 뒤에 붙인 설계서는 그대로 남아야 한다
     const tail = '\n\n📋 전문가 설계서\n- 꼭 갖출 것: 원점을 지나는 추세선';
@@ -588,6 +603,28 @@ test('서버: 화면을 더하거나 이름·기기를 바꾸면 요청서와 �
     assert.equal(cleared.draft, null);
     assert.equal(cleared.spec.screens.length, 3);
     assert.equal((await call('GET', '/api/guide')).draft, undefined);
+
+    // ⑨ 멈춘 뒤 요청서로 돌아가 화면 이름을 고치는 중(요청서와 "손보는 중"을 한 번에 저장): 앱 것으로 되돌리지 않는다
+    const editing = (await call('GET', '/api/guide')).spec;
+    editing.screens[1].title = '측정하기';
+    await call('PUT', '/api/guide', { spec: editing, draft: { step: 'spec', kind: 'lab', template: 'spring' } });
+    await new Promise((r) => setTimeout(r, 900));
+    assert.equal((await call('GET', '/api/guide')).spec.screens[1].title, '측정하기');
+    //    디자인 고르기로 한 걸음 돌아가 있어도(그 요청서를 그대로 다시 본다) 마찬가지 — 그 사이 앱 화면이 바뀌어도 손본 요청서는 그대로
+    await call('PUT', '/api/guide', { draft: { step: 'design', kind: 'lab', template: 'spring', specFresh: true } });
+    layout.screens[0].title = '수업 화면';
+    await call('PUT', '/api/layout', layout);
+    await new Promise((r) => setTimeout(r, 1700));
+    assert.deepEqual((await call('GET', '/api/guide')).spec.screens.slice(0, 2).map((sc) => sc.title), ['수업 화면(칠판)', '측정하기']);
+    //    그러다 다시 만들지 않고 이어 만들기·대화로 칸 코드가 바뀌면(앱이 먼저 나아감) "손보는 중"을 지우고 요청서가 다시 앱을 따라간다
+    await call('PUT', '/api/regions/measure-main', { html: '<p>측정값 표</p>' });
+    const follow = await until('칸이 바뀐 뒤 다시 따라가기', async () => { const gg = await call('GET', '/api/guide'); return !gg.draft && gg.spec.screens[1].title === '측정 기록' && gg.spec.screens[0].title === '수업 화면' && gg; });
+    assert.deepEqual(follow.spec.screens.map((sc) => sc.layoutId), ['class', 'measure', 'result']);
+    //    칸의 할 일 글(prompt)만 바꾼 것은 앱이 나아간 것이 아니다
+    await call('PUT', '/api/guide', { draft: { step: 'spec', kind: 'lab' } });
+    await call('PUT', '/api/regions/measure-main', { prompt: '측정값을 적는 표' });
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal((await call('GET', '/api/guide')).draft.step, 'spec');
   } finally {
     child.kill();
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});

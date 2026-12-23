@@ -24,9 +24,9 @@
 | `lib/ai.js` `gemini.js` `local.js` `cli.js` | AI 제공자 (Claude API · Gemini API · OpenAI 호환/로컬 LLM · 구독 CLI). 영역 구현 지침은 `lib/ai.js` 의 `SYSTEM` |
 | `lib/validate.js` | AI 가 만든 영역 코드 저장 전 검사 → 틀리면 AI 에게 다시 (최대 3번) |
 | `lib/planner.js` `workflow.js` `sessions.js` | 앱 전체 요청 → 영역별 계획 · 7단계 흐름 · 3대 세션(통합·영역·검증) |
-| `lib/chat-harness.js` | 제작기 AI 대화 하네스: 프롬프트 조립(`<자료>` 울타리·글자 예산) + 답 검사(JSON·답 종류·위험한 실행 확인·문법·비밀값) + 다시 묻기 |
+| `lib/chat-harness.js` | 제작기 AI 대화 하네스: 프롬프트 조립(`<자료>` 울타리·글자 예산) + 답 검사(JSON·답 종류·위험한 실행 확인·문법·비밀값) + 다시 묻기. 지침의 "제작기 화면 안내"(`builderGuide`)는 화면을 그리는 목록(`public/simple-bar.js` 의 `BAR_ITEMS`·`MORE_GROUPS`)에서 만들고, 선택지 `open`(📍 열기)은 그 목록에 있는 곳만 엽니다 (`findBuilderPlace` → 화면의 `openPlace`) |
 | `lib/module-edit.js` | 모듈 자체 고치기 하네스: 찾아 바꾸기만, 가드·사용법·문법·새 주소·비밀값 검사 → `module-overrides/` |
-| `lib/feature-map.js` | 만든 앱의 🗺 기능 지도 (AI 없이 코드에서). 대화·계획·영역 AI 에게 요약이 갑니다 |
+| `lib/feature-map.js` | 만든 앱의 🗺 기능 지도 (AI 없이 코드에서). 대화·계획·영역 AI 에게 요약이 갑니다. 요청서 기능은 **그 화면의 칸**에서 먼저 찾고, 못 찾은 것은 아무 칸에나 붙이지 않고 `unmatched` 로 둡니다 |
 | `public/build-live.js` `build-live-ui.js` + `lib/ai-activity.js` | 🔭 만드는 중간 과정 보기: 만드는 동안 🧭 "만드는 중" 창(가림막 없이 옆에 — 대신 만들기와 엇갈리는 위 막대·대화 입력 등은 `setWatchOnly` 가 inert 로 잠깐 막음)의 진행판과 미리보기 칸 위 표시(`lib/build.js` PREVIEW_HELPER 의 `ide-build-live`, 칸 밖에 뜬 층·글자로만). 칸 AI 글은 화면이 직접 받고(`generateRegion` → `liveRegion*`), 계획·나누기·점검 AI 글은 `runProvider` 가 골라 `/api/watch` 의 `{ type: 'ai' }` 로 (칸 만들기·대화·교실 모드는 빼고, 듣는 곳 없으면 아무것도 안 함). 만들기 흐름 함수 안에서는 `live*` 작은 함수만 부르세요 (`test/editor-stop.test.js` 가 흐름 함수만 떼어 돌림) |
 | `lib/agents-md.js` | 만든 앱 폴더의 AGENTS.md / CLAUDE.md / GEMINI.md (아래) |
 | `lib/app-verify.js` `explore*.js` `app-screens.js` `viewport-check.js` | ✅ 전체 자동 점검: 정적 검사·실제 브라우저로 누르기·계산 점검·화면 크기별 점검 |
@@ -35,11 +35,11 @@
 | `lib/bridge-client.js` + `public/bridge-link-ui.js` | 🌐 웹 버전의 💻 내 컴퓨터 AI: 엔진이 AI 연결에 묻는 쪽(제공자 `cli` 가 웹 버전이면 이리로)과 ⚙ 설정의 단계 화면(켜기 → 연결하기 → 쓸 AI). 주소 `/api/bridge-link` |
 | `lib/class-relay.js` + `public/class-relay-ui.js` | 🧑‍🏫 교실 모드: 학생 기기의 AI 질문을 선생님 컴퓨터가 대신 물어 주고, 모둠이 낸 결과를 받아 전자칠판 화면에 돌려줌 (선생님이 켰을 때만 교실 Wi-Fi 쪽 47816, 수업 코드) |
 | `public/editor.js` | 편집기 화면 본체 (큼). 패널은 `ui-core.js` `history-panels.js` `skills-panel.js` `guide-ui.js` `feature-map-ui.js` `skeleton-ui.js` `design-ui.js` … 로 나눠 둠 |
-| `public/skills.js` `skills-more.js` | 스킬(인쇄·백업·명단·양식·성적·모둠·타이머·시트·QR) 런타임·사용법(`GUIDE`) |
+| `public/skills.js` `skills-more.js` | 스킬(인쇄·백업·명단·양식·성적·모둠·타이머·시트·QR) 런타임·사용법(`GUIDE`). 한 줄 요청에서 기능을 추천하는 낱말(`keywords`)은 '모둠'·'이름'·'평균'처럼 흔한 낱말 하나로 켜지지 않게 `{ all, none, near }` 묶음으로 적습니다 (`keywordHit`) |
 | `public/modules/` | 모듈 8개(📶 블루투스, 💬 AI 채팅, 📈 실험 그래프·분석, ❤ 카메라 맥박, 📱 휴대폰 기울기·가속도, 🎤 마이크 소리, 💡 빛 세기, 📋 칠판에 모으기) + 센서 모듈이 함께 쓰는 바탕 `sensor-kit.js`. 모양은 `index.js` 머리 주석. 새 모듈 = 파일 하나 + `MODULES` 에 한 줄 |
 | `public/float-win.js` | 🪟 가운데 뜬 창을 제목 줄로 끌어 옮기기 (`movable(창, 손잡이)`·`recenter(창)`·두 번 누르면 가운데로). 모든 모달 `<dialog>` 는 `ui-core.js` 가 `movableDialogs` 로 한꺼번에 맡고, 만든 앱에는 같은 함수를 `toString` 으로 옮긴 `MOVABLE_RUNTIME` 이 들어갑니다(`lib/build.js` RUNTIME 뒤) — 그래서 `movable`·`modalDialogOf` 는 바깥 이름을 쓰지 않고 `?.`·`??` 없이 씁니다 |
 | `public/project-guard.js` | 🪟 창 지킴이: 창마다 보고 있는 프로젝트 이름을 `/api` 요청에 붙이고, 서버(`server.js` 의 `/api` 첫 검사)는 지금 열린 프로젝트와 다르면 저장하지 않고 409 로 답합니다. 화면은 팝업 하나로 "다시 열고 계속하기 / 보러 가기"를 묻습니다. 멈춤 신호(`signal`)가 붙은 요청에는 멈춤 이름표도 붙여, 멈춤을 누르면 `POST /api/stop` 으로 서버에 알립니다 (아래 3절 "멈추면 정말 멈추게") |
-| `public/guide.js` `guide-ui.js` | 🧭 길잡이 (초보가 눌러서 고르면 요청서 → 자동 제작) |
+| `public/guide.js` `guide-ui.js` | 🧭 길잡이 (초보가 눌러서 고르면 요청서 → 자동 제작). 요청서와 고르던 것은 `.sessions/guide.json` 의 `spec`·`draft`. 만든 뒤에는 서버가 요청서의 화면 목록을 앱 화면에 맞춥니다 (`syncSpecScreens`, 6절) |
 | `public/screen-devices.js` + `screen-devices-ui.js` | 📱💻 화면마다 누가(학생·선생님)·어떤 기기(휴대폰·태블릿·노트북·전자칠판): `layout.screens[].devices`(한 화면 앱은 `layout.devices`, 없으면 예전처럼 모든 기기). 길잡이 추천 `planScreens`(실험 수업 기준 — 주인 말 2026-12-16 "센서를 이용한 측정은 노트북이나 태블릿 / 스마트폰을 이용한 측정은 측정만 스마트폰으로 하고 분석과 보고서 작성은 노트북이나 태블릿")·요청서 글·배치 추천에 다시 붙이기(`applyScreenPlan`)·휴대폰 화면 쌓기·점검 크기(`viewportPlan`)·영역 AI 한 줄(`screenDeviceNote`, 뒷부분)·큰 글씨(`bigScreenIds`). 화면 쪽은 길잡이 칩과 편집기 화면 줄 단추가 같은 팝업 |
 | `public/tree.js` `skeleton.js` `tokens.js` | 서버·브라우저 공용 순수 함수 (레이아웃 트리·뼈대 부품·디자인 토큰) |
 | `scripts/` | 시뮬레이션·점검 명령 (`sim-*.js`, `check-imported.js`, `ai-relay.js`, `ai-bridge.js`, `build-web.js`) |
@@ -62,7 +62,7 @@
 3. **웹 버전** (주인 결정 2026-12-16 "Cloudflare 로 (서버 없이)": 화면 파일만 Cloudflare 에 올리고 서버를 두지 않음): `server.js`·`lib/` 를 그대로 묶어 **그 브라우저 안 일꾼**에서 돌립니다. 그래서 서버에 주소·기능을 더하면 웹 버전에도 **저절로** 생깁니다. 다만 이 일꾼에는 컴퓨터 프로그램(`child_process`)·포트·진짜 브라우저가 없습니다: 프로그램을 띄우거나 포트를 여는 기능은 `web/engine/unavailable.js` 에 한 줄 더해 "웹 버전에서는 아직 안 돼요"(`501`, `code: 'web-edition'`, 기능 이름이 든 쉬운 글)로 답하게 하세요 (화면의 `api()` 가 그 글을 알림으로 보여 줌). 새 node 모듈을 `import` 하면 `lib/web-bundle.js` 의 흉내 목록(`NODE_SHIMS`)에 없을 때 만들기가 "흉내가 없어요"로 멈춥니다 — `web/engine/` 에 흉내를 더하거나 그 기능을 막으세요. 서버가 `process.env.WEBAPP_IDE_WEB === '1'` 이면 웹 버전입니다 (브라우저 찾기·화면 찍기는 이것으로 "건너뜀"). 만든 앱·설정·AI 키는 **그 브라우저 저장 공간**(IndexedDB)에만 있고, 한 번에 한 탭만 씁니다. 화면에서 `<a href="/api/…">`·`<a href="/preview">` 링크는 `public/web-edition.js` 가 가로채 엔진으로 받습니다. 이 판에서 지켜야 할 보안: 미리보기는 엔진이 만든 HTML 을 출처를 떼어 낸 틀(sandbox, `allow-same-origin` 없이)에서만 엽니다 — 같은 출처로 열면 미리보기 속 앱 코드가 저장 공간의 AI 키를 읽습니다. 구독 CLI(💻 내 컴퓨터 AI)는 그 컴퓨터에 켠 **AI 연결**(`lib/ai-bridge.js` 판 2)에 묻습니다 (`lib/bridge-client.js`, 설정의 `bridgeToken` 은 API 키처럼 화면에 돌려주지 않음). 이 컴퓨터 주소로 가는 요청은 크롬의 로컬 네트워크 허락이 문서에서만 물어지므로 일꾼이 아니라 화면이 보냅니다 (`web/engine/net.js` → `public/web-edition.js` 의 `proxyLoopback`, 127.0.0.1·localhost·[::1] 의 http 만).
 
 **AI 는 받은 사람이 각자 연결합니다.** 주인의 키·계정을 함께 넣어 나눠 주지 않습니다. 설정은 설치한 곳마다 따로 있고(`SETTINGS_PATH`, 웹 버전은 그 브라우저 저장 공간), 처음에는 연결된 AI 가 없습니다. 그래서:
-- "연결됨"은 **정말 쓸 수 있을 때만** 보여 주세요 (`PROVIDER_READY`). 구독 CLI 는 프로그램이 이 컴퓨터에 있을 때만 연결된 것입니다 (`lib/cli.js` `cliPresent`).
+- "연결됨"은 **정말 쓸 수 있을 때만** 보여 주세요 (`PROVIDER_READY`). 구독 CLI 는 프로그램이 이 컴퓨터에 있고(`lib/cli.js` `cliPresent`) **로그인이 안 된 것이 분명하지 않을 때만** 연결된 것입니다 (`lib/cli-login.js`: 됨·안 됨·모름 — 모르면 막지 않고, 진짜 호출이 로그인 오류로 실패하면 "안 됨"으로 바꿉니다). ⚙ 설정 창의 "✓ 사용 중"·맨 위 띠는 창에서 고른 것이 아니라 **저장된 설정**을 따릅니다 (`public/ai-settings-notes.js`).
 - AI 가 연결되지 않았거나 프로그램이 없을 때의 안내는 코딩 용어 없이 "어디를 눌러 무엇을 하면 되는지"로 씁니다.
 - 한 사람의 AI 를 여럿이 함께 쓰는 곳은 셋뿐입니다: 🎓 연수 모드(강사 키, 기간 한정), 🧑‍🏫 교실 모드(만든 앱의 학생 질문을 선생님 컴퓨터가 대신 물음), 다른 기기에서 접속(위 2). 더 만들려면 주인에게 먼저 물으세요.
 
@@ -124,6 +124,8 @@ node scripts/check-imported.js 앱.html   # 바깥에서 만든 HTML 한 파일 
 - 서버는 **열린 프로젝트를 하나만** 압니다(전역 `project`). 열린 프로젝트는 `openProject` 로만 바꾸세요 — 그래야 응답에 "이 요청이 프로젝트를 바꿨다"는 표시가 실려 창 지킴이(`public/project-guard.js`)가 "이 창이 보는 프로젝트"를 따라 고칩니다. 지금 열린 프로젝트를 읽지도 고치지도 않는 주소(새로 만들기·가져오기처럼)만 그 파일의 `FREE_ROUTES` 에 넣습니다. 같은 파일을 읽고 → 고치고 → 쓰는 일이 동시에 일어날 수 있으면 `Project.enableSkills` 처럼 한 줄로 세우세요.
 - 프로젝트 파일 감시(`/api/watch`)가 다시 그릴 필요 없는 파일은 무시 목록에 넣으세요 (`.sessions/`, `verify-shots/`, `AGENTS.md` 등).
 - **새 팝업·창**: 화면 가운데에 띄우세요. `<dialog>` 를 `showModal()` 로 열고 제목(`h2`·`h3`·`header`)을 창 바로 안이나 그 안 `form`·`div` 한 겹 안에 두면 따로 할 일 없이 끌어 옮겨집니다(닫으면 다음에 다시 가운데). `<dialog>` 가 아닌 창은 CSS 로 `left:50%; top:50%; transform: translate(-50%, -50%)` 처럼 가운데 두고 `movable(창, '손잡이 선택자')` 를 **창마다 한 번** 부른 뒤, 열 때 `recenter(창)`. 안쪽 내용 칸만 굴러가게 해 제목 줄이 늘 보이게 하고, 손잡이를 "아래로 끌면 닫힘" 처리기는 만들지 마세요. 옮긴 거리는 CSS `translate` 속성으로만 더하므로 창의 `transform` 움직임과 섞이지 않습니다.
+- **요청서는 만든 뒤에 앱을 따라갑니다**: 화면을 더하거나 빼거나 이름·쓰는 기기를 바꾸면(대화·배치·되돌리기) 서버가 요청서(`.sessions/guide.json`)의 화면 목록과, 요청서 글로 시작하는 앱 요구사항의 앞부분을 맞춥니다 (`server.js` `syncSheetScreens` ← `Project.saveLayout` 의 `layout` 알림. 칸은 그대로이고 화면 이름·기기만 바뀐 저장도 알립니다). 요청서 화면의 `layoutId` 가 앱 화면과의 짝입니다 — 화면 쪽에서 요청서를 다시 저장할 때 서버가 이어 주지만(`keepSheetLinks`), 요청서를 통째로 새로 쓰는 주소를 만들면 짝을 잃지 않게 하세요. 길잡이에서 요청서를 손보는 중(`draft` 가 요청서 단계이거나, 한 걸음 돌아가 있어도 그 요청서를 그대로 다시 볼 때 `specFresh`)에는 맞추지 않습니다 — 맞추면 방금 고친 화면 이름·더한 화면이 앱 것으로 되돌아갑니다. `draft` 는 새 배치를 반영할 때(`apply-layout` 의 `unlinkSheetScreens`) 지우고, 남은 것은 칸 코드가 바뀌면 지웁니다(`dropGuideDraft`). 요청서를 적용할 때(`/api/guide/apply`)는 지우지 않습니다 (화면 설계에서 멈춘 뒤 새로 고쳐도 요청서로 돌아오게).
+- **제작기 단추 이름을 바꾸거나 ⋯ 더 보기 카드를 더하면** 대화 AI 의 "제작기 화면 안내"가 따라가는지 보세요: 목록(`BAR_ITEMS`·`MORE_GROUPS`)에서 나오는 것은 저절로 바뀌고, 손으로 적은 이름(`lib/chat-harness.js` `BUILDER_GUIDE_NAMES`)은 `test/novice-flow-fixes-2.test.js` 가 `public/index.html` 에 그 글이 있는지 봅니다. 🌐 웹 버전에 없는 곳은 같은 파일의 `WEB_MISSING` 에.
 - README 의 해당 절도 함께 고치세요 (주인이 README 로 기능을 확인합니다).
 
 ## 7. 프로젝트 폴더의 AGENTS.md (만든 앱마다)
