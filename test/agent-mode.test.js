@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Project } from '../lib/project.js';
-import { runAgentTask, buildAgentPrompt, agentInvocation, agentReady, allowedFiles } from '../lib/agent-mode.js';
+import { runAgentTask, buildAgentPrompt, agentInvocation, agentReady, allowedFiles, regionPlaces, revertedWords } from '../lib/agent-mode.js';
+import { readRunStream, resultHtml, noteText, placeName } from '../public/agent-result.js';
 import { freePortPair } from './fixtures/free-port.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-agent-cli.js');
@@ -82,6 +83,12 @@ test('runAgentTask: 금지 파일 되돌리기 · 새 파일 지우기 · 문법
     assert.deepEqual(r.skillsOn, ['timer'], 'app.timer 를 쓰니 타이머를 켬');
     assert.ok((await p.readSkills()).enabled.includes('timer'));
     assert.ok(r.reverted.includes('skills.json'), '두 번째 부름에서 건드린 skills.json 도 되돌림');
+    // 무엇을 원래대로 돌렸는지 쉬운 말로도 (개수만 보여 줘서 알 수 없었다)
+    assert.ok(r.revertedNotes.some((t) => /화면 배치/.test(t)), JSON.stringify(r.revertedNotes));
+    assert.ok(r.revertedNotes.some((t) => /넣은 기능 목록/.test(t)));
+    assert.ok(r.revertedNotes.some((t) => /배치에 없는 새 칸 "newone"/.test(t)), JSON.stringify(r.revertedNotes));
+    assert.ok(r.revertedNotes.some((t) => /evil\.txt/.test(t)));
+    assert.equal(new Set(r.revertedNotes).size, r.revertedNotes.length, '같은 말은 한 번만');
     assert.match(r.summary, /출석 체크 화면을 다듬었어요[\s\S]*문법 오류를 고쳤어요/);
     const snaps = await fs.readdir(path.join(dir, '.snapshots'));
     assert.ok(snaps.includes(r.snapshotId), '시작 전 스냅샷');
@@ -97,6 +104,7 @@ test('runAgentTask: 다시 고쳐도 문법이 깨져 있으면 그 영역만 �
   try {
     const r = await runAgentTask({ project: p, request: '고쳐 줘', command: process.execPath, args: [FAKE, 'agent'], timeoutMs: 20000 });
     assert.deepEqual(r.restoredRegions, ['broken']);
+    assert.deepEqual(r.restoredTitles, ['안내'], '원래대로 둔 곳은 칸 이름으로');
     assert.ok(r.problems.some((x) => /\[broken\].*문법/.test(x)));
     assert.equal(await fs.readFile(path.join(dir, 'regions/broken/script.js'), 'utf8'), "root.querySelector('p').textContent = '처음';\n");
     assert.match(await fs.readFile(path.join(dir, 'regions/good/view.html'), 'utf8'), /출석 체크/, '좋은 영역은 남김');
@@ -160,4 +168,65 @@ test('서버: /api/agent/ready 는 구독 CLI 가 아니면 쉬운 말로 거절
     child.kill();
     await fs.rm(tmp, { recursive: true, force: true });
   }
+});
+
+// ── 결과 창 (2026-12-23 진짜 AI 로 써 보며 찾은 것) ──
+
+test('맡기기 결과: 화면이 여러 개면 화면 이름을 함께, 원래대로 돌린 것은 무엇인지 쉬운 말로', () => {
+  const g = { cols: 12, rows: 12 };
+  const layout = { grid: g, screens: [
+    { id: 'prep', title: '준비', grid: g, regions: [{ id: 'prep-tabs', title: '위 탭', x: 0, y: 0, w: 12, h: 1 }, { id: 'prep-box', title: '묶음', x: 0, y: 1, w: 12, h: 6, grid: g, regions: [{ id: 'prep-in', title: '준비물', x: 0, y: 0, w: 12, h: 12 }] }] },
+    { id: 'run', title: '측정', grid: g, regions: [{ id: 'run-tabs', title: '위 탭', x: 0, y: 0, w: 12, h: 1 }] },
+  ] };
+  const where = regionPlaces(layout);
+  assert.deepEqual(where['prep-tabs'], { title: '위 탭', screen: '준비' });
+  assert.deepEqual(where['run-tabs'], { title: '위 탭', screen: '측정' });
+  assert.deepEqual(where['prep-in'], { title: '준비물', screen: '준비' }, '묶음 안의 칸도');
+  assert.equal(where['prep-box'], undefined, '묶음 자체는 고칠 파일이 없어요');
+  assert.deepEqual(regionPlaces({ grid: g, regions: [{ id: 'list', title: '명단', x: 0, y: 0, w: 12, h: 12 }] }).list, { title: '명단', screen: '' }, '화면이 하나면 칸 이름만');
+
+  assert.deepEqual(revertedWords(['skills.json', 'layout.json', 'regions/extra/view.html', 'regions/extra/script.js', 'shared/app.js', 'CLAUDE.md', 'memo.txt']), [
+    '넣은 기능 목록 (기능을 켜고 끄는 것은 🧩 기능에서 해요)',
+    '화면 배치 (칸을 더하거나 옮기는 것은 📐 레이아웃에서 해요)',
+    '배치에 없는 새 칸 "extra" (칸은 📐 레이아웃에서 먼저 만들어야 해요)',
+    '앱 전체가 함께 쓰는 코드',
+    'AI 에게 주는 규칙 글',
+    '그 밖의 파일 (memo.txt)',
+  ]);
+
+  const r = {
+    changed: ['regions/prep-tabs/view.html', 'regions/run-tabs/view.html'],
+    regions: [{ id: 'prep-tabs', title: '위 탭', screen: '준비', files: ['view.html'] }, { id: 'run-tabs', title: '위 탭', screen: '측정', files: ['view.html'] }],
+    reverted: ['skills.json', 'regions/extra/view.html'], revertedNotes: revertedWords(['skills.json', 'regions/extra/view.html']),
+    restoredRegions: ['prep-in'], restoredTitles: ['준비 · 준비물'], problems: [], summary: '탭을 다듬었어요', snapshotId: 's1',
+  };
+  assert.equal(placeName(r.regions[1]), '측정 · 위 탭');
+  const html = resultHtml(r);
+  assert.match(html, /<b>준비 · 위 탭<\/b>/);
+  assert.match(html, /<b>측정 · 위 탭<\/b>/);
+  assert.match(html, /원래대로 둔 곳: 준비 · 준비물/);
+  assert.match(html, /고치면 안 되는 곳 2군데[\s\S]*넣은 기능 목록[\s\S]*배치에 없는 새 칸/);
+  // 💬 대화 기록에 남는 한 줄
+  const note = noteText('탭을   더 크게\n해 줘', r);
+  assert.match(note, /^🧠 큰 AI 에게 통째로 맡겼어요 \("탭을 더 크게 해 줘"\): 2곳을 고쳤어요 — 준비 · 위 탭, 측정 · 위 탭\./);
+  assert.match(note, /원래대로 둔 곳 1군데/);
+  assert.match(note, /↩ 되돌리기/);
+  assert.match(noteText('x', { changed: [], regions: [], error: '로그인이 필요해 보여요' }), /바뀐 곳이 없어요\. 로그인이 필요해 보여요/);
+});
+
+test('맡기기 창: 시작도 못 하고 거절된 답은 그 글을 오류로 알리고(빈 줄만 남지 않게), 줄바꿈 없이 끝난 마지막 줄도 읽는다', async () => {
+  // ① 다른 창이 다른 앱을 열어 둠(409) · 웹 버전에서는 안 됨(501): JSON 한 덩어리
+  const refused = new Response(JSON.stringify({ error: '"🧠 큰 AI 에게 통째로 맡기기"는 웹 버전 제작기에서는 아직 쓸 수 없어요.', code: 'web-edition' }), { status: 501, headers: { 'Content-Type': 'application/json' } });
+  const seen = [];
+  await assert.rejects(readRunStream(refused, (ev) => seen.push(ev)), /웹 버전 제작기에서는 아직 쓸 수 없어요/);
+  assert.deepEqual(seen, []);
+  await assert.rejects(readRunStream(new Response('<html>오류</html>', { status: 500 }), () => {}), /맡기지 못했어요 \(500\)/);
+  // ② 잘 흘러온 답: 조각이 줄 가운데에서 끊겨도, 마지막 줄에 줄바꿈이 없어도 모두 읽는다
+  const enc = new TextEncoder();
+  const text = `${JSON.stringify({ type: 'stage', text: '🧠 맡겨요' })}\n${JSON.stringify({ type: 'delta', text: '안녕' })}\n\n${JSON.stringify({ type: 'done', changed: [] })}`;
+  const bytes = enc.encode(text);
+  const body = new ReadableStream({ start(c) { for (let i = 0; i < bytes.length; i += 7) c.enqueue(bytes.slice(i, i + 7)); c.close(); } });
+  const lines = [];
+  await readRunStream(new Response(body, { status: 200 }), (ev) => lines.push(ev.type));
+  assert.deepEqual(lines, ['stage', 'delta', 'done']);
 });

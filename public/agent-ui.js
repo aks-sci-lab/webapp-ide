@@ -3,6 +3,7 @@
 // 진행 줄이 흐르고 → 바뀐 곳 목록 + ↩ 되돌리기 (시작 전 자동 저장으로)
 import { $, esc, toast } from './ui-core.js';
 import { movable, recenter } from './float-win.js';
+import { readRunStream, resultHtml, noteText } from './agent-result.js';
 
 export const AGENT_EXAMPLES = [
   '요청서에 있는 기능을 모두 갖추고 휴대폰에서 보기 좋게 다듬어 줘',
@@ -38,38 +39,9 @@ function formHtml(ready) {
     <div class="agent-result" hidden></div>`;
 }
 
-function resultHtml(r) {
-  const parts = [];
-  if (r.regions?.length) {
-    parts.push(`<h4>바뀐 곳</h4><ul class="agent-changed">${r.regions.map((g) => `<li><b>${esc(g.title)}</b></li>`).join('')}</ul>`);
-  } else {
-    parts.push('<p>바뀐 곳이 없어요.</p>');
-  }
-  if (r.restoredRegions?.length) parts.push(`<p class="agent-warn">자동 검사를 통과하지 못해 원래대로 둔 곳: ${r.restoredRegions.map(esc).join(', ')}</p>`);
-  if (r.reverted?.length) parts.push(`<p class="muted">고치면 안 되는 파일 ${r.reverted.length}개는 원래대로 돌렸어요.</p>`);
-  if (r.error) parts.push(`<p class="agent-warn">중간에 멈춘 일: ${esc(r.error)}</p>`);
-  if (r.summary) parts.push(`<details class="agent-summary" open><summary>큰 AI 의 설명</summary><div>${esc(r.summary).replace(/\n/g, '<br>')}</div></details>`);
-  if (r.snapshotId) parts.push(`<div class="agent-actions"><button type="button" class="btn" data-agent-undo="${esc(r.snapshotId)}">↩ 되돌리기 (맡기기 전으로)</button><button type="button" class="btn ghost" data-agent-close>확인</button></div>`);
-  return parts.join('');
-}
-
 async function streamRun(request, onLine) {
   const res = await fetch('/api/agent/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request }) });
-  if (!res.body) throw new Error('서버와 연결하지 못했어요');
-  const reader = res.body.getReader();
-  const dec = new TextDecoder();
-  let buf = '';
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let nl;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl);
-      buf = buf.slice(nl + 1);
-      if (line.trim()) { try { onLine(JSON.parse(line)); } catch {} }
-    }
-  }
+  return readRunStream(res, onLine);
 }
 
 async function start() {
@@ -87,6 +59,7 @@ async function start() {
   out.hidden = true;
   let lastDelta = null;
   let result = null;
+  let failed = '';
   const add = (text, cls = '') => { const li = document.createElement('li'); li.className = cls; li.textContent = text; log.append(li); log.scrollTop = log.scrollHeight; return li; };
   try {
     await streamRun(request, (ev) => {
@@ -95,22 +68,30 @@ async function start() {
         // 큰 AI 가 하는 말은 한 줄에 이어 붙여 짧게 보여 준다
         if (!lastDelta) lastDelta = add('', 'agent-say');
         lastDelta.textContent = (lastDelta.textContent + ev.text).slice(-300);
-      } else if (ev.type === 'error') add(`✗ ${ev.message}`, 'agent-err');
+      } else if (ev.type === 'error') { failed = ev.message; add(`✗ ${ev.message}`, 'agent-err'); }
       else if (ev.type === 'done') result = ev;
     });
   } catch (e) {
+    failed = e.message;
     add(`✗ ${e.message}`, 'agent-err');
   }
   busy = false;
   btn.disabled = false;
   btn.textContent = '🧠 맡기기';
   if (result) {
+    // 큰 AI 의 설명은 아래 결과에 통째로 나오므로, 진행 줄에 흘러가던 같은 말은 지운다 (같은 글이 두 번 보였다)
+    if (result.summary) log.querySelectorAll('.agent-say').forEach((li) => li.remove());
     out.hidden = false;
     out.innerHTML = resultHtml(result);
     toast(result.changed?.length ? `🧠 ${result.regions.length}곳을 고쳤어요` : '바뀐 곳이 없어요');
+    // 💬 대화 기록에도 한 줄 남긴다: 창을 닫아도 무엇을 맡겼고 어디가 바뀌었는지 남고, 다음 대화의 AI 도 안다
+    hooks.note?.(result.changed?.length ? 'ok' : 'info', noteText(request, result));
     await hooks.refresh?.(result.regions?.map((g) => g.id).filter((id) => id !== 'shared') || []);
+  } else if (failed) {
+    hooks.note?.('err', `🧠 큰 AI 에게 통째로 맡기기를 하지 못했어요: ${failed}`);
   }
 }
+
 
 async function undo(id) {
   try {
@@ -135,14 +116,27 @@ export async function openAgent() {
   if (busy) return; // 일하는 중이면 진행 화면을 그대로 보여 줌
   const body = root.querySelector('.agent-body');
   body.innerHTML = '<p class="muted">AI 연결을 확인하는 중…</p>';
-  let ready;
+  const ready = await askReady();
+  body.innerHTML = ready.web ? `<p class="agent-lead">${esc(ready.message)}</p><div class="agent-actions"><button type="button" class="btn primary" data-agent-close>확인</button></div>` : formHtml(ready);
+}
+
+async function askReady() {
   try {
     const r = await fetch('/api/agent/ready');
-    ready = r.ok ? await r.json() : { ok: false, message: '이 화면에서는 아직 쓸 수 없어요.' };
+    return r.ok ? await r.json() : { ok: false, message: '이 화면에서는 아직 쓸 수 없어요.' };
   } catch {
-    ready = { ok: false, message: '제작기 서버와 연결하지 못했어요.' };
+    return { ok: false, message: '제작기 서버와 연결하지 못했어요.' };
   }
-  body.innerHTML = formHtml(ready);
+}
+
+// 🌐 웹 버전에서는 쓸 수 없는 기능이라 입구를 숨긴다: 위 막대 단추와 ⋯ 더 보기 카드(data-unavailable 을 보고 뺌 — simple-bar.js)
+async function hideWhereUnavailable() {
+  const btn = $('#btnAgent');
+  if (!btn) return;
+  const ready = await askReady();
+  if (!ready.web) return;
+  btn.hidden = true;
+  btn.dataset.unavailable = '1';
 }
 
 export function initAgent(h = {}) {
@@ -155,6 +149,7 @@ export function initAgent(h = {}) {
   document.body.append(root);
   movable(root.querySelector('.agent-sheet'), '.agent-grab, .agent-head'); // 제목 줄을 끌어 옮기기
   $('#btnAgent')?.addEventListener('click', () => openAgent());
+  hideWhereUnavailable();
   root.addEventListener('click', (ev) => {
     if (ev.target.closest('.agent-scrim, [data-agent-close]')) return close();
     const ex = ev.target.closest('[data-agent-ex]');

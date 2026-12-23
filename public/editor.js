@@ -1,12 +1,12 @@
 // 웹앱 IDE 편집기: 레이아웃 캔버스 + 영역 인스펙터 + 바이브 코딩
-import { flatten, find, ancestors, containerAt, isContainer, fits, unionRect, sorted, DEFAULT_INNER_GRID, getScreens, activeScreenOf, stackBreakpoint } from './tree.js';
+import { flatten, find, ancestors, containerAt, isContainer, fits, unionRect, sorted, DEFAULT_INNER_GRID, getScreens, activeScreenOf, stackBreakpoint, compactRows, resizeInStack } from './tree.js';
 import { readTokens, setToken, addDarkFromLight, isColor, toHex6 } from './tokens.js';
 import { pickGeminiModel, pickOpenAiModel } from './model-picker.js';
 import { APP_TEMPLATES, THEME_PRESETS, FREE_STYLE_KITS, upsertStyleKitHead, detectStyleKit, applyThemeTokens, buildThemeBaseCss } from './templates.js';
 import { addImageFiles, extractClipboardImages, renderImageStrip, toPayloadImages } from './image-attach.js';
 import { buildElementPrompt, upsertElementStyleRule, renderInspectCard } from './inspect-edit.js';
 import { renderVerifyReport, buildVerifyFixPrompt, buildVerifyFailureBriefing, countVerifyIssues, notPressedNote, verifyVerdict } from './app-verifier.js';
-import { extractFailingRegions, softenRepeatedFindings, noteFixResult, codeSig, renderSessionBar, renderVerifySessionPanel } from './session-panel.js';
+import { extractFailingRegions, softenRepeatedFindings, noteFixResult, codeSig, renderSessionBar, renderVerifySessionPanel, handoffLine } from './session-panel.js';
 import { renderWorkflowPanel, WORKLOAD_EXAMPLES } from './workflow-panel.js';
 import { renderProjectHub } from './project-hub.js';
 import { backupBarHtml, handleHubBackupClick, saveAppBackup } from './backup-ui.js';
@@ -154,12 +154,38 @@ async function runLimited(list, fn, limit, stop = () => false) {
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit || 1, list.length)) }, worker));
 }
 
+// 아직 서버에 닿지 않은 배치 고침이 있는지: 저장을 기다리는 중(0.4초)이거나 보내는 중
+// (기다리던 저장을 다른 곳에서 clearTimeout(saveTimer) 로 거두고 바로 보내기도 해서, 깃발 대신 "언제까지 기다리는 중인지"를 적어 둔다)
+let layoutHoldUntil = 0;
+let layoutSaving = 0;
 function saveLayout(immediate = false) {
   clearTimeout(saveTimer);
   syncBreakpoint();
-  const run = () => api('PUT', '/api/layout', state.layout).then(() => reloadPreview()).catch((e) => toast(e.message, true));
+  const run = () => {
+    layoutHoldUntil = 0;
+    layoutSaving++;
+    return api('PUT', '/api/layout', state.layout).then(() => reloadPreview()).catch((e) => toast(e.message, true)).finally(() => { layoutSaving--; });
+  };
   if (immediate) return run();
+  layoutHoldUntil = Date.now() + 450;
   saveTimer = setTimeout(run, 400);
+}
+// 칸을 끌고 있거나 방금 고친 배치가 아직 저장되지 않았으면, 파일이 바뀌었다는 알림이 와도 배치를 다시 읽어 덮지 않는다.
+// (앞서 저장한 것의 알림이 늦게 와서, 그 사이 0.5초쯤에 한 번 더 옮긴 것이 저장되기 전에 예전 배치로 덮여 사라지던 일)
+const layoutBusy = () => Boolean(state.drag) || layoutSaving > 0 || Date.now() < layoutHoldUntil;
+// 파일에 있는 배치를 다시 읽어 온다. 바쁘면 조금 뒤에 다시 (그 사이 지금 것이 저장되므로 그것을 읽게 된다)
+let layoutReloadTimer = null;
+async function reloadLayoutFromDisk() {
+  clearTimeout(layoutReloadTimer);
+  const later = () => { layoutReloadTimer = setTimeout(reloadLayoutFromDisk, 600); };
+  if (layoutBusy()) return later();
+  const fresh = await api('GET', '/api/layout').catch(() => null);
+  if (!fresh) return;
+  // 읽어 오는 사이에 사람이 칸을 옮겼으면 그쪽이 먼저다
+  if (layoutBusy()) return later();
+  state.layout = fresh;
+  renderAll();
+  fitCanvas();
 }
 
 async function loadRegion(id, force = false) {
@@ -230,7 +256,7 @@ function defaultBreakpoint(device) {
   if (device === 'tablet') {
     return { grid: { cols: g.cols, rows: g.rows, gap: g.gap, fill: g.fill }, regions: Object.fromEntries(host.regions.map((r) => [r.id, { x: r.x, y: r.y, w: r.w, h: r.h }])) };
   }
-  return stackBreakpoint(host.regions, { gap: g.gap });
+  return stackBreakpoint(host.regions, { gap: g.gap, grid: g });
 }
 
 // 가상 컨테이너의 좌표를 그 화면의 breakpoints 에 되쓴다 (저장 직전)
@@ -238,6 +264,13 @@ function syncBreakpoint() {
   if (!bpActive() || !state.bpView) return;
   const v = state.bpView;
   const host = v.host || bpHost();
+  // 📱 쌓는 배치(스크롤 페이지)는 빈 줄을 남기지 않는다: 칸을 줄이거나 옮기면 아래 칸이 따라 올라온다
+  // (예전에는 6줄 → 3줄로 줄이면 빈 줄 3개가 남아, 아래 칸을 하나하나 끌어 올려야 했다)
+  if (state.device === 'mobile' && !v.grid.fill) {
+    const packed = compactRows({ grid: v.grid, regions: v.regions }, { skip: v.regions.filter((r) => isOverlay(r)).map((r) => r.id), keepTail: true });
+    v.grid.rows = packed.grid.rows;
+    packed.regions.forEach((p, i) => { v.regions[i].y = p.y; });
+  }
   host.breakpoints ||= {};
   host.breakpoints[state.device] = { grid: { ...v.grid }, regions: Object.fromEntries(v.regions.map((c) => [c.id, { x: c.x, y: c.y, w: c.w, h: c.h }])) };
   v.saved = true;
@@ -247,6 +280,16 @@ function syncBreakpoint() {
 function isValid(rect, ignoreId) {
   const ignore = cur().regions.filter((r) => isOverlay(r)).map((r) => r.id);
   return fits(cur(), rect, ignoreId ? [ignoreId, ...ignore] : ignore);
+}
+// 📱 휴대폰 쌓는 배치에서 폭을 다 쓰는 칸의 높이만 바꾸는 끌기인지 (그러면 아래 칸을 밀거나 당긴다)
+function stackResizable(d) {
+  if (!d || d.mode !== 'resize' || !d.rect || !bpActive() || state.device !== 'mobile') return false;
+  const c = cur();
+  const o = d.orig;
+  return !c.grid.fill && o.x === 0 && o.w >= c.grid.cols && d.rect.w === o.w && d.rect.h !== o.h;
+}
+function stackResize(d) {
+  return stackResizable(d) && resizeInStack(cur(), d.id, d.rect.h);
 }
 
 // 대화상자만 담은 영역은 화면 칸을 차지하지 않는다 (캔버스 아래에 따로 표시)
@@ -369,7 +412,7 @@ function renderCanvas() {
     const d = state.drag;
     const live = d && d.id === r.id && d.rect ? { ...r, ...d.rect } : r;
     const isSwapTarget = d?.mode === 'move' && d.swapId === r.id;
-    const invalid = d && d.id === r.id && d.rect && !d.swapId && !isValid(d.rect, r.id);
+    const invalid = d && d.id === r.id && d.rect && !d.swapId && !stackResizable(d) && !isValid(d.rect, r.id);
     const prompt = state.files[r.id]?.prompt || '';
     const container = isContainer(r);
     const sel = state.selected === r.id ? ' selected' : state.multi.has(r.id) ? ' multi' : '';
@@ -543,7 +586,11 @@ canvas.addEventListener('click', async (ev) => {
 const LONG_PRESS_MS = 500;
 let longPress = null;
 const cancelLongPress = () => { if (longPress) { clearTimeout(longPress.timer); longPress = null; } };
-canvas.addEventListener('pointercancel', () => { cancelLongPress(); });
+// 끌기가 끊기면(다른 손짓에 넘어감 등) 놓았다는 신호가 오지 않으므로 여기서 끝낸다 (끌던 표시가 남고, 배치를 다시 읽는 일도 막힌다)
+canvas.addEventListener('pointercancel', () => {
+  cancelLongPress();
+  if (state.drag) { state.drag = null; renderCanvas(); }
+});
 canvas.addEventListener('contextmenu', (ev) => { if (ev.target.closest('.region') && (longPress || state.multi.size)) ev.preventDefault(); });
 canvas.addEventListener('pointerdown', (ev) => {
   if (ev.button !== 0) return;
@@ -674,6 +721,9 @@ canvas.addEventListener('pointerup', () => {
       saveLayout();
       toast(`"${a.title || a.id}" ↔ "${b.title || b.id}" 자리를 바꿨습니다`);
     }
+  } else if (stackResize(d)) {
+    // 📱 휴대폰 쌓는 배치: 높이만 바꾸면 아래 칸들이 함께 밀리거나 당겨진다 (resizeInStack)
+    saveLayout();
   } else if (d.rect && isValid(d.rect, d.id)) {
     const r = geoOf(d.id);
     const changed = r.x !== d.rect.x || r.y !== d.rect.y || r.w !== d.rect.w || r.h !== d.rect.h;
@@ -683,6 +733,8 @@ canvas.addEventListener('pointerup', () => {
     toast('다른 영역과 겹치거나 그리드를 벗어납니다', true);
   }
   renderAll();
+  // 📱 쌓는 배치는 줄 수가 바뀔 수 있다(빈 줄 없애기·아래 칸 밀기) → 캔버스 높이도 바로 맞춘다
+  if (bpActive()) fitCanvas();
 });
 
 // 원클릭 배치 프리셋 바
@@ -705,6 +757,21 @@ if (presetBar) {
   });
 }
 
+// 말로 배치 고치기의 답을 화면에 반영하고 알릴 글을 돌려준다.
+// 서버가 말한 칸·화면을 보고 다른 화면을 고쳤으면(r.screenId) 그 화면으로 옮겨 보여 주고,
+// AI 가 배치를 그대로 뒀으면(r.changed === false) "조정 완료"라고 하지 않는다
+// (2026-12-22 진짜 AI 검증: 아무것도 안 바뀌었는데 "✓ 배치 조정 완료"라고 했다)
+function applyLayoutAnswer(r, screenId) {
+  state.layout = r.layout;
+  state.bpView = null;
+  const same = r.changed === false;
+  const moved = Boolean(r.screenId && r.screenId !== screenId);
+  const title = moved ? getScreens(state.layout).find((x) => x.id === r.screenId)?.title || r.screenId : '';
+  if (moved && !same) state.activeScreenId = r.screenId;
+  if (same) return { ok: false, text: `↔ 배치는 그대로예요. AI 가 바꿀 곳을 찾지 못했어요${r.summary ? ` (${r.summary})` : ''}. 어느 칸을 어디로 옮길지 조금 더 자세히 적어 주세요.` };
+  return { ok: true, text: `✓ 배치 조정 완료${moved ? ` (말한 칸이 있는 '${title}' 화면을 고쳤어요)` : ''}: ${r.summary}` };
+}
+
 // 캔버스 하단 "말로 배치 고치기"
 async function runCanvasAiAdjust() {
   const inp = $('#canvasAiInput');
@@ -716,9 +783,9 @@ async function runCanvasAiAdjust() {
   try {
     const screenId = activeScreenOf(state.layout, state.activeScreenId).id;
     const r = await api('POST', '/api/layout/ai-adjust', { instruction, screenId });
-    state.layout = r.layout;
-    inp.value = '';
-    toast(`✨ ${r.summary}`);
+    const done = applyLayoutAnswer(r, screenId);
+    if (done.ok) inp.value = '';
+    toast(done.ok ? `✨ ${r.summary}` : done.text, !done.ok);
     reloadPreview();
     renderAll();
     fitCanvas();
@@ -2108,7 +2175,8 @@ async function runPlan({ afterBackup } = {}) {
     ? `\n${ok}단계 완료. 🗺 기능 지도로 고친 곳과 이어진 곳만 다시 점검합니다…\n`
     : `\n${ok}단계 완료. 🧪 검증 세션으로 바통을 넘겨 통합 검증을 실행합니다…\n`);
   setLiveState('고친 것 확인 중…', true);
-  pushLiveActivity('run', `🔎 ${ok ? `${ok}곳 고쳤어요. ` : ''}고친 것이 잘 되는지 직접 눌러 보며 확인하는 중… (앱이 크면 몇 분 걸려요)`, { session: 'integrated' });
+  // 🌐 웹 버전은 눌러 보는 검사를 못 하므로 "눌러 보며"라고 하지 않는다
+  pushLiveActivity('run', `🔎 ${ok ? `${ok}곳 고쳤어요. ` : ''}${window.__WEB_STANDALONE__ ? '고친 것을 글로 점검하는 중… (웹 버전에서는 눌러 보는 검사를 못 해요)' : '고친 것이 잘 되는지 직접 눌러 보며 확인하는 중… (앱이 크면 몇 분 걸려요)'}`, { session: 'integrated' });
   let vr = null;
   try {
     vr = await runVerifySession({ focus });
@@ -2286,7 +2354,9 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
   for (let round = 1; round <= VERIFY_MAX_ROUNDS; round++) {
     if (proj.wfAborted) break;
     ranRounds = round;
-    startWfProgress(`🔬 [2단계/2] 실제로 눌러 보며 점검하는 중… (${round}번째 · 많아야 ${VERIFY_MAX_ROUNDS}번)`);
+    startWfProgress(window.__WEB_STANDALONE__
+      ? `🔬 [2단계/2] 글로 한 번 더 점검하는 중… (웹 버전에서는 눌러 보는 검사를 못 해요 · ${round}번째)`
+      : `🔬 [2단계/2] 실제로 눌러 보며 점검하는 중… (${round}번째 · 많아야 ${VERIFY_MAX_ROUNDS}번)`);
     renderInspector();
     vr = await api('POST', '/api/workflow/verify-features', { runBrowser: true });
     proj.wf = vr.workflow;
@@ -2521,9 +2591,9 @@ async function runSmartEdit() {
     try {
       const screenId = activeScreenOf(state.layout, state.activeScreenId).id;
       const r = await api('POST', '/api/layout/ai-adjust', { instruction: text, screenId });
-      state.layout = r.layout;
-      inp.value = '';
-      toast(`✨ ${r.summary}`);
+      const done = applyLayoutAnswer(r, screenId);
+      if (done.ok) inp.value = '';
+      toast(done.ok ? `✨ ${r.summary}` : done.text, !done.ok);
       reloadPreview();
     } catch (e) { toast(e.message, true); }
     stopWfProgress();
@@ -3924,7 +3994,9 @@ function liveVerifyNews(report, label) {
 function liveReviewNews(review, round) {
   if (!review) return;
   const issues = (review.issues || []).map((i) => i.problem).filter(Boolean);
-  liveNews('🔍', `다듬기 ${round}번째 살펴보기${review.avg != null ? `: 점수 ${review.avg}/10` : ''}${issues.length ? ` · 고칠 곳 ${issues.length}곳 (${issues.slice(0, 2).join(' / ').slice(0, 80)})` : ' · 더 고칠 곳이 없어요'}`);
+  // 무엇을 보고 살폈는지도 (화면 그림 없이 코드만 본 때가 있다 — 웹 버전·무료 한도 모드)
+  const saw = review.seeShots === 'none' ? ' · 화면 그림 없이 코드만 봄' : review.shots ? ` · 화면 그림 ${review.shots}장도 봄` : '';
+  liveNews('🔍', `다듬기 ${round}번째 살펴보기${review.avg != null ? `: 점수 ${review.avg}/10` : ''}${issues.length ? ` · 고칠 곳 ${issues.length}곳 (${issues.slice(0, 2).join(' / ').slice(0, 80)})` : ' · 더 고칠 곳이 없어요'}${saw}`);
 }
 // 미리보기에서 그 칸 보여 주기 (🗺 기능 지도·진행판 칸 알약)
 function showRegionInPreview(rid, sid) {
@@ -5631,7 +5703,7 @@ $('#btnSettings').addEventListener('click', async () => {
     // 🌐 웹 버전: 💻 내 컴퓨터 AI 를 고를 때만 이 컴퓨터의 AI 연결을 찾는다 (찾을 때 크롬이 "이 기기의 앱 접근"을 물을 수 있어서)
     if (window.__WEB_STANDALONE__ && p === 'cli' && !bridgeMounted && $('#cliDetectList')) {
       bridgeMounted = true;
-      mountBridgeLink($('#cliDetectList'), { getPreset: () => $('#setCliPreset')?.value || '', setPreset: (id) => { if ($('#setCliPreset')) $('#setCliPreset').value = id; } });
+      mountBridgeLink($('#cliDetectList'), { getPreset: () => $('#setCliPreset')?.value || '', setPreset: (id) => { if ($('#setCliPreset')) $('#setCliPreset').value = id; }, onChange: () => refreshQuotaBadge() });
     }
   };
   let bridgeMounted = false;
@@ -5953,7 +6025,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
       ${!qaBusy && r?.ok && !r.browser ? `<div class="wf-fold" id="qaCodeOnlyNote"><b>🟡 ${esc(verifyVerdict(r).text)}</b><p class="muted small-note">${esc(notPressedNote(r))}</p></div>` : ''}
       ${!qaBusy && briefing ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--danger) 55%, var(--line))">
         <b class="err">📋 아직 안 되는 것 (${briefing.reasons.length}가지)</b>
-        <p class="muted small-note" style="margin:4px 0">${pro ? esc(briefing.summary) : '<b>✅ 점검 시작</b>은 아래 것을 <b>저절로 고친 뒤</b> 다시 봐요 (고친 칸은 대화칸에 남고, 고치기 전 모습은 🕘 스냅샷에 남아요). 일부러 바꿔 달라고 한 동작을 옛 점검 순서가 잡은 것 같으면, 앱은 그대로 두고 <b>점검 순서만 새로</b> 짜 보세요.'}</p>
+        <p class="muted small-note" style="margin:4px 0">${pro ? esc(briefing.summary) : '<b>✅ 점검 시작</b>은 아래 것을 <b>저절로 고친 뒤</b> 다시 봐요 (고친 칸은 대화칸에 남고, 마음에 들지 않으면 위쪽 <b>↩ 되돌리기</b>로 고치기 전으로 돌아갈 수 있어요). 일부러 바꿔 달라고 한 동작을 옛 점검 순서가 잡은 것 같으면, 앱은 그대로 두고 <b>점검 순서만 새로</b> 짜 보세요.'}</p>
         ${qaHeld ? `<p class="small-note" id="qaHeldNote" style="margin:4px 0"><b>⏸ 고친 뒤에도 같은 문제가 ${qaHeld}가지 그대로라서 더 고치지 않고 멈췄어요.</b> 앱이 잘못됐을 수도 있고, 점검이 틀렸을 수도 있어요. 미리보기에서 직접 눌러 보고 골라 주세요: 잘 되면 <b>점검 순서만 새로 짜기</b>, 정말 안 되면 <b>한 번 더 고쳐 보기</b>.</p>` : ''}
         <div class="actions" style="margin:4px 0 6px;flex-wrap:wrap">${qaHeld ? '<button type="button" class="btn small" id="qaRetryHeld">🩺 한 번 더 고쳐 보기</button>' : ''}<button type="button" class="btn small" id="qaRegenOnly">🔄 점검 순서만 새로 짜기 (앱은 그대로)</button></div>
         <ul class="reorg-list" style="max-height:20vh;overflow:auto">${briefing.reasons.map((x) => `<li><span class="badge-soft">${esc(x.kind)}</span> <span>${esc(easyWhere(x.text))}</span></li>`).join('')}</ul>
@@ -6117,7 +6189,7 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     if (qaCtrl === myCtrl) qaCtrl = null;
     const fixedHere = [...new Map(healed.filter((h) => h.ok).map((h) => [h.rid, h])).values()];
     if (fixedHere.length) {
-      pushLiveActivity('ok', `🩺 ✅ 점검이 칸 ${fixedHere.length}개를 저절로 고쳤어요:\n${fixedHere.map((h) => `- "${region(h.rid)?.title || h.rid}" — ${easyLine(String(h.issue).replace(/^\[[^\]]*\]\s*/, '')).slice(0, 90)}`).join('\n')}\n마음에 들지 않으면 🕘 스냅샷의 "✅ 점검이 고치기 전"으로 되돌릴 수 있어요.`, { session: 'integrated' });
+      pushLiveActivity('ok', `🩺 ✅ 점검이 칸 ${fixedHere.length}개를 저절로 고쳤어요:\n${fixedHere.map((h) => `- "${region(h.rid)?.title || h.rid}" — ${easyLine(String(h.issue).replace(/^\[[^\]]*\]\s*/, '')).slice(0, 90)}`).join('\n')}\n마음에 들지 않으면 위쪽 ↩ 되돌리기를 눌러 "✅ 점검이 고치기 전"으로 돌아갈 수 있어요.`, { session: 'integrated' });
     }
     renderBot();
   };
@@ -6270,8 +6342,9 @@ function renderLivePanel() {
       </div>`;
     }
     // 쉬운 모드: "[세션 전달 완료 · rec-table] view.html: <div id=…>" 같은 코드 말 대신 어느 칸을 고쳤는지만
-    const hand = !document.body.classList.contains('pro-mode') && /^\[세션 전달 완료 · ([a-z][a-z0-9-]*)\]/.exec(String(a.text || ''));
-    if (hand) return `<div class="pl-item ok"><time>${esc(fmtTime(a.ts))}</time>✓ "${esc(region(hand[1])?.title || hand[1])}" 칸을 고쳤어요</div>`;
+    // AI 가 코드를 그대로 둔 것(변경: 없음)까지 "고쳤어요"라고 하지 않는다 (✅ 점검이 멀쩡한 칸을 고치라고 했을 때 그랬다)
+    const hand = !document.body.classList.contains('pro-mode') && handoffLine(a.text, (id) => region(id)?.title);
+    if (hand) return `<div class="pl-item ${hand.same ? '' : 'ok'}"><time>${esc(fmtTime(a.ts))}</time>${esc(hand.text)}</div>`;
     // 고친 뒤 점검 한 줄: 자세한 것은 이미 있는 ✅ 점검 창에서
     if (isCheckLine(a.text)) return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-check>결과 보기</button></div>`;
     // 실패 줄: 같은 일을 한 번 더 하는 단추 (시간 초과·끊김 뒤에 대화로 다시 부탁하지 않아도 되게)
@@ -6950,14 +7023,12 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
     } else if (execKind === 'layout') {
       const inDesign = $('#stage').dataset.view === 'design';
       const device = inDesign && state.device !== 'desktop' ? state.device : '';
-      const r = await api('POST', '/api/layout/ai-adjust', { instruction: execText, screenId, device });
-      state.layout = r.layout;
-      state.bpView = null;
-      const moved = r.screenId && r.screenId !== screenId;
-      if (moved) state.activeScreenId = r.screenId;
+      // 대화 AI 가 정한 칸(targets)도 함께 보낸다: 보고 있는 화면이 아닌 화면의 칸이면 서버가 그 화면을 고친다
+      const r = await api('POST', '/api/layout/ai-adjust', { instruction: execText, screenId, device, targets: targets.filter((t) => region(t)) });
+      const done = applyLayoutAnswer(r, screenId);
       renderAll();
       if (inDesign) fitCanvas();
-      pushLiveActivity('ok', `✓ 배치 조정 완료${moved ? ` (말한 칸이 있는 '${getScreens(state.layout).find((x) => x.id === r.screenId)?.title || r.screenId}' 화면을 고쳤어요)` : ''}: ${r.summary}`, { session: 'layout' });
+      pushLiveActivity(done.ok ? 'ok' : 'info', done.text, { session: 'layout' });
     } else if (targets.length === 1 && region(targets[0]) && !isContainer(region(targets[0])) && !/지워|지우|삭제|없애|빼\s*(?:줘|주세요)|필요\s*없/.test(execText)) {
       // (칸을 지우라는 말은 계획으로 보내 칸 통째로 지우기가 되게 한다)
       // 고칠 곳이 영역 하나로 정해졌으면 계획(AI 한 번 더 + 확인 클릭)을 건너뛰고 그 영역을 바로 고친다
@@ -7141,11 +7212,7 @@ function startLiveWatch() {
     }
     // 파일 이름은 코딩을 모르는 사용자에게 뜻이 없다 → 전문가 모드에서만 남긴다
     if (document.body.classList.contains('pro-mode')) pushLiveActivity('ok', `↻ 파일 변경 감지: ${msg.file}`);
-    if (msg.file === 'layout.json') {
-      state.layout = await api('GET', '/api/layout').catch(() => state.layout);
-      renderAll();
-      fitCanvas();
-    }
+    if (msg.file === 'layout.json') await reloadLayoutFromDisk();
     reloadPreview();
   };
 }
@@ -7285,6 +7352,8 @@ async function boot() {
   initClassMode();
   // 🧠 큰 AI 에게 통째로 맡기기: 끝나면 바뀐 칸(되돌리면 모든 칸)을 다시 읽고 미리보기를 새로 그림
   initAgent({
+    // 맡긴 일과 바뀐 곳을 💬 대화 기록에 한 줄 (창을 닫으면 사라지던 것 — 다음 대화의 AI 도 이 고침을 알게)
+    note: (kind, text) => pushLiveActivity(kind, text, { session: 'integrated' }),
     refresh: async (ids) => {
       if (!ids) state.layout = await api('GET', '/api/layout').catch(() => state.layout);
       for (const id of ids || allRegions().map((r) => r.id)) await loadRegion(id, true).catch(() => {});

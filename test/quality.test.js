@@ -6,7 +6,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkBrief, withBrief, briefToText, BRIEF_HEAD, checkReview, reviewToSteps, appCodeDigest, avgScore, buildReviewPrompt, mustHaveTestGuide, verifyDigest } from '../lib/quality.js';
+import { qualitySummaryHtml } from '../public/quality-ui.js';
+import { checkBrief, withBrief, briefToText, BRIEF_HEAD, checkReview, reviewToSteps, appCodeDigest, digestApp, REVIEW_SYSTEM, avgScore, buildReviewPrompt, mustHaveTestGuide, verifyDigest } from '../lib/quality.js';
 import { startGuideMockAi } from './fixtures/guide-mock-ai.js';
 import { freePortPair } from './fixtures/free-port.js';
 
@@ -103,6 +104,107 @@ test('앱 전체 코드 요약: 예산 안에서 칸마다 나누고, 지난 바
   assert.equal((p.match(/<\/자료>/g) || []).length, (p.match(/<자료>/g) || []).length, '사용자 글이 울타리를 닫지 못함');
 });
 
+// ── 2026-12-22 진짜 AI 검증에서 본 것: 검토자가 가운데가 잘린 코드만 받아 "~하고 있다면 고치세요"로 지적했고(절반은 헛짚음),
+//    꼭 갖출 것 10개 중 1개만 확인하고도 점수는 7.6 → 8.2 로 올랐다. 그림을 붙이지 않았는데 "그림을 함께 보냈습니다"라고도 했다 ──
+const menuRegion = (screen, on) => ({
+  id: `${screen}-menu`, title: '왼쪽 메뉴', screen,
+  html: `<nav class="m">\n${['equip', 'lend', 'log'].map((x) => `<button type="button" data-go="${x}"${x === on ? ' class="on"' : ''}>${x}</button>`).join('\n')}\n</nav>`,
+  css: '.m { display: flex; }\n.m button { min-height: 44px; }\n.m .on { font-weight: 700; }',
+  js: `root.querySelectorAll('[data-go]').forEach((b) => {\n  b.addEventListener('click', () => app.navigate(b.dataset.go));\n});\napp.on('${screen}-menu:ready', () => {});`,
+});
+const longRegion = (id, fns, mark = '') => ({
+  id, title: id, screen: 'lend', html: `<div id="${id}">${'가'.repeat(300)}</div>`, css: `.x-${id} { color: red; }\n`.repeat(120),
+  js: Array.from({ length: fns }, (_, i) => `function ${id.replace(/-/g, '_')}_${i}() { return ${i}; }${i === Math.floor(fns / 2) ? ` /* ${mark} */` : ''}`).join('\n'),
+});
+
+test('앱 전체 코드 요약: 거의 같은 칸은 다른 줄만, 작은 칸은 통째로 싣고 남는 몫을 큰 칸에 준다', () => {
+  const regions = [menuRegion('equip', 'equip'), longRegion('equip-list', 120, '기구-핵심'), menuRegion('lend', 'lend'), longRegion('lend-list', 260, '대여-핵심'), menuRegion('log', 'log'), { id: 'log-note', title: '안내', screen: 'log', html: '<p>안내</p>', css: '', js: '' }];
+  const total = regions.reduce((n, r) => n + r.html.length + r.css.length + r.js.length, 0);
+
+  // ① 예산이 넉넉하면 하나도 줄이지 않는다 — 긴 칸 가운데의 핵심 코드가 그대로 보인다
+  const roomy = digestApp(regions, 100000);
+  assert.deepEqual(roomy.cut, []);
+  assert.match(roomy.text, /기구-핵심/);
+  assert.match(roomy.text, /대여-핵심/);
+  assert.doesNotMatch(roomy.text, /자 줄임/);
+  // 화면마다 있는 같은 메뉴는 처음 것만 통째로, 나머지는 다른 줄만
+  assert.deepEqual(roomy.twins, [{ id: 'lend-menu', of: 'equip-menu' }, { id: 'log-menu', of: 'equip-menu' }]);
+  assert.match(roomy.text, /### 칸 lend-menu "왼쪽 메뉴" \(화면: lend\) — 칸 equip-menu 와 거의 같은 코드라 다른 줄만 싣습니다/);
+  const lendMenu = roomy.text.slice(roomy.text.indexOf('### 칸 lend-menu'), roomy.text.indexOf('### 칸 lend-list'));
+  assert.match(lendMenu, /data-go="lend" class="on"/, '다른 줄(지금 화면 표시)은 보인다');
+  assert.doesNotMatch(lendMenu, /addEventListener/, '같은 줄은 다시 싣지 않는다');
+  assert.equal((roomy.text.match(/app\.navigate\(b\.dataset\.go\)/g) || []).length, 1);
+  // 칸 차례는 그대로
+  assert.deepEqual([...roomy.text.matchAll(/^### 칸 ([a-z-]+)/gm)].map((m) => m[1]), regions.map((r) => r.id));
+
+  // ② 예산이 모자라면: 작은 칸(메뉴·안내)은 통째로, 큰 칸만 줄이고 무엇을 줄였는지 알려 준다
+  const tight = digestApp(regions, Math.floor(total * 0.45));
+  assert.deepEqual(tight.cut.map((c) => c.id), ['equip-list', 'lend-list']);
+  assert.ok(tight.cut.every((c) => c.shown < c.total));
+  assert.match(tight.text, /<p>안내<\/p>/);
+  assert.match(tight.text, /\/\* … \d+자 줄임 \(이 사이는 검토자에게 보이지 않음\) … \*\//);
+  assert.ok(tight.text.length < total * 0.6, `${tight.text.length} / ${total}`);
+  // 더 큰 칸이 몫을 더 받지는 않는다 (남는 몫을 고르게): 둘 다 줄였으면 보이는 양이 비슷
+  assert.ok(Math.abs(tight.cut[0].shown - tight.cut[1].shown) < 400, JSON.stringify(tight.cut));
+  // 예전 방식(칸 수로 똑같이 나누기)이면 줄였을 크기에서도, 작은 칸이 안 쓴 몫이 큰 칸으로 간다
+  const even = digestApp([longRegion('a-big', 200, '핵심'), { id: 'b', title: 'B', html: '<p>b</p>', css: '', js: '' }, { id: 'c', title: 'C', html: '<p>c</p>', css: '', js: '' }], 16000);
+  assert.deepEqual(even.cut, []);
+  assert.match(even.text, /핵심/);
+  // 예전 이름으로도 같은 글
+  assert.equal(appCodeDigest(regions, 100000), roomy.text);
+});
+
+test('검토 프롬프트: 그림을 어떻게 보는지 사실대로, 줄인 칸은 "없다고 단정하지 말 것", 조건문 지시 금지', () => {
+  const regions = [longRegion('lend-list', 300, '핵심'), longRegion('equip-list', 300, '핵심')];
+  const shots = [{ size: 'phone', screen: '대여', path: 'verify-shots/phone-lend.png' }];
+  const attached = buildReviewPrompt({ regions, shots, images: 'attached' });
+  assert.match(attached, /verify-shots\/phone-lend\.png\n\(그림을 함께 보냈습니다/);
+  const files = buildReviewPrompt({ regions, shots, images: 'files' });
+  assert.match(files, /그림은 이 질문에 붙이지 못했습니다\. 작업 폴더의 위 파일을 열어서 보세요/);
+  assert.doesNotMatch(files, /함께 보냈습니다/);
+  for (const none of [buildReviewPrompt({ regions, shots, images: 'none' }), buildReviewPrompt({ regions, shots: [] })]) {
+    assert.match(none, /그림 없음 — 코드와 점검 결과로 판단하세요/);
+    assert.doesNotMatch(none, /verify-shots/);
+  }
+  // 다 실었으면 "다 싣지 못한 칸" 절이 없고, 줄였으면 어느 칸인지 적는다
+  assert.doesNotMatch(attached, /코드를 다 싣지 못한 칸/);
+  const tight = buildReviewPrompt({ regions, shots: [], budget: 9000 });
+  assert.match(tight, /# 코드를 다 싣지 못한 칸[\s\S]*- lend-list "lend-list": [\d,]+자 가운데 [\d,]+자만[\s\S]*unsure 로 두세요/);
+  assert.equal((tight.match(/<\/자료>/g) || []).length, (tight.match(/<자료>/g) || []).length);
+  assert.match(REVIEW_SYSTEM, /직접 확인한 문제만/);
+  assert.match(REVIEW_SYSTEM, /조건문 지시는 쓰지 마세요/);
+  assert.match(REVIEW_SYSTEM, /그 칸 코드가 다 실려 있으면 끝까지 따라가 met 이나 missing 으로/);
+});
+
+test('검토 답: 코드를 다 받고도 꼭 갖출 것 절반 넘게 "모르겠다"면 한 번 더 따라가 보게 한다', () => {
+  const brief = { mustHave: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'].map((id) => ({ id, what: id })) };
+  const raw = (unsure) => ({ scores: { 기능: 8, 정확성: 8, 쓰기쉬움: 8, 휴대폰: 8, 모양: 8 }, met: ['m1'], missing: [], unsure, issues: [], done: true });
+  const lazy = checkReview(raw(['m2', 'm3', 'm4', 'm5']), { targets: ['a'], brief, fullCode: true });
+  assert.equal(lazy.repair.length, 1);
+  assert.match(lazy.repair[0], /꼭 갖출 것 6개 가운데 4개가 unsure[\s\S]*met 이나 missing 으로/);
+  assert.equal(lazy.value.unsure.length, 4, '다시 물어도 그대로면 그 답을 쓴다');
+  // 절반 이하이거나, 코드를 줄여 보냈으면(볼 수 없었으니) 그대로 받는다
+  assert.deepEqual(checkReview(raw(['m2', 'm3', 'm4']), { targets: ['a'], brief, fullCode: true }).repair, []);
+  assert.deepEqual(checkReview(raw(['m2', 'm3', 'm4', 'm5']), { targets: ['a'], brief, fullCode: false }).repair, []);
+});
+
+test('꼼꼼하게 카드: 확인하지 못한 것이 많으면 점수를 "좋아졌다"고 보여 주지 않고, 그림 없이 살폈으면 그렇게 적는다', () => {
+  const brief = { mustHave: Array.from({ length: 10 }, (_, i) => ({ id: `m${i + 1}`, what: `기능 ${i + 1}` })) };
+  const review = (avg, met, unsure, more = {}) => ({ round: 1, avg, met, missing: [], unsure, issues: [], images: 0, ...more });
+  const ids = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => `m${a + i}`);
+  const rough = qualitySummaryHtml({ brief, reviews: [review(7.6, ['m9'], ids(1, 8)), review(8.2, ['m9'], [...ids(1, 8), 'm10'], { seeShots: 'none' })] }, { done: true });
+  assert.match(rough, /꼭 갖출 것 10가지 가운데 <b>1가지<\/b>를 AI 가 앱에서 확인했어요/);
+  assert.match(rough, /검토 점수 <b>8\.2<\/b>\/10 \(확인하지 못한 것이 많아 어림값이에요\)/);
+  assert.doesNotMatch(rough, /7\.6 → 8\.2/);
+  assert.match(rough, /화면 그림 없이 코드만 보고 살폈어요/);
+  const sure = qualitySummaryHtml({ brief, reviews: [review(7.6, ids(1, 6), ['m7'], { seeShots: 'attached', images: 4 }), review(8.2, ids(1, 9), ['m10'], { seeShots: 'attached', images: 4 })] }, { done: true });
+  assert.match(sure, /검토 점수 <b>7\.6 → 8\.2<\/b>\/10 · 다듬기 2번/);
+  assert.doesNotMatch(sure, /어림값|그림 없이/);
+  // 예전에 남긴 검토 기록(seeShots 없음): 그림 장수로 본다
+  assert.doesNotMatch(qualitySummaryHtml({ brief, reviews: [review(8, ids(1, 9), [], { images: 3 })] }), /그림 없이/);
+  assert.match(qualitySummaryHtml({ brief, reviews: [review(8, ids(1, 9), [], { images: 0 })] }), /그림 없이/);
+});
+
 async function startServer() {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'webapp-ide-quality-'));
   const port = await freePortPair();
@@ -196,6 +298,11 @@ test('서버: 설계서를 요청서에 붙이고, 검토는 하네스로 다시
     const reviewPrompt = ai.prompts.filter((p) => p.kind === 'quality-review').at(-1).user;
     assert.match(reviewPrompt, /\[m2\] 운동 뒤 0~5분 회복 곡선/, '검토자는 설계서를 봄');
     assert.match(reviewPrompt, /칸 measure "측정"/, '앱 전체 코드를 봄');
+    // 그림을 붙였으면 붙였다고, 못 찍었으면(브라우저 없는 컴퓨터) 없다고 사실대로
+    assert.ok(['attached', 'none'].includes(r1.review.seeShots), r1.review.seeShots);
+    assert.match(rp1, r1.review.seeShots === 'attached' ? /그림을 함께 보냈습니다/ : /그림 없음 — 코드와 점검 결과로 판단하세요/);
+    assert.equal(r1.review.shots > 0, r1.review.seeShots === 'attached');
+    assert.deepEqual(r1.review.cut, [], '작은 앱은 코드를 줄이지 않는다');
     const r2 = await srv.api('POST', '/api/quality/review', { round: 2 });
     assert.equal(r2.review.done, true);
     assert.deepEqual(r2.steps, []);

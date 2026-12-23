@@ -9,7 +9,7 @@ import {
   APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
   buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
   recommendModules, applyModulesToSpec, detectLab, labAnswersFor, labStartAnswers, labUsesSensor, deviceNotices, ONE_LINER_MAX, detailedRequest, commonAnswersFor,
-  defaultFor, hiddenTeacherScreen, isLabSpec,
+  defaultFor, hiddenTeacherScreen, isLabSpec, ownAppName,
 } from './guide.js';
 import { handoffOf, guessScreenPlan, isSchoolSpec, normalizeDevices } from './screen-devices.js';
 import { screenChipHtml, pickerHtml, readPicker } from './screen-devices-ui.js';
@@ -37,7 +37,7 @@ let progTimer = null;
 
 const kindOf = (id) => APP_KINDS.find((k) => k.id === id);
 // 새 앱을 만들 때 사람이 직접 지은 이름(한글·띄어쓰기가 든 이름)은 요청서 제목으로 그대로 — AI 가 지은 이름으로 바뀌던 것 (2026-12-15 앱 5개 시뮬)
-const ownName = () => { const n = String(hooks.appName?.() || '').trim(); return n && /[^\x00-\x7F]|\s/.test(n) ? n.slice(0, 40) : ''; };
+const ownName = () => ownAppName(hooks.appName?.());
 const answersSig = () => JSON.stringify([G.kind, G.template, G.oneLiner, G.answers, G.questions.map((q) => q.id)]);
 
 // ───────────── 시트 뼈대 ─────────────
@@ -75,16 +75,20 @@ function ensureSheet() {
   return wrap;
 }
 
+// 열자마자 닫히면(이어 만들 것이 없어 바로 끝난 때) 나중에 도는 "보이기"가 닫힌 창을 다시 띄우지 않게 차례를 센다
+let sheetSeq = 0;
 function openSheet() {
   ensureSheet();
   sheet.hidden = false;
-  requestAnimationFrame(() => sheet.classList.add('on'));
+  const seq = ++sheetSeq;
+  requestAnimationFrame(() => { if (seq === sheetSeq) sheet.classList.add('on'); });
   render();
   hooks.onSheet?.();
 }
 
 export function closeSheet() {
   if (!sheet) return;
+  sheetSeq++;
   sheet.classList.remove('on');
   closePop();
   // 시작 카드는 시트가 정말 숨은 뒤에 다시 그린다 (바로 부르면 아직 시트가 보이는 줄 알고 카드를 숨겨, ✕ 뒤에 빈 화면이 남았다 — 2026-12-15 앱 5개 시뮬)
@@ -479,11 +483,18 @@ function renderSpec() {
       ${deviceNoticeHtml('spec')}
       ${s.notes.length ? `<div class="gd-notes"><b>알아 둘 점</b>${s.notes.map((n, i) => `<div class="gd-note"><span>${esc(n)}</span><button type="button" class="gd-mini" data-gd="noteDel" data-i="${i}" aria-label="빼기">✕</button></div>`).join('')}</div>` : ''}
       <div class="gd-design-sum" data-gd="editDesign" role="button" tabindex="0">${mockHtml(s.design, s)}<span>🎨 디자인 다시 고르기</span></div>`,
-    foot: `<button type="button" class="gd-quality-toggle ${qualityOn() ? 'on' : ''}" data-gd="toggleQuality" aria-pressed="${qualityOn()}" title="전문가 설계서를 먼저 쓰고, 다 만든 뒤 앱 전체를 보며 두 번 더 다듬어요. 시간이 2배쯤 걸려요.">${qualityOn() ? '☑' : '☐'} 꼼꼼하게<small>설계서·다듬기</small></button><span class="gd-foot-note">${normalizeDesign(s.design).nav === 'one' && s.screens.length > 1 ? '한 화면에 모두' : `화면 ${s.screens.length}개`} · 기능 ${total}개</span><button type="button" class="gd-btn primary wide" data-gd="build">${G.missingBusy ? '빠진 것 확인 중… (기다리지 않고 만들기)' : '✨ 이대로 만들기'}</button>`,
+    foot: `<button type="button" class="gd-quality-toggle ${qualityOn() ? 'on' : ''}" data-gd="toggleQuality" aria-pressed="${qualityOn()}" title="전문가 설계서를 먼저 쓰고, 다 만든 뒤 앱 전체를 보며 두 번 더 다듬어요. 시간이 2배쯤 걸려요.">${qualityOn() ? '☑' : '☐'} 꼼꼼하게<small>설계서·다듬기 · 시간 2배쯤</small></button><span class="gd-foot-note">${normalizeDesign(s.design).nav === 'one' && s.screens.length > 1 ? '한 화면에 모두' : `화면 ${s.screens.length}개`} · 기능 ${total}개</span><button type="button" class="gd-btn primary wide" data-gd="build">${G.missingBusy ? '빠진 것 확인 중… (기다리지 않고 만들기)' : '✨ 이대로 만들기'}</button>`,
   };
 }
 
 function renderBuild() {
+  // ✨ 다듬다가 멈춘 것은 만들기와 다르다: "다시 해 보기"가 앱을 처음부터 새로 만들려 하던 것 → 돌아가기 · 다시 다듬기만
+  if (G.buildErr && G.polishErr) {
+    return {
+      body: `<div class="gd-wait err"><b>😥 다듬다가 멈췄어요</b><p>${esc(G.buildErr)}</p><p>그때까지 고친 곳은 그대로 남아 있어요.</p></div>`,
+      foot: `${/AI|연결|키|모델/.test(G.buildErr) ? '<button type="button" class="gd-btn" data-gd="openSettings">⚙️ AI 연결하기</button>' : ''}<button type="button" class="gd-btn ghost" data-gd="backToCheck">돌아가기</button><button type="button" class="gd-btn primary" data-gd="polish">✨ 다시 다듬기</button>`,
+    };
+  }
   if (G.buildErr) {
     // 칸을 만들다가 멈췄으면 처음부터 다시 하지 않고 남은 칸만 이어서 만들 수 있게
     const left = hooks.interrupted?.();
@@ -527,6 +538,20 @@ function paintBuild() {
 
 function renderCheck() {
   const s = G.spec;
+  // 길잡이 요청서 없이 만든 앱(💬 대화로 만든 앱·가져온 앱): 👍👎 목록은 없지만 다듬기·찍어서 고치기는 여기서 할 수 있게
+  // (2026-12-22: 대화로 만든 앱은 ✨ 한 번 더 다듬기에 갈 길이 없었다)
+  if (!s && hooks.hasAnyCode?.()) {
+    return {
+      body: `${G.qualityHtml || ''}<p class="gd-lead">대화로 만든 앱이라 하나씩 확인할 목록은 없어요. 미리보기에서 직접 눌러 보고, 고치고 싶은 것은 아래 대화칸에 적거나 여기서 골라 주세요.</p>
+      <div class="gd-check-tools">
+        <button type="button" class="gd-tool" data-gd="pointFix"><span>🎯</span>찍어서 고치기</button>
+        <button type="button" class="gd-tool" data-gd="polish"><span>✨</span>한 번 더 다듬기</button>
+        <button type="button" class="gd-tool" data-gd="newGuide"><span>🧭</span>새로 만들기</button>
+      </div>
+      <p class="gd-foot-note">✨ 한 번 더 다듬기는 AI 가 앱 전체를 살펴보고 모자란 곳을 고쳐요. 몇 분 걸려요.</p>`,
+      foot: '',
+    };
+  }
   if (!s) return { body: '<p class="gd-lead">아직 요청서가 없어요.</p>', foot: '<button type="button" class="gd-btn primary wide" data-gd="restart">🧭 처음부터 만들기</button>' };
   const down = s.screens.flatMap((sc) => sc.items).filter((it) => it.vote === 'down');
   return {
@@ -657,6 +682,7 @@ async function startBuild() {
   G.step = 'build';
   G.building = true;
   G.buildErr = '';
+  G.polishErr = false;
   G.stageAt = 0;
   G.polishing = false;
   G.stage = '요청서를 저장하는 중…';
@@ -705,6 +731,7 @@ async function startPolish() {
   G.building = true;
   G.polishing = true;
   G.buildErr = '';
+  G.polishErr = false;
   G.stageAt = 5;
   G.stage = '🔍 앱 전체를 살펴보는 중…';
   G.mini = narrowScreen();
@@ -719,8 +746,9 @@ async function startPolish() {
     buildLive.end({ ok: true });
     toast('✨ 다듬었어요. 미리보기에서 확인해 보세요');
   } catch (e) {
-    G.buildErr = e.message;
-    buildLive.end({ ok: false, error: e.message });
+    G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
+    G.polishErr = true;
+    buildLive.end({ ok: false, aborted: e.name === 'AbortError', error: e.message });
   }
   clearInterval(progTimer);
   G.building = false;
@@ -743,6 +771,7 @@ export async function guideResume(run, opts = {}) {
   G.building = true;
   G.polishing = false;
   G.buildErr = '';
+  G.polishErr = false;
   G.stageAt = opts.stageAt ?? 3;
   G.stage = opts.stage || '멈춘 곳부터 이어서 만드는 중…';
   G.mini = narrowScreen();
@@ -757,7 +786,8 @@ export async function guideResume(run, opts = {}) {
     buildLive.end({ ok: true });
     G.mini = false;
     // closeAfter: 길잡이 요청서와 상관없는 만들기(💬 대화로 잡은 배치로 만들기)는 다 만들면 진행판만 닫는다
-    if (!G.spec || opts.closeAfter) { closeSheet(); return toast(opts.done || '✨ 남은 칸을 다 만들었어요! 미리보기에서 눌러 보세요'); }
+    // (단계를 '만드는 중'으로 둔 채 닫으면, 다음에 길잡이를 열 때 끝난 "만드는 중" 화면이 다시 떴다 — 뒤로·그만 만들기도 듣지 않았음)
+    if (!G.spec || opts.closeAfter) { G.step = 'check'; closeSheet(); return toast(opts.done || '✨ 남은 칸을 다 만들었어요! 미리보기에서 눌러 보세요'); }
     G.step = 'check';
     await refreshQuality();
     render();
@@ -963,7 +993,7 @@ async function onClick(ev) {
   if (a === 'noteDel') { G.spec.notes.splice(Number(b.dataset.i), 1); saveSpec(); return render(); }
   // 만든 뒤
   if (a === 'designOnly') { G.designOnly = true; G.design = { ...G.spec.design }; G.step = 'design'; return render(); }
-  if (a === 'backToCheck') { G.designOnly = false; G.step = 'check'; return render(); }
+  if (a === 'backToCheck') { G.designOnly = false; G.buildErr = ''; G.polishErr = false; G.step = 'check'; return render(); }
   if (a === 'applyDesign') {
     G.spec.design = normalizeDesign(G.design);
     try {
@@ -979,6 +1009,13 @@ async function onClick(ev) {
   }
   if (a === 'addFeature') return addFeatureAfterBuild();
   if (a === 'pointFix') { closeSheet(); hooks.startInspect?.(); return toast('🎯 미리보기에서 고칠 곳을 누른 뒤, 아래 입력창에 어떻게 바꿀지 적어 주세요'); }
+  // 요청서 없는 앱에서 길잡이로 새로 만들기: 고르는 첫 화면으로 (지금 앱은 새 요청서로 만들 때 백업한 뒤 바뀐다)
+  if (a === 'newGuide') {
+    const r = await pop({ title: '길잡이로 새로 만들까요?', sub: '지금 앱은 그대로 있어요. 새로 고른 요청서로 만들 때 백업한 뒤 바꿔요.', options: [{ icon: '🧭', label: '고르러 가기' }] });
+    if (r?.index !== 0) return;
+    Object.assign(G, { step: 'kind', kind: '', template: '', tplPicked: false, oneLiner: '', questions: [], qi: 0, answers: {}, ai: null, design: null, spec: null, specSig: '', fresh: true });
+    return render();
+  }
   if (a === 'restart') {
     const r = await pop({ title: '처음부터 다시 고를까요?', sub: '지금 앱은 그대로 있어요. 새로 고른 요청서로 만들 때 백업한 뒤 바꿔요.', options: [{ icon: '🔄', label: '처음부터 고르기' }] });
     if (r?.index !== 0) return;
@@ -1240,7 +1277,11 @@ export async function openGuide(opts = {}) {
   } else if (G.spec && hooks.hasRegions?.() && !G.building) {
     G.step = 'check';
     refreshQuality().then(() => G.step === 'check' && render());
-  } else if (!G.building && G.step === 'check') {
+  } else if (!G.spec && !G.building && hooks.hasAnyCode?.() && (G.step === 'check' || staleBuild() || untouchedStart())) {
+    // 요청서 없이 만든 앱(💬 대화로 만든 앱): 새 앱 고르기 대신 다듬기·고치기 도구부터 (renderCheck)
+    G.step = 'check';
+    refreshQuality().then(() => G.step === 'check' && render());
+  } else if (!G.building && (G.step === 'check' || staleBuild())) {
     G.step = G.spec ? 'spec' : 'kind';
   }
   openSheet();
@@ -1248,6 +1289,11 @@ export async function openGuide(opts = {}) {
   else if (opts.kind && (opts.kind !== 'custom' || (opts.go && G.oneLiner.trim()))) loadQuestions();
   else if (opts.kind === 'custom') setTimeout(() => sheet.querySelector('[data-gd-in="oneLiner"]')?.focus(), 60);
 }
+
+// 만들기가 끝났는데(멈춘 것도 아님) 단계만 '만드는 중'으로 남은 상태
+const staleBuild = () => G.step === 'build' && !G.building && !G.buildErr;
+// 길잡이에서 아직 아무것도 고르지 않은 첫 화면 (새로 만들기를 고른 뒤에는 아님)
+const untouchedStart = () => G.step === 'kind' && !G.kind && !String(G.oneLiner || '').trim() && !G.fresh;
 
 // 아직 빈 앱인데 아래 대화창에 "카메라로 심장박동 재는 실험 앱" 처럼 실험 앱을 한 줄로 적으면
 // 일반 대화(시작 카드에 가려 답이 안 보임)로 보내지 않고 🧪 실험 수업 길잡이를 그 말로 바로 시작한다 → true 면 처리함

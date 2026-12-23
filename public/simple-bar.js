@@ -89,7 +89,8 @@ function init() {
   const open = () => {
     const hiddenBar = BAR_ITEMS.filter((it) => clippedInBar(document.querySelector(it.target), btn))
       .map((it) => (it.target === '#quotaBadge' ? { ...it, desc: document.querySelector(it.target).textContent.trim() || it.desc } : it));
-    body.innerHTML = moreSheetHtml([{ title: BAR_GROUP_TITLE, items: hiddenBar }, ...MORE_GROUPS], (sel) => Boolean(document.querySelector(sel)));
+    // 이 판에서 쓸 수 없는 기능(data-unavailable — 웹 버전의 🧠 통째로 맡기기)은 카드도 보이지 않는다
+    body.innerHTML = moreSheetHtml([{ title: BAR_GROUP_TITLE, items: hiddenBar }, ...MORE_GROUPS], (sel) => { const el = document.querySelector(sel); return Boolean(el) && el.dataset.unavailable !== '1'; });
     recenter(sheet);
     root.classList.add('on');
   };

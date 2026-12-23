@@ -367,7 +367,7 @@ export const DESIGN_CORNERS = [
 export const DESIGN_NAVS = [
   { id: 'bottom', label: '아래 탭', desc: '휴대폰 앱처럼 화면 아래에 탭 막대', rule: '화면 이동은 휴대폰 앱처럼 화면 아래쪽에 고정된 탭 막대(아이콘+짧은 이름)로' },
   { id: 'top', label: '위쪽 탭', desc: '제목 아래에 탭 줄', rule: '화면 이동은 제목 아래 가로 탭 줄로(지금 탭은 색으로 표시, 탭만 있는 영역으로 — 휴대폰에서는 제작기가 화면 아래로 옮겨 붙임)' },
-  { id: 'side', label: '왼쪽 메뉴', desc: '컴퓨터용 왼쪽 메뉴', rule: '화면 이동은 왼쪽 세로 메뉴로(좁은 화면에서는 위쪽 탭으로 바뀜)' },
+  { id: 'side', label: '왼쪽 메뉴', desc: '컴퓨터용 왼쪽 메뉴', rule: '화면 이동은 왼쪽 세로 메뉴로(화면마다 맨 왼쪽에 좁고 긴 메뉴 영역 하나, 메뉴만 있는 영역으로 — 휴대폰에서는 제작기가 이 영역을 버튼 한 줄 높이로 줄여 맨 위에 둠)' },
   { id: 'one', label: '한 화면에 모두', desc: '스크롤로 내려 보기', rule: '화면을 나누지 않고 한 페이지에 차례로 놓고 스크롤로 보기' },
 ];
 
@@ -690,6 +690,15 @@ export function buildSpec({ kind = 'custom', oneLiner = '', answers = {}, questi
     skills: [...skills],
     design: normalizeDesign(design || suggestDesign(answers, k.id)),
   };
+}
+
+// 앱 이름이 사람이 직접 지은 이름인지: 한글·띄어쓰기가 든 이름이면 그렇다고 보고 요청서 제목으로 그대로 쓴다(없으면 '').
+// 처음 열리는 앱의 기본 이름("내 웹앱")은 지은 이름이 아니다 → AI 가 지어 준 이름을 쓰게
+// (2026-12-22: 기본 앱에서 길잡이를 쓰면 AI 가 지은 이름이 버려지고 "내 웹앱"이 앱 이름이 됐다. 서버는 "내 웹앱"을 이름 없음으로 봄)
+export const DEFAULT_APP_NAMES = ['내 웹앱', '내 앱'];
+export function ownAppName(name) {
+  const n = String(name || '').trim();
+  return n && !DEFAULT_APP_NAMES.includes(n) && /[^\x00-\x7F]|\s/.test(n) ? n.slice(0, 40) : '';
 }
 
 export function normalizeSpec(raw) {

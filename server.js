@@ -10,7 +10,7 @@ import { makeTeacherLock, validTeacherLock } from './lib/teacher-runtime.js';
 import { importHtml } from './lib/importer.js';
 import { checkProjectSecurity, checkHtmlSecurity } from './lib/security.js';
 import { splitRegion, mergeRegions, unwrapRegion } from './lib/layout-ops.js';
-import { find, flatten, ancestors, isContainer, getScreens, stackBreakpoint } from './public/tree.js';
+import { find, flatten, ancestors, isContainer, getScreens, stackBreakpoint, pickLayoutScreen } from './public/tree.js';
 import { generate, parseFiles, parseMemo, normalizeFiles, buildPromptParts, relatedCode, errorMessage, plainNetError, MODELS, SYSTEM, AI_EFFORT, clipText, clipLines } from './lib/ai.js';
 import { analyze, isOverlayHtml, lostIds, withFeatureIds, featureIdsIn, carryFeatureIds } from './lib/features.js';
 import { featureDeps, planMove } from './lib/feature-deps.js';
@@ -74,7 +74,7 @@ import { regionCodeSections, noGuessRules, guessedSelectors, guessRepairNote } f
 import { MISSING_SYSTEM, buildMissingPrompt, checkMissing } from './public/guide-missing.js';
 import { RETHEME_SYSTEM, buildRethemePrompt, checkRetheme, applyRetheme } from './public/guide-retheme.js';
 import { planFromWorkload, applyScreenPlan, normalizeDevices, phoneOnly, stackRegions, guessScreenPlan } from './public/screen-devices.js';
-import { BRIEF_SYSTEM, BRIEF_HEAD, mustHaveTestGuide, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore } from './lib/quality.js';
+import { BRIEF_SYSTEM, BRIEF_HEAD, mustHaveTestGuide, buildBriefPrompt, checkBrief, withBrief, REVIEW_SYSTEM, buildReviewPrompt, checkReview, reviewToSteps, avgScore, digestApp } from './lib/quality.js';
 
 const GENERATE_ATTEMPTS = 3;
 const pick = (f) => ({ html: f.html, css: f.css, js: f.js });
@@ -1159,7 +1159,7 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
     const rows = phoneScreen ? Math.max(1, maxBottom) : Math.max(sc.layout?.rows || 12, maxBottom);
     // 📱 휴대폰 배치도 AI 가 정한 순서로 처음부터 만들어 둔다 (레이아웃 → 📱 에서 끌어서 바꿀 수 있음).
     // 휴대폰에서 쓰지 않는 화면(노트북·태블릿·전자칠판만)은 만들지 않는다 — 기본 쌓기는 빌드가 해 줌
-    const mobile = !devices.length || devices.includes('phone') ? stackBreakpoint(placedRegs, { order: Array.isArray(sc.phone) ? sc.phone : [], gap: cur.grid.gap ?? 8 }) : null;
+    const mobile = !devices.length || devices.includes('phone') ? stackBreakpoint(placedRegs, { order: Array.isArray(sc.phone) ? sc.phone : [], gap: cur.grid.gap ?? 8, grid: { cols, rows } }) : null;
     return {
       id: sc.id,
       title: sc.title || sc.id,
@@ -1649,19 +1649,15 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   const layout = await project.getLayout();
   const isMulti = Array.isArray(layout.screens) && layout.screens.length > 0;
   let targetScreen = isMulti ? (layout.screens.find((s) => s.id === screenId) || layout.screens[0]) : layout;
-  // 말에 든 칸 이름이 지금 화면에 없고 다른 화면에만 있으면 그 화면을 고친다 ("회원 목록을 맨 위로" 를 회비 현황 화면에서 말한 경우)
-  if (isMulti) {
-    const mentions = (sc) => (sc.regions || []).filter((r) => (r.title && instruction.includes(r.title)) || instruction.includes(r.id)).length;
-    if (!mentions(targetScreen)) {
-      const other = layout.screens.find((sc) => sc !== targetScreen && mentions(sc));
-      if (other) targetScreen = other;
-    }
-  }
+  // 말한 칸·화면이 지금 화면이 아니면 그 화면을 고친다 ("회원 목록을 맨 위로" 를 회비 현황 화면에서 말한 경우,
+  // "분석 화면에서 결과 칸을 그래프 아래로" 를 준비 화면에서 말한 경우). 대화 AI 가 정한 칸(targets)이 있으면 그것이 먼저
+  const targets = (Array.isArray(req.body?.targets) ? req.body.targets : []).map(String).filter((t) => ID_RE.test(t)).slice(0, 40);
+  if (isMulti) targetScreen = pickLayoutScreen(layout.screens, targetScreen, instruction, targets);
   const deskRegs = targetScreen.regions || [];
   if (!deskRegs.length) throw new Error('현재 화면에 배치할 영역이 없습니다');
   // 태블릿·휴대폰 배치를 보고 있으면 그 크기의 배치만 고친다 (컴퓨터 배치는 그대로)
   const bpSaved = device ? targetScreen.breakpoints?.[device] : null;
-  const bpBase = device ? (bpSaved?.regions ? bpSaved : device === 'mobile' ? stackBreakpoint(deskRegs, { gap: targetScreen.grid?.gap ?? 8 }) : { grid: targetScreen.grid || layout.grid, regions: Object.fromEntries(deskRegs.map((r) => [r.id, r])) }) : null;
+  const bpBase = device ? (bpSaved?.regions ? bpSaved : device === 'mobile' ? stackBreakpoint(deskRegs, { gap: targetScreen.grid?.gap ?? 8, grid: targetScreen.grid || layout.grid }) : { grid: targetScreen.grid || layout.grid, regions: Object.fromEntries(deskRegs.map((r) => [r.id, r])) }) : null;
   const regs = device ? deskRegs.map((r) => ({ ...r, ...(bpBase.regions[r.id] || {}) })) : deskRegs;
 
   const g = (device ? bpBase.grid : targetScreen.grid) || layout.grid || { cols: 12, rows: 12, fill: true, gap: 8 };
@@ -1699,6 +1695,13 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
   if (got.error) throw new Error(`AI 가 배치를 알맞게 주지 못해 그대로 두었습니다 (${got.error}). 요청을 조금 더 짧게 적어 다시 해 보세요`);
   const parsed = got.parsed;
   const nextGrid = layoutFromRows(parsed.layout || parsed, regs.map((r) => r.id));
+  // AI 가 그대로 둔 배치(칸 자리·크기·줄 수가 모두 같음)를 "조정 완료"라고 하지 않는다 — 저장도 백업도 하지 않고 그대로라고 알린다
+  const sameGrid = (nextGrid.cols || 12) === (g.cols || 12) && (nextGrid.rows || 12) === (g.rows || 12) && (device ? true : (nextGrid.fill !== false) === (g.fill !== false));
+  const samePlaces = regs.every((r) => { const p = nextGrid.regions.find((x) => x.id === r.id); return !p || (p.x === r.x && p.y === r.y && p.w === r.w && p.h === r.h); });
+  if (sameGrid && samePlaces) {
+    logger.event('layout-ai-adjust', { screen: targetScreen.id || 'main', device, instruction, changed: false });
+    return res.json({ layout, screenId: targetScreen.id || '', changed: false, summary: String(parsed.summary || '') });
+  }
 
   await autoSnapshot('AI 가 칸 배치 고치기 전').catch(() => {}); // ↩ 되돌리기가 이 일을 되돌릴 수 있게
   await project.backupLayout();
@@ -1709,8 +1712,8 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
       regions: Object.fromEntries(regs.map((r) => { const p = nextGrid.regions.find((x) => x.id === r.id) || r; return [r.id, { x: p.x, y: p.y, w: p.w, h: p.h }]; })),
     };
     await project.saveLayout(layout);
-    logger.event('layout-ai-adjust', { screen: screenId || 'main', device, instruction });
-    return res.json({ layout, screenId: targetScreen.id || '', summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
+    logger.event('layout-ai-adjust', { screen: targetScreen.id || 'main', device, instruction });
+    return res.json({ layout, screenId: targetScreen.id || '', changed: true, summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
   }
   targetScreen.grid = { ...g, cols: nextGrid.cols || 12, rows: nextGrid.rows || 12, fill: nextGrid.fill !== false };
   targetScreen.regions = regs.map((r) => {
@@ -1722,8 +1725,8 @@ app.post('/api/layout/ai-adjust', wrap(async (req, res) => {
     layout.regions = targetScreen.regions;
   }
   await project.saveLayout(layout);
-  logger.event('layout-ai-adjust', { screen: screenId || 'main', instruction });
-  res.json({ layout, screenId: targetScreen.id || '', summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
+  logger.event('layout-ai-adjust', { screen: targetScreen.id || 'main', instruction });
+  res.json({ layout, screenId: targetScreen.id || '', changed: true, summary: String(parsed.summary || '요청대로 배치를 조정했습니다') });
 }));
 
 // ── 화면 뼈대: 요구사항을 보고 영역에 들어갈 부품을 제안 (AI 가 없거나 실패하면 글에서 짐작) ──
@@ -2766,7 +2769,8 @@ app.post('/api/regions/:id/generate', async (req, res) => {
         kind: 'handoff',
         session: sessionKey,
         region: id,
-        text: `[세션 전달 완료 · ${id}] ${request.split('\n')[0].slice(0, 120)} (변경: ${changed.join(', ') || '없음'})`,
+        // 주석·빈칸만 달라졌으면 화면은 그대로다 → "없음"으로 적는다 (💬 대화칸이 "고쳤어요"라고 하지 않게, 다음 대화의 AI 도 알게)
+        text: `[세션 전달 완료 · ${id}] ${request.split('\n')[0].slice(0, 120)} (변경: ${!changed.length ? '없음' : same ? '없음 · 주석·빈칸만 달라 화면은 그대로' : changed.join(', ')})`,
       }).catch(() => {});
       send({ type: 'done', files: await project.readRegion(id), updated: changed, same, usage: result.usage, attempt: result.attempt, memo });
     }
@@ -2779,6 +2783,9 @@ app.post('/api/regions/:id/generate', async (req, res) => {
 
 // ── 🧠 큰 AI 에게 통째로 맡기기 (lib/agent-mode.js): 구독 CLI 가 프로젝트 폴더를 직접 고치고, 제작기가 되돌리기·검사로 지킨다 ──
 app.get('/api/agent/ready', wrap(async (req, res) => {
+  // 🌐 웹 버전: 브라우저 안에서는 이 컴퓨터의 구독 AI 프로그램을 띄워 앱 폴더를 맡길 수 없다 → 화면이 입구를 숨긴다 (web: true)
+  // (예전에는 단추와 창이 그대로 있고 [맡기기]를 누르면 아무 말 없이 빈 줄만 생겼다)
+  if (isWebEdition()) return res.json({ ok: false, web: true, preset: null, running: false, message: '"🧠 큰 AI 에게 통째로 맡기기"는 컴퓨터에 설치한 제작기에서만 쓸 수 있어요. 웹 버전에서는 아래 대화칸이나 ✨ 한 번 더 다듬기를 써 주세요.' });
   res.json({ ...agentReady(await getSettings()), running: isAgentRunning() });
 }));
 
@@ -3441,17 +3448,22 @@ app.post('/api/quality/review', wrap(async (req, res) => {
     }
   }
   const previous = (q.reviews || []).at(-1) || null;
+  // 그림을 검토자가 어떻게 보는지: 질문에 붙임 / 구독 CLI 는 작업 폴더(앱 폴더)의 그림 파일을 스스로 엶 / 볼 길 없음(무료 한도 모드·웹 버전)
+  const seeShots = images.length ? 'attached' : shots.length && settings.provider === 'cli' && !isWebEdition() ? 'files' : 'none';
+  // 코드 예산: 검토는 앱 전체를 봐야 하므로 넉넉히 (무료 한도 모드는 분당 한도가 작아 예전 크기)
+  const budget = settings.freeMode?.enabled ? 60000 : 100000;
+  const cutIds = digestApp(regions, budget).cut.map((c) => c.id);
   const r = await askChecked({
-    prompt0: buildReviewPrompt({ brief: q.brief, workload: wf.workload || '', regions, modules: await enabledModuleLines(), verify, shots, round, previous }),
+    prompt0: buildReviewPrompt({ brief: q.brief, workload: wf.workload || '', regions, modules: await enabledModuleLines(), verify, shots, images: seeShots, round, previous, budget }),
     system: REVIEW_SYSTEM, purpose: 'quality-review', images,
-    check: (v) => checkReview(v, { targets: regions.map((x) => x.id), modules: sk.enabled || [], brief: q.brief, screens: getScreens(layout).length > 1 ? getScreens(layout).map((s) => ({ id: s.id, title: s.title || s.id })) : [] }),
+    check: (v) => checkReview(v, { targets: regions.map((x) => x.id), modules: sk.enabled || [], brief: q.brief, fullCode: !cutIds.length, screens: getScreens(layout).length > 1 ? getScreens(layout).map((s) => ({ id: s.id, title: s.title || s.id })) : [] }),
   });
   if (!r.value) throw new Error('검토 답을 읽지 못했어요');
   const steps = r.value.done ? [] : reviewToSteps(r.value, { round });
   const newRegions = (r.value.newRegions || []).filter((n) => steps.some((st) => st.target === n.id));
-  const entry = { round, at: new Date().toISOString(), scores: r.value.scores, avg: avgScore(r.value.scores), met: r.value.met, missing: r.value.missing, unsure: r.value.unsure || [], issues: r.value.issues, newRegions, done: r.value.done || !steps.length, images: images.length };
+  const entry = { round, at: new Date().toISOString(), scores: r.value.scores, avg: avgScore(r.value.scores), met: r.value.met, missing: r.value.missing, unsure: r.value.unsure || [], issues: r.value.issues, newRegions, done: r.value.done || !steps.length, images: images.length, shots: seeShots === 'none' ? 0 : shots.length, seeShots, cut: cutIds };
   await writeProjectJson(QUALITY_FILE, { ...q, reviews: [...(q.reviews || []).filter((x) => x.round < round), entry] });
-  logger.event('quality-review', { round, avg: entry.avg, missing: entry.missing, issues: entry.issues.length, newRegions: newRegions.length, images: images.length, attempts: r.attempts });
+  logger.event('quality-review', { round, avg: entry.avg, met: entry.met.length, missing: entry.missing, unsure: entry.unsure.length, issues: entry.issues.length, newRegions: newRegions.length, images: images.length, seeShots, cut: cutIds, attempts: r.attempts });
   res.json({ review: entry, steps: steps.filter((st) => !r.value.newRegions?.some((n) => n.id === st.target) || newRegions.some((n) => n.id === st.target)), newRegions, request: `🔍 다듬기 ${round}번째: ${entry.issues.slice(0, 3).map((i) => i.problem).filter(Boolean).join(' / ')}`.slice(0, 300) });
 }));
 

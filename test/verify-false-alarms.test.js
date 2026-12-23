@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { verifyProject, generateAutoTests } from '../lib/app-verify.js';
+import { ideTextHas, ideNumNorm, STEP_HELPERS, testRunnerScript } from '../lib/build.js';
 import { findBrowser } from '../lib/shot.js';
 import { Project } from '../lib/project.js';
 import { countVerifyIssues, easyTestFail, renderVerifyReport } from '../public/app-verifier.js';
@@ -151,6 +152,59 @@ test('화면 크기 점검: 잠긴 화면도 화면만 열어서 재고 찍고, 
     const shot = (screen) => r.shots.find((s) => s.viewport === 'phone' && s.screen === screen);
     const [a, b] = await Promise.all([fs.readFile(path.join(dir, 'shots', shot('준비').file)), fs.readFile(path.join(dir, 'shots', shot('측정').file))]);
     assert.ok(!a.equals(b), '준비와 측정의 그림이 같으면 측정 화면을 못 연 것');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ④ 숫자 표기만 다른 것 (초보 교사 흐름 검증에서도 같은 헛경보): AI 가 짠 점검 순서가 "2 cm"·"1000원"·"3.333"처럼
+//    자릿수·쉼표·띄어쓰기를 짐작으로 적어, 화면의 "2.00 cm"·"1,000원"·"3.33"을 틀렸다고 하고 멀쩡한 칸을 고치게 했다
+test('글자 확인: 숫자 표기만 다르면 같은 값, 값이 다르면 그대로 실패', () => {
+  const same = [
+    ['길이: 2.00 cm', '2 cm'], ['길이: 2 cm', '2.00 cm'], ['합계 1,000원', '1000원'], ['합계 1000원', '1,000원'], ['1,234,567원', '1234567원'],
+    ['평균 3.33 cm', '평균 3.333 cm'], ['평균 3.3', '3.333'], ['평균 3.30', '3.296'], ['주기 1.42 s', '1.42s'], ['−3.50 ℃', '-3.5℃'], ['2개 남음', '2 개 남음'],
+    ['값 2.4', '2'], // 원래도 "들어 있으면 통과"
+  ];
+  for (const [shown, want] of same) assert.equal(ideTextHas(shown, want), true, `"${shown}" 에서 "${want}"`);
+  const differ = [
+    ['값 2', '2.4'], ['값 2.5', '2.4'], ['12명', '15명'], ['1, 2, 3', '12'], ['평균 3.30', '3.34'], ['주기 1.42 s', '1.4s'], ['3.14', '3.146'],
+    ['1', '0.5'], // 화면이 소수 자리를 보여 주지 않으면 반올림으로 맞춰 주지 않는다
+    ['합계 1,000원', '합계 100원'],
+  ];
+  for (const [shown, want] of differ) assert.equal(ideTextHas(shown, want), false, `"${shown}" 에서 "${want}"`);
+  assert.equal(ideNumNorm('  1,000.50  원 '), '1000.5원');
+  assert.equal(ideNumNorm('1, 2, 3'), '1, 2, 3', '목록의 쉼표는 그대로');
+  // 미리보기 안 실행기·실제 브라우저 실행기 둘 다 같은 함수를 쓴다
+  assert.match(STEP_HELPERS, /function ideTextHas\(/);
+  assert.match(testRunnerScript({ name: 't', steps: [] }, 0), /ideTextHas\(t, v\)/);
+});
+
+test('써 보는 순서: 숫자 표기만 다른 기대 값은 통과하고, 다른 값은 잡는다 (실제 브라우저)', { timeout: 120000 }, async (t) => {
+  const browser = await findBrowser();
+  if (!browser) return t.skip('Edge/Chrome 이 없어 실제 브라우저 검사를 건너뜀');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webapp-ide-number-format-'));
+  const p = new Project(dir);
+  const one = { name: '숫자 표기', grid: { cols: 12, rows: 12 }, regions: [{ id: 'nums', title: '결과', x: 0, y: 0, w: 12, h: 12 }] };
+  try {
+    await p.init(one);
+    await p.saveLayout(one);
+    await p.writeRegion('nums', {
+      html: '<section><p id="n-avg">평균: 3.33 cm</p><p id="n-sum">합계 1,000원</p><p id="n-len">길이 2.00 cm</p><label>횟수 <input id="n-in" type="number" value="2.0"></label></section>',
+      css: 'p { margin: 4px 0; }', js: '',
+    }, { backup: false });
+    const expect = (selector, value, action = 'expectText') => ({ action, selector, value });
+    await p.writeTests([
+      { name: '표기만 다른 숫자', steps: [expect('#n-avg', '평균: 3.333 cm'), expect('#n-sum', '1000원'), expect('#n-len', '2 cm'), expect('#n-in', '2', 'expectValue')] },
+      { name: '길이가 다른 값', steps: [expect('#n-len', '2.4 cm')] },
+      { name: '평균이 다른 값', steps: [expect('#n-avg', '3.34')] },
+    ]);
+    const r = await verifyProject(p, { explore: false, viewports: false });
+    const by = Object.fromEntries(r.browser.testResults.map((x) => [x.name, x]));
+    const failMsg = (n) => (by[n].steps.find((s) => !s.ok) || {}).msg || '';
+    assert.equal(by['표기만 다른 숫자'].ok, true, failMsg('표기만 다른 숫자'));
+    assert.equal(by['길이가 다른 값'].ok, false);
+    assert.match(failMsg('길이가 다른 값'), /"2\.4 cm" 가 없음 \(실제: "길이 2\.00 cm"\)/);
+    assert.equal(by['평균이 다른 값'].ok, false);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

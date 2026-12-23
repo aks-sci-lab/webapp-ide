@@ -669,6 +669,7 @@
       ],
       "client": [
         "public/agent-ui.js",
+        "public/agent-result.js",
         "public/agent.css"
       ],
       "routes": [

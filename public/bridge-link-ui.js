@@ -25,9 +25,11 @@ const randomState = () => {
 const ON_PHONE = typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
 // box: 그릴 자리. getPreset/setPreset: 설정 창의 "쓸 AI 프로그램" 값 (저장은 설정 창의 [저장])
-export function mountBridgeLink(box, { getPreset = () => '', setPreset = () => {} } = {}) {
+// onChange: 연결했거나 끊었을 때 (위 막대의 🟢/🟠 AI 표시를 바로 고치게)
+export function mountBridgeLink(box, { getPreset = () => '', setPreset = () => {}, onChange = () => {} } = {}) {
   if (!box) return () => {};
   let phoneHold = ON_PHONE;
+  let askUnpair = false; // [연결 끊기]를 눌러 "끊을까요?"를 묻는 중
   let st = null; // GET /api/bridge-link
   let busy = '';
   let pairing = null; // { state, win, origin, url }
@@ -82,7 +84,10 @@ export function mountBridgeLink(box, { getPreset = () => '', setPreset = () => {
     }
     // ② 연결하기
     let two;
-    if (paired) two = step(2, '이 웹앱제작기와 연결했어요', `<p class="muted small-note">${st.pairedAt ? `${esc(st.pairedAt.slice(0, 10))}에 연결 · ` : ''}<button type="button" class="linklike" data-bl="unpair">연결 끊기</button></p>`, 'done');
+    // 끊기는 [저장]·[취소]와 상관없이 바로 적용되므로 먼저 묻는다 (예전에는 누르자마자 끊겼다)
+    if (paired && askUnpair) two = step(2, '이 웹앱제작기와 연결했어요', `<p class="bl-msg">연결을 끊을까요? 설정 창의 [저장]을 누르지 않아도 <b>바로</b> 끊겨요. 다시 쓰려면 [연결하기]와 허락 창을 한 번 더 거쳐야 해요.</p>
+        <div class="bl-row"><button type="button" class="btn small" data-bl="unpair-yes" ${busy ? 'disabled' : ''}>네, 연결 끊기</button><button type="button" class="btn small ghost" data-bl="unpair-no" ${busy ? 'disabled' : ''}>그대로 두기</button></div>`, 'done');
+    else if (paired) two = step(2, '이 웹앱제작기와 연결했어요', `<p class="muted small-note">${st.pairedAt ? `${esc(st.pairedAt.slice(0, 10))}에 연결 · ` : ''}<button type="button" class="linklike" data-bl="unpair">연결 끊기</button></p>`, 'done');
     else if (!on) two = step(2, '이 웹앱제작기와 연결하기', '<p class="muted small-note">AI 연결을 켜면 [연결하기]가 나와요.</p>', 'wait');
     else {
       two = step(2, '이 웹앱제작기와 연결하기', `
@@ -167,6 +172,7 @@ export function mountBridgeLink(box, { getPreset = () => '', setPreset = () => {
       pickBest();
       note = { t: '✓ 연결했어요. 쓸 AI 를 고르고 [시험]을 눌러 본 뒤 [저장]을 눌러 주세요.', ok: true };
       toast('💻 내 컴퓨터 AI 와 연결했어요');
+      onChange();
     } catch (err) {
       note = { t: err.message, err: true };
     }
@@ -183,11 +189,16 @@ export function mountBridgeLink(box, { getPreset = () => '', setPreset = () => {
       if (what === 'download') { note = { t: '받은 파일을 열어 설치해 주세요. 파란 창 "Windows의 PC 보호"가 뜨면 [추가 정보] → [실행]을 누르세요 (서명 없는 파일이라 뜨는 창이에요). 설치한 뒤 바탕화면의 "AI 연결 켜기"를 누르면 여기가 저절로 바뀌어요.' }; startPoll(); setTimeout(draw, 0); return; }
       if (what === 'find') { busy = 'find'; draw(); await load({ login: true }); busy = ''; draw(); if (!st.running) startPoll(); return; }
       if (what === 'pair') { openPair(); return; }
-      if (what === 'unpair') {
+      if (what === 'unpair') { askUnpair = true; note = null; draw(); return; }
+      if (what === 'unpair-no') { askUnpair = false; draw(); return; }
+      if (what === 'unpair-yes') {
         busy = 'unpair';
+        draw();
         try { st = await api('POST', '/api/bridge-link', { action: 'unpair' }); note = { t: '연결을 끊었어요. 다시 쓰려면 [연결하기]를 눌러 주세요.' }; } catch (err) { note = { t: err.message, err: true }; }
         busy = '';
+        askUnpair = false;
         draw();
+        onChange(); // 위 막대의 "🟢 💻 내 컴퓨터 AI"가 끊은 뒤에도 그대로 남던 것
         return;
       }
       if (what === 'test') {
