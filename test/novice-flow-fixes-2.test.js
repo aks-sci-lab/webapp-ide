@@ -625,6 +625,19 @@ test('서버: 화면을 더하거나 이름·기기를 바꾸면 요청서와 �
     await call('PUT', '/api/regions/measure-main', { prompt: '측정값을 적는 표' });
     await new Promise((r) => setTimeout(r, 500));
     assert.equal((await call('GET', '/api/guide')).draft.step, 'spec');
+
+    // ⑩ 요청서와 고르던 것을 같은 때에 따로 저장해도 한쪽이 다른 쪽을 덮지 않는다 (읽고 → 고치고 → 쓰기를 앱마다 한 줄로 세움)
+    await call('PUT', '/api/guide', { draft: null });
+    const both = (await call('GET', '/api/guide')).spec;
+    both.screens[0].items[0].vote = 'down';
+    await Promise.all([
+      call('PUT', '/api/guide', { spec: both }),
+      call('PUT', '/api/guide', { draft: { step: 'q', kind: 'lab', template: 'spring', qi: 2 } }),
+      call('PUT', '/api/guide', { spec: both }),
+    ]);
+    const after = await call('GET', '/api/guide');
+    assert.equal(after.spec.screens[0].items[0].vote, 'down');
+    assert.equal(after.draft?.qi, 2, '같은 때에 저장한 고르던 것이 남는다');
   } finally {
     child.kill();
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
