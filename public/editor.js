@@ -6,7 +6,7 @@ import { APP_TEMPLATES, THEME_PRESETS, FREE_STYLE_KITS, upsertStyleKitHead, dete
 import { addImageFiles, extractClipboardImages, renderImageStrip, toPayloadImages } from './image-attach.js';
 import { buildElementPrompt, upsertElementStyleRule, renderInspectCard } from './inspect-edit.js';
 import { renderVerifyReport, buildVerifyFixPrompt, buildVerifyFailureBriefing, countVerifyIssues, notPressedNote, verifyVerdict } from './app-verifier.js';
-import { extractFailingRegions, softenRepeatedFindings, codeSig, renderSessionBar, renderVerifySessionPanel } from './session-panel.js';
+import { extractFailingRegions, softenRepeatedFindings, noteFixResult, codeSig, renderSessionBar, renderVerifySessionPanel } from './session-panel.js';
 import { renderWorkflowPanel, WORKLOAD_EXAMPLES } from './workflow-panel.js';
 import { renderProjectHub } from './project-hub.js';
 import { backupBarHtml, handleHubBackupClick, saveAppBackup } from './backup-ui.js';
@@ -1381,9 +1381,12 @@ async function runAutoHealLoop() {
     const tasks = [...failing.entries()].map(async ([rid, issues]) => {
       const fixReq = `검증 세션에서 이 영역(${rid})에 다음 문제가 발견되었습니다. 기존 기능을 유지하면서 아래 문제를 정확히 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}`;
       const res = await generateRegion(rid, fixReq, '검증 세션 자동 복구 루프', { review: false });
-      state.verify.healLog += res.ok
-        ? `<span class="ok">✓ [${esc(rid)}] 수정 완료</span>\n`
-        : `<span class="err">✗ [${esc(rid)}] 수정 실패: ${esc(res.error)}</span>\n`;
+      // 코드가 그대로면 "수정 완료"라고 적지 않는다
+      state.verify.healLog += !res.ok
+        ? `<span class="err">✗ [${esc(rid)}] 수정 실패: ${esc(res.error)}</span>\n`
+        : res.same
+          ? `<span class="muted">ℹ [${esc(rid)}] AI 가 코드를 살펴봤지만 고칠 곳을 찾지 못해 그대로 뒀어요 (점검이 틀렸을 수 있어요)</span>\n`
+          : `<span class="ok">✓ [${esc(rid)}] 수정 완료</span>\n`;
       if (state.sessionMode === 'verify') renderInspector();
       return res;
     });
@@ -2193,10 +2196,45 @@ const VERIFY_MAX_ROUNDS = 5;
 function originalRequest() {
   return proj.wf?.workload || state.layout?.appPrompt || '';
 }
-// 한 번의 점검·수정 동안 같은 점검 결과를 같은 영역에 되풀이해 보내지 않게 (두 번째는 부드러운 메모, 세 번째부터 뺌)
-function repeatGuard() {
-  const seen = new Map();
-  return (failing) => softenRepeatedFindings(failing, seen, (rid) => codeSig(state.files[rid])).failing;
+// 한 번의 점검·수정 동안 같은 점검 결과를 같은 영역에 되풀이해 보내지 않게 한다 (public/session-panel.js softenRepeatedFindings).
+// strict(기본): 고친 뒤에도 같은 문제가 그대로면 더 고치지 않고 멈춘다 — 점검이 틀렸을 수 있어서, 되풀이하지 않고 사람에게 알린다
+// (2026-12-22 진짜 AI 검증: 점검이 찾은 문제 5건이 모두 점검 쪽 잘못이었는데 멀쩡한 칸을 거듭 고쳤다 · 주인 2026-12-23 "고칠건 다 고쳐").
+// strict: false 는 사람이 "한 번 더 고쳐 보기"를 골랐을 때 — 멈춰 둔 문제를 "점검이 틀렸을 수도 있다"는 메모와 함께 한 번 더 보낸다
+function repeatGuard({ seen = new Map(), strict = true } = {}) {
+  const guard = (failing) => {
+    const r = softenRepeatedFindings(failing, seen, (rid) => codeSig(state.files[rid]), { strict });
+    guard.last = { asked: failing.size, kept: r.kept, again: r.again, dropped: r.dropped };
+    guard.held = r.again.length;
+    return r.failing;
+  };
+  guard.seen = seen;
+  guard.last = null;
+  guard.held = 0;
+  return guard;
+}
+// 고치기 결과를 지킴이에 적는다: AI 가 코드를 그대로 뒀으면(same) 같은 문제를 다시 보내지 않는다
+function noteFix(guard, rid, issues, fr) {
+  if (guard?.seen) noteFixResult(guard.seen, rid, issues, fr);
+}
+// 지킴이가 걸러 낸 것을 쉬운 말로: 왜 더 고치지 않는지 (걸러 낸 것이 없으면 빈 글)
+function guardStopNote(guard) {
+  const g = guard?.last;
+  if (!g) return '';
+  const names = (list) => {
+    const all = [...new Set(list.map((x) => `"${region(x.region)?.title || x.region}"`))];
+    return all.slice(0, 3).join(', ') + (all.length > 3 ? ` 등 ${all.length}개` : '');
+  };
+  const parts = [];
+  if (g.again.length) parts.push(`${names(g.again)} 칸은 고친 뒤에도 같은 문제가 그대로예요`);
+  if (g.kept.length) parts.push(`${names(g.kept)} 칸은 AI 가 코드를 살펴봤지만 고칠 곳을 찾지 못했어요`);
+  if (g.dropped.length) parts.push(`${names(g.dropped)} 칸은 같은 결과가 세 번째예요`);
+  return parts.length ? `${parts.join(' · ')}. 점검이 틀렸을 수도 있어서 더 고치지 않아요` : '';
+}
+// 고치기 한 번의 결과를 한 줄로 (기록용). 코드가 그대로면 "고쳤어요"라고 하지 않는다
+function fixResultLine(title, fr) {
+  if (!fr?.ok) return { kind: 'err', text: `"${title}" 칸을 고치지 못했어요: ${fr?.error || '알 수 없는 오류'}` };
+  if (fr.same) return { kind: 'same', text: `"${title}" 칸: AI 가 코드를 살펴봤지만 고칠 곳을 찾지 못해 그대로 뒀어요 (점검이 틀렸을 수 있어요)` };
+  return { kind: 'ok', text: `"${title}" 칸을 고쳤어요` };
 }
 
 // 2단 가상 AI 검증 루프: [1단계] 빠른 검증(문법·연결·로컬호환·스모크) → [2단계] 심층 시나리오 검증(최대 5회 자동 수정)
@@ -2207,6 +2245,8 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
   const guard = repeatGuard();
   let vr = null;
   let ranRounds = 0;
+  // 지킴이가 남은 문제를 모두 걸러 내 고치기를 멈췄을 때의 까닭 (끝 브리핑에 적는다)
+  let stopNote = '';
 
   // 1단계: 빠른 검증 (기본 스모크 + 문법·연결·로컬 호환성)
   if (!forceRegenTests) {
@@ -2227,7 +2267,8 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
       for (const [rid, issues] of failing.entries()) {
         if (proj.wfAborted) break;
         const fixReq = `1단계 빠른 검증에서 이 영역(${rid})에 기본 오류가 발견되었습니다. 로컬 단독 실행이 가능하도록 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
-        await generateRegion(rid, fixReq, originalRequest(), { review: false, why: issues[0] });
+        const fr = await generateRegion(rid, fixReq, originalRequest(), { review: false, why: issues[0] });
+        noteFix(guard, rid, issues, fr);
       }
     }
     // 1단계에서 ⏹ 멈춤을 눌렀으면 여기서 끝낸다. 아래 startWfProgress 는 멈춤 표시를 지우므로,
@@ -2259,7 +2300,13 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
     if (proj.wf.deployReady || round >= VERIFY_MAX_ROUNDS || proj.wfAborted) break;
 
     const failing = guard(extractFailingRegions(vr.report, leafIds, state.files));
-    if (!failing.size) break;
+    // 고친 뒤에도 그대로인 문제·AI 가 그대로 둔 문제는 다시 보내지 않는다. 남은 것이 그것뿐이면 여기서 멈추고 까닭을 알린다
+    const skipped = guardStopNote(guard) || '';
+    if (skipped) {
+      onLog(`<span class="muted">⏸ ${esc(skipped)}</span>\n`);
+      liveNews('⏸', skipped);
+    }
+    if (!failing.size) { stopNote = skipped || '어느 칸의 문제인지 알 수 없어 저절로 고치지 못했어요'; break; }
     startWfProgress(`🩺 [2단계] ${round}번째 써 보기(최대 ${VERIFY_MAX_ROUNDS}번)에서 안 되는 곳 ${failing.size}군데를 고치는 중…`);
     onLog(`🩺 [2단계 ${round}차] ${failing.size}개 영역 문제 발견 → 자동 수정 후 ${round + 1}차 검증을 실행합니다…\n`);
     renderInspector();
@@ -2267,9 +2314,13 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
       if (proj.wfAborted) break;
       const fixReq = `2단계 심층 검증(${round}/${VERIFY_MAX_ROUNDS}차)에서 이 영역(${rid})에 다음 문제가 발견되었습니다. 기존 기능을 유지하며 정확히 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
       const fr = await generateRegion(rid, fixReq, originalRequest(), { review: false, why: issues[0] });
-      onLog(fr.ok
-        ? `<span class="ok">✓ [${esc(region(rid)?.title || rid)}] 자동 수정 완료</span>\n`
-        : `<span class="err">✗ [${esc(rid)}] 자동 수정 실패: ${esc(fr.error)}</span>\n`);
+      noteFix(guard, rid, issues, fr);
+      // 코드가 그대로면 "수정 완료"라고 적지 않는다 (예전에는 바뀐 것이 없어도 고쳤다고 적었다)
+      onLog(!fr.ok
+        ? `<span class="err">✗ [${esc(rid)}] 자동 수정 실패: ${esc(fr.error)}</span>\n`
+        : fr.same
+          ? `<span class="muted">ℹ [${esc(region(rid)?.title || rid)}] AI 가 코드를 살펴봤지만 고칠 곳을 찾지 못해 그대로 뒀어요 (점검이 틀렸을 수 있어요)</span>\n`
+          : `<span class="ok">✓ [${esc(region(rid)?.title || rid)}] 자동 수정 완료</span>\n`);
     }
   }
 
@@ -2285,10 +2336,10 @@ async function runTwoRoundVerify({ forceRegenTests = false, onLog = () => {} } =
       toast(`✅ ${ranRounds}차 검증 통과! 바로 배포할지 더 검증할지 선택하세요`);
     }
   } else if (vr) {
-    proj.wfVerifyBriefing = buildVerifyFailureBriefing(vr.report, proj.wf.checklist, ranRounds);
+    proj.wfVerifyBriefing = buildVerifyFailureBriefing(vr.report, proj.wf.checklist, ranRounds, stopNote);
     onLog(`\n📋 ${esc(proj.wfVerifyBriefing.summary)}\n` +
       proj.wfVerifyBriefing.reasons.map((r) => `  - [${esc(r.kind)}] ${esc(r.text)}`).join('\n') + '\n');
-    toast(`${ranRounds}회 가상 AI 검증 후 미통과 원인을 브리핑했습니다`, true);
+    toast(stopNote ? `${ranRounds}번 눌러 보고 멈췄어요. 남은 것과 까닭을 정리해 뒀어요` : `${ranRounds}번 눌러 보고 고쳤지만 아직 남은 것이 있어요. 까닭을 정리해 뒀어요`, true);
   }
   return vr;
 }
@@ -2394,17 +2445,26 @@ async function runWfAutopilot({ skipDistribute = false, resumeOnly = false } = {
   stopWfProgress();
   proj.wfBusy = false;
   if (resumeOnly && !buildError && !proj.wfAborted) {
-    const left = proj.wfVerifyBriefing?.reasons?.length || 0;
-    const verdict = proj.wf.deployReady ? (proj.wf.lastVerifyPressed === false ? '글로 하는 검사는 통과했어요 (눌러 보는 검사는 못 했어요).' : '점검을 통과했어요.')
-      : left ? `점검에서 아직 남은 것이 ${left}가지 있어요.`
-      : state.verify.report?.ok ? '점검에서 문제를 찾지 못했어요.' : '점검을 마쳤어요.';
-    pushLiveActivity('ok', `✓ 이어서 만들기 끝: ${resumeMade ? `남은 칸 ${resumeMade}개를 만들고` : '칸은 이미 다 있어서'} 자동 점검을 다시 했어요. ${verdict}`, { session: 'integrated' });
+    pushLiveActivity('ok', `✓ 이어서 만들기 끝: ${resumeMade ? `남은 칸 ${resumeMade}개를 만들고` : '칸은 이미 다 있어서'} 자동 점검을 다시 했어요. ${(checkVerdict() || {}).text || ''}`, { session: 'integrated' });
   }
   if (buildError) noteInterruption(/AI 와 연결이 끊겨서/.test(buildError) ? buildError : isConnectionError(buildError) ? `제작기와 연결이 끊겼어요. (${buildError})` : buildError);
   else setBuildMarker(null);
   reloadPreview();
   renderAll();
   return { ok: !buildError && !proj.wfAborted, error: buildError };
+}
+
+// 만든 뒤 자동 점검이 어떻게 끝났는지 한 줄로 (만들기 끝 글에 붙인다).
+// 예전에는 점검에서 남은 것이 있어도 대화칸에는 "✓ 앱을 만들었습니다"로만 끝났다 (2026-12-22 검증)
+function checkVerdict() {
+  const left = proj.wfVerifyBriefing?.reasons?.length || 0;
+  if (proj.wf?.deployReady) {
+    return proj.wf.lastVerifyPressed === false
+      ? { ok: true, pressed: false, text: '글로 하는 검사는 통과했어요 (눌러 보는 검사는 못 했어요).' }
+      : { ok: true, pressed: true, text: '점검을 통과했어요.' };
+  }
+  if (left) return { ok: false, left, text: `점검에서 아직 남은 것이 ${left}가지 있어요.` };
+  return state.verify.report?.ok ? { ok: true, pressed: Boolean(state.verify.report.browser), text: '점검에서 문제를 찾지 못했어요.' } : { ok: false, left: 0, text: '점검을 마쳤어요.' };
 }
 
 // ▶ 멈춘 곳부터 이어서 만들기 (쉬운 모드 입구: 미리보기 자리의 안내 카드·길잡이 "만들다가 멈췄어요")
@@ -5833,6 +5893,12 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
   let qaTimer = null;
   let qaStatus = '';
   let qaRanRounds = 0;
+  // 같은 문제를 되풀이해 고치지 않게 하는 기록: "한 번 더 고쳐 보기"는 앞 점검의 기록을 이어 쓴다
+  let qaSeen = new Map();
+  // 고친 뒤에도 그대로라 멈춰 둔 문제 수 (있으면 "한 번 더 고쳐 보기" 단추를 보여 준다)
+  let qaHeld = 0;
+  // ⏹ 그만하기: 기다리던 AI·점검 요청을 바로 끊는다 (예전에는 하던 일이 끝날 때까지 1분쯤 기다렸다)
+  let qaCtrl = null;
 
   const pushLog = (line) => {
     const sec = qaStartAt ? Math.floor((Date.now() - qaStartAt) / 1000) : 0;
@@ -5893,7 +5959,8 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
       ${!qaBusy && briefing ? `<div class="wf-fold" style="border-color:color-mix(in srgb, var(--danger) 55%, var(--line))">
         <b class="err">📋 아직 안 되는 것 (${briefing.reasons.length}가지)</b>
         <p class="muted small-note" style="margin:4px 0">${pro ? esc(briefing.summary) : '<b>✅ 점검 시작</b>은 아래 것을 <b>저절로 고친 뒤</b> 다시 봐요 (고친 칸은 대화칸에 남고, 고치기 전 모습은 🕘 스냅샷에 남아요). 일부러 바꿔 달라고 한 동작을 옛 점검 순서가 잡은 것 같으면, 앱은 그대로 두고 <b>점검 순서만 새로</b> 짜 보세요.'}</p>
-        <div class="actions" style="margin:4px 0 6px"><button type="button" class="btn small" id="qaRegenOnly">🔄 점검 순서만 새로 짜기 (앱은 그대로)</button></div>
+        ${qaHeld ? `<p class="small-note" id="qaHeldNote" style="margin:4px 0"><b>⏸ 고친 뒤에도 같은 문제가 ${qaHeld}가지 그대로라서 더 고치지 않고 멈췄어요.</b> 앱이 잘못됐을 수도 있고, 점검이 틀렸을 수도 있어요. 미리보기에서 직접 눌러 보고 골라 주세요: 잘 되면 <b>점검 순서만 새로 짜기</b>, 정말 안 되면 <b>한 번 더 고쳐 보기</b>.</p>` : ''}
+        <div class="actions" style="margin:4px 0 6px;flex-wrap:wrap">${qaHeld ? '<button type="button" class="btn small" id="qaRetryHeld">🩺 한 번 더 고쳐 보기</button>' : ''}<button type="button" class="btn small" id="qaRegenOnly">🔄 점검 순서만 새로 짜기 (앱은 그대로)</button></div>
         <ul class="reorg-list" style="max-height:20vh;overflow:auto">${briefing.reasons.map((x) => `<li><span class="badge-soft">${esc(x.kind)}</span> <span>${esc(easyWhere(x.text))}</span></li>`).join('')}</ul>
       </div>` : ''}
     `;
@@ -5901,7 +5968,8 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     if (pre) pre.scrollTop = pre.scrollHeight;
   };
 
-  const runBot = async ({ autoHeal = true, forceRegen = false } = {}) => {
+  // retry: "한 번 더 고쳐 보기" — 써 보는 순서는 그대로 두고(새로 짜면 같은 문제인지 알 수 없음) 멈춰 둔 문제를 한 번 더 고쳐 달라고 한다
+  const runBot = async ({ autoHeal = true, forceRegen = false, retry = false } = {}) => {
     if (qaBusy) return;
     qaBusy = true;
     qaAborted = false;
@@ -5910,9 +5978,22 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     qaRanRounds = 0;
     const leafIds = allRegions().filter((x) => !isContainer(x)).map((x) => x.id);
     const dataNote = verifyDataContextNote();
-    const qaGuard = repeatGuard();
+    if (!retry) qaSeen = new Map();
+    qaHeld = 0;
+    const qaGuard = repeatGuard({ seen: qaSeen, strict: !retry });
+    qaCtrl = new AbortController();
+    const myCtrl = qaCtrl;
+    proj.wfAbortCtrl = myCtrl; // 칸 고치기(generateRegion)도 이 신호로 끊긴다
+    const sig = myCtrl.signal;
     let vr = null;
     let ranRounds = 0;
+    // 끝까지 가지 않고 일찍 멈춘 까닭
+    let stopNote = '';
+    // 고치기 한 번의 결과를 기록 줄로 (코드가 그대로면 "고쳤어요"라고 하지 않는다)
+    const logFix = (head, title, fr) => {
+      const line = fixResultLine(title, fr);
+      pushLog(`${line.kind === 'ok' ? '✓' : line.kind === 'same' ? 'ℹ' : '✗'} ${head} ${line.text}`);
+    };
     // 점검이 저절로 고친 칸: 끝나면 대화칸에 남긴다 (예전엔 점검 창 안에만 있어 무엇이 바뀌었는지 파일을 비교해야 알았다)
     const healed = [];
     let snapTaken = false;
@@ -5924,14 +6005,14 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
 
     try {
       // ── 1단계: 빠른 검증 (문법 · 중복 ID · 영역 연결 · 로컬 호환성 · 기본 스모크) ──
-      if (!forceRegen) {
+      if (!forceRegen && !retry) {
         startQaTimer('1단계/2 ⚡ 앱이 열리고 버튼이 이어지는지 빠르게 보는 중…');
         renderBot();
         pushLog('⚡ [1단계: 빠르게 보기] 앱이 열리는지, 버튼이 이어지는지 봅니다…');
         await api('POST', '/api/tests/auto', { append: false }).catch(() => {});
         for (let q = 1; q <= 2; q++) {
           if (qaAborted) throw new Error('점검을 그만했어요');
-          vr = await api('POST', '/api/workflow/verify-features', { runBrowser: true });
+          vr = await api('POST', '/api/workflow/verify-features', { runBrowser: true }, sig);
           state.verify.report = vr.report; state.verify.at = Date.now();
           proj.wf = vr.workflow;
           const qc = countVerifyIssues(vr.report);
@@ -5950,22 +6031,28 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
             const fixReq = `1단계 빠른 검증에서 이 영역(${rid})에 문제가 발견되었습니다. 로컬 단독 실행이 가능하도록 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
             await beforeHeal();
             const fr = await generateRegion(rid, fixReq, originalRequest(), { review: false });
+            noteFix(qaGuard, rid, issues, fr);
             healed.push({ rid, ok: fr.ok && !fr.same, issue: issues[0] || '' });
-            pushLog(fr.ok ? `✓ [1단계] "${title}" 칸을 고쳤어요` : `✗ [1단계] "${title}" 칸을 고치지 못했어요: ${fr.error}`);
+            if (!qaAborted) logFix('[1단계]', title, fr);
           }
         }
       }
       if (qaAborted) throw new Error('점검을 그만했어요');
 
       // ── 2단계: 심층 시나리오 검증 (요구사항 기반 AI 시나리오 6~10개 + 최대 5회 자동 수정) ──
-      startQaTimer('2단계/2 🔬 실제로 써 보는 순서를 만드는 중…');
-      renderBot();
-      pushLog('🔬 [2단계: 꼼꼼히 눌러 보기] AI 가 화면마다 실제로 써 보는 순서를 만들고 있어요…');
-      try {
-        const gen = await api('POST', '/api/tests/generate', { depth: 'deep' });
-        pushLog(`✓ 써 보는 순서 ${gen.tests?.length || 0}개를 만들었어요`);
-      } catch (e) {
-        pushLog(`⚠ 써 보는 순서를 만들지 못했어요(${e.message}) → 기본 점검만 합니다`);
+      if (retry) {
+        pushLog('🩺 [한 번 더 고쳐 보기] 써 보는 순서는 그대로 두고, 멈춰 둔 문제를 한 번 더 고쳐 달라고 할게요.');
+      } else {
+        startQaTimer('2단계/2 🔬 실제로 써 보는 순서를 만드는 중…');
+        renderBot();
+        pushLog('🔬 [2단계: 꼼꼼히 눌러 보기] AI 가 화면마다 실제로 써 보는 순서를 만들고 있어요…');
+        try {
+          const gen = await api('POST', '/api/tests/generate', { depth: 'deep' }, sig);
+          pushLog(`✓ 써 보는 순서 ${gen.tests?.length || 0}개를 만들었어요`);
+        } catch (e) {
+          if (qaAborted || e.name === 'AbortError') throw e;
+          pushLog(`⚠ 써 보는 순서를 만들지 못했어요(${e.message}) → 기본 점검만 합니다`);
+        }
       }
       if (qaAborted) throw new Error('점검을 그만했어요');
 
@@ -5976,16 +6063,22 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
         startQaTimer(`2단계/2 🔬 실제로 눌러 보는 중… (${round}번째 · 많아야 ${VERIFY_MAX_ROUNDS}번)`);
         renderBot();
         pushLog(`🔬 [2단계 ${round}/${VERIFY_MAX_ROUNDS}번째] 만든 순서대로 실제로 눌러 보는 중…`);
-        vr = await api('POST', '/api/workflow/verify-features', { runBrowser: true });
+        vr = await api('POST', '/api/workflow/verify-features', { runBrowser: true }, sig);
         state.verify.report = vr.report; state.verify.at = Date.now();
         proj.wf = vr.workflow;
         const c = countVerifyIssues(vr.report);
         pushLog(`✓ [2단계 ${round}/${VERIFY_MAX_ROUNDS}번째] 눌러 보기 끝 — 찾은 문제 ${c.totalErrors}가지, 눌러 본 것 ${c.testPass}/${c.testsTotal} 잘 됨`);
-        if (vr.report.ok || !autoHeal || round >= VERIFY_MAX_ROUNDS || qaAborted) break;
+        if (vr.report.ok || !autoHeal || qaAborted) break;
+        if (round >= VERIFY_MAX_ROUNDS) { stopNote = `많아야 ${VERIFY_MAX_ROUNDS}번까지만 고쳐 봐요`; break; }
 
         const failing = qaGuard(extractFailingRegions(vr.report, leafIds, state.files));
+        qaHeld = qaGuard.held;
+        // 고친 뒤에도 그대로인 문제·AI 가 그대로 둔 문제는 다시 보내지 않는다 (점검이 틀렸을 수 있다)
+        const skipped = guardStopNote(qaGuard);
+        if (skipped) pushLog(`⏸ ${skipped}.`);
         if (!failing.size) {
-          pushLog('⚠ 어느 칸의 문제인지 알 수 없어 저절로 고치기는 여기서 멈춥니다.');
+          stopNote = skipped || '어느 칸의 문제인지 알 수 없어 저절로 고치지 못했어요';
+          if (!skipped) pushLog('⚠ 어느 칸의 문제인지 알 수 없어 저절로 고치기는 여기서 멈춥니다.');
           break;
         }
         let idx = 0;
@@ -6000,22 +6093,33 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
           const fixReq = `2단계 심층 검증(${round}/${VERIFY_MAX_ROUNDS}차)에서 이 영역(${rid})에 문제가 발견되었습니다. 기존 기능을 유지하며 수정하세요:\n${issues.map((x) => `- ${x}`).join('\n')}${dataNote}`;
           await beforeHeal();
           const fr = await generateRegion(rid, fixReq, originalRequest(), { review: false });
+          noteFix(qaGuard, rid, issues, fr);
           healed.push({ rid, ok: fr.ok && !fr.same, issue: issues[0] || '' });
-          pushLog(fr.ok ? `✓ [2단계 ${round}번째 ${idx}/${total}] "${title}" 칸을 고쳤어요` : `✗ [2단계 ${round}번째 ${idx}/${total}] "${title}" 칸을 고치지 못했어요: ${fr.error}`);
+          if (!qaAborted) logFix(`[2단계 ${round}번째 ${idx}/${total}]`, title, fr);
         }
       }
       reloadPreview();
+      const changed = healed.some((h) => h.ok);
       qaStatus = vr?.report?.ok
         ? (vr.report.browser
           ? '✅ 빠르게 보기와 꼼꼼히 눌러 보기를 모두 통과했어요! 바로 내보내거나 다른 방법으로 한 번 더 눌러 볼 수 있어요.'
           : '🟡 글로 하는 검사는 통과했어요. 실제로 눌러 보는 검사는 하지 못했으니 미리보기에서 직접 눌러 확인해 주세요.')
-        : `⚠ ${ranRounds}번 눌러 보고 고쳤지만 아직 안 되는 것이 있어요. 아래 목록을 보고 다시 점검하거나, 대화칸에 고쳐 달라고 적어 주세요.`;
+        : !autoHeal
+          ? '⚠ 새로 짠 순서로 눌러 봤더니 아직 안 되는 것이 있어요. 아래 목록을 봐 주세요.'
+          : qaHeld || /그대로|찾지 못했|세 번째/.test(stopNote)
+            ? `⏸ ${ranRounds}번 눌러 봤어요. 고친 뒤에도 같은 문제가 남아서 더 고치지 않고 멈췄어요 (점검이 틀렸을 수도 있어요). 아래에서 골라 주세요.`
+            : `⚠ ${ranRounds}번 눌러 ${changed ? '보고 고쳤지만' : '봤지만'} 아직 안 되는 것이 있어요${stopNote ? ` (${stopNote})` : ''}. 아래 목록을 보고 다시 점검하거나, 대화칸에 고쳐 달라고 적어 주세요.`;
     } catch (e) {
-      pushLog(`❌ ${e.message}`);
-      qaStatus = `❌ ${e.message}`;
+      // ⏹ 그만하기로 끊긴 것은 오류가 아니다
+      const stopped = qaAborted || e.name === 'AbortError';
+      const text = stopped ? '⏹ 점검을 그만했어요. 그때까지 고친 칸은 그대로 남아 있어요.' : `❌ ${e.message}`;
+      pushLog(text);
+      qaStatus = text;
     }
     stopQaTimer();
     qaBusy = false;
+    if (proj.wfAbortCtrl === myCtrl) proj.wfAbortCtrl = null;
+    if (qaCtrl === myCtrl) qaCtrl = null;
     const fixedHere = [...new Map(healed.filter((h) => h.ok).map((h) => [h.rid, h])).values()];
     if (fixedHere.length) {
       pushLiveActivity('ok', `🩺 ✅ 점검이 칸 ${fixedHere.length}개를 저절로 고쳤어요:\n${fixedHere.map((h) => `- "${region(h.rid)?.title || h.rid}" — ${easyLine(String(h.issue).replace(/^\[[^\]]*\]\s*/, '')).slice(0, 90)}`).join('\n')}\n마음에 들지 않으면 🕘 스냅샷의 "✅ 점검이 고치기 전"으로 되돌릴 수 있어요.`, { session: 'integrated' });
@@ -6033,9 +6137,11 @@ $('#btnAiQaBot')?.addEventListener('click', async () => {
     }
     if (b.id === 'qaAbort') {
       qaAborted = true;
-      pushLog('⏹ 그만하기를 눌렀어요 — 지금 하는 일이 끝나면 멈춥니다.');
+      pushLog('⏹ 그만하기를 눌렀어요 — 바로 멈춥니다.');
+      try { qaCtrl?.abort(); } catch {}
       return;
     }
+    if (b.id === 'qaRetryHeld') return runBot({ autoHeal: true, retry: true });
     if (b.id === 'qaRun2') return runBot({ autoHeal: true, forceRegen: false });
     if (b.id === 'qaRunMore') return runBot({ autoHeal: true, forceRegen: true });
     if (b.id === 'qaRegenOnly') return runBot({ autoHeal: false, forceRegen: true });
@@ -6728,7 +6834,21 @@ async function buildFromLayout() {
     setView('preview');
     reloadPreview();
   }, { stage: '이 배치로 앱을 만드는 중…', stageAt: 2, done: '✓ 앱을 만들었어요. 미리보기에서 눌러 보세요', closeAfter: true });
-  if (ran && !error && !proj.wfAborted) pushLiveActivity('ok', '✓ 앱을 만들었습니다. 미리보기에서 눌러 보세요.', { session: 'integrated' });
+  if (ran && !error && !proj.wfAborted) {
+    // 점검 결과를 함께 알린다: 남은 것이 있으면 "✓ 만들었습니다"로만 끝내지 않고 무엇을 하면 되는지 단추로
+    const v = checkVerdict();
+    if (v.ok && v.pressed !== false) pushLiveActivity('ok', `✓ 앱을 만들었어요. ${v.text} 미리보기에서 눌러 보세요.`, { session: 'integrated' });
+    else if (v.ok) pushLiveActivity('ok', `✓ 앱을 만들었어요. 🟡 ${v.text} 미리보기에서 직접 눌러 확인해 주세요.`, { session: 'integrated' });
+    else {
+      pushLiveActivity('ai', `✓ 앱을 만들었어요. 다만 ${v.text}${proj.wfVerifyBriefing?.summary ? `\n${proj.wfVerifyBriefing.summary}` : ''}\n앱이 잘못된 것일 수도 있고, 점검이 틀린 것일 수도 있어요. 미리보기에서 먼저 눌러 보세요.`, {
+        session: 'integrated',
+        options: [
+          { action: 'verify', title: '✅ 남은 것 보기', desc: '점검 창에서 무엇이 남았는지 보고, 다시 점검하거나 고칠 수 있어요.' },
+          { action: 'noop', title: '그대로 쓸게요', done: '👍 그대로 둘게요. 나중에 ✅ 점검에서 다시 볼 수 있어요.' },
+        ],
+      });
+    }
+  }
   // 다시 하기 = 멈춘 곳부터 이어서 만들기 (이미 만든 칸은 그대로)
   else if (error) pushLiveActivity('err', `✗ 만들기 오류: ${error}`, { retry: () => resumeBuild(), retryLabel: '▶ 멈춘 곳부터 이어서 만들기' });
   setLiveState('대기 중', false);

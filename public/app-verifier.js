@@ -263,7 +263,8 @@ export function easyTestFail(t) {
 }
 
 // 최대 N회 자동 검증 후에도 통과하지 못했을 때 사용자에게 쉬운 한국어로 원인을 브리핑
-export function buildVerifyFailureBriefing(report, checklist = [], rounds = 5) {
+// why: 끝까지 가지 않고 일찍 멈춘 까닭 (고친 뒤에도 같은 문제가 그대로라 더 고치지 않음 등). 있으면 요약에 적는다
+export function buildVerifyFailureBriefing(report, checklist = [], rounds = 5, why = '') {
   const reasons = [];
   if (report) {
     for (const s of report.syntaxErrors || []) {
@@ -308,7 +309,9 @@ export function buildVerifyFailureBriefing(report, checklist = [], rounds = 5) {
   if (!reasons.length) {
     reasons.push({ kind: '점검 보류', text: '자동 점검 결과 상세 원인을 특정하지 못했습니다. 미리보기에서 직접 동작을 확인해 주세요.' });
   }
-  const summary = `자동 검증·수정을 ${rounds}회 진행했으나 ${reasons.length}건의 원인으로 최종 통과하지 못했습니다.`;
+  const summary = why
+    ? `${rounds}번 눌러 본 뒤 멈췄어요 — ${String(why).replace(/[.\s]+$/, '')}. 아직 남은 것은 ${reasons.length}가지예요. 미리보기에서 직접 눌러 보고, 잘 되면 그대로 쓰셔도 돼요.`
+    : `자동 검증·수정을 ${rounds}회 진행했으나 ${reasons.length}건의 원인으로 최종 통과하지 못했습니다.`;
   const fixText = `다음 검증 미통과 원인을 모두 해결해 줘:\n${reasons.slice(0, 8).map((r) => `- [${r.kind}] ${r.fix || r.text}`).join('\n')}`;
   return { summary, reasons, fixText };
 }

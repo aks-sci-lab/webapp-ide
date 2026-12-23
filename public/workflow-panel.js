@@ -257,7 +257,7 @@ export function renderWorkflowPanel({ wf, regions = [], screens = [], styleKit =
         ${progressBox}
         ${verifyBriefing && !wf.deployReady ? `
           <div class="wf-fold" style="border-color:color-mix(in srgb, var(--danger) 55%, var(--line));background:color-mix(in srgb, var(--danger) 5%, var(--panel))">
-            <b class="err">📋 최대 5회 자동 검증 미통과 원인 브리핑</b>
+            <b class="err">📋 자동 점검 뒤에도 남은 것 (${(verifyBriefing.reasons || []).length}가지)</b>
             <p class="small-note muted" style="margin:4px 0">${esc(verifyBriefing.summary)}</p>
             <ul class="reorg-list" style="max-height:20vh;overflow:auto">${(verifyBriefing.reasons || []).map((r) => `
               <li><span class="badge-soft">${esc(r.kind)}</span> <span>${esc(r.text)}</span></li>`).join('')}</ul>
