@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeBackup, checkBackup, restoreApps, uniqueAppName, uniqueTitle, isEmptyApp, safeAppName, backupFileName, BACKUP_FORMAT } from '../lib/backup.js';
+import { makeBackup, checkBackup, restoreApps, uniqueAppName, uniqueTitle, isEmptyApp, isUntouchedDefaultApp, safeAppName, backupFileName, BACKUP_FORMAT } from '../lib/backup.js';
 
 const tmpDirs = [];
 const tmp = (name) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), `backup-${name}-`)); tmpDirs.push(d); return d; };
@@ -99,9 +99,19 @@ test('백업: 아직 아무것도 만들지 않은 빈 앱은 "모두 저장"에
   assert.equal(isEmptyApp({ ...fresh, 'decisions.md': '- 버튼은 크게' }), false, '결정 메모가 있다');
   assert.equal(isEmptyApp({ 'layout.json': '{깨짐' }), false, '읽지 못한 앱을 빈 앱이라고 단정하지 않는다');
 
-  // 모두 저장: 빈 앱은 빠지고, 무엇을 뺐는지 알려 준다 (파일에는 적지 않음). 앱 하나만 저장할 때는 빈 앱도 그대로
+  // 빼는 것은 손대지 않은 "기본" 앱뿐: 사람이 이름을 지어 준 앱은 아직 비어 있어도 남긴다 (이름도 사람이 넣은 것)
+  const named = { ...fresh, 'layout.json': JSON.stringify({ name: '실험 기록장', appPrompt: '', regions: [] }) };
+  assert.equal(isEmptyApp(named), true);
+  assert.equal(isUntouchedDefaultApp(named, '실험 기록장'), false, '이름을 지어 준 빈 앱');
+  assert.equal(isUntouchedDefaultApp(fresh, 'my-app'), true);
+  assert.equal(isUntouchedDefaultApp({ ...fresh, 'layout.json': JSON.stringify({ name: '내 웹앱 2', regions: [] }) }, 'my-app 2'), true, '불러오며 숫자가 붙은 기본 앱');
+  assert.equal(isUntouchedDefaultApp({ ...fresh, 'decisions.md': '- 버튼은 크게' }, 'my-app'), false, '기본 이름이어도 손댄 앱');
+
+  // 모두 저장: 빈 기본 앱은 빠지고, 무엇을 뺐는지 알려 준다 (파일에는 적지 않음). 앱 하나만 저장할 때는 빈 앱도 그대로
   const src = tmp('empty-src');
   writeApp(path.join(src, 'my-app'), fresh);
+  writeApp(path.join(src, '실험 기록장'), named);
+  assert.deepEqual((await makeBackup({ projectsDir: src, names: ['my-app', '실험 기록장'], skipEmpty: true })).apps.map((a) => a.name), ['실험 기록장']);
   writeApp(path.join(src, '출석부'), { 'layout.json': JSON.stringify({ name: '우리 반 출석부', regions: [{ id: 'a', title: '명단', x: 0, y: 0, w: 12, h: 6 }] }), 'regions/a/view.html': '<p>명단</p>' });
   const all = await makeBackup({ projectsDir: src, names: ['my-app', '출석부'], skipEmpty: true });
   assert.deepEqual(all.apps.map((a) => a.name), ['출석부']);

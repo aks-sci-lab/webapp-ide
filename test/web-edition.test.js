@@ -233,6 +233,11 @@ test('웹 버전 엔진: 서버 코드가 일꾼 안에서 돌아 앱·칸·미�
     assert.match(settings.json.projectDir, /^\/data\/projects\//);
     assert.equal(settings.json.browserFound, false, '웹 버전에는 띄울 브라우저 프로그램이 없어요');
 
+    // 아직 아무것도 만들지 않았으면(처음 켜면 생기는 빈 기본 앱뿐) "모두 저장"은 빈 파일을 주지 않고 쉬운 말로 알린다
+    const none = await eng.request('GET', '/api/backup');
+    assert.equal(none.status, 400);
+    assert.match(none.json.error, /아직 만든 앱이 없어요/);
+
     // 새 앱 → 칸 → 코드
     assert.equal((await eng.request('POST', '/api/projects', json({ name: '웹 시험앱' }))).status, 200);
     const list = (await eng.request('GET', '/api/projects')).json;
@@ -394,13 +399,12 @@ test('웹 버전: 실제 브라우저에서 열리고, 새로 고쳐도 남고, 
       return { status: res.status, format: (await res.json()).format };
     });
     assert.deepEqual(backup, { status: 200, format: 'webapp-ide-backup' });
-    // 아직 아무것도 만들지 않았으면 "모두 저장"은 빈 파일을 주지 않고 쉬운 말로 알린다
-    const none = await page.evaluate(async () => {
+    // "모두 저장": 손대지 않은 빈 기본 앱(my-app)은 빼고, 이름을 지어 준 앱은 아직 비어 있어도 싣는다
+    const all = await page.evaluate(async () => {
       const res = await window.__webEdition.engineFetch('GET', '/api/backup');
-      return { ok: res.ok, error: (await res.json()).error };
+      return { ok: res.ok, apps: ((await res.json()).apps || []).map((a) => a.name) };
     });
-    assert.equal(none.ok, false);
-    assert.match(none.error, /아직 만든 앱이 없어요/);
+    assert.deepEqual(all, { ok: true, apps: ['브라우저 시험앱'] });
     // 두 번째 탭은 "다른 탭에서 쓰고 있어요"로 기다린다 (같은 저장 공간을 둘이 동시에 고치지 않게)
     const page2 = await ctx.newPage();
     page2.on('pageerror', (e) => errors.push(e.message));
