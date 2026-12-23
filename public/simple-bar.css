@@ -57,3 +57,29 @@ body:not(.pro-mode) #btnCompactPr { display: none !important; }
 @media (max-width: 760px) {
   #btnMore { position: sticky; right: 0; z-index: 2; background: var(--panel, #fff); box-shadow: -8px 0 10px var(--panel, #fff); }
 }
+/* 휴대폰 너비(쉬운 모드): 첫 화면에 [앱 고르기] [📐 배치·👁 보기] [AI 상태] [⋯ 더 보기] 가 다 보이게 차례를 바꾸고 줄인다.
+   예전에는 앱 고르기·＋ 새 앱·앱 이름이 화면을 다 차지해 화면 바꾸기와 AI 상태가 화면 밖에 있었고, ⋯ 더 보기가 📐 를 덮었다
+   (2026-12-22 진짜 AI 검증). 나머지(＋ 새 앱·앱 이름·🎨·✅·💾·📲)는 그 뒤에 이어져 옆으로 밀거나 ⋯ 더 보기에서 누른다. */
+@media (max-width: 560px) {
+  /* 너비를 정해 두어 글꼴이 달라도 넷이 화면 너비에 꼭 맞는다: 왼쪽 여백 10 + 사이 6×3 + ⋯ 앞 여유 6 */
+  body:not(.pro-mode) .topbar { --tb-seg: 118px; --tb-badge: clamp(72px, 25vw, 112px); --tb-more: 72px; padding-right: 0; }
+  body:not(.pro-mode) .topbar > #projectSel { order: -4; flex: none; box-sizing: border-box; width: calc(100vw - 34px - var(--tb-seg) - var(--tb-badge) - var(--tb-more)); min-width: 56px; max-width: none; }
+  body:not(.pro-mode) .topbar > #viewSeg { order: -3; flex: none; box-sizing: border-box; width: var(--tb-seg); }
+  body:not(.pro-mode) #viewSeg button { flex: 1 1 0; min-width: 0; padding: 5px 0; font-size: 0; text-align: center; white-space: nowrap; }
+  body:not(.pro-mode) #viewSeg button::before { content: attr(data-short); font-size: 13px; }
+  body:not(.pro-mode) .topbar > #quotaBadge { order: -2; flex: none; box-sizing: border-box; width: var(--tb-badge); padding-left: 6px; padding-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body:not(.pro-mode) #btnMore { box-sizing: border-box; width: var(--tb-more); padding-left: 0; padding-right: 0; text-align: center; white-space: nowrap; }
+}
+/* 아주 좁은 휴대폰: 화면 바꾸기는 그림만 (눌린 쪽이 색으로 보임) */
+@media (max-width: 380px) {
+  body:not(.pro-mode) .topbar { --tb-seg: 76px; }
+  body:not(.pro-mode) #viewSeg button::before { content: attr(data-icon); font-size: 14px; }
+}
+/* 넓은 화면(쉬운 모드): 🆕 새 판 알약이 생기거나 AI 이름이 길어져도 위 막대가 두 줄이 되지 않게,
+   앱 고르기·앱 이름·AI 알약이 먼저 줄어든다 (자리가 남으면 다시 제 크기로 늘어남).
+   예전에는 1280 너비에서 알약 하나가 더 생기면 막대가 두 줄이 되어 아래 화면이 밀렸다 (2026-12-22 진짜 AI 검증) */
+@media (min-width: 1100px) {
+  body:not(.pro-mode) .topbar > .project-sel { flex: 1000 1 110px; min-width: 0; max-width: 180px; }
+  body:not(.pro-mode) .topbar > .app-name { flex: 1000 1 64px; min-width: 0; max-width: 160px; }
+  body:not(.pro-mode) .topbar > #quotaBadge { flex: 1000 1 110px; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
+}

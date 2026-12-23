@@ -958,6 +958,8 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
   display: grid; gap: 8px; align-content: start;
 }
 .proj-card.current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.proj-card.fresh { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
+.badge-soft.fresh { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); color: var(--ok); font-weight: 700; }
 .proj-thumb { position: relative; width: 100%; height: 96px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; }
 .proj-thumb .minis { position: absolute; inset: 4px; margin: 0; }
 .proj-thumb .mini { font-size: 9.5px; }

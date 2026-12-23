@@ -28,21 +28,22 @@ async function saveFrom(url, fallbackName) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(href), 60000);
-  return a.download;
+  // apps: "모두 저장"에 실제로 든 앱 수 (빈 앱은 빼고 센다 — 서버가 알려 줌)
+  return { file: a.download, apps: Number(res.headers.get('x-ide-backup-apps')) || 0 };
 }
 
 export async function saveAppBackup(name, title = name) {
   try {
-    const file = await saveFrom(`/api/projects/${encodeURIComponent(name)}/backup`, `${title}-백업.json`);
+    const { file } = await saveFrom(`/api/projects/${encodeURIComponent(name)}/backup`, `${title}-백업.json`);
     rememberBackup();
     toast(`📦 "${title}" 앱을 파일로 저장했어요 (${file})`);
   } catch (e) { toast(e.message, true); }
 }
 export async function saveAllBackup() {
   try {
-    const file = await saveFrom('/api/backup', '웹앱제작기-백업.json');
+    const { file, apps } = await saveFrom('/api/backup', '웹앱제작기-백업.json');
     rememberBackup();
-    toast(`💾 모든 앱을 파일 하나로 저장했어요 (${file})`);
+    toast(`💾 ${apps ? `만든 앱 ${apps}개를` : '모든 앱을'} 파일 하나로 저장했어요 (${file})`);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -62,7 +63,8 @@ export function pickAndRestore() {
         let data;
         try { data = JSON.parse(await f.text()); } catch { throw new Error('웹앱제작기 백업 파일이 아니에요 (글자를 읽지 못했어요)'); }
         const r = await api('POST', '/api/projects/restore', { backup: data });
-        resolve(r.restored || []);
+        // skippedEmpty: 파일에 섞여 있던 빈 앱(아무것도 만들지 않은 앱)은 건너뛴 수
+        resolve(Object.assign(r.restored || [], { skippedEmpty: r.skippedEmpty || 0 }));
       } catch (e) {
         toast(e.message, true);
         resolve(null);
@@ -74,7 +76,12 @@ export function pickAndRestore() {
 
 // 웹판: 마지막으로 파일로 남긴 때 (이 브라우저에만 기억) — 💾 파일로 저장·☁️ 드라이브에 저장 둘 다
 const LAST_KEY = 'webapp-ide-last-backup';
-function rememberBackup() { try { localStorage.setItem(LAST_KEY, String(Date.now())); } catch {} }
+// 저장하자마자 목록 위 안내 글도 고친다 (저장한 직후에도 "아직 파일로 남긴 적이 없어요"가 그대로 보였다)
+function rememberBackup() {
+  try { localStorage.setItem(LAST_KEY, String(Date.now())); } catch {}
+  const el = document.querySelector('.backup-note [data-last-backup]');
+  if (el) el.textContent = lastBackupText();
+}
 function lastBackupText() {
   let t = 0;
   try { t = Number(localStorage.getItem(LAST_KEY)) || 0; } catch {}
@@ -87,7 +94,7 @@ function lastBackupText() {
 export function backupBarHtml() {
   const web = Boolean(window.__WEB_STANDALONE__);
   return `<div class="backup-bar">
-    ${web ? `<p class="backup-note">🌐 웹 버전은 만든 앱을 <b>이 브라우저에만</b> 저장해요. 브라우저 기록을 지우거나 다른 기기에서 열면 보이지 않아요. ${esc(lastBackupText())}</p>` : ''}
+    ${web ? `<p class="backup-note">🌐 웹 버전은 만든 앱을 <b>이 브라우저에만</b> 저장해요. 브라우저 기록을 지우거나 다른 기기에서 열면 보이지 않아요. <span data-last-backup>${esc(lastBackupText())}</span></p>` : ''}
     <div class="actions">
       <button type="button" class="btn small" id="hubBackupAll">💾 모두 파일로 저장</button>
       <button type="button" class="btn small" id="hubRestore">📂 파일에서 불러오기</button>
@@ -105,7 +112,7 @@ export async function handleHubBackupClick(b, { after } = {}) {
   if (b.id === 'hubRestore') {
     const restored = await pickAndRestore();
     if (restored?.length) {
-      toast(`📂 앱 ${restored.length}개를 불러왔어요: ${restored.map((x) => x.title || x.name).join(', ')}`);
+      toast(`📂 앱 ${restored.length}개를 불러왔어요: ${restored.map((x) => x.title || x.name).join(', ')}${restored.skippedEmpty ? ` (빈 앱 ${restored.skippedEmpty}개는 건너뛰었어요)` : ''} · 목록에 🆕 로 표시했어요`);
       await after?.(restored);
     }
     return true;

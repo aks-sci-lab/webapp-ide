@@ -18,6 +18,15 @@ export function clipText(text, max = 600, mark = ' …') {
   return `${head.slice(0, cut).trimEnd()}${mark}`;
 }
 
+// 설명 글의 첫 문장만 (길면 낱말·기호 경계에서 자르고 말줄임표). 기능 고르기 카드와 AI 에게 주는 기능 목록에 쓴다.
+// 예전에는 70·80자에서 그냥 잘라 "…앱 데", "…등급(9등급 또는 A~E)을 붙" 처럼 낱말 가운데서 끊겼다 (2026-12-22 진짜 AI 검증)
+export function firstSentence(text, max = 70) {
+  const first = String(text ?? '').trim().split(/(?<=[.。])\s|(?<=니다\.)/)[0] || '';
+  if (first.length <= max) return first;
+  // 쉼표·가운뎃점 바로 뒤에서 잘렸으면 그 기호는 떼고 말줄임표를 붙인다
+  return `${clipText(first, max, '').replace(/[\s·/,;—→]+$/, '')}…`;
+}
+
 // 줄로 된 글(결정 메모·기록 목록)은 줄 단위로만 자르고, 몇 줄을 뺐는지 적는다.
 // 첫 줄 하나가 max 보다 길면 그 줄만 문장 경계로 줄인다.
 export function clipLines(text, max = 2000) {

@@ -186,7 +186,9 @@ test('브라우저: ☁ 구글 드라이브 — 연결 → 저장 → 목록 →
     await page.waitForSelector('.ds-row.fresh');
     assert.deepEqual(await page.evaluate(() => window.__gisCfg), { client_id: 'test-client.apps.googleusercontent.com', scope: DRIVE_SCOPE });
     assert.match(await page.locator('#dsStatus').innerText(), /웹앱제작기 백업" 폴더에 저장했어요 \(앱 \d+개\)/);
-    assert.match(await page.locator('.ds-row.fresh').innerText(), new RegExp(`앱 ${before.length}개: .*실험 기록장`));
+    // 손대지 않은 빈 기본 앱(my-app)은 백업에 넣지 않는다 (불러오는 쪽에 "my-app 2" 가 늘던 것). 이름을 지어 준 앱은 비어 있어도 넣는다
+    assert.deepEqual(before, ['my-app', '실험 기록장']);
+    assert.match(await page.locator('.ds-row.fresh').innerText(), /앱 1개: .*실험 기록장/);
     const folder = drive.files.find((f) => f.appProperties?.[APP_KEY] === 'folder');
     const backup = drive.files.find((f) => f.appProperties?.[APP_KEY] === 'backup');
     assert.equal(folder.name, '웹앱제작기 백업');
@@ -195,7 +197,7 @@ test('브라우저: ☁ 구글 드라이브 — 연결 → 저장 → 목록 →
     assert.match(backup.name, /^웹앱제작기-백업-\d{4}-\d{2}-\d{2}-\d{4}\.json$/);
     const data = JSON.parse(backup.content);
     assert.equal(data.format, 'webapp-ide-backup');
-    assert.ok(data.apps.some((a) => a.name === '실험 기록장'));
+    assert.deepEqual(data.apps.map((a) => a.name), ['실험 기록장']);
     assert.ok(drive.seen.every((s) => s.auth === `Bearer ${TOKEN}`), '드라이브 요청마다 열쇠를 붙인다');
     // 열쇠는 메모리에만: 이 기기 저장 공간·서버 설정에 없다
     const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
@@ -212,7 +214,7 @@ test('브라우저: ☁ 구글 드라이브 — 연결 → 저장 → 목록 →
     await page.waitForFunction(() => /불러왔어요/.test(document.querySelector('#dsStatus')?.textContent || ''));
     const after = (await srv.api('GET', '/api/projects')).list;
     assert.ok(after.includes('실험 기록장 2'), `같은 이름은 "이름 2"로: ${after.join(', ')}`);
-    assert.equal(after.length, before.length * 2);
+    assert.deepEqual(after, ['my-app', '실험 기록장', '실험 기록장 2'], '"my-app 2" 는 생기지 않는다');
     await page.click('[data-ds="close"]');
     await page.waitForFunction(() => /실험 기록장 2/.test(document.querySelector('#hubBody')?.textContent || ''));
 
@@ -238,6 +240,7 @@ test('브라우저: ☁ 구글 드라이브 — 구글 창을 닫거나 연결�
   const srv = await startServer();
   let browser;
   try {
+    await srv.api('POST', '/api/projects', { name: '실험 기록장' }); // 저장할 앱 (손대지 않은 빈 기본 앱만 있으면 "아직 만든 앱이 없어요")
     browser = await chromium.launch(process.env.IDE_BROWSER ? { executablePath: process.env.IDE_BROWSER } : {});
     // 클라이언트 ID 가 비면 단추 자체가 없다 (지금 저장소의 기본값)
     {

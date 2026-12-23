@@ -17,6 +17,20 @@ export function saysAllPlaces(text, pickedText = '') {
   return ALL_PLACES_RE.test(s);
 }
 
+// 고른 보내기 방식(💬 질문만 · ✨ 바로 수정)과 적은 글이 어긋나는지.
+// 방식 단추는 한 번 누르면 그대로 남아서, "질문만"인 줄 모르고 "만들어 줘"를 보내면 아무것도 바뀌지 않았다 (2026-12-22 진짜 AI 검증).
+// 돌려주는 것: 'edit-in-question'(질문만인데 고쳐 달라는 말) | 'question-in-edit'(바로 수정인데 묻는 말) | ''
+const ASKS_TO_DO_RE = /(?:줘|줘요|주세요|주라|해라)$/; // 시키는 말 끝: "크게 해줘", "넣어 주세요"
+const TELL_ME_RE = /(?:알려|설명해|가르쳐|말해|추천해|비교해)\s*(?:줘|줘요|주세요|주라)?$/; // 끝이 "줘"여도 묻는 말: "어떻게 쓰는지 알려줘"
+export function modeMismatch(text, mode = 'auto') {
+  const s = String(text || '').trim().replace(/[.!~\s]+$/, '');
+  if (!s || !['question', 'edit'].includes(mode)) return '';
+  const tellMe = TELL_ME_RE.test(s);
+  const asksToDo = !tellMe && (DIRECT_EDIT_RE.test(s) || ASKS_TO_DO_RE.test(s));
+  if (mode === 'question') return asksToDo ? 'edit-in-question' : '';
+  return !asksToDo && (tellMe || QUESTION_RE.test(s)) ? 'question-in-edit' : '';
+}
+
 export function classifySmartRequest(text, { hasInspected = false, forceMode = 'auto', pickedText = '' } = {}) {
   const s = String(text || '').trim();
   if (!s) return { kind: 'empty', label: '' };

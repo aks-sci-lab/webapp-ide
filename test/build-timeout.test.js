@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cliTimeoutMs, cliTimeoutError, CLI_TIMEOUT_MIN } from '../lib/cli.js';
-import { distributeBatches, buildDistributePrompt, agreedSoFar, DISTRIBUTE_BATCH } from '../lib/workflow.js';
+import { distributeBatches, buildDistributePrompt, agreedSoFar, DISTRIBUTE_BATCH, DISTRIBUTE_BATCH_DEEP } from '../lib/workflow.js';
 
 test('구독 CLI 기다리는 시간: 기본 10분, 3~60분 안으로, 쉬운 말 오류 + code timeout', () => {
   assert.equal(cliTimeoutMs({}), CLI_TIMEOUT_MIN.default * 60000);
@@ -47,6 +47,18 @@ test('칸 나누기 묶음: 10칸까지는 한 번에, 더 많으면 화면을 �
   const big = distributeBatches(screenLayout([12, 2]));
   assert.ok(big.every((b) => b.length <= DISTRIBUTE_BATCH));
   assert.equal(big.flat().length, 14);
+});
+
+// ✨ 꼼꼼하게: 9칸을 한 번에 물으면 답이 47KB·9분 9초 (2026-12-22 진짜 AI) → 6칸까지만 한 번에
+test('칸 나누기 묶음(✨ 꼼꼼하게): 6칸까지는 한 번에, 9칸은 6칸 안쪽 묶음 둘로', () => {
+  const deep = (ns) => distributeBatches(screenLayout(ns), DISTRIBUTE_BATCH_DEEP, DISTRIBUTE_BATCH_DEEP);
+  assert.equal(deep([3, 3]).length, 1);
+  const nine = deep([3, 3, 3]); // 실험 기구 대여 장부와 같은 9칸
+  assert.deepEqual(nine.map((b) => b.length), [6, 3]);
+  assert.equal(new Set(nine.flat()).size, 9, '빠지거나 겹친 칸 없음');
+  assert.ok(deep([4, 3, 3]).every((b) => b.length <= DISTRIBUTE_BATCH_DEEP));
+  // 보통 만들기는 예전 그대로 (10칸까지 한 번에)
+  assert.equal(distributeBatches(screenLayout([3, 3, 3])).length, 1);
 });
 
 test('묶음 질문: 앞부분은 묶음마다 같고(캐시), 이번 칸과 앞 차례 약속만 뒤에 붙는다', () => {
