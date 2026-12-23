@@ -3,6 +3,7 @@
 // 작은 기능 칩은 끌어서 다른 영역 카드에 놓으면 그 영역으로 옮긴다 (AI 없이 코드 이동).
 import { FIX_REASONS, fixPromptFor } from './guide.js';
 import { movable, recenter } from './float-win.js';
+import { deviceOf } from './screen-devices.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const KIND = { event: { icon: '📣', word: '알림' }, state: { icon: '🔄', word: '함께 쓰는 값' }, store: { icon: '💾', word: '저장' }, module: { icon: '🧩', word: '같은 넣은 기능' } };
@@ -93,6 +94,9 @@ const neighbors = (id) => {
 const plainBlocks = (r) => r.blocks.filter((b) => !/^[#.]?[\w-]+$/.test(b.name) || /[가-힣]/.test(b.name));
 const featsOf = (r) => (r.items.length ? r.items.map((i) => ({ text: i.text, vote: i.vote })) : plainBlocks(r).map((b) => ({ text: b.name, fid: b.fid })));
 
+// 화면 제목 앞 그림: 그 화면을 쓰는 기기 (예전에는 전자칠판 화면에도 늘 📱 였음). 기기를 정하지 않은 화면은 🗂
+const screenIcon = (sc) => (sc.devices || []).map((d) => deviceOf(d)?.icon || '').join('') || '🗂';
+
 function render() {
   const body = root.querySelector('.fm-body');
   const foot = root.querySelector('.fm-foot');
@@ -125,7 +129,7 @@ function render() {
     <div class="fm-board">
       <svg class="fm-lines" aria-hidden="true"></svg>
       ${screens.map((sc) => `<section class="fm-screen" data-screen="${esc(sc.id)}">
-        <h4>📱 ${esc(sc.title)}</h4>
+        <h4>${screenIcon(sc)} ${esc(sc.title)}</h4>
         <div class="fm-cards">${sc.regions.map((id) => {
           const r = map.regions[id];
           const feats = featsOf(r);
@@ -145,7 +149,7 @@ function render() {
         <header><b>${esc(m.icon || '🧩')} ${esc(m.title)}</b>${m.customized ? '<span class="fm-link-n">이 앱용으로 고침</span>' : ''}</header>
         <p class="fm-empty">${m.usedIn.length ? `쓰는 곳: ${m.usedIn.map((id) => esc(map.regions[id]?.title || id)).join(', ')}` : '아직 화면에 안 쓰였어요'}</p>
       </article>`).join('')}</div></section>` : ''}
-    ${map.unmatched?.length ? `<section class="fm-screen fm-missing"><h4>📝 요청서에 있지만 아직 못 찾은 기능</h4><div class="fm-chips">${map.unmatched.map((u) => `<button type="button" class="fm-chip todo" data-fm-todo="${esc(u.text)}">＋ ${esc(u.text)}</button>`).join('')}</div></section>` : ''}
+    ${map.unmatched?.length ? `<section class="fm-screen fm-missing"><h4>📝 요청서에 있지만 어느 칸인지 못 찾은 기능</h4><p class="fm-empty">이름이 달라서 못 찾았을 뿐 이미 들어 있을 수도 있어요. 누르면 AI 에게 확인하고, 없으면 만들어 달라고 할 수 있어요.</p><div class="fm-chips">${map.unmatched.map((u) => `<button type="button" class="fm-chip todo" data-fm-todo="${esc(u.text)}" data-fm-todo-screen="${esc(u.screen || '')}">＋ ${esc(u.text)}</button>`).join('')}</div></section>` : ''}
     ${map.issues?.filter((i) => i.level === 'error').length ? `<p class="fm-warn">⚠ 끊어진 곳 ${map.issues.filter((i) => i.level === 'error').length}개: ${esc(map.issues.filter((i) => i.level === 'error').map((i) => i.text).slice(0, 2).join(' / '))}</p>` : ''}`;
 
   // 아래 막대: 고른 곳 + 할 일
@@ -242,7 +246,7 @@ async function onClick(ev) {
   }
   if (a === 'fix') return askFix();
   if (t.dataset.fmScreen) { M.screen = t.dataset.fmScreen; return render(); }
-  if (t.dataset.fmTodo) return askTodo(t.dataset.fmTodo);
+  if (t.dataset.fmTodo) return askTodo(t.dataset.fmTodo, t.dataset.fmTodoScreen || '');
   if (t.dataset.fmModule) {
     M.sel = M.sel?.type === 'module' && M.sel.id === t.dataset.fmModule ? null : { type: 'module', id: t.dataset.fmModule };
     M.chip = null;
@@ -288,11 +292,12 @@ async function askFix() {
   H.sendFix?.(text, focus);
 }
 
-async function askTodo(itemText) {
-  const res = await pop({ title: `＋ "${itemText}" 만들기`, sub: '요청서에 있지만 아직 앱에서 찾지 못한 기능이에요. 지금 만들까요?', input: { placeholder: '덧붙일 말 (안 적어도 돼요)' }, okLabel: '만들어 줘' });
+// 지도가 어느 칸인지 못 찾은 요청서 항목: 없다고 단정하지 않는다 (이름이 달라 못 찾았을 뿐 이미 있을 수 있음 — 그대로 "없으니 만들어 줘"라고 하면 같은 기능이 두 번 생긴다)
+async function askTodo(itemText, screenTitle = '') {
+  const res = await pop({ title: `"${itemText}" 확인하기`, sub: '요청서에 있는데, 지도에서 어느 칸에 있는지 찾지 못했어요. AI 에게 앱에 있는지 확인하고 없으면 만들어 달라고 할까요?', input: { placeholder: '덧붙일 말 (안 적어도 돼요)' }, okLabel: '확인하고, 없으면 만들어 줘' });
   if (!res?.ok) return;
   closeFeatureMap();
-  H.sendFix?.(`요청서의 "${itemText}" 기능이 앱에 아직 없습니다. 알맞은 화면에 만들어 주세요.${res.text ? `\n사용자가 덧붙인 말: ${res.text}` : ''}`, null);
+  H.sendFix?.(`요청서의 "${itemText}" 기능${screenTitle ? `("${screenTitle}" 화면에 넣기로 한 것)` : ''}이 앱에 이미 있는지 먼저 확인해 주세요. 이미 있으면 고치지 말고 어느 화면 어느 칸에 있는지만 알려 주고, 없을 때만 알맞은 화면에 만들어 주세요.${res.text ? `\n사용자가 덧붙인 말: ${res.text}` : ''}`, null);
 }
 
 // ── 팝업 (길잡이와 같은 모양) ─────────────────────────

@@ -51,6 +51,17 @@ export const BAR_ITEMS = [
 ];
 export const BAR_GROUP_TITLE = '위 막대에서 안 보이는 것';
 
+// 💬 대화 AI 가 "↩ 되돌리기는 여기예요" 하며 주는 단추(선택지 action "open" — lib/chat-harness.js)가 여는 곳.
+// 위 두 목록에 있는 단추만 대신 눌러 준다 (목록 밖 선택자는 누르지 않음, 이 판에 없는 기능은 열지 않음)
+export const PLACE_TARGETS = [...BAR_ITEMS, ...MORE_GROUPS.flatMap((g) => g.items)].map((it) => it.target).filter((t) => t !== '#quotaBadge');
+export function openPlace(target) {
+  if (!PLACE_TARGETS.includes(target)) return false;
+  const el = document.querySelector(target);
+  if (!el || el.dataset.unavailable === '1') return false;
+  el.click();
+  return true;
+}
+
 // el 이 위 막대 안에서 옆으로 밀려 보이지 않는지 (숨김·지금 보고 있는 화면 단추는 빼고)
 function clippedInBar(el, moreBtn) {
   const bar = el?.closest('.topbar');

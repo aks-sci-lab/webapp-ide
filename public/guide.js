@@ -708,6 +708,8 @@ export function normalizeSpec(raw) {
     title: String(sc?.title || `화면 ${i + 1}`).slice(0, 30),
     ...(sc?.audience === 'teacher' || sc?.audience === 'student' ? { audience: sc.audience } : {}),
     ...(normalizeDevices(sc?.devices).length ? { devices: normalizeDevices(sc.devices) } : {}),
+    // 이 요청서 화면과 짝인 앱(배치) 화면의 id — 화면 이름을 바꿔도 짝을 잃지 않게 (syncSpecScreens)
+    ...(typeof sc?.layoutId === 'string' && /^[a-z0-9-]{1,40}$/i.test(sc.layoutId) ? { layoutId: sc.layoutId } : {}),
     items: (Array.isArray(sc?.items) ? sc.items : []).slice(0, 20).map((it) => ({
       id: String(it?.id || fid()).slice(0, 40),
       text: String(it?.text ?? it ?? '').trim().slice(0, 400),
@@ -807,6 +809,81 @@ export function specToWorkload(spec) {
     '처음 여는 사람도 바로 알 수 있게: 빈 화면에는 "무엇을 하면 되는지" 안내 글과 예시 자료 넣기 버튼, 지우기 전에는 꼭 확인.',
   ];
   return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n').trim();
+}
+
+// ───────────── 요청서의 화면 목록을 지금 앱에 맞추기 ─────────────
+// 요청서를 쓴 뒤 💬 대화·📐 배치로 화면을 더하거나 빼거나, 이름·쓰는 기기를 바꾸면 요청서(와 거기서 나온 "화면 N개 (이 순서·이 이름 그대로)" 글)가
+// 옛 화면 그대로 남아, AI 가 읽는 앱 설명과 🧭 길잡이 확인 목록이 실제 앱과 달라졌다 (2026-12-22 초보 선생님 흐름 검증: 화면은 6개인데 "화면 5개").
+// layoutScreens: [{ id, title, audience?, devices?, regions: [{ title, summary }] }] (지금 앱의 화면, 차례대로)
+// → 바뀐 것이 있으면 { spec, added: [제목], removed: [제목], changed: [제목] }, 없거나 맞출 수 없으면 null
+// 짝 찾기: 한 번 짝이 된 화면은 layoutId 로(이름을 바꿔도 같은 화면). 처음에는 제목이 같은 것끼리, 남은 것은 자리(차례)가 같을 때만.
+// 조심하는 쪽으로: 짝을 못 찾은 요청서 화면이 남아 있으면 새 화면을 더하지 않고, 짝이 있던 화면이 앱에서 사라졌을 때만 뺀다.
+const screenKey = (t) => String(t || '').replace(/\s+/g, '').toLowerCase();
+const THIN_REGION = /(머리글|제목\s*줄|탭|메뉴)\s*$/;
+function regionItemText(r) {
+  const title = String(r?.title || '').trim();
+  const first = String(r?.summary || '').split(/(?<=[.。!?])\s|\n/)[0].trim();
+  // 칸 설명 첫 문장이 쉬운 말이면 덧붙인다 (id·태그 같은 코드 말이 든 문장은 빼고 제목만)
+  const plain = first && !/[<>#`{}=]|[a-z]+-[a-z]+|\bid\b/i.test(first) ? first.replace(/\s*\([^)]*\)\s*\.?$/, '').replace(/\s*칸입니다\.?$/, '').replace(/[.。]$/, '').trim() : '';
+  return (plain && plain !== title && !plain.startsWith(title) ? `${title}: ${plain}` : plain || title).slice(0, 140);
+}
+export function syncSpecScreens(spec0, layoutScreens = []) {
+  if (!spec0 || typeof spec0 !== 'object') return null;
+  const spec = normalizeSpec(spec0);
+  const live = (Array.isArray(layoutScreens) ? layoutScreens : []).filter((s) => s && typeof s.id === 'string' && s.id);
+  if (live.length < 2) return null; // 화면이 하나뿐인 앱은 맞출 화면 목록이 없다
+  const liveIds = new Set(live.map((s) => s.id));
+  const pair = new Map(); // 앱 화면 id → 요청서 화면
+  const taken = new Set();
+  for (const sc of spec.screens) if (sc.layoutId && liveIds.has(sc.layoutId) && !pair.has(sc.layoutId)) { pair.set(sc.layoutId, sc); taken.add(sc); }
+  // 짝이 없는 요청서 화면: 한 번도 짝이 없었거나, 짝이던 앱 화면이 사라진 것(배치를 새로 잡아 id 가 바뀌었을 수 있으니 제목으로 한 번 더 찾는다)
+  const stale = (sc) => Boolean(sc.layoutId) && !liveIds.has(sc.layoutId);
+  const loose = () => spec.screens.filter((sc) => (!sc.layoutId || stale(sc)) && !taken.has(sc));
+  for (const ls of live) {
+    if (pair.has(ls.id)) continue;
+    const hit = loose().find((sc) => screenKey(sc.title) === screenKey(ls.title));
+    if (hit) { pair.set(ls.id, hit); taken.add(hit); }
+  }
+  // 제목이 같은 화면이 하나도 없으면 이 요청서로 만든 앱이 아니다 (아직 만들기 전의 빈 칸 모양이거나 다른 길로 만든 앱) → 건드리지 않는다
+  if (!pair.size) return null;
+  // 제목이 달라도 자리가 같으면 같은 화면으로 (만들 때 AI 가 이름을 조금 바꾼 경우). 화면 수가 같을 때만
+  if (spec.screens.length === live.length) {
+    live.forEach((ls, i) => { const sc = spec.screens[i]; if (!pair.has(ls.id) && !sc.layoutId && !taken.has(sc)) { pair.set(ls.id, sc); taken.add(sc); } });
+  }
+  const unpaired = spec.screens.filter((sc) => !sc.layoutId && !taken.has(sc)); // 한 번도 짝이 없던 요청서 화면 (그대로 둔다)
+  const planned = spec.screens.some((sc) => sc.audience || sc.devices?.length);
+  const added = [];
+  const changed = [];
+  const out = [];
+  for (const ls of live) {
+    const sc = pair.get(ls.id);
+    const devices = normalizeDevices(ls.devices);
+    const title = String(ls.title || '').trim().slice(0, 30);
+    if (sc) {
+      const next = { ...sc, layoutId: ls.id, ...(title ? { title } : {}) };
+      if (ls.audience === 'teacher') next.audience = 'teacher';
+      else if (sc.audience === 'teacher') next.audience = 'student';
+      if (devices.length) next.devices = devices; else delete next.devices;
+      if (next.title !== sc.title || next.audience !== sc.audience || (next.devices || []).join() !== (sc.devices || []).join()) changed.push(next.title);
+      out.push(next);
+    } else if (!unpaired.length) {
+      const regions = (Array.isArray(ls.regions) ? ls.regions : []).filter((r) => r && String(r.title || '').trim());
+      const body = regions.filter((r) => !THIN_REGION.test(String(r.title).trim()));
+      const items = (body.length ? body : regions).slice(0, 8).map((r) => ({ id: fid(), text: regionItemText(r) })).filter((it) => it.text);
+      out.push({
+        id: `s-${String(ls.id).replace(/[^a-z0-9-]/gi, '').slice(0, 26)}`, layoutId: ls.id, title: title || ls.id,
+        ...(ls.audience === 'teacher' ? { audience: 'teacher' } : planned ? { audience: 'student' } : {}),
+        ...(devices.length ? { devices } : {}),
+        items,
+      });
+      added.push(title || ls.id);
+    }
+  }
+  const removed = spec.screens.filter((sc) => stale(sc) && !taken.has(sc)).map((sc) => sc.title); // 짝이던 화면이 앱에서 사라짐
+  const next = normalizeSpec({ ...spec, screens: [...out, ...unpaired] });
+  // 짝만 새로 적은 것(layoutId)도 "바뀐 것"이다 — 저장해 두어야 다음에 이름이 바뀌어도 짝을 안다 (added·removed·changed 는 비어 있음)
+  if (JSON.stringify(next.screens) === JSON.stringify(spec.screens)) return null;
+  return { spec: next, added, removed, changed };
 }
 
 // ───────────── 만든 뒤 확인: 👎 이유 → 고치기 지시 ─────────────
@@ -1044,6 +1121,54 @@ export function checkGuideQuestions(obj) {
     checks,
     repair,
   };
+}
+
+// ───────────── 길잡이에서 고르던 것 (새로 고쳐도 이어서) ─────────────
+// 정해 둔 질문 모음 + AI 가 더 만든 질문 → 길잡이가 물을 차례.
+// 서버(/api/guide/questions)와, 저장해 둔 고르던 것을 다시 여는 화면이 같은 차례를 쓰게 한 곳에 둔다
+export function withAiQuestions(kind, aiQs = []) {
+  const isCommon = (q) => COMMON_QUESTIONS.some((c) => c.id === q.id);
+  const kindQs = kind === 'custom' ? [] : questionsFor(kind).filter((q) => !isCommon(q));
+  const list = Array.isArray(aiQs) ? aiQs : [];
+  const extra = kind === 'custom' ? list : list.filter((q) => !kindQs.some((k) => k.q === q.q || k.id === q.id)).slice(0, 2);
+  return [...kindQs, ...extra, ...questionsFor('custom').filter(isCommon)];
+}
+// 고르던 것: { step, kind, template?, tplPicked, oneLiner, qi, answers, source, ai?, design?, modules?, modulesTouched, specFresh }
+// 프로젝트에 저장했다가 다시 읽는 자료라 아는 칸만 하나하나 검사해 남긴다 (AI 가 만든 질문은 처음 받을 때와 같은 검사 checkGuideQuestions 로).
+// 질문 모음에서 나온 질문은 저장하지 않고 kind·template 으로 다시 만든다 (draftQuestions)
+export const DRAFT_STEPS = ['tpl', 'q', 'modules', 'design', 'spec'];
+export function normalizeGuideDraft(raw) {
+  const d = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  if (!d || !DRAFT_STEPS.includes(d.step)) return null;
+  if (!APP_KINDS.some((k) => k.id === d.kind)) return null;
+  const idOk = (x) => typeof x === 'string' && /^[\w-]{1,40}$/.test(x);
+  const answers = {};
+  for (const [k, v] of Object.entries(d.answers && typeof d.answers === 'object' && !Array.isArray(d.answers) ? d.answers : {}).slice(0, 30)) {
+    if (idOk(k) && Array.isArray(v)) answers[k] = v.filter(idOk).slice(0, 12);
+  }
+  const ai = d.source === 'ai' && d.ai && typeof d.ai === 'object' ? checkGuideQuestions({ title: d.ai.title, purpose: d.ai.purpose, screens: d.ai.screens, questions: d.ai.questions }).value : null;
+  const ids = (x) => (Array.isArray(x) ? x.map(String).filter((t) => /^[a-zA-Z]{2,20}$/.test(t)).slice(0, 20) : null);
+  return {
+    step: d.step,
+    kind: d.kind,
+    ...(d.kind === 'lab' && labTemplate(d.template) ? { template: d.template } : {}),
+    tplPicked: Boolean(d.tplPicked),
+    oneLiner: clipNote(d.oneLiner),
+    qi: Math.max(0, Math.min(20, Math.round(Number(d.qi)) || 0)),
+    answers,
+    source: ai ? 'ai' : 'bank',
+    ...(ai ? { ai } : {}),
+    ...(d.design && typeof d.design === 'object' ? { design: normalizeDesign(d.design) } : {}),
+    ...(ids(d.modules) ? { modules: ids(d.modules) } : {}),
+    modulesTouched: Boolean(d.modulesTouched),
+    specFresh: Boolean(d.specFresh),
+  };
+}
+export function draftQuestions(draft) {
+  const d = normalizeGuideDraft(draft);
+  if (!d) return [];
+  if (d.kind === 'lab') return labQuestions(d.template || '');
+  return d.ai ? withAiQuestions(d.kind, d.ai.questions) : questionsFor(d.kind);
 }
 
 // ───────────── 넣을 기능(모듈·스킬) ─────────────

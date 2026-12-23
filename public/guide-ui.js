@@ -10,7 +10,7 @@ import {
   APP_KINDS, IDEA_EXAMPLES, DONT_KNOW, DESIGN_MOODS, DESIGN_SIZES, DESIGN_CORNERS, DESIGN_NAVS, FIX_REASONS,
   buildSpec, normalizeSpec, normalizeDesign, suggestDesign, designTokens, fixPromptFor, detectVague,
   recommendModules, applyModulesToSpec, detectLab, labAnswersFor, labStartAnswers, labUsesSensor, deviceNotices, ONE_LINER_MAX, detailedRequest, commonAnswersFor,
-  defaultFor, hiddenTeacherScreen, isLabSpec, ownAppName,
+  defaultFor, hiddenTeacherScreen, isLabSpec, ownAppName, normalizeGuideDraft, draftQuestions, withAiQuestions, DRAFT_STEPS,
 } from './guide.js';
 import { handoffOf, guessScreenPlan, isSchoolSpec, normalizeDevices } from './screen-devices.js';
 import { screenChipHtml, pickerHtml, readPicker } from './screen-devices-ui.js';
@@ -85,6 +85,7 @@ function openSheet() {
   requestAnimationFrame(() => { if (seq === sheetSeq) sheet.classList.add('on'); });
   render();
   hooks.onSheet?.();
+  paintResume(document.querySelector('.gd-start[data-variant="blank"]')); // 창이 열리면 시작 카드의 "이어서 하기" 줄은 숨긴다
 }
 
 export function closeSheet() {
@@ -234,6 +235,7 @@ function render() {
   foot.hidden = !out.foot;
   if (G.step === 'spec') bindSortable(body);
   if (G.step === 'build' && !G.buildErr) paintBuild();
+  queueDraft();
 }
 const docked = () => G.step === 'check' || G.step === 'build';
 // 휴대폰처럼 좁은 화면에서는 만드는 동안 창이 미리보기를 거의 다 덮는다 → 처음엔 접은 띠로 시작해
@@ -499,11 +501,14 @@ function renderBuild() {
   if (G.buildErr) {
     // 칸을 만들다가 멈췄으면 처음부터 다시 하지 않고 남은 칸만 이어서 만들 수 있게
     const left = hooks.interrupted?.();
+    // ⚙️ AI 연결하기에 다녀와 AI 가 연결됐으면(✓ 로 시작하는 글) 오류 모양 대신 다음에 누를 것을 알려 준다
+    const fixed = G.buildErr.startsWith('✓');
     return {
-      body: `<div class="gd-wait err"><b>😥 만들다가 멈췄어요</b>${left ? `<p class="gd-left"><b>${esc(left.text)}</b> ${esc(left.keep)}</p>` : ''}<p>${esc(G.buildErr)}</p></div>`,
-      foot: `${/AI|연결|키|모델/.test(G.buildErr) ? '<button type="button" class="gd-btn" data-gd="openSettings">⚙️ AI 연결하기</button>' : ''}<button type="button" class="gd-btn ghost" data-gd="backToSpec">요청서로</button>${left
+      body: `<div class="gd-wait ${fixed ? '' : 'err'}"><b>${fixed ? '👍 이제 다시 해 볼 수 있어요' : '😥 만들다가 멈췄어요'}</b>${left ? `<p class="gd-left"><b>${esc(left.text)}</b> ${esc(left.keep)}</p>` : ''}<p>${esc(G.buildErr)}</p></div>`,
+      // 단추 글이 두 줄로 꺾이지 않게: 작은 단추 줄 + 그 아래 큰 단추 (gd-pause-btns)
+      foot: `<span class="gd-pause-btns">${!fixed && /AI|연결|키|모델/.test(G.buildErr) ? '<button type="button" class="gd-btn" data-gd="openSettings">⚙️ AI 연결하기</button>' : ''}<button type="button" class="gd-btn ghost" data-gd="backToSpec">요청서로</button>${left
         ? '<button type="button" class="gd-btn primary" data-gd="resumeBuild">▶ 멈춘 곳부터 이어서 만들기</button>'
-        : '<button type="button" class="gd-btn primary" data-gd="build">다시 해 보기</button>'}`,
+        : '<button type="button" class="gd-btn primary" data-gd="build">다시 해 보기</button>'}</span>`,
     };
   }
   // 🔭 진행판: 지금 AI 가 하는 일 · 칸 지도 · 방금 한 일 (build-live-ui.js). 뼈대만 여기서, 채우기는 paintBuild
@@ -586,6 +591,8 @@ function back() {
   }
   if (G.step === 'tpl') { G.step = 'kind'; return render(); }
   if (G.step === 'tplv') { G.step = 'tpl'; return render(); }
+  // 질문이 없는 채로 요청서부터 이어서 연 경우(예전에 저장한 요청서): 질문을 새로 받아 처음 질문부터
+  if (G.step === 'modules' && !G.questions.length) return G.kind === 'lab' && !G.template ? toTemplates() : loadQuestions();
   if (G.step === 'modules') { G.step = 'q'; G.qi = G.questions.length - 1; return render(); }
   if (G.step === 'design') { G.step = 'modules'; return render(); }
   if (G.step === 'spec') { G.step = 'design'; return render(); }
@@ -666,7 +673,124 @@ async function findMissing() {
   if (G.step === 'spec') render();
 }
 
-const saveSpec = () => api('PUT', '/api/guide', { spec: G.spec }).catch(() => {});
+// 요청서 단계에서는 "요청서를 손보는 중"이라는 것(draft)도 한 번에 보낸다 — 서버가 손보는 중인 요청서를 앱 화면에 맞추지 않게 (server.js syncSheetScreens)
+const saveSpec = () => {
+  const d = draftOf();
+  if (!d) return api('PUT', '/api/guide', { spec: G.spec }).catch(() => {});
+  clearTimeout(draftTimer);
+  draftSent = JSON.stringify(d);
+  G.saved = { ...(G.saved || {}), draft: d, spec: G.spec };
+  return api('PUT', '/api/guide', { spec: G.spec, draft: d }).catch(() => { draftSent = ''; });
+};
+
+// ───────────── 고르던 것 저장 · 이어서 하기 ─────────────
+// 길잡이에서 고르던 것(종류·틀·답·넣을 기능·디자인·어느 단계)을 요청서와 함께 이 앱에 남긴다 (.sessions/guide.json 의 draft).
+// 새로 고치거나 제작기를 다시 켜도 빈 앱의 시작 카드에서 "▶ 이어서 하기"로 그 자리에 돌아온다.
+// (2026-12-22~23 검증: 요청서까지 간 뒤 새로 고치면 처음부터였고, 다시 고르면 손본 요청서가 새로 만들어져 사라졌다)
+let draftTimer = null;
+let draftSent = '';
+function draftOf() {
+  const step = G.step === 'tplv' ? 'tpl' : G.step;
+  if (!DRAFT_STEPS.includes(step) || !G.kind || G.designOnly || G.building) return null;
+  const bank = new Set(withAiQuestions(G.kind, []).map((q) => q.id));
+  return normalizeGuideDraft({
+    step, kind: G.kind, template: G.template, tplPicked: G.tplPicked, oneLiner: G.oneLiner, qi: G.qi, answers: G.answers,
+    source: G.source === 'ai' ? 'ai' : 'bank',
+    ai: G.source === 'ai' ? { title: G.ai?.title, purpose: G.ai?.purpose, screens: G.ai?.screens || [], questions: G.questions.filter((q) => !bank.has(q.id)) } : null,
+    design: G.design, modules: G.modules, modulesTouched: G.modulesTouched,
+    specFresh: Boolean(G.spec && G.specSig === answersSig()),
+  });
+}
+function queueDraft() {
+  const d = draftOf();
+  if (!d) return;
+  const text = JSON.stringify(d);
+  if (text === draftSent) return;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => {
+    draftSent = text;
+    G.saved = { ...(G.saved || {}), draft: d, ...(G.spec ? { spec: G.spec } : {}) };
+    api('PUT', '/api/guide', { draft: d }).catch(() => { draftSent = ''; });
+  }, 500);
+}
+// 저장해 둔 것(GET /api/guide 의 답)을 길잡이 상태로 되살린다 → 되살렸으면 true
+function restoreSaved(st) {
+  const d = normalizeGuideDraft(st?.draft);
+  const spec = st?.spec?.screens?.some((sc) => sc.items?.length) ? normalizeSpec(st.spec) : null;
+  if (!d && !spec) return false;
+  if (d) {
+    Object.assign(G, {
+      kind: d.kind, template: d.template || '', tplPicked: d.tplPicked, oneLiner: d.oneLiner, answers: d.answers, source: d.source,
+      ai: d.ai ? { title: d.ai.title, purpose: d.ai.purpose, screens: d.ai.screens?.length ? d.ai.screens : null } : null,
+      questions: draftQuestions(d), design: d.design || (spec ? { ...spec.design } : null), modules: d.modules || null, modulesTouched: d.modulesTouched,
+      designOnly: false, fresh: true,
+    });
+    G.qi = Math.min(d.qi, Math.max(0, G.questions.length - 1));
+    // 요청서는 고르던 것과 같은 종류일 때만 되살린다 (다른 종류를 새로 고르던 중이면 옛 요청서는 쓰지 않음)
+    G.spec = spec && spec.kind === d.kind ? spec : null;
+    G.specSig = d.specFresh && G.spec ? answersSig() : '';
+    let step = d.step;
+    if (step === 'spec' && !G.spec) step = 'design';
+    if (step === 'q' && !G.questions.length) step = d.kind === 'lab' ? 'tpl' : 'kind';
+    if (step === 'design' && !G.design) G.design = suggestDesign(G.answers, G.kind);
+    if (['modules', 'design', 'spec'].includes(step)) {
+      G.recommended = recommendModules({ kind: G.kind, answers: G.answers, questions: G.questions, kw: recommendSkills(G.oneLiner), known: SKILLS.map((k) => k.id) });
+      if (!G.modules) G.modules = [...G.recommended];
+    }
+    G.step = step;
+    // 이어서 연 요청서에는 "빠진 것 찾기"(AI) 를 다시 돌리지 않는다 — 다시 열기만 했는데 AI 를 쓰지 않게
+    if (step === 'spec') G.missingFor = G.specSig;
+  } else {
+    // 고르던 것 없이 요청서만 남은 앱(예전 판에서 저장): 요청서 단계부터. 넣을 기능·디자인은 요청서의 것
+    Object.assign(G, {
+      kind: spec.kind, template: spec.template || '', tplPicked: Boolean(spec.template), oneLiner: spec.oneLiner, answers: {}, questions: [], qi: 0, ai: null, source: '',
+      spec, design: { ...spec.design }, modules: [...spec.skills], modulesTouched: true, designOnly: false, fresh: true, step: 'spec',
+    });
+    G.specSig = answersSig();
+    G.missingFor = G.specSig;
+  }
+  draftSent = JSON.stringify(draftOf() || '');
+  return true;
+}
+async function resumeSaved() {
+  ensureSheet();
+  const st = await api('GET', '/api/guide').catch(() => ({}));
+  G.aiReady = Boolean(st.aiReady);
+  G.saved = { spec: st.spec || null, draft: st.draft || null };
+  if (!restoreSaved(st)) return openGuide();
+  G.buildErr = '';
+  openSheet();
+}
+// 시작 카드에 보일 "이어서 하기" 한 줄 → { title, sub } 또는 null
+function savedLine() {
+  const d = normalizeGuideDraft(G.saved?.draft);
+  const spec = G.saved?.spec?.screens?.some((sc) => sc.items?.length) ? G.saved.spec : null;
+  if (!d && !spec) return null;
+  const kind = kindOf(d?.kind || spec?.kind);
+  const tpl = labTemplate(d?.template || spec?.template || '');
+  const what = [kind ? `${kind.icon} ${kind.title}` : '', tpl ? `${tpl.icon} ${tpl.title}` : ''].filter(Boolean).join(' · ');
+  const sheetReady = spec && (!d || (d.step === 'spec' && d.kind === spec.kind));
+  if (sheetReady) {
+    const n = spec.screens.reduce((sum, sc) => sum + sc.items.length, 0);
+    return { title: `「${spec.title}」 요청서가 손본 그대로 남아 있어요`, sub: `${what ? `${what} · ` : ''}화면 ${spec.screens.length}개 · 기능 ${n}개` };
+  }
+  const where = { tpl: '실험 고르기', q: '질문에 답하기', modules: '넣을 기능 고르기', design: '디자인 고르기', spec: '요청서 보기' }[d.step] || '';
+  return { title: '고르던 것이 남아 있어요', sub: `${what}${where ? ` · ${where}까지 했어요` : ''}` };
+}
+function paintResume(card) {
+  const box = card?.querySelector('.gd-resume');
+  if (!box) return;
+  // 길잡이 창이 열려 있는 동안에는 보이지 않는다 (같은 요청서로 가는 입구가 한 화면에 둘이 되지 않게 — 멈춘 창의 "요청서로"와 겹침)
+  const line = sheet && !sheet.hidden ? null : savedLine();
+  box.hidden = !line;
+  if (line) box.innerHTML = `<span class="gd-resume-ic">📝</span><span class="gd-resume-text"><b>${esc(line.title)}</b><small>${esc(line.sub)}</small></span><button type="button" class="btn primary" data-start-resume>▶ 이어서 하기</button>`;
+}
+async function loadSaved() {
+  const st = await api('GET', '/api/guide').catch(() => null);
+  if (!st) return;
+  G.saved = { spec: st.spec || null, draft: st.draft || null };
+  updateStartCard();
+}
 const findItem = (id) => {
   for (const sc of G.spec?.screens || []) {
     const i = sc.items.findIndex((it) => it.id === id);
@@ -684,6 +808,10 @@ async function startBuild() {
   G.building = true;
   G.buildErr = '';
   G.polishErr = false;
+  // 새 배치를 반영하면 서버가 "고르던 것"을 지운다 (apply-layout) → 멈춘 뒤 요청서로 돌아가면 다시 저장하게
+  clearTimeout(draftTimer);
+  draftSent = '';
+  if (G.saved) G.saved = { ...G.saved, draft: null };
   G.stageAt = 0;
   G.polishing = false;
   G.stage = '요청서를 저장하는 중…';
@@ -694,7 +822,8 @@ async function startBuild() {
   progTimer = setInterval(() => G.step === 'build' && !G.buildErr && render(), 800);
   try {
     const st = await api('GET', '/api/guide');
-    if (!st.aiReady) throw new Error('AI 가 연결되어 있지 않아요. ⚙️ 설정에서 AI 를 연결한 뒤 "다시 해 보기"를 눌러 주세요. 요청서는 저장해 두었어요.');
+    // aiHint: 까닭을 알 때(구독 CLI 에 로그인이 안 됨)는 그 안내를 그대로
+    if (!st.aiReady) throw new Error(`${st.aiHint || 'AI 가 연결되어 있지 않아요. 아래 [⚙️ AI 연결하기]에서 AI 를 연결한 뒤 "다시 해 보기"를 눌러 주세요.'} 요청서는 저장해 두었어요.`);
     const r = await api('POST', '/api/guide/apply', { spec: G.spec });
     G.spec = r.spec;
     G.stage = '화면을 설계하는 중…';
@@ -715,7 +844,8 @@ async function startBuild() {
     G.mini = false;
     buildLive.end({ ok: false, aborted: e.name === 'AbortError', error: e.message });
     // 진행 목록이 오류 글로 바뀌기만 해서, 다른 곳을 보던 선생님이 한참 뒤에 알던 것: 알림도 함께 띄운다
-    if (e.name !== 'AbortError') toast('😥 만들다가 멈췄어요. 아래 창의 "이어서 만들기"로 계속할 수 있어요', true);
+    // 알림은 창에 실제로 있는 단추 이름으로 (한 칸도 못 만들었으면 "다시 해 보기", 만들던 칸이 있으면 "멈춘 곳부터 이어서 만들기")
+    if (e.name !== 'AbortError') toast(hooks.interrupted?.() ? '😥 만들다가 멈췄어요. 길잡이 창의 "▶ 멈춘 곳부터 이어서 만들기"로 계속할 수 있어요' : '😥 만들지 못하고 멈췄어요. 길잡이 창에서 까닭을 보고 "다시 해 보기"를 눌러 주세요', true);
     render();
   }
 }
@@ -799,7 +929,7 @@ export async function guideResume(run, opts = {}) {
     G.buildErr = e.name === 'AbortError' ? '그만 만들기를 눌러 멈췄어요.' : e.message;
     G.mini = false;
     buildLive.end({ ok: false, aborted: e.name === 'AbortError', error: e.message });
-    if (e.name !== 'AbortError') toast('😥 또 멈췄어요. 아래 창에서 다시 이어서 만들 수 있어요', true);
+    if (e.name !== 'AbortError') toast('😥 또 멈췄어요. 길잡이 창에서 까닭을 보고 다시 이어서 만들 수 있어요', true);
     render();
   }
 }
@@ -929,7 +1059,7 @@ async function onClick(ev) {
   if (a === 'mini') { G.mini = !G.mini; render(); return hooks.onSheet?.(); }
   if (a === 'liveCode') { setLiveCodeOn(!liveCodeOn()); return render(); }
   if (a === 'resumeBuild') return hooks.resume?.();
-  if (a === 'openSettings') { closeSheet(); return $('#btnSettings')?.click(); }
+  if (a === 'openSettings') { G.fromPause = true; closeSheet(); return $('#btnSettings')?.click(); } // 설정 창을 닫으면 이 멈춘 창으로 돌아온다 (backFromSettings)
   if (a === 'backToSpec') { G.step = 'spec'; G.buildErr = ''; return render(); }
   if (a === 'renameApp') {
     const r = await pop({ title: '앱 이름', input: { value: G.spec.title, placeholder: '예) 우리 반 출결부' }, okLabel: '바꾸기' });
@@ -1235,6 +1365,7 @@ export function updateStartCard() {
     card.className = 'gd-start';
     card.dataset.variant = 'blank';
     card.innerHTML = `<div class="gd-start-in">
+        <div class="gd-resume" hidden></div>
         <div class="gd-start-ic">🧭</div>
         <h2>어떤 앱을 만들까요?</h2>
         <p>코딩을 몰라도 괜찮아요. 몇 가지만 눌러서 고르면 요청서를 만들어 드려요.</p>
@@ -1243,6 +1374,7 @@ export function updateStartCard() {
         <p class="gd-start-tip">💬 아래 입력창에 만들고 싶은 앱을 한 줄로 적어도 돼요. AI 가 화면과 칸 배치부터 잡아 드려요.</p>
       </div>`;
     card.addEventListener('click', (ev) => {
+      if (ev.target.closest('[data-start-resume]')) return resumeSaved();
       const idea = ev.target.closest('[data-start-idea]');
       if (idea) return openGuide({ kind: 'custom', oneLiner: IDEA_EXAMPLES[Number(idea.dataset.startIdea)]?.text || '' });
       const b = ev.target.closest('[data-start-kind]');
@@ -1252,6 +1384,7 @@ export function updateStartCard() {
     col.style.position = 'relative';
     col.appendChild(card);
   }
+  if (card.dataset.variant === 'blank') paintResume(card);
   card.hidden = false;
 }
 
@@ -1259,10 +1392,12 @@ export function updateStartCard() {
 // opts: { kind } 종류를 고른 채로 시작 · { step:'design', designOnly:true } · 아무것도 없으면 알맞은 곳에서
 export async function openGuide(opts = {}) {
   ensureSheet();
-  if (!G.spec) {
+  // 만든 앱의 확인 목록을 열 때는 요청서를 다시 읽는다: 대화·배치로 화면을 더하거나 기기를 바꾸면 서버가 요청서의 화면 목록을 맞춰 둔다
+  const builtCheck = Boolean(G.spec) && !G.building && !opts.kind && !opts.designOnly && (!sheet || sheet.hidden) && Boolean(hooks.hasRegions?.());
+  if (!G.spec || builtCheck) {
     const st = await api('GET', '/api/guide').catch(() => ({}));
-    G.aiReady = Boolean(st.aiReady);
-    if (st.spec) { G.spec = normalizeSpec(st.spec); G.design = { ...G.spec.design }; G.kind = G.spec.kind; G.template = G.spec.template || ''; G.oneLiner = G.spec.oneLiner; }
+    if (!G.spec || 'aiReady' in st) G.aiReady = Boolean(st.aiReady);
+    if (st.spec && (!G.spec || builtCheck)) { G.spec = normalizeSpec(st.spec); G.design = { ...G.spec.design }; G.kind = G.spec.kind; G.template = G.spec.template || ''; G.oneLiner = G.spec.oneLiner; }
   }
   if (opts.designOnly) {
     if (!G.spec) G.spec = normalizeSpec({ title: hooks.appName?.() || '내 앱', design: suggestDesign({}, '') });
@@ -1386,11 +1521,26 @@ export function initGuide(h = {}) {
   hooks = h;
   ensureSheet();
   updateStartCard();
+  loadSaved(); // 고르던 것·요청서가 남아 있으면 시작 카드에 "▶ 이어서 하기"
   // 🔭 진행판: 칸·AI 소식이 바뀌면 바로 고친다 (0.3초에 한 번까지 — build-live-ui.js). 지난 시간은 progTimer 가
   onLiveChange(() => { if (sheet && !sheet.hidden && G.step === 'build' && !G.buildErr) paintBuild(); });
 }
 
 export const guideState = () => ({ step: G.step, building: G.building, spec: G.spec, open: Boolean(sheet && !sheet.hidden), mini: Boolean(G.mini) });
+
+// ⚙️ AI 연결하기로 설정 창에 다녀오면 멈춘 창으로 돌아온다 (예전에는 창이 사라져 "다시 해 보기"를 누를 곳이 없었음).
+// AI 가 연결됐으면 오류 글 대신 다음에 누를 단추를 알려 주고, 아직이면 무엇이 남았는지(로그인 등)를 보여 준다
+async function backFromSettings() {
+  if (!G.fromPause) return;
+  G.fromPause = false;
+  if (G.building || !G.buildErr || G.step !== 'build') return;
+  const st = await api('GET', '/api/guide').catch(() => ({}));
+  G.aiReady = Boolean(st.aiReady);
+  if (st.aiReady) G.buildErr = `✓ AI 를 연결했어요. 아래 "${hooks.interrupted?.() ? '▶ 멈춘 곳부터 이어서 만들기' : '다시 해 보기'}"를 눌러 주세요.`;
+  else if (st.aiHint) G.buildErr = `${st.aiHint} 요청서는 저장해 두었어요.`;
+  if (!sheet || sheet.hidden) openSheet(); else render();
+}
+if (typeof document !== 'undefined') document.addEventListener('ide:settings-closed', backFromSettings);
 
 // 요청서가 길잡이 밖에서 바뀌었을 때(대화로 앱의 주제를 통째로 바꿈): 길잡이가 들고 있던 옛 요청서를 새것으로 바꾼다.
 // (그대로 두면 길잡이를 다시 열 때 옛 요청서가 보이고, 카드에 표를 하면 옛 요청서가 다시 저장됨)

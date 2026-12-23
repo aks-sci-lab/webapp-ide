@@ -1,6 +1,6 @@
 // 모듈 목록: 파일 하나로 된 끼워 넣는 기능. 새 모듈은 이 폴더에 파일을 만들고 아래 목록에 한 줄 더하면 된다.
 // 모듈 모양 (모두 선택, id·title·runtime 은 필수):
-//   { id, icon, title, desc, keywords: [...], default: false,
+//   { id, icon, title, desc, keywords: [...], default: false,   // keywords 의 낱말 모양은 public/skills.js recommendSkills 위 주석 (글자열 또는 { all, none, near })
 //     runtime: '앱에 붙는 코드' 또는 (options) => '코드',   // window.__ideApp 에 기능을 붙이는 즉시 실행 함수
 //     css: '앱에 붙는 CSS',
 //     needsFiles: true,                                      // app.files (파일 고르기·표 읽기)가 먼저 있어야 하면

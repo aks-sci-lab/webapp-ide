@@ -371,7 +371,7 @@ export const TIMER_RUNTIME = String.raw`(() => {
       (lapBtn ? '<div class="ide-timer-count"></div>' : '') +
       '<div class="ide-timer-btns"><button type="button" data-t="toggle">시작</button>' + (lapBtn ? '<button type="button" data-t="lap">한 번 세기</button>' : '') + '<button type="button" data-t="reset">처음으로</button>' +
       // 숫자만 (보안 점검이 '글을 그대로 넣는다' 로 잡지 않게, 앱이 글자를 넘겨도 단추가 깨지지 않게)
-      presets.map((x) => Math.round(Number(x))).filter((n) => n > 0).map((n) => '<button type="button" data-t="preset" data-s="' + String(n) + '">' + (n % 60 ? String(n) + '초' : String(n / 60) + '분') + '</button>').join('') + '</div></div>';
+      presets.map((x) => { const n = Math.round(Number(x)); return n > 0 ? '<button type="button" data-t="preset" data-s="' + n + '">' + (n % 60 ? n + '초' : n / 60 + '분') + '</button>' : ''; }).join('') + '</div></div>';
     const face = el.querySelector('.ide-timer-face'), box = el.querySelector('.ide-timer'), tog = el.querySelector('[data-t="toggle"]');
     const cnt = el.querySelector('.ide-timer-count'), lapB = el.querySelector('[data-t="lap"]');
     const goal = Math.floor(Number(opts.laps) || 0);

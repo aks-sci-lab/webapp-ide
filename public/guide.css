@@ -44,6 +44,10 @@
 .gd-btn.primary:disabled { opacity: .45; cursor: default; }
 .gd-btn.ghost { background: transparent; }
 .gd-btn.wide { flex: 1; }
+/* 만들다가 멈춘 창의 단추: 좁은 창(오른쪽에 붙은 창·휴대폰)에서도 글이 두 줄로 꺾이지 않게 줄을 나눈다 */
+.gd-pause-btns { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; }
+.gd-pause-btns .gd-btn { flex: 1 1 auto; white-space: nowrap; padding: 0 12px; }
+.gd-pause-btns .gd-btn.primary { flex-basis: 100%; }
 .gd-lead { color: var(--muted); margin: 2px 0 14px; line-height: 1.55; }
 
 /* 종류 카드 */
@@ -212,6 +216,18 @@ details.gd-quote p { margin: 8px 0 0; white-space: pre-wrap; max-height: 40vh; o
 .gd-start[hidden] { display: none; }
 .gd-start-in { width: min(760px, 100%); text-align: center; }
 .gd-start-ic { font-size: 44px; }
+/* 시작 카드 맨 위 "▶ 이어서 하기": 고르던 것·요청서가 남아 있을 때만 (새로 고치거나 다시 켠 뒤) */
+.gd-resume { display: flex; align-items: center; gap: 12px; text-align: left; margin: 0 0 18px; padding: 12px 14px;
+  border: 1.5px solid var(--accent, #5b5bd6); border-radius: 14px; background: color-mix(in srgb, var(--accent, #5b5bd6) 7%, var(--panel, #fff)); }
+.gd-resume[hidden] { display: none; }
+/* 이어서 하기 줄이 보일 때는 큰 나침반 그림을 접어, 아래 고르기 카드가 화면 밖으로 밀리지 않게 */
+.gd-start-in:has(.gd-resume:not([hidden])) .gd-start-ic { display: none; }
+.gd-resume-ic { font-size: 26px; flex: none; }
+.gd-resume-text { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.gd-resume-text b { font-size: 16px; }
+.gd-resume-text small { color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+.gd-resume .btn { flex: none; min-height: 44px; white-space: nowrap; }
+@media (max-width: 520px) { .gd-resume { flex-wrap: wrap; gap: 8px; padding: 10px 12px; } .gd-resume-ic { display: none; } .gd-resume-text { flex-basis: 100%; } .gd-resume .btn { width: 100%; } }
 .gd-start h2 { font-size: 26px; margin: 6px 0; }
 .gd-start p { color: var(--muted); margin: 0 0 18px; font-size: 15px; }
 .gd-start .gd-kind { align-items: center; text-align: center; min-height: 96px; justify-content: center; }

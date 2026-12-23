@@ -366,6 +366,18 @@ function makeAnalyzer(ast, code) {
   }
   // 고정 표에서 꺼낸 한 줄인지: STATUS.map(function (st) {…}) 의 st, FITS.filter(…)[0], TABLE[k], for (const t of TABLE)
   const EACH = { map: 0, forEach: 0, filter: 0, find: 0, findLast: 0, some: 0, every: 0, flatMap: 0, reduce: 1 };
+  // 목록의 값이 모두 안전한 값(숫자 등)으로 바뀌어 나오는가: ….map(값을 숫자로 바꾸는 함수) 뒤에 걸러 내기·자르기·줄 세우기만 이어진 것
+  const KEEP_ELEMS = new Set(['filter', 'slice', 'sort', 'reverse', 'toSorted', 'toReversed']);
+  function safeElems(node, c, hops = 0) {
+    const o = unchain(node);
+    if (!o || hops > 6 || o.type !== 'CallExpression' || o.callee.type !== 'MemberExpression') return false;
+    const m = propName(o.callee);
+    if (KEEP_ELEMS.has(m)) return safeElems(o.callee.object, c, hops + 1);
+    const fn = m === 'map' ? o.arguments[0] : null;
+    if (!fn || !FN_TYPES.has(fn.type)) return false;
+    const rets = returnsOf(fn);
+    return rets.length > 0 && rets.every((r) => c(r).risk === 'safe');
+  }
   function isConstElem(node, depth = 0) {
     node = unchain(node);
     if (!node || depth > 5) return false;
@@ -454,6 +466,9 @@ function makeAnalyzer(ast, code) {
           const isCallback = call && (call.type === 'CallExpression' || call.type === 'NewExpression') && call.arguments.includes(d.fn);
           const method = isCallback ? calleeName(call.callee) : '';
           if (d.simple && ITER_INDEX[method] !== undefined && d.index === ITER_INDEX[method]) return SAFE; // 순번(index)
+          // 숫자로 바꾼 목록의 값: presets.map((x) => Math.round(Number(x))).filter((n) => n > 0).map((n) => …) 의 n
+          // (제작기 타이머 기본 코드가 이 모양이라, 내보낸 앱을 다시 가져오면 🔴 로 잡혔음 — 2026-12-22 검증)
+          if (isCallback && d.simple && d.index === 0 && ITER_INDEX[method] !== undefined && call.callee.type === 'MemberExpression' && safeElems(call.callee.object, c)) return SAFE;
           // 배열 메서드·이벤트 콜백의 값(학생 한 명, 이벤트)은 데이터, 그냥 함수의 매개변수는 부르는 쪽에 달림
           return { risk: isCallback ? 'data' : 'unknown', culprit: n, param: d, key: d.key };
         }
@@ -821,9 +836,12 @@ export function createSecurityChecker(acorn) {
       // 확인하는 흔적
       const v = varName.replace(/\$/g, '\\$');
       const deep = new RegExp(`Array\\.isArray\\(\\s*${v}|typeof\\s+${v}\\b[^=]*[=!]==?\\s*['"]object|typeof\\s+${v}\\.\\w+(\\.\\w+)*\\s*[=!]==?|${v}(\\.\\w+)*\\.(every|filter|some)\\(|Number\\.is\\w+\\(\\s*${v}|\\b\\w*(valid|check|sanit|normal|clean|schema|parse[A-Z])\\w*\\(\\s*${v}`, 'i');
+      // 칸이 스스로 만든 확인 함수(isNumber(data.slope) · isObject(data))와 "정해 둔 값 가운데 하나인지"(GROUPS.includes(data.group))도 확인으로 본다
+      // (2026-12-22 검증: AI 가 이렇게 값 검사를 넣어 고쳤는데도 "1건이 아직 남았어요"가 남았음). 대소문자를 가려야 해서 따로 본다
+      const helperCheck = new RegExp(`\\bis[A-Z]\\w*\\(\\s*${v}(\\.\\w+)*\\s*[,)]|\\.(includes|has)\\(\\s*${v}(\\.\\w+)+\\s*\\)`);
       const shallow = new RegExp(`${v}\\??\\.(kind|type|app|version|format|magic)\\b|!\\s*${v}\\b|${v}\\s*(===|!==|==|!=)|${v}\\s+instanceof`);
       const adopts = new RegExp(`Object\\.assign\\([^,]+,\\s*${v}|\\.\\.\\.${v}\\b|=\\s*${v}(\\.\\w+)*\\s*[;,\\n)]|(setItem|\\.set|\\.persist)\\([^,]+,\\s*(JSON\\.stringify\\()?${v}`);
-      if (deep.test(scopeText)) return;
+      if (deep.test(scopeText) || helperCheck.test(scopeText)) return;
       // 불러온 것을 바로 쓰지 않고 바꾸는 함수(toEntry·cleanData 같은)에 넘긴 뒤 그 결과가 없으면 멈추는 것도 확인으로 본다
       // (2026-12-15 시뮬레이션: 이미 걸러 쓰는 칸을 🔴 로 잡아, AI 에게 고치게 해도 경고가 남았음)
       const convNames = [

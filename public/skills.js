@@ -28,7 +28,11 @@ export const SKILLS = [
     icon: '👥',
     title: '명단 업로드',
     desc: '엑셀(.xlsx)·CSV·붙여넣은 표에서 이름·번호·학번·반 열을 찾아 학생 명단으로 바꿉니다. 한글 CSV(EUC-KR)도 읽습니다.',
-    keywords: ['명단', '학생', '이름', '출석', '번호', '학번', '엑셀', 'csv', '학급', '우리 반', '반별'], // '반' 한 글자는 반영·반복에도 걸린다
+    // '학생'·'이름'·'번호' 한 낱말은 거의 모든 요청에 나오므로 혼자서는 켜지 않는다 ('반' 한 글자는 반영·반복에도 걸린다)
+    // '엑셀'·'csv' 도 "엑셀로 내려받기"에 나오므로 올리기·불러오기와 한 문장에 있을 때만
+    keywords: ['명단', '명렬', '출석', '학번', '학급', '우리 반', '반별', '학생별', '학생 목록', '이름 목록', '이름순', '번호순',
+      { all: [['학생', '아이들', '친구들'], ['이름', '번호']], near: 5 }, { all: ['이름', '번호'], near: 6 },
+      { all: [['엑셀', 'csv', 'xlsx'], ['올리', '올려', '올린', '올릴', '업로드', '불러', '가져오', '가져와', '붙여넣', '붙여 넣', '읽어']] }],
     default: false,
   },
   {
@@ -44,7 +48,8 @@ export const SKILLS = [
     icon: '📊',
     title: '성적 합계·순위',
     desc: '과목·영역 점수로 합계·평균·반영비율 환산 점수를 내고, 동점을 같은 등수로 매긴 석차·백분위·등급(9등급 또는 A~E)을 붙입니다. 과목별 평균·최고·최저·표준편차도 줍니다.',
-    keywords: ['성적', '점수', '채점', '석차', '순위', '등수', '등급', '평균', '합계', '수행평가', '반영비율', '환산'],
+    // '평균'·'합계'·'점수' 한 낱말은 실험 측정값·퀴즈에도 나오므로, '점수'가 평균·합계·순위와 한 문장에 있을 때만
+    keywords: ['성적', '채점', '석차', '등수', '등급', '수행평가', '반영비율', '환산', '총점', '과목별', { all: ['점수', ['평균', '합계', '합산', '순위']] }],
     default: false,
   },
   {
@@ -52,7 +57,11 @@ export const SKILLS = [
     icon: '🎲',
     title: '모둠·자리 배치',
     desc: '명단을 무작위 모둠(모둠 수 또는 인원수)으로 나누고, 성별 고르게·함께·떨어뜨리기 조건을 지킵니다. 교실 자리표(앞자리 우선, 고정석, 빈 칸)도 만들어 표로 그립니다.',
-    keywords: ['모둠', '조 편성', '조편성', '자리', '좌석', '짝꿍', '짝 바꾸', '팀 나누', '팀 편성', '랜덤', '무작위', '뽑기'],
+    // '모둠'·'자리' 한 낱말은 "모둠마다 적고"·"소수 둘째 자리"에도 나오므로, 나누기·배치와 한 문장에 있을 때만
+    keywords: ['조 편성', '조편성', '좌석', '자리표', '짝꿍', '짝 바꾸', '팀 나누', '팀 편성', '랜덤', '무작위', '뽑기',
+      // near: "모둠을 나눠"·"모둠으로 나누기"처럼 붙어 있을 때만 ("모둠별로 역할을 나누어 실험"·"모둠을 정하고 … 재는지 알고"는 아님)
+      { all: ['모둠', ['나누', '나눠', '나눌', '나눈', '편성', '짜기', '짜 ', '짜서', '짜는', '짜고', '뽑', '섞', '배치', '배정']], near: 6 },
+      { all: ['자리', ['배치', '배정', '바꾸', '바꿔', '바꿀', '뽑', '섞']], near: 6 }],
     default: false,
   },
   {
@@ -122,10 +131,32 @@ export function validSheetsOption(key, value) {
 }
 
 // 요구사항 글에 나온 낱말로 켜면 좋을 스킬을 고른다
+// 낱말 모양은 둘입니다:
+//   '명단'                                         글에 이 말이 있으면
+//   { all: ['점수', ['평균', '합계']], none: [...] }  all 의 묶음마다 하나씩이 **한 문장(한 줄)** 안에 있고(배열은 "이 가운데 하나"),
+//                                                  none 의 말은 글 어디에도 없으면. near: 12 를 주면 묶음들이 그 글자 수 안에 붙어 있어야 함
+// 흔한 낱말 하나('모둠'·'이름'·'평균')로 기능을 켜지 않으려는 모양입니다. 2026-12-22 초보 선생님 흐름 검증에서
+// "모둠마다 키를 적고" 한 줄에 🎲 모둠·자리 배치가 켜져 요청하지 않은 '모둠 나누기' 화면이 생겼고,
+// "그래프로 보는" 한 줄에는 📈 실험 그래프가 켜지지 않아 AI 가 손으로 그린 그래프가 나왔습니다.
+const alts = (x) => (Array.isArray(x) ? x : [x]);
+function sentenceHit(sentence, all, near) {
+  if (!all.every((g) => alts(g).some((t) => sentence.includes(t)))) return false;
+  if (!near) return true;
+  // 묶음마다 나온 자리를 모아, 모든 묶음이 near 글자 안에 드는 자리가 있는지
+  const spots = all.map((g) => alts(g).flatMap((t) => { const at = []; for (let i = sentence.indexOf(t); i >= 0; i = sentence.indexOf(t, i + 1)) at.push(i); return at; }));
+  return spots[0].some((a) => spots.every((list) => list.some((b) => Math.abs(a - b) <= near)));
+}
+export function keywordHit(text, w) {
+  const s = String(text || '').toLowerCase();
+  if (typeof w === 'string') return s.includes(w);
+  if (!w || !Array.isArray(w.all) || !w.all.length) return false;
+  if ((w.none || []).some((t) => s.includes(t))) return false;
+  return s.split(/[\n.!?。]+/).some((line) => sentenceHit(line, w.all, w.near));
+}
 export function recommendSkills(text) {
   const s = String(text || '').toLowerCase();
   if (!s.trim()) return [];
-  return SKILLS.filter((k) => k.keywords.some((w) => s.includes(w))).map((k) => k.id);
+  return SKILLS.filter((k) => k.keywords.some((w) => keywordHit(s, w))).map((k) => k.id);
 }
 
 // ── 앱 런타임에 붙는 코드 (브라우저에서 실행, 외부 라이브러리 없음) ──
