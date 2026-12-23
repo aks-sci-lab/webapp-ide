@@ -24,6 +24,7 @@ import * as cli from './lib/cli.js';
 import * as aiBridge from './lib/ai-bridge.js';
 import * as classRelay from './lib/class-relay.js';
 import * as cliSetup from './lib/cli-setup.js';
+import { createCliLogin, definiteLogin } from './lib/cli-login.js';
 import { Logger, requestContext, redact, usageTokens, usageCost } from './lib/logger.js';
 import { Snapshots, describeLayoutChange } from './lib/snapshots.js';
 import { runAgentTask, agentReady, isAgentRunning } from './lib/agent-mode.js';
@@ -32,8 +33,8 @@ import { scanConnections, analyzeAppJs, extractFunction } from './lib/analysis.j
 import vm from 'node:vm';
 import { runChatHarness, normalizeHarness, normalizeTestCase, evaluateCase, summarizeChecks, HARNESS_DEFAULTS, TONES, CONTEXT_LABELS, DEFAULT_TESTS, extractJson } from './lib/chat-harness.js';
 import {
-  APP_KINDS, COMMON_QUESTIONS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions, upsertLabDecisions, isLabSpec,
-  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API, labQuestions, ONE_LINER_MAX,
+  APP_KINDS, questionsFor, normalizeSpec, specToWorkload, upsertDesignCss, upsertDesignDecisions, upsertLabDecisions, isLabSpec,
+  GUIDE_QUESTION_SYSTEM, buildGuideQuestionPrompt, checkGuideQuestions, SKILL_API, labQuestions, ONE_LINER_MAX, syncSpecScreens, normalizeGuideDraft, withAiQuestions,
 } from './public/guide.js';
 import { upsertTemplateDecisions } from './public/lab-templates.js';
 import { makeOffline } from './lib/offline.js';
@@ -412,13 +413,130 @@ async function syncAgentsMd(p) {
   return changed;
 }
 
+// ── 요청서의 화면 목록을 지금 앱에 맞추기 (public/guide.js syncSpecScreens) ──
+// 화면을 더하거나 빼거나 이름·쓰는 기기를 바꾸면(💬 대화 · 📐 배치 · ↩ 되돌리기) 잠시 모았다가 요청서(.sessions/guide.json)와
+// 거기서 나온 앱 요구사항 글("화면 N개 (이 순서·이 이름 그대로)")을 맞춘다. 사람이 고쳐 쓴 요구사항 글은 건드리지 않는다
+// (요청서 글로 시작할 때만 그 앞부분을 바꾼다 — 뒤에 붙은 📋 전문가 설계서는 그대로).
+const sheetSyncTimers = new Map();
+function scheduleSheetSync(p, delay = 1200) {
+  if (!p?.root) return;
+  clearTimeout(sheetSyncTimers.get(p.root));
+  const timer = setTimeout(() => {
+    sheetSyncTimers.delete(p.root);
+    syncSheetScreens(p).catch((e) => logger.event('guide-sheet-sync-error', { error: String(e?.message || e).slice(0, 200) }));
+  }, delay);
+  timer.unref?.(); // 이 일 때문에 서버가 꺼지기를 기다리지 않게 (브라우저 일꾼에서는 숫자라 없음)
+  sheetSyncTimers.set(p.root, timer);
+}
+const liveScreensOf = (layout) => getScreens(layout).map((sc) => ({
+  id: sc.id, title: sc.title || sc.id, audience: sc.audience, devices: sc.devices,
+  regions: flatten(sc).filter((e) => !isContainer(e.region)).map((e) => ({ title: e.region.title || '', summary: e.region.summary || '' })),
+}));
+// 화면 쪽이 들고 있던 요청서에는 앱 화면과 맺은 짝(layoutId)이 없을 수 있다 (서버가 맞추기 전에 읽어 간 것).
+// 그대로 저장하면 이름을 바꾼 화면을 다시 못 찾으므로, 저장해 둔 요청서의 같은 화면에서 짝을 잇는다
+function keepSheetLinks(spec, stored) {
+  const links = new Map((stored?.screens || []).filter((sc) => sc?.layoutId).map((sc) => [sc.id, sc.layoutId]));
+  const used = new Set(spec.screens.map((sc) => sc.layoutId).filter(Boolean));
+  for (const sc of spec.screens) {
+    const to = !sc.layoutId && links.get(sc.id);
+    if (to && !used.has(to)) { sc.layoutId = to; used.add(to); }
+  }
+  return spec;
+}
+// .sessions/guide.json 을 읽고 → 고치고 → 쓰는 일은 앱마다 한 줄로 세운다.
+// 요청서 맞추기·고르던 것 지우기는 화면의 요청과 따로 돌아서, 줄을 세우지 않으면 방금 누른 👍 나 고르던 것이 덮여 사라질 수 있다.
+// change(지금 저장된 것) → 저장할 것(없으면 쓰지 않음). 돌려주는 값: { cur, next } (쓰지 않았으면 next 는 null)
+const guideLines = new Map();
+function updateGuideFile(root, change) {
+  const file = path.join(root, '.sessions', 'guide.json');
+  const run = (guideLines.get(root) || Promise.resolve()).catch(() => {}).then(async () => {
+    let cur = {};
+    try { const j = JSON.parse(await fs.readFile(file, 'utf8')); if (j && typeof j === 'object' && !Array.isArray(j)) cur = j; } catch {}
+    const next = await change(cur);
+    if (!next) return { cur, next: null };
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify(next, null, 2) + '\n', 'utf8');
+    return { cur, next };
+  });
+  guideLines.set(root, run);
+  run.catch(() => {}).finally(() => { if (guideLines.get(root) === run) guideLines.delete(root); });
+  return run;
+}
+// 길잡이에서 고르던 것(draft)이 남아 있을 수 있는 앱 (폴더 → 표시). 칸 코드가 바뀌면 — 요청서를 손보다 말고 대화·이어 만들기로 앱이 먼저 나아간 것 —
+// draft 를 지워, 그 뒤로는 요청서가 다시 앱을 따라가게 한다 (지우지 않으면 "손보는 중"으로 남아 영영 맞추지 않음)
+const guideDraftRoots = new Set();
+async function dropGuideDraft(p) {
+  if (!p?.root || !guideDraftRoots.has(p.root)) return;
+  guideDraftRoots.delete(p.root);
+  try {
+    const { cur, next } = await updateGuideFile(p.root, (cur) => {
+      if (!cur.draft) return null;
+      const { draft: _draft, ...rest } = cur;
+      return rest;
+    });
+    if (!next) return;
+    logger.event('guide-draft-dropped', { project: path.basename(p.root), step: cur.draft?.step });
+    scheduleSheetSync(p);
+  } catch {}
+}
+// 배치를 통째로 새로 반영할 때: 요청서 화면이 옛 배치 화면과 맺어 둔 짝을 버리고(새 화면과는 제목으로 다시 맺음),
+// 길잡이에서 고르던 것(draft)도 지운다 — 이제부터는 요청서가 앱을 따라간다.
+// (draft 는 요청서를 적용할 때가 아니라 여기서 지운다: 화면 설계에서 멈추면 새로 고쳐도 요청서 단계로 돌아오고, 그동안 손보던 요청서를 옛 앱에 맞추지 않게)
+async function unlinkSheetScreens() {
+  await updateGuideFile(project.root, (cur) => {
+    const spec = cur.spec ? normalizeSpec(cur.spec) : null;
+    const linked = Boolean(spec?.screens.some((sc) => sc.layoutId));
+    if (!linked && !cur.draft) return null;
+    const { draft: _draft, ...rest } = cur;
+    return { ...rest, ...(linked ? { spec: { ...spec, screens: spec.screens.map(({ layoutId, ...sc }) => sc) } } : {}) };
+  });
+}
+async function syncSheetScreens(p) {
+  let r = null;
+  let oldText = '';
+  let newText = '';
+  await updateGuideFile(p.root, async (cur) => {
+    if (!cur.spec?.screens?.length) return null;
+    // 길잡이에서 요청서를 손보는 중이면 맞추지 않는다 — 고르던 것(draft)이 요청서 단계이거나, 디자인·넣을 기능으로 한 걸음 돌아가 있어도
+    // 그 요청서를 그대로 다시 볼 때(specFresh). 지금은 요청서가 앱보다 앞서 있고, 곧 요청서대로 다시 만든다
+    // (맞추면 방금 고친 화면 이름·더한 화면이 앱 것으로 되돌아감). draft 는 새 배치를 반영하거나 칸 코드가 바뀌면 지워진다
+    if (cur.draft && (cur.draft.step === 'spec' || cur.draft.specFresh)) return null;
+    r = syncSpecScreens(cur.spec, liveScreensOf(await p.getLayout()));
+    if (!r) return null;
+    oldText = specToWorkload(cur.spec);
+    newText = specToWorkload(r.spec);
+    return { ...cur, spec: r.spec, updatedAt: new Date().toISOString() };
+  });
+  if (!r) return null;
+  let workload = false;
+  if (newText !== oldText) {
+    const store = new WorkflowStore(p);
+    const wl = String((await store.read().catch(() => null))?.workload || '');
+    if (wl.startsWith(oldText)) {
+      const next = newText + wl.slice(oldText.length);
+      await store.write({ workload: next });
+      workload = true;
+      // 앱 설명(appPrompt)이 요구사항 글의 앞부분 그대로일 때만 함께 맞춘다 (AI 나 사람이 따로 쓴 설명은 그대로)
+      const fresh = await p.getLayout();
+      if (fresh.appPrompt && fresh.appPrompt === clipText(wl, 2000)) await p.saveLayout({ ...fresh, appPrompt: clipText(next, 2000) });
+    }
+  }
+  logger.event('guide-sheet-sync', { project: path.basename(p.root), added: r.added, removed: r.removed, changed: r.changed, workload });
+  return r;
+}
+
 async function openProject(name, layout) {
   const p = new Project(projectPath(name));
   await p.init(layout);
   p.onChange = (e) => {
     logger.event('change', { project: name, ...e });
     if (AGENTS_SYNC_KINDS.has(e.kind)) scheduleAgentsSync(p);
+    if (e.kind === 'layout' || e.kind === 'layout-undo') scheduleSheetSync(p);
+    if (e.kind === 'region-file' && e.file !== FILES.prompt) dropGuideDraft(p);
   };
+  guideDraftRoots.add(p.root); // 남아 있는지는 칸 코드가 처음 바뀔 때 파일을 보고 안다
+  // 예전 판에서 만든 앱: 대화로 화면을 더하거나 기기를 바꿨는데 요청서가 옛 화면 목록 그대로일 수 있다 → 열 때 한 번 맞춘다 (같으면 아무것도 안 씀)
+  scheduleSheetSync(p);
   project = p;
   // 이 요청이 직접 프로젝트를 바꿨다: 응답에 싣는 이름과 "시작할 때 열려 있던 프로젝트" 를 새 것으로 맞춘다
   const reqCtx = requestContext.getStore();
@@ -531,7 +649,9 @@ app.put('/api/settings', wrap(async (req, res) => {
   if (Number(b.logKeepDays) >= 1) s.logKeepDays = Math.min(365, Math.round(Number(b.logKeepDays)));
   logger.enabled = s.logging !== false;
   await saveSettings(s);
-  res.json({ ok: true });
+  // 저장한 AI 가 바로 쓸 수 있는지 함께 알려 준다 (구독 CLI 를 골랐는데 로그인이 안 됐으면 화면이 그 자리에서 알림)
+  await settleCliLogin(s, 2500);
+  res.json({ ok: true, aiStatus: aiConnectionStatus(s) });
 }));
 
 // ── 📱 AI 설정을 QR 로 다른 기기에 (웹 버전에서만 — public/ai-transfer.js, 화면은 public/ai-transfer-ui.js) ──
@@ -669,17 +789,32 @@ async function todayUsageSummary() {
   return { day: today, calls, tokens, byProvider };
 }
 
+// 💻 구독 CLI 의 로그인 상태 (lib/cli-login.js): 프로그램만 깔고 로그인하지 않았는데 "🟢 연결됨"으로 보이지 않게.
+// 아는 길은 셋: 상태 명령(아래 settleCliLogin·⚙ 설정의 ② 로그인 확인), 진짜 AI 호출의 성공·로그인 오류(callSingleProvider).
+// 직접 적은 명령(cliCommand)과 🌐 웹 버전(AI 연결에 물음)은 여기서 보지 않는다.
+const cliLogin = createCliLogin({ check: (id) => cliSetup.loginStatus(id) });
+const cliLoginTracked = (s) => !isWebEdition() && s.provider === 'cli' && !String(s.cliCommand || '').trim() && Boolean(s.cliPreset);
+const cliNeedsLogin = (s) => !isWebEdition() && !String(s.cliCommand || '').trim() && cliLogin.known(s.cliPreset) === false;
+// 상태를 보여 주기 직전에: 모르거나 "안 됨"이 낡았으면 다시 확인한다 (잠깐만 기다림 — 방금 로그인한 것을 바로 알아보게)
+async function settleCliLogin(s, waitMs = 1500) {
+  if (!cliLoginTracked(s) || !cli.cliPresent({ preset: s.cliPreset })) return;
+  await cliLogin.settle(s.cliPreset, waitMs);
+}
+
 function aiConnectionStatus(s0) {
   const s = training.applySettings(s0); // [연수 모드]
   const ready = Boolean(PROVIDER_READY[s.provider]?.(s));
+  // 프로그램은 있는데 로그인만 안 된 것: 화면이 "🟠 AI 로그인 필요"와 무엇을 누를지(hint)를 보여 준다
+  const needLogin = !ready && cliLoginTracked(s) && cliNeedsLogin(s) && cli.cliPresent({ preset: s.cliPreset });
   const labelMap = {
-    cli: isWebEdition() ? `💻 내 컴퓨터 AI (${bridgeClient.bridgeCli(s.cliPreset)})` : `로컬 CLI (${s.cliPreset || 'codex'})`,
+    // 설치판: 프로그램 이름으로 (예전 "로컬 CLI (claude)" 는 받는 사람이 읽기 어려웠음)
+    cli: isWebEdition() ? `💻 내 컴퓨터 AI (${bridgeClient.bridgeCli(s.cliPreset)})` : String(s.cliCommand || '').trim() ? '직접 적은 AI 프로그램' : `${String(cli.CLI_PRESETS[s.cliPreset]?.label || s.cliPreset || 'codex').replace(/\s*\([^)]*\)\s*$/, '')} (구독)`,
     gemini: `Gemini (${s.geminiModel || '미선택'})`,
     claude: `Claude (${s.model || '미선택'})`,
     local: `OpenAI/로컬 (${s.localModel || '미선택'})`,
     training: `🎓 연수 (${s.model})`, // [연수 모드]
   };
-  return { ready, provider: s.provider, label: labelMap[s.provider] || s.provider };
+  return { ready, provider: s.provider, label: labelMap[s.provider] || s.provider, ...(needLogin ? { need: 'login', hint: cli.cliLoginMessage(s.cliPreset) } : {}) };
 }
 
 // ── [연수 모드] 기간 한정 연수 (lib/training.js). 연수가 끝나면 이 묶음째 지워도 됨 ──
@@ -697,6 +832,7 @@ app.post('/api/training/relay', (req, res) => training.handleRelay(req, res));
 
 app.get('/api/quota', wrap(async (req, res) => {
   const s = await getSettings();
+  await settleCliLogin(s);
   res.json({ ...(await todayUsageSummary()), freeMode: normalizeFreeMode(s.freeMode), aiStatus: aiConnectionStatus(s) });
 }));
 
@@ -1203,6 +1339,8 @@ app.post('/api/workflow/apply-layout', wrap(async (req, res) => {
     delete nextLayout.devices;
   }
 
+  // 배치가 통째로 새로 바뀐다: 요청서 화면이 옛 배치 화면과 맺어 둔 짝과 길잡이에서 고르던 것은 버리고, 새 화면과는 제목으로 다시 맺는다 (syncSheetScreens)
+  await unlinkSheetScreens();
   await project.saveLayout(nextLayout);
   for (const r of activeRegions) {
     if (r.purpose) await project.writeRegion(r.id, { prompt: r.purpose }, { backup: false });
@@ -1462,10 +1600,15 @@ const bridgeStatus = async (withLogin = true) => {
     code: bridge ? bridge.code : cfg.code,
     autoStart: Boolean(cfg.autoStart),
     allowOrigins: bridge ? bridge.allowOrigins : cfg.allowOrigins || [],
-    clis: bridge ? await bridge.clis(withLogin) : await aiBridge.detectClis({}, undefined, { withLogin }),
+    clis: noteCliLogins(bridge ? await bridge.clis(withLogin) : await aiBridge.detectClis({}, undefined, { withLogin }), withLogin),
     log: bridge ? bridge.log().slice(-20) : [],
   };
 };
+// ⚙ 설정 창이 ② 로그인을 확인할 때마다 그 결과를 기억한다 (로그인하자마자 위 막대가 🟢 로 바뀌게)
+function noteCliLogins(clis, withLogin) {
+  if (withLogin) for (const c of clis || []) if (c.installed && 'loggedIn' in c) cliLogin.set(c.id, definiteLogin(c));
+  return clis;
+}
 async function startAiBridge() {
   if (bridge) return bridge;
   try {
@@ -1790,7 +1933,11 @@ app.get('/api/snapshots', wrap(async (req, res) => res.json({ list: await snapsh
 app.post('/api/snapshots', wrap(async (req, res) => res.json(await snapshots().create(req.body.label, { auto: Boolean(req.body.auto) }))));
 // ↩ 되돌리기 창: 누르기 전에 "되돌리면 무엇이 달라지는지"를 보여 준다
 app.get('/api/snapshots/:id/diff', wrap(async (req, res) => res.json(await snapshots().diff(req.params.id))));
-app.post('/api/snapshots/:id/restore', wrap(async (req, res) => res.json(await snapshots().restore(req.params.id))));
+app.post('/api/snapshots/:id/restore', wrap(async (req, res) => {
+  const out = await snapshots().restore(req.params.id);
+  scheduleSheetSync(project); // 되돌린 배치에 요청서의 화면 목록을 다시 맞춘다 (요청서도 함께 되돌아왔으면 바뀌는 것이 없음)
+  res.json(out);
+}));
 app.delete('/api/snapshots/:id', wrap(async (req, res) => {
   await snapshots().remove(req.params.id);
   res.json({ ok: true });
@@ -2184,7 +2331,8 @@ const PROVIDER_READY = {
   local: (s) => Boolean(s.localModel && s.localUrl),
   // 고르기만 하고 설치하지 않은 CLI 는 "연결됨" 이 아니다 (이 컴퓨터에 그 프로그램이 있는지 본다 — lib/cli.js cliPresent)
   // 🌐 웹 버전은 프로그램을 띄울 수 없어서, 이 컴퓨터의 "AI 연결"과 허락 창으로 짝을 맺었을 때만 (lib/bridge-client.js)
-  cli: (s) => (isWebEdition() ? bridgeClient.validBridgeToken(s.bridgeToken) : cli.cliPresent({ preset: s.cliPreset, command: s.cliCommand })),
+  // 프로그램이 있어도 로그인이 안 된 것이 분명하면 연결된 것이 아니다 (cliNeedsLogin — 모를 때는 막지 않음)
+  cli: (s) => (isWebEdition() ? bridgeClient.validBridgeToken(s.bridgeToken) : cli.cliPresent({ preset: s.cliPreset, command: s.cliCommand }) && !cliNeedsLogin(s)),
   claude: (s) => Boolean(claudeKey(s) && s.model),
   training: (s) => Boolean(s.training), // [연수 모드]
 };
@@ -2245,6 +2393,7 @@ async function* callSingleProvider(settings, ctx, meta) {
       if (ev.type === 'final') {
         finished = true;
         rec.finish({ text: ev.text, usage: ev.usage });
+        if (cliLoginTracked(settings)) cliLogin.set(settings.cliPreset, true); // 답을 받았으니 로그인 된 것
       }
       // 멈췄거나 프로젝트가 바뀌었으면 답을 넘기지 않는다 → 부른 쪽의 저장 코드까지 가지 않는다.
       // (여기서 던지면 for await 가 제공자 쪽 정리(finally)를 불러 CLI·스트림도 함께 끝난다)
@@ -2255,6 +2404,7 @@ async function* callSingleProvider(settings, ctx, meta) {
   } catch (err0) {
     // 멈춤 신호로 끊긴 것은 제공자마다 오류 글이 달라서 같은 말로 바꾼다
     const err = (signal?.aborted && err0?.code !== 'stopped' && leftWhy()) || err0;
+    if (err0?.code === 'cli-login' && cliLoginTracked(settings)) cliLogin.set(settings.cliPreset, false); // 위 막대가 🟠 AI 로그인 필요로
     if (!finished) rec.finish({ error: errorMessage(err) });
     finished = true;
     throw err;
@@ -2997,6 +3147,7 @@ async function chatContext(screenId, inspected, focus = null) {
         modules: focusModules.map((id) => { const m = modules.find((x) => x.id === id); return { id, title: `${m.icon} ${m.title}` }; }),
         related: fmap ? relatedRegions(fmap, focusRegions, { modules: focusModules }).filter((id) => !focusRegions.includes(id)) : [],
       } : null,
+      web: process.env.WEBAPP_IDE_WEB === '1', // 🌐 웹 버전: 제작기 화면 안내에서 없는 곳(🧠 맡기기·🧑‍🏫 교실 모드)을 뺌
       projectName: layout.name || path.basename(project.root),
       screenId: screenId || screens[0]?.id || 'main',
       screens,
@@ -3213,7 +3364,9 @@ const readGuide = async () => {
 
 app.get('/api/guide', wrap(async (req, res) => {
   const s = await getSettings();
-  res.json({ ...(await readGuide()), aiReady: Boolean(PROVIDER_READY[training.applySettings(s).provider]?.(training.applySettings(s))) }); // [연수 모드] applySettings
+  await settleCliLogin(s);
+  // aiHint: 연결이 덜 된 까닭을 알 때(구독 CLI 로그인) 무엇을 누르면 되는지 한 줄
+  res.json({ ...(await readGuide()), aiReady: Boolean(PROVIDER_READY[training.applySettings(s).provider]?.(training.applySettings(s))), aiHint: aiConnectionStatus(s).hint || '' }); // [연수 모드] applySettings
 }));
 
 // 질문 만들기: 정해 둔 종류는 질문 모음을 쓰고, 직접 적은 말이 있으면 AI 에게 그 앱에 맞는 질문을 더 받는다.
@@ -3253,14 +3406,12 @@ app.post('/api/guide/questions', wrap(async (req, res) => {
   logger.event('guide-questions', { kind, attempts: raws.length, questions: aiQs.length, problems: (got?.checks || []).filter((c) => c.status !== 'ok').map((c) => `${c.id}:${c.status}`) });
   if (!aiQs.length) return res.json({ source: 'bank', questions: bank, checks: got?.checks || [], attempts: raws.length, note: 'AI 질문이 쓸 만하지 않아 기본 질문으로 물어요' });
   // 정해 둔 종류: 질문 모음 + AI 질문 2개까지(겹치는 질문 빼고). 직접 적기: AI 질문 + 공통 질문
-  const kindQs = kind === 'custom' ? [] : bank.filter((q) => !COMMON_QUESTIONS.some((c) => c.id === q.id));
-  const extra = kind === 'custom' ? aiQs : aiQs.filter((q) => !kindQs.some((k) => k.q === q.q || k.id === q.id)).slice(0, 2);
   res.json({
     source: 'ai',
     title: v.title,
     purpose: v.purpose,
     screens: kind === 'custom' && v.screens.length ? v.screens : null,
-    questions: [...kindQs, ...extra, ...questionsFor('custom').filter((q) => COMMON_QUESTIONS.some((c) => c.id === q.id))],
+    questions: withAiQuestions(kind, aiQs), // 정해 둔 질문 + AI 가 더 만든 질문 + 공통 질문 (새로 고친 뒤 다시 잇는 화면도 같은 차례를 씀)
     checks: got.checks,
     attempts: raws.length,
   });
@@ -3319,7 +3470,8 @@ app.post('/api/guide/retheme', wrap(async (req, res) => {
   const sheetOk = Boolean(spec);
   if (hasSheet && !spec) spec = applyRetheme(cur.spec, { items: {} }, { about, keepTitle });
   const appPrompt = clipText(sheetOk ? specToWorkload(spec) : `앱 이름: ${keepTitle || spec?.title || layout0.name || '내 앱'}\n\n목적: ${about}`, 2000);
-  if (spec) await writeProjectJson(GUIDE_FILE, { ...cur, spec, updatedAt: new Date().toISOString() });
+  // 지금 저장된 것에 요청서만 바꿔 쓴다 (AI 를 기다리는 동안 요청서 맞추기가 적어 둔 화면 짝·고르던 것을 덮지 않게)
+  if (spec) await updateGuideFile(project.root, (now) => ({ ...now, spec: keepSheetLinks(spec, now.spec), updatedAt: new Date().toISOString() }));
   await workflowStore().write({ workload: sheetOk ? specToWorkload(spec) : appPrompt, deployReady: false });
   const layout = await project.getLayout();
   layout.appPrompt = appPrompt;
@@ -3339,11 +3491,22 @@ app.post('/api/guide/retheme', wrap(async (req, res) => {
   res.json({ appPrompt, spec, decisions, sheet: hasSheet, sheetOk, rewritten, sheetError });
 }));
 
+// spec: 요청서 · draft: 길잡이에서 고르던 것(새로 고쳐도 이어서 하게 — public/guide.js normalizeGuideDraft). 보낸 것만 바꾼다
 app.put('/api/guide', wrap(async (req, res) => {
-  const cur = await readGuide();
-  const spec = normalizeSpec(req.body?.spec);
-  await writeProjectJson(GUIDE_FILE, { ...cur, spec, updatedAt: new Date().toISOString() });
-  res.json({ spec });
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const p = project;
+  const { next } = await updateGuideFile(p.root, (cur) => {
+    const out = { ...cur };
+    // draft 만 보낼 때(아직 요청서가 없는 단계)는 요청서를 건드리지 않는다. 예전처럼 아무것도 없이 부르면 빈 요청서를 저장
+    if (b.spec || !('draft' in b)) out.spec = keepSheetLinks(normalizeSpec(b.spec), cur.spec);
+    if ('draft' in b) { const d = normalizeGuideDraft(b.draft); if (d) out.draft = d; else delete out.draft; }
+    return { ...out, updatedAt: new Date().toISOString() };
+  });
+  if (next.draft) guideDraftRoots.add(p.root);
+  // 이미 만든 앱이면 저장한 요청서의 화면 목록을 지금 앱에 다시 맞춘다 (화면 쪽이 들고 있던 옛 요청서로 덮어쓴 경우).
+  // 길잡이에서 요청서를 손보는 중(draft 가 요청서 단계)에는 맞추지 않는다 — syncSheetScreens
+  if (b.spec) scheduleSheetSync(p, 300);
+  res.json({ spec: next.spec ? normalizeSpec(next.spec) : null, draft: next.draft || null });
 }));
 
 // 요청서 적용: 앱 요구사항(①)·디자인 규칙(결정 메모)·공통 CSS 디자인 블록·스킬을 한 번에 넣는다.
@@ -3351,7 +3514,6 @@ app.put('/api/guide', wrap(async (req, res) => {
 app.post('/api/guide/apply', wrap(async (req, res) => {
   const spec = normalizeSpec(req.body?.spec);
   const designOnly = Boolean(req.body?.designOnly);
-  const cur = await readGuide();
   // 상태 색(--ok·--warn·--danger)·계열 색(--c1~--c6)도 채워 둔다: '색은 토큰만' 규칙과 '모둠마다 다른 색' 이 부딪치지 않게
   await project.writeShared('css', ensureSemanticTokens(upsertDesignCss(await project.readShared('css'), spec.design)));
   // 🧪 실험 수업 앱이면 실험 수업 가이드라인 줄도 (아니게 바뀌면 뺀다). 센서 장치(📶 블루투스)로 재면 틀의 안전 점검도 센서에 맞는 글로
@@ -3374,7 +3536,8 @@ app.post('/api/guide/apply', wrap(async (req, res) => {
     // 처음 쓰는 사람: AI 대화도 쉬운 말로 (하네스 설정을 따로 저장한 적이 없을 때만)
     if (!(await readProjectJson(HARNESS_FILE, null))) await writeProjectJson(HARNESS_FILE, normalizeHarness({ tone: 'easy' }));
   }
-  await writeProjectJson(GUIDE_FILE, { ...cur, spec, ...(designOnly ? {} : { startedAt: new Date().toISOString() }), updatedAt: new Date().toISOString() });
+  // 길잡이에서 고르던 것(draft)은 그대로 둔다 — 새 배치를 반영할 때(apply-layout 의 unlinkSheetScreens) 지운다
+  await updateGuideFile(project.root, (cur) => ({ ...cur, spec: keepSheetLinks(spec, cur.spec), ...(designOnly ? {} : { startedAt: new Date().toISOString() }), updatedAt: new Date().toISOString() }));
   logger.event('guide-apply', { designOnly, kind: spec.kind, screens: spec.screens.length, items: spec.screens.reduce((n, s) => n + s.items.length, 0), skills, design: spec.design });
   res.json({ spec, workload, decisions, skillsAdded: skills || [] });
 }));
