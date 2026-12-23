@@ -1336,7 +1336,8 @@ app.post('/api/workflow/verify-features', wrap(async (req, res) => {
     const auto = await generateAutoTests(project);
     if (auto.length) await project.writeTests(auto);
   }
-  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false });
+  // ⏹ 그만하기를 누르면 떠 있는 점검 브라우저도 바로 끝낸다 (멈춤 신호를 넘김)
+  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, signal: requestContext.getStore()?.signal });
   await attachFieldErrors(report);
   await rememberTestProblems(report);
   const layout = await project.getLayout();
@@ -3440,7 +3441,8 @@ app.post('/api/quality/review', wrap(async (req, res) => {
   }
   const sk = await project.readSkills().catch(() => ({ enabled: [] }));
   // 점검: 직접 눌러 보기는 만들기 끝에 이미 돌았으므로 빼고, 실행 오류·화면 크기·그림만 (빠르게)
-  const verify = await verifyProject(project, { runBrowser: true, explore: false, viewports: true, viewportShots: true }).catch((e) => ({ error: e.message }));
+  const verify = await verifyProject(project, { runBrowser: true, explore: false, viewports: true, viewportShots: true, signal: requestContext.getStore()?.signal }).catch((e) => ({ error: e.message }));
+  stillHere(); // ⏹ 멈췄으면 여기서 끝 (점검 오류를 삼키고 검토 AI 로 넘어가지 않게)
   const all = verify?.viewport?.shots || [];
   // 화면마다 그 화면을 쓰는 기기 크기의 그림부터 (휴대폰에서만 쓰는 화면은 휴대폰, 칠판 화면은 노트북·전자칠판)
   const shots = pickShots(all, 8).map((s) => ({ ...s, path: `verify-shots/${s.file}` }));
@@ -3715,7 +3717,7 @@ app.post('/api/verify', wrap(async (req, res) => {
     focus = { changed: f.regions, modules: f.modules, regions: relatedRegions(map, f.regions, { modules: f.modules, direction: 'out' }), total: Object.keys(map.regions).length };
     if (!focus.regions.length) focus = null;
   }
-  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, ...(focus ? { focus: focus.regions, viewports: false, changed: focus.changed } : {}) });
+  const report = await verifyProject(project, { runBrowser: req.body?.runBrowser !== false, signal: requestContext.getStore()?.signal, ...(focus ? { focus: focus.regions, viewports: false, changed: focus.changed } : {}) });
   if (focus) report.focus = focus;
   await rememberTestProblems(report);
   // 바꾼 칸의 옛 값을 기다리던 점검 순서는 빼 둔다 (다음 ✅ 점검 시작 때 새로 짬). 그대로 두면 고칠 때마다 헛실패
