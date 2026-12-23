@@ -527,7 +527,8 @@
       "what": "인쇄·백업·명단·양식 분석·성적·모둠·타이머·구글 시트·QR + 모듈(블루투스, AI 채팅, 📈 실험 그래프, ❤ 카메라 맥박). 켜면 앱에 런타임이 들어감.",
       "ui": [
         "상단 🧩 스킬",
-        "길잡이 넣을 기능 고르기"
+        "길잡이 넣을 기능 고르기",
+        "💾 저장·내보내기 창 · 📲 나눠 주기 창의 🟩 구글 시트 주소 카드 (구글 시트 기능을 켠 앱만: 주소 넣기·바꾸기·차례 안내)"
       ],
       "client": [
         "public/skills-panel.js",
@@ -542,7 +543,9 @@
         "public/modules/phone-motion.js",
         "public/modules/mic-sound.js",
         "public/modules/light-meter.js",
-        "public/modules/class-board.js"
+        "public/modules/class-board.js",
+        "public/sheets-link.js",
+        "public/sheets-link-ui.js"
       ],
       "routes": [
         "GET /api/skills",
@@ -908,11 +911,13 @@
       "lib": [
         "lib/build.js",
         "lib/offline.js",
-        "lib/electron-export.js"
+        "lib/electron-export.js",
+        "lib/app-key.js"
       ],
       "ai": [],
       "data": [
-        "dist/"
+        "dist/",
+        "app-key.json (학생 기기 저장 이름표 — 처음 나눠 줄 때의 제목을 붙박아, 뒤에 제목을 바꿔도 학생 기록이 이어짐)"
       ],
       "next": [
         "share"
@@ -923,7 +928,7 @@
       "id": "share",
       "group": "ship",
       "icon": "📲",
-      "title": "학생에게 나눠 주기",
+      "title": "나눠 주기 (주소 · QR)",
       "what": "만든 앱을 https 주소(Netlify·GitHub Pages·직접 넣은 주소)에 올리고 큰 QR 로 나눠 줌. 카메라·센서는 https 에서만 켜짐. 올리기 전 확인·비밀 열쇠 막기, 같은 주소에 다시 올리기.",
       "ui": [
         "상단 📲 나눠 주기",

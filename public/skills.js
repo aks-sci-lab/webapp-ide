@@ -391,7 +391,10 @@ const FORM_RUNTIME = String.raw`(() => {
 
 const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
   const A = window.__ideApp;
-  const APP = (document.title || 'app').trim();
+  // 저장 이름: 처음 나눠 줄 때 붙박은 이름표(window.__ideAppKey)가 있으면 그것 — 나눠 준 뒤 제목을 바꿔도 학생 기록이 이어지게.
+  // 없으면 예전처럼 제목 (이미 내보낸 앱·백업 파일과 같은 이름). TITLE 은 사람이 보는 이름(내려받는 파일 이름)
+  const APP = String(window.__ideAppKey || document.title || 'app').trim();
+  const TITLE = String(document.title || APP).trim();
   const NS = '__ideStore:' + APP + ':';
   const ls = (() => { try { const k = '__ide_probe'; localStorage.setItem(k, '1'); localStorage.removeItem(k); return localStorage; } catch { return null; } })();
   const mem = {};
@@ -429,7 +432,7 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
     download() {
       const d = new Date();
       const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
-      const name = APP.replace(/[\\/:*?"<>|]+/g, ' ').trim() + '-백업-' + stamp + '.json';
+      const name = TITLE.replace(/[\\/:*?"<>|]+/g, ' ').trim() + '-백업-' + stamp + '.json';
       const blob = new Blob([JSON.stringify(this.snapshot(), null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
@@ -452,6 +455,49 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       return true;
     },
     lastBackupAt() { return A.store.get('__lastBackup') || null; },
+    // 🧹 새로 시작: 이 기기에 남은 이 앱의 기록만 지운다 (같은 태블릿을 다음 반·다음 모둠이 쓸 때 — 예전에는 브라우저 기록을 통째로 지워야 했다).
+    // 지우는 것: 앱이 저장한 기록(app.store)·AI 대화·아직 못 보낸 것·오류 기록. 남기는 것: 연결 설정(수업 코드·AI 연결·시트 주소·블루투스 장치)·선생님 잠금·AI 사용 횟수
+    ownKeys() {
+      if (!ls) return Object.keys(mem).map((k) => NS + k);
+      const exact = ['__ideAiLog:' + APP, '__ideOutbox:' + APP, '__ideErrors:' + APP];
+      return Object.keys(ls).filter((k) => k.startsWith(NS) || k.startsWith('__ideAiChat:' + APP + ':') || exact.includes(k));
+    },
+    clearDevice(opts) {
+      const keys = this.ownKeys();
+      for (const k of keys) { try { if (ls) ls.removeItem(k); else delete mem[k.slice(NS.length)]; } catch {} }
+      A.emit('backup:cleared', { count: keys.length });
+      if (!opts || opts.reload !== false) location.reload();
+      return keys.length;
+    },
+    // 묻고 지우기 (화면 가운데 작은 창). 돌려주는 값: 지웠으면 true
+    askClear() {
+      return new Promise((resolve) => {
+        const pending = A.outbox ? A.outbox.count() : 0;
+        if (!document.getElementById('__ideFreshCss')) {
+          const st = document.createElement('style');
+          st.id = '__ideFreshCss';
+          st.textContent = '.ide-fresh-dlg{max-width:440px;width:calc(100% - 32px);border:1px solid #ccd;border-radius:12px;padding:16px;font:14px/1.55 system-ui,"Malgun Gothic",sans-serif;color:#1f2330;background:#fff}.ide-fresh-dlg h3{margin:0 0 8px;font-size:16px;cursor:move}.ide-fresh-dlg p{margin:6px 0}.ide-fresh-keep{color:#555}.ide-fresh-warn{color:#b42318;font-weight:600}.ide-fresh-dlg menu{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding:0;margin:14px 0 0}.ide-fresh-dlg button{border:1px solid #ccd;background:#f3f4f8;color:#1f2330;border-radius:8px;padding:8px 12px;cursor:pointer;font:inherit}.ide-fresh-dlg .ide-fresh-main{background:#1f6feb;border-color:#1f6feb;color:#fff}';
+          document.head.appendChild(st);
+        }
+        const d = document.createElement('dialog');
+        d.className = 'ide-fresh-dlg';
+        d.innerHTML = '<form method="dialog"><h3>🧹 이 기기에서 새로 시작하기</h3>' +
+          '<p><b>이 기기에 저장된 이 앱의 기록을 모두 지워요.</b> 적은 값·측정 기록·보고서 글·AI 대화가 지워지고, 지운 뒤에는 되돌릴 수 없어요.</p>' +
+          '<p class="ide-fresh-keep">수업 코드·AI 연결 같은 <b>연결 설정은 그대로</b> 남아요. 다른 기기의 기록과 이미 선생님께 낸 결과는 지워지지 않아요.</p>' +
+          (pending ? '<p class="ide-fresh-warn">⚠ 아직 보내지 못한 것 ' + pending + '개도 함께 지워져요.</p>' : '') +
+          '<menu><button value="cancel">취소</button><button value="plain">받지 않고 지우기</button><button value="backup" class="ide-fresh-main">백업 파일 받고 지우기</button></menu></form>';
+        document.body.appendChild(d);
+        d.addEventListener('close', () => {
+          const how = d.returnValue;
+          d.remove();
+          if (how !== 'backup' && how !== 'plain') return resolve(false);
+          if (how === 'backup') { try { A.backup.download(); } catch {} }
+          // 내려받기가 시작될 틈을 준 뒤 지우고 다시 연다
+          setTimeout(() => { A.backup.clearDevice(); resolve(true); }, how === 'backup' ? 600 : 0);
+        });
+        d.showModal();
+      });
+    },
   };
   if (${showButton ? 'true' : 'false'}) {
     const mount = () => {
@@ -459,7 +505,7 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
       const wrap = document.createElement('div');
       wrap.id = '__ideBackupFab';
       wrap.className = 'no-print';
-      wrap.innerHTML = '<button type="button" data-b="toggle" title="데이터 백업">💾</button><div data-b="menu" hidden><button type="button" data-b="save">백업 파일 저장</button><button type="button" data-b="load">백업 불러오기</button><button type="button" data-b="errors" hidden>오류 기록 저장</button><button type="button" data-b="outbox" hidden>📮 못 보낸 것</button><small data-b="last"></small><small>백업 파일에는 학생 정보가 그대로 들어 있어요. 학교 PC·개인 USB 등 안전한 곳에만 두세요.</small></div>';
+      wrap.innerHTML = '<button type="button" data-b="toggle" title="데이터 백업">💾</button><div data-b="menu" hidden><button type="button" data-b="save">백업 파일 저장</button><button type="button" data-b="load">백업 불러오기</button><button type="button" data-b="errors" hidden>오류 기록 저장</button><button type="button" data-b="outbox" hidden>📮 못 보낸 것</button><button type="button" data-b="fresh">🧹 새로 시작 (이 기기 기록 지우기)</button><small data-b="last"></small><small>백업 파일에는 학생 정보가 그대로 들어 있어요. 학교 PC·개인 USB 등 안전한 곳에만 두세요.</small></div>';
       const css = document.createElement('style');
       css.textContent = '#__ideBackupFab{position:fixed;right:max(14px, env(safe-area-inset-right, 0px));bottom:calc(14px + env(safe-area-inset-bottom, 0px));z-index:2147483000;font:13px system-ui,"Malgun Gothic",sans-serif}#__ideBackupFab>button{width:40px;height:40px;border-radius:50%;border:1px solid #ccd;background:#fff;color:#1f2330;box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:pointer;font-size:18px}#__ideBackupFab [data-b=menu]{position:absolute;right:0;bottom:48px;background:#fff;border:1px solid #ccd;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:150px;max-width:230px;box-shadow:0 4px 16px rgba(0,0,0,.16);color:#222}#__ideBackupFab [data-b=menu][hidden]{display:none}#__ideBackupFab [data-b=menu] button{border:0;background:#f3f4f8;color:#1f2330;border-radius:6px;padding:7px 10px;text-align:left;cursor:pointer}#__ideBackupFab small{color:#777;padding:2px 4px}#__ideBackupFab.over>button{opacity:.38}#__ideBackupFab.over:hover>button,#__ideBackupFab.over:focus-within>button,#__ideBackupFab.over>button[aria-expanded=true]{opacity:1}@media (max-width:600px){body{padding-bottom:60px}body:has(section[data-ide-bar=bottom]){padding-bottom:0}section:has(+section[data-ide-bar=bottom]){margin-bottom:52px}}';
       document.head.appendChild(css);
@@ -524,6 +570,7 @@ const BACKUP_RUNTIME = (showButton) => String.raw`(() => {
         else if (b === 'outbox') { menu.hidden = true; if (A.outbox) A.outbox.open(); }
         else if (b === 'errors') { if (window.__ideFieldErrors) window.__ideFieldErrors.download(); menu.hidden = true; }
         else if (b === 'load') { try { await A.backup.restore(); } catch (err) { alert(err.message); } menu.hidden = true; }
+        else if (b === 'fresh') { menu.hidden = true; A.backup.askClear(); }
       });
     };
     if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
@@ -653,7 +700,7 @@ const GUIDE = {
   groups: `- 🎲 모둠·자리 배치: 섞기를 직접 짜지 말고 app.groups.make(명단, { count: 모둠수 } 또는 { size: 모둠당인원 }, + 선택 balance: 'gender', together: [['가','나']], apart: [['가','다']], seed) 를 쓰세요. 명단을 빼면 app.roster 명단을 씁니다(absent: true 인 학생 제외). 결과 { groups: [[학생...]], names: [['이름'...]], conflicts } 는 app.set('groups') + app.emit('groups:made') 가 자동. 자리표: const s = app.groups.seats(명단, { rows, cols, front: ['앞자리 이름'], fixed: { 이름: [행, 열] }, empty: [[행, 열]] }) → s.names (2차원, 빈 칸 null), app.groups.renderSeats('#자리표', s) 로 교탁이 있는 표를 그립니다. 한 명 뽑기: app.groups.pick(명단, 1).`,
   timer: `- ⏱ 타이머: setInterval·requestAnimationFrame·performance.now() 로 직접 세지 말고 app.timer 를 쓰세요. app.timer.mount('#칸', { seconds: 300 }) 한 줄이면 큰 숫자·시작/멈춤·처음으로·1/3/5/10분 버튼·끝 소리가 다 그려집니다. 초시계는 { mode: 'stopwatch' }, 0.01초까지는 { mode: 'stopwatch', precision: 2 } → '00:01.23'(1 이면 0.1초). 횟수 세기(진자 10번 왕복 등)는 { mode: 'stopwatch', precision: 2, laps: 10 } → '한 번 세기' 버튼과 '3 / 10번'이 생기고 10번째에 저절로 멈춥니다. mount·create 는 둘 다 시계 t 를 돌려주고, 부를 때마다 따로 도는 새 시계입니다(비커마다 하나씩 id 를 달리). 같은 칸에 mount 를 다시 부르면 그 칸의 앞 시계는 조용히 치워지고(알림 없음), id 가 같으면 돌던 시계를 그대로 이어서 다시 그립니다 — 화면·단계를 다시 그릴 때 시간을 잃지 않으려면 같은 id 를 주세요. 직접 그릴 때는 const t = app.timer.create({ seconds: 60, id: '발표' }); t.start(), t.pause()(= t.stop()), t.reset(초), t.add(초), t.lap() → { n, ms, split, seconds, text }, t.laps, t.count, t.text() → '04:59'. 잰 값: t.ms() → 밀리초, t.elapsed → 초(괄호 없이). 알림: t.on('stop', i => …) 처럼 종류 하나만, 또는 t.on((종류, i) => …). 종류는 start·pause·stop(멈춤 누름, pause 바로 뒤)·lap(i.lap)·tick·end·reset. tick 은 도는 동안 0.25초마다(precision 1 이면 0.05초, 2 이면 0.03초) 오니 화면 글만 바꾸고 저장·그래프 다시 그리기 같은 무거운 일은 stop·lap 에서 하세요. end 는 카운트다운이 0 이 됐을 때만 옵니다 — { laps: 10 } 초시계는 10번째 세기에서 lap 다음에 pause·stop 이 오고 end 는 오지 않습니다. 듣기 그만 t.off(fn). i 는 { id, mode, running, ms, seconds(소수 2자리 초), elapsed(초), remaining, text, count, laps }. 다른 영역은 app.on('timer:stop', i => …) 처럼 받고 i.id 로 어느 시계인지 가립니다. 잰 값을 표에 넣을 때는 첫 번째 빈 칸에 넣고, 이미 값이 있는 칸은 "바꿀까요?"로 물은 뒤에만 덮어쓰며, 멈춤을 누르지 않았거나 0초인 값은 넣지 마세요. 시간 글자만: app.timer.format(초) → '01:05', app.timer.format(초, 2) → '01:05.00'.`,
 
-  sheets: `- 🟩 구글 시트: 시트 주소를 코드에 적지 말고 app.sheets 를 쓰세요. 불러오기: const d = await app.sheets.read() → { rows: [[...]], objects: [{열: 값}] } (app.set('sheet', d) + 'sheets:loaded' 자동). 저장: await app.sheets.append([{ 이름, 점수 }, ...]) (실패하면 오류를 던지고 자동으로 모아 두었다가 다시 보냄, app.sheets.pending() 건수). 시트 주소가 아직 없으면(app.sheets.configured.read/.write 가 false) 교사용 '⚙ 시트 연결' 버튼을 두고 app.sheets.setup() 을 부르세요(주소 입력·Apps Script 코드 복사 창). 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음).`,
+  sheets: `- 🟩 구글 시트: 시트 주소를 코드에 적지 말고 app.sheets 를 쓰세요. 불러오기: const d = await app.sheets.read() → { rows: [[...]], objects: [{열: 값}] } (app.set('sheet', d) + 'sheets:loaded' 자동). 저장: await app.sheets.append([{ 이름, 점수 }, ...]) (실패하면 오류를 던지고 자동으로 모아 두었다가 다시 보냄, app.sheets.pending() 건수). 시트 주소는 선생님이 제작기(💾 저장·내보내기 창이나 🧩 기능)에서 넣으면 앱 안에 들어 있어 학생 기기에서 넣지 않습니다. 주소가 아직 없으면(app.sheets.configured.read/.write 가 false) 학생 화면에는 '선생님이 앱에 시트 주소를 넣어 다시 나눠 주어야 해요'라고만 알리고, 교사용 '⚙ 시트 연결' 버튼(app.sheets.setup() — 주소 입력·만드는 차례·Apps Script 코드 복사 창)은 선생님 화면에만 두세요: 그 창에서 넣은 주소는 그 기기에만 저장되므로 '한 번 넣으면 모든 학생 기기에 된다'고 쓰지 마세요. 오류는 try/catch 로 받아 화면에 알려 주세요(인터넷이 없을 수 있음).`,
   qr: `- 🔳 QR 코드: 외부 QR 라이브러리·API 를 쓰지 말고 app.qr.render('#칸', 주소, { size: 200, caption: true }) 로 그리세요. SVG 글자: app.qr.svg(글, { size }), 캔버스: app.qr.canvas(글, { size }), PNG 저장 버튼: app.qr.download(글, '파일이름.png'). 오류 정정 { ecc: 'L'|'M'|'Q'|'H' } (기본 M). 인터넷 없이 됩니다.`,
 };
 

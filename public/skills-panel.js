@@ -52,7 +52,7 @@ async function openSkills(opts = {}) {
             <input type="url" data-opt-text="sheetsUrl" placeholder="https://docs.google.com/spreadsheets/d/…" value="${esc(st.options.sheetsUrl || '')}">
             <span>저장할 Apps Script 웹 앱 주소 (선택)</span>
             <input type="url" data-opt-text="sheetsScript" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(st.options.sheetsScript || '')}">
-            <span class="muted">비워 두면 앱을 쓰는 사람이 앱 화면의 ⚙ 시트 연결에서 넣습니다.</span>
+            <span class="muted">여기에 넣은 주소는 만든 앱 안에 들어가, 학생 기기에서 따로 넣지 않아도 됩니다. 비워 두면 앱 화면의 ⚙ 시트 연결에서 넣어야 하는데, 그 주소는 넣은 그 기기에만 저장돼요.</span>
             <button type="button" class="btn small" data-copy-script>📋 Apps Script 코드 복사</button></span>` : ''}
           </span>
         </div>`).join('')}</div>

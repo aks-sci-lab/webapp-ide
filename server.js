@@ -38,6 +38,8 @@ import {
 import { upsertTemplateDecisions } from './public/lab-templates.js';
 import { makeOffline } from './lib/offline.js';
 import { shareSlug, readShare, writeShare, shareSafety, checkToken, publishNetlify, publishGithub, normalizeManualUrl, zipOne } from './lib/share.js';
+import { pinAppKey, resetAppKey } from './lib/app-key.js';
+import { sheetsLinksIn } from './public/sheets-link.js';
 import { exportElectronProject, buildElectronExe } from './lib/electron-export.js';
 import { shoot, onlyRegionStyle, findBrowser, isWebEdition } from './lib/shot.js';
 import * as bridgeClient from './lib/bridge-client.js';
@@ -168,12 +170,15 @@ app.use('/api', (req, res, next) => {
   const mismatch = projectMismatch({ header: req.headers[PROJECT_HEADER], current: projectName, method: req.method, path: `${req.baseUrl}${req.path}` });
   if (mismatch) {
     res.locals.error = PROJECT_CHANGED;
-    return res.status(409).json({
-      error: `지금은 "${mismatch.current}" 프로젝트가 열려 있어서 "${mismatch.yours}" 프로젝트에는 저장하지 않았어요. 화면을 새로 고치거나 프로젝트를 다시 열어 주세요.`,
+    // 팝업이 폴더 이름("my-app") 대신 선생님이 지은 앱 제목을 보여 주게 두 앱의 제목도 함께 싣는다 (못 읽으면 빈 글 → 화면은 폴더 이름을 씀)
+    return Promise.all([appTitleOf(mismatch.current), appTitleOf(mismatch.yours)]).then(([currentTitle, yoursTitle]) => res.status(409).json({
+      error: `지금은 "${currentTitle || mismatch.current}" 프로젝트가 열려 있어서 "${yoursTitle || mismatch.yours}" 프로젝트에는 저장하지 않았어요. 화면을 새로 고치거나 프로젝트를 다시 열어 주세요.`,
       code: PROJECT_CHANGED,
       current: mismatch.current,
       yours: mismatch.yours,
-    });
+      currentTitle,
+      yoursTitle,
+    }));
   }
   // ⏹ 사람이 멈춤을 누르면 AI 호출도 멈출 수 있게 신호를 만들어 둔다 (callSingleProvider 가 씀).
   // 연결이 끊긴 것만으로는 멈추지 않는다: 와이파이가 잠깐 끊기거나 휴대폰이 화면을 재워도 하던 AI 작업은 끝내고 저장한다.
@@ -351,6 +356,16 @@ async function listProjects() {
   await fs.mkdir(PROJECTS_DIR, { recursive: true });
   const entries = await fs.readdir(PROJECTS_DIR, { withFileTypes: true });
   return entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name).sort();
+}
+
+// 앱 제목(layout.json 의 name). 🪟 창 지킴이 팝업에 씀. 읽지 못하면 빈 글
+async function appTitleOf(name) {
+  if (!PROJECT_RE.test(name || '')) return '';
+  try {
+    return String(JSON.parse(await fs.readFile(path.join(projectPath(name), 'layout.json'), 'utf8'))?.name || '').trim().slice(0, 80);
+  } catch {
+    return '';
+  }
 }
 
 function projectPath(name) {
@@ -829,7 +844,8 @@ app.post('/api/projects/rename', wrap(async (req, res) => {
 // 프로젝트 복제 (.trash/.snapshots/.history 제외)
 // 복사본은 새 앱이므로 원래 앱의 대화·기록·나눠 준 주소는 가져가지 않는다 (요청서 guide.json 과 대화 말투 설정은 가져감).
 // 예전에는 대화 기록까지 복사돼, 복사본을 다른 실험으로 바꾼 뒤에도 대화창과 AI 가 읽는 "지난 대화"가 옛 실험이었다
-const CLONE_SKIP_TOP = new Set(['.chat-memory.json', 'logs', 'verify-shots', 'share.json', 'field-errors.json', 'project-prompt-log.md']);
+// app-key.json(학생 기기 저장 이름표, lib/app-key.js)도 가져가지 않는다: 복사본이 원래 앱과 같은 저장 이름을 쓰면 한 기기에서 두 앱의 기록이 섞인다
+const CLONE_SKIP_TOP = new Set(['.chat-memory.json', 'logs', 'verify-shots', 'share.json', 'app-key.json', 'field-errors.json', 'project-prompt-log.md']);
 const CLONE_KEEP_SESSIONS = new Set(['guide.json', 'chat-harness.json', 'quality.json']);
 async function copyProjectDir(src, dst, rel = '') {
   const SKIP = new Set(['.trash', '.snapshots', '.history', '.history-layout', '.pending', 'dist']);
@@ -874,6 +890,7 @@ app.post('/api/projects/reset', wrap(async (req, res) => {
   await project.writeProjectPrompt({ request: '', plan: null });
   await project.writeDecisions('');
   await workflowStore().write({ step: 1, workload: '', proposed: null, distributed: [], checklist: [], deployReady: false });
+  await resetAppKey(project.root).catch(() => {}); // 비운 뒤 만드는 앱은 다른 앱: 예전에 나눠 준 앱의 학생 기록 이름을 물려받지 않는다
   logger.event('project-reset', { name: path.basename(project.root) });
   res.json({ ok: true });
 }));
@@ -1227,6 +1244,32 @@ async function enableModulesUsedBy(texts) {
   return add;
 }
 
+// 🟩 선생님이 요청 글(또는 바로 앞 대화)에 적은 구글 시트 주소를 기능 설정(skills.json options)에 넣는다.
+// 예전에는 대화로 "내 Apps Script 주소 …로 모아 줘" 해도 주소가 어디에도 들어가지 않아, 나눠 준 기기마다 선생님이 긴 주소를
+// 붙여 넣어야 했다 (2026-12-23 수업 현장 검증). 주소는 설정에만 적히고, 앱에는 🟩 구글 시트 기능이 켜져 있을 때만 들어간다.
+// 이번 요청 글에 적힌 주소는 넣어 둔 것과 달라도 바꾸고(선생님의 새 말), 지난 대화에서 찾은 주소는 빈칸일 때만 채운다.
+async function linkSheetsFromText(text, { withChat = false } = {}) {
+  try {
+    const now = sheetsLinksIn(text);
+    const old = withChat
+      ? sheetsLinksIn(((await chatMemory().read().catch(() => null))?.items || []).filter((it) => it.kind === 'user').slice(-6).map((it) => it.text).join('\n'))
+      : { sheetsScript: '', sheetsUrl: '' };
+    if (!now.sheetsScript && !now.sheetsUrl && !old.sheetsScript && !old.sheetsUrl) return null;
+    const cur = await project.readSkills();
+    const add = {};
+    for (const k of ['sheetsScript', 'sheetsUrl']) {
+      if (now[k] && now[k] !== cur.options[k]) add[k] = now[k];
+      else if (!now[k] && old[k] && !cur.options[k]) add[k] = old[k];
+    }
+    if (!Object.keys(add).length) return null;
+    const saved = await project.writeSkills({ ...cur, options: { ...cur.options, ...add } });
+    const out = { script: Boolean(add.sheetsScript && saved.options.sheetsScript === add.sheetsScript), sheet: Boolean(add.sheetsUrl && saved.options.sheetsUrl === add.sheetsUrl), on: saved.enabled.includes('sheets') };
+    if (!out.script && !out.sheet) return null;
+    logger.event('sheets-linked', out); // 주소 자체는 기록에 남기지 않는다
+    return out;
+  } catch { return null; }
+}
+
 // Step 3 → 4: 사용자가 시각적으로 최종 편집한 layout.json 을 읽어 각 영역별 프롬프트 + 최종 기능 목록 분배
 app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const wf = await workflowStore().read();
@@ -1253,7 +1296,7 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
     for (let attempt = 0; attempt < 2 && !part; attempt++) {
       let text = '';
       const ask = attempt ? `${prompt}\n\n# 앞 답의 문제\n${lastErr.message}. 다른 말 없이 위 출력 형식의 JSON 만 다시 써 주세요.` : prompt;
-      for await (const ev of runProvider(await getSettings(), { prompt: ask, system: DISTRIBUTE_PROMPTS_SYSTEM, ...(stable && !attempt ? { stable } : {}) }, { purpose: 'plan' })) {
+      for await (const ev of runProvider(await getSettings(), { prompt: ask, system: DISTRIBUTE_PROMPTS_SYSTEM, ...(stable && !attempt ? { stable } : {}) }, { purpose: 'plan', ...(batch ? { part: [bi + 1, batches.length] } : {}) })) {
         if (ev.type === 'final') text = ev.text;
       }
       try {
@@ -1298,6 +1341,7 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   const remaining = checkDistributePlan({ prompts: dist.prompts, leaves: leaves.map((r) => r.id), provides: skillsProvides(skillsNow) });
   const modulesTurnedOn = await enableModulesUsedBy(dist.prompts.map((p) => p.prompt));
   if (modulesTurnedOn.length) await sessionStore().append('integrated', { role: 'system', status: 'ok', summary: `🧩 칸 지시가 쓰는 기능을 켰습니다: ${modulesTurnedOn.join(', ')}` }).catch(() => {});
+  const sheetsLinked = await linkSheetsFromText(workload);
   logger.event('plan-review', { modulesTurnedOn, issues: planIssues.map((i) => i.text), problems: review?.problems || [], fixes: review?.fixes || [], remaining: remaining.map((i) => i.text) });
   for (const item of dist.prompts) {
     await project.writeRegion(item.region, { prompt: item.prompt }, { backup: false });
@@ -1316,7 +1360,7 @@ app.post('/api/workflow/distribute', wrap(async (req, res) => {
   });
   await sessionStore().append('integrated', { role: 'assistant', status: 'ok', summary: `④ 편집된 레이아웃 기준 ${dist.prompts.length}개 영역에 프롬프트 분배 완료 (기능 ${updated.checklist.length}개)` }).catch(() => {});
   if (review?.fixes?.length || remaining.length) await sessionStore().append('integrated', { role: 'assistant', status: remaining.some((i) => i.level === 'error') ? 'warn' : 'ok', summary: `🔎 계획 점검: ${review?.fixes?.length ? `빠진 것 ${review.fixes.length}곳 덧붙임 (${(review.problems || []).slice(0, 3).join(' / ')})` : '덧붙인 것 없음'}${remaining.length ? ` · 남은 점 ${remaining.length}개` : ''}` }).catch(() => {});
-  res.json({ workflow: updated, layout, summary: dist.summary, planCheck: { issues: planIssues, review, remaining, modulesTurnedOn } });
+  res.json({ workflow: updated, layout, summary: dist.summary, planCheck: { issues: planIssues, review, remaining, modulesTurnedOn, ...(sheetsLinked ? { sheetsLinked } : {}) } });
 }));
 
 // Step 5 → 6: 기능 목록 전수 점검 + 실제 브라우저 통합 검증
@@ -1569,12 +1613,13 @@ async function classAsk({ system, messages }) {
     return text;
   });
 }
-// 선생님 판: 켜짐·코드·기기 수·학생 질문(새것 먼저)·칠판 목록. ?board=이름 이면 그 칠판에 낸 결과도, ?all=1 이면 기록 전부와 모든 칠판 결과(끄기 전에 파일로 받기)
+// 선생님 판: 켜짐·코드·기기 수·학생 질문(새것 먼저)·칠판 목록. ?board=이름(&app=앱 이름) 이면 그 칠판에 낸 결과도, ?all=1 이면 기록 전부와 모든 칠판 결과(끄기 전에 파일로 받기)
 const classStatus = async (q = {}) => {
   const s = training.applySettings(await getSettings(), 'class-relay'); // [연수 모드]
   const on = Boolean(classRoom && !classRoom.closed);
   const all = q.all === '1';
   const board = typeof q.board === 'string' ? q.board : '';
+  const boardApp = typeof q.app === 'string' ? q.app : undefined; // 결과를 낸 앱 이름 ('' = 예전에 내보낸 앱, 없으면 그 칠판 이름 전부)
   return {
     running: on,
     code: on ? classRelay.showCode(classRoom.code) : '',
@@ -1585,8 +1630,8 @@ const classStatus = async (q = {}) => {
     stats: on ? classRoom.stats() : null,
     log: on ? classRoom.log().slice(all ? 0 : -80).reverse() : [],
     boards: on ? classRoom.boards() : [],
-    ...(on && board ? { board, items: classRoom.boardItems(board) } : {}),
-    ...(on && all ? { results: classRoom.boards().map((b) => ({ ...b, items: classRoom.boardItems(b.name) })) } : {}),
+    ...(on && board ? { board, items: classRoom.boardItems(board, boardApp) } : {}),
+    ...(on && all ? { results: classRoom.boards().map((b) => ({ ...b, items: classRoom.boardItems(b.name, b.app) })) } : {}),
     ...(!on && classInterrupted && classInterrupted.until > Date.now() ? { interrupted: classInterrupted } : {}),
   };
 };
@@ -2025,6 +2070,8 @@ app.post('/api/project/plan', wrap(async (req, res) => {
   }
   if (plan.layout) plan.layout.enabled = plan.layout.valid;
   plan.modulesTurnedOn = await enableModulesUsedBy(plan.steps.filter((s) => s.enabled).map((s) => s.prompt));
+  const sheetsLinked = await linkSheetsFromText(request, { withChat: true });
+  if (sheetsLinked) plan.sheetsLinked = sheetsLinked;
   logger.event('plan', {
     request,
     summary: plan.summary,
@@ -3324,6 +3371,7 @@ app.post('/api/guide/retheme', wrap(async (req, res) => {
   // 그대로 두면 "탄성 한계…" 같은 옛 실험 시험이 실패해, 잘 바뀐 앱을 "고쳐야 해요"라고 하고,
   // 길잡이 확인 화면에는 옛 앱의 "검토 점수 8.2 → 8.6"이 새 앱의 점수처럼 남는다
   await project.writeTests([]).catch(() => {});
+  await resetAppKey(project.root).catch(() => {}); // 주제가 통째로 바뀐 앱은 다른 앱: 옛 주제로 나눠 준 앱의 학생 기록 이름을 물려받지 않는다 (lib/app-key.js)
   const quality = await readProjectJson(QUALITY_FILE, null);
   if (quality?.brief || quality?.reviews?.length) await writeProjectJson(QUALITY_FILE, { ...quality, brief: null, reviews: [] });
   logger.event('guide-retheme', { sheet: hasSheet, sheetOk, rewritten, error: sheetError || undefined });
@@ -3811,7 +3859,7 @@ app.get('/api/watch', (req, res) => {
   // Windows 는 폴더 안 파일이 바뀌면 그 폴더 이름(regions, shared …)으로도 알려 준다. 파일 쪽 알림이 따로 오므로 폴더의 'change' 알림은 건너뜀 (폴더 이름 바꾸기 'rename' 은 그대로)
   const isDirEvent = (root, f) => { try { return statSync(path.join(root, f)).isDirectory(); } catch { return false; } };
   const osJunk = (f) => /(^|\/)(desktop\.ini|thumbs\.db|ehthumbs\.db|\.ds_store|\._[^/]*|~\$[^/]*)$/i.test(f);
-  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs|seed\.json|share\.json|verify-shots|AGENTS\.md|CLAUDE\.md|GEMINI\.md)|\.tmp$/i.test(f);
+  const ignore = (f) => !f || /(^|[\\/])(\.history|\.history-layout|\.snapshots|\.trash|\.pending|\.sessions|\.chat-memory\.json|dist|logs|seed\.json|share\.json|app-key\.json|verify-shots|AGENTS\.md|CLAUDE\.md|GEMINI\.md)|\.tmp$/i.test(f);
   try {
     watcher = fsWatch(rootDir, { recursive: true }, (_ev, filename) => {
       const f = String(filename || '').replace(/\\/g, '/');
@@ -3941,6 +3989,8 @@ app.post('/api/export', wrap(async (req, res) => {
   await fs.mkdir(dist, { recursive: true });
   const localCompatibility = await checkLocalCompatibility(project);
   const layout = await project.getLayout();
+  // 나눠 주기 직전: 학생 기기 저장 이름을 붙박는다 — 이 뒤로는 앱 제목을 바꿔도 학생 기록이 이어진다 (lib/app-key.js)
+  await pinAppKey(project.root, layout.name).catch(() => {});
   let html = await buildApp(project);
 
   const customBase = String(req.body?.fileName || '').trim();
@@ -4009,8 +4059,10 @@ app.post('/api/teacher-lock', wrap(async (req, res) => {
 // ── 📲 학생에게 나눠 주기: https 주소 + QR (lib/share.js) ──
 // 바깥 서비스(Netlify·GitHub)에 올리는 일이라 화면에서 한 번 더 묻고(confirm: true) 올린다.
 const SHARE_TOKEN_KEY = { netlify: 'shareNetlifyToken', github: 'shareGithubToken' };
-async function shareHtml() {
+// pin: 진짜로 나눠 줄 때(올리기·끌어 놓을 파일 받기)만 학생 기기 저장 이름을 붙박는다. 살펴보기(prepare)에서는 붙박지 않음
+async function shareHtml({ pin = false } = {}) {
   await requireTeacherLock();
+  if (pin) await pinAppKey(project.root, (await project.getLayout()).name).catch(() => {});
   const built = await buildApp(project);
   // 학교 와이파이가 CDN 을 막아도 열리도록 라이브러리·폰트를 넣은 파일을 올린다 (실패하면 그냥 파일)
   let html = built;
@@ -4092,7 +4144,7 @@ app.post('/api/share/publish', wrap(async (req, res) => {
   const s = await getSettings();
   const token = s[SHARE_TOKEN_KEY[provider]];
   if (!token) throw new Error('먼저 열쇠(토큰)를 넣어 주세요');
-  const { html, offline, blockers, warnings } = await shareHtml();
+  const { html, offline, blockers, warnings } = await shareHtml({ pin: true });
   if (blockers.length) {
     const err = new Error(`앱 안에 비밀 열쇠가 들어 있어 올리지 않았어요: ${blockers[0].title}`);
     err.blockers = blockers;
@@ -4121,7 +4173,7 @@ app.post('/api/share/publish', wrap(async (req, res) => {
 
 // 계정 없이 끌어 놓기용 zip (index.html 하나). 비밀 열쇠가 들어 있으면 내주지 않는다
 app.get('/api/share/zip', wrap(async (req, res) => {
-  const { html, blockers } = await shareHtml();
+  const { html, blockers } = await shareHtml({ pin: true });
   if (blockers.length) throw new Error(`앱 안에 비밀 열쇠가 들어 있어요: ${blockers[0].title}`);
   const layout = await project.getLayout();
   const name = `${shareName(layout)}.zip`;

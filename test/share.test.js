@@ -18,10 +18,19 @@ test('shareSlug: 한글 이름도 주소에 쓸 수 있는 글자로, 같은 이
 });
 
 test('shareSafety: 앱 안 AI 열쇠는 막고, 구글 시트 쓰기 주소는 알려 준다', () => {
-  assert.equal(shareSafety('<script>const k="sk-ant-api03-abc"</script>', null).blockers.length, 1);
+  const key = shareSafety('<script>const k="sk-ant-api03-AbCd1234EfGh5678IjKl9012"</script>', null).blockers;
+  assert.equal(key.length, 1);
+  assert.match(key[0].title, /Anthropic API 키처럼 보이는 글/);
+  assert.doesNotMatch(key[0].title, /AbCd1234EfGh5678IjKl/, '열쇠를 그대로 보여 주지 않는다');
+  // 머리글자만 있는 본보기 글(AI 채팅 기능의 입력 칸 "sk-ant-…")과 긴 이름은 열쇠가 아니다
+  assert.equal(shareSafety('<input placeholder="sk-ant-…"><input placeholder="AIza…">', null).blockers.length, 0);
+  assert.equal(shareSafety('<style>.sk-rotating-plane-animation-wrapper{}</style>', null).blockers.length, 0);
+  assert.equal(shareSafety('<script>const k="sk-proj-abcDEF123456ghiJKL7890mn"</script>', null).blockers.length, 1);
   assert.equal(shareSafety('<p>hi</p>', { findings: [{ level: 'high', category: 'secret', title: '열쇠' }] }).blockers.length, 1);
   assert.equal(shareSafety('<p>hi</p>', { findings: [{ level: 'high', category: 'xss', title: 'x' }] }).blockers.length, 0);
-  assert.equal(shareSafety('fetch("https://script.google.com/macros/s/AB/exec")', null).warnings.length, 1);
+  assert.equal(shareSafety('fetch("https://script.google.com/macros/s/AKfycbx0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJ/exec")', null).warnings.length, 1);
+  // 시트 기능을 켜기만 한 앱(주소 본보기 글만 들어 있음)에는 알리지 않는다
+  assert.equal(shareSafety('<input placeholder="https://script.google.com/macros/s/…/exec">', null).warnings.length, 0);
 });
 
 test('normalizeManualUrl: https 만 받는다', () => {

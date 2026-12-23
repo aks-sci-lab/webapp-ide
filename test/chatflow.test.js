@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   buildStageIndex, buildStageList, interruptedBuild, isConnectionError, appHasOwnTabs,
-  planAskReason, planWorkCount, planWhyLine, planUidOf, planCardState, PLAN_STATE_TEXT, checkLine, isCheckLine, mergeFocus,
+  planAskReason, planWorkCount, planWhyLine, planUidOf, planCardState, PLAN_STATE_TEXT, checkLine, isCheckLine, mergeFocus, planCutInfo, isCutRunLine,
 } from '../public/chatflow.js';
 import { buildSpec } from '../public/guide.js';
 import { startGuideMockAi } from './fixtures/guide-mock-ai.js';
@@ -107,11 +107,47 @@ test('계획 카드: 왜 묻는지 · 지우는 계획은 묻지 않고 실행�
   assert.equal(st({ current: { uid: 'p1', ran: true }, done: { p1: 'running' } }), 'running');
   assert.equal(st({ current: { uid: 'p1', ran: true }, done: { p1: 'ran' } }), 'ran');
   assert.equal(st({ current: null, done: { p1: 'ran' } }), 'ran', '다시 연 뒤에도 실행한 계획');
-  assert.equal(st({ current: null, done: { p1: 'running' } }), 'ran', '실행 중에 창을 닫았다 열어도 다시 누르게 하지 않는다');
+  // 실행 중에 창·제작기가 닫혔다 열리면: 처음부터 다시 누르게 하지는 않지만, "✓ 실행했어요"라고도 하지 않는다 (일부만 고쳐졌을 수 있음)
+  assert.equal(st({ current: null, done: { p1: 'running' } }), 'cut');
+  assert.equal(st({ current: { uid: 'p2' }, done: { p1: 'running' } }), 'cut');
+  assert.equal(st({ current: null, done: { p1: 'left' } }), 'left');
+  assert.equal(st({ current: null, done: { p1: 'resumed' } }), 'resumed');
+  assert.doesNotMatch(PLAN_STATE_TEXT.cut, /실행했어요/);
+  for (const k of ['cut', 'left', 'resumed']) assert.ok(PLAN_STATE_TEXT[k]);
   assert.equal(st({ current: null, done: { p1: 'cancelled' } }), 'cancelled');
   assert.equal(st({ current: null }), 'old', '다시 연 뒤 사라진 계획');
   assert.equal(planCardState({ uid: 'p1', latestUid: 'p9', current: { uid: 'p9' } }), 'old', '아래에 새 계획이 있음');
   for (const k of ['running', 'ran', 'cancelled', 'old']) assert.ok(PLAN_STATE_TEXT[k]);
+});
+
+test('도중에 멈춘 계획: 무엇이 됐고 무엇이 남았는지 · 지난 진행 줄을 "끝났어요"라고 하지 않기', () => {
+  const run = { steps: [{ target: 'prep', title: '실험 준비', prompt: 'a' }, { target: 'graph', title: '그래프', prompt: 'b' }, { target: 'report', title: '보고서', prompt: 'c' }], done: { prep: 'ok' } };
+  const info = planCutInfo(run);
+  assert.equal(info.total, 3);
+  assert.deepEqual(info.left.map((s) => s.target), ['graph', 'report']);
+  assert.match(info.text, /3곳 가운데 1곳\("실험 준비"\)만 고쳤어요\. 남은 곳: "그래프", "보고서"\./);
+  assert.match(planCutInfo({ steps: run.steps, done: {} }).text, /아직 한 곳도 고치지 못했어요/);
+  assert.match(planCutInfo({ steps: run.steps, done: { prep: 'ok', graph: 'fail', report: 'ok' } }).text, /못 고친 곳: "그래프"/);
+  assert.equal(planCutInfo(null), null);
+  assert.equal(planCutInfo({ steps: [] }), null);
+
+  // 함께 시작한 세 칸의 진행 줄 뒤에 한 칸의 결과 줄만 온 채 제작기가 꺼졌다 (2026-12-23 수업 현장 검증에서 본 모습)
+  const before = 1000;
+  const list = [
+    { kind: 'run', ts: before, text: '⚡ 계획대로 3가지를 고치는 중…' },
+    { kind: 'run', ts: before, text: '🔧 1/3 "실험 준비" 고치는 중… (한 곳에 1~3분쯤 걸려요)' },
+    { kind: 'run', ts: before, text: '🔧 2/3 "그래프" 고치는 중… (한 곳에 1~3분쯤 걸려요)' },
+    { kind: 'run', ts: before, text: '🔧 3/3 "보고서" 고치는 중… (한 곳에 1~3분쯤 걸려요)' },
+    { kind: 'ok', ts: before, text: '✓ "실험 준비" 칸을 고쳤어요' },
+  ];
+  const cut = ['그래프', '보고서'];
+  assert.equal(isCutRunLine(list, 1, 2000, cut), false, '끝난 칸의 줄은 끝난 줄');
+  assert.equal(isCutRunLine(list, 2, 2000, cut), true);
+  assert.equal(isCutRunLine(list, 3, 2000, cut), true);
+  assert.equal(isCutRunLine(list, 3, 500, cut), false, '이 창에서 생긴 줄은 건드리지 않는다');
+  // 뒤에 결과 줄이 하나도 없이 맨 끝에 남은 진행 줄도 끝난 것이 아니다
+  assert.equal(isCutRunLine([{ kind: 'run', ts: before, text: '✨ 표 고치는 중…' }], 0, 2000), true);
+  assert.equal(isCutRunLine([{ kind: 'run', ts: before, text: '✨ 표 고치는 중…' }, { kind: 'ok', ts: before, text: '✓' }], 0, 2000), false);
 });
 
 test('고친 뒤 점검 한 줄 · 연달아 고친 곳 합치기 · 앱에 탭이 있는지', () => {

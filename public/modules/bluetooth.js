@@ -15,7 +15,7 @@ const RUNTIME = String.raw`(() => {
   const COLORS = ['#e8590c', '#1c7ed6', '#2f9e44', '#ae3ec9', '#f08c00', '#0ca678', '#d6336c', '#5c7cfa', '#868e96', '#74b816'];
   const nav = window.navigator || {};
   const ua = String(nav.userAgent || '');
-  const KEY = '__ideBle:' + (document.title || 'app').trim();
+  const KEY = '__ideBle:' + String(window.__ideAppKey || document.title || 'app').trim();
   const ls = (() => { try { return window.localStorage; } catch { return null; } })();
   const mem = (() => { try { return JSON.parse((ls && ls.getItem(KEY)) || '{}') || {}; } catch { return {}; } })();
   mem.names = mem.names || {}; mem.order = mem.order || []; mem.known = mem.known || [];
@@ -234,7 +234,9 @@ const RUNTIME = String.raw`(() => {
     if (r.removed) return;
     r.retryN = 0; r.quiet = false;
     setStatus(r, 'connected');
-    A.emit('ble:connected', { id: r.id, label: label(r) });
+    // again: 이 장치가 앞서 한 번 연결됐다가 끊긴 뒤 다시 이어진 것이면 true (처음 연결 때도 "다시 연결됐어요"라고 말하는 앱이 있었다)
+    A.emit('ble:connected', { id: r.id, label: label(r), again: Boolean(r.everOn) });
+    r.everOn = true;
   };
   // 저절로 끊겼을 때: 몇 번 다시 연결해 보고, 안 되면 '끊김' 으로 두고 사용자가 누르면 다시 연결
   const lost = (r) => {
@@ -743,5 +745,5 @@ export default {
   runtime: RUNTIME,
   css: CSS,
   provides: { events: ['ble:change', 'ble:connected', 'ble:disconnected', 'ble:data', 'ble:error'], states: ['ble'] },
-  guide: "- 📶 블루투스 장치: navigator.bluetooth·navigator.serial 을 직접 쓰지 말고 app.ble 을 쓰세요. 장치 목록 화면은 app.ble.mount('#칸') 한 줄이면 됩니다(＋ 장치 추가 → 블루투스 BLE·시리얼(HC-06·USB)·연습용 가짜 장치 고르기, 여러 대 동시에(최대 7), 이름 바꾸기, 끌어서 순서 바꾸기, 끊기면 자동 다시 연결, 안 되는 브라우저 안내까지 들어 있음). 장치가 보내는 줄은 app.on('ble:data', d => …) 로 받습니다: d = { id, label(장치 이름), color, line(받은 글 한 줄), values('temp:23.5,hum:40' → { temp: 23.5, hum: 40 }, '1,2,3' → [1, 2, 3], 숫자가 아니면 null), value(첫 숫자), at(ms) }. 장치 목록: app.ble.list() 또는 공유 상태 'ble' (app.on('state:ble', list => …)) — 각 항목 { id, label, status('connected'|'connecting'|'reconnecting'|'lost'|'off'), statusText, color, last, count }. 장치마다 다른 color 를 그래프 선·표 색으로 쓰세요. 그래프용 숫자: app.ble.series(id, 'temp') → [{ t, v }]. 장치로 보내기: app.ble.sendLine(id, 'LED ON') (줄바꿈 붙임) / app.ble.send(id, 글) / app.ble.sendAll(글, { line: true }). 장치 연결은 사용자가 버튼을 누른 순간에만 열 수 있으므로(브라우저 규칙) 앱이 시작할 때 app.ble.add() 를 부르지 말고, 따로 버튼을 만들 때는 그 click 처리 안에서 곧바로 await app.ble.add() 하세요. app.ble.mount 를 쓰는 화면에는 따로 '장치 찾기·연결' 버튼을 또 만들지 마세요(목록 안 ＋ 장치 추가와 겹쳐 사용자가 헷갈립니다). 장치 없이 시험: 연습 장치가 **이 실험이 재는 값**을 보내게 꼭 맞추세요 — 앱 시작 때 app.ble.practice('종류') 한 줄(목록의 🧪 연습용 가짜 장치가 그 값을 보냄). 종류: 'basic'(temp:23.5,light:410 — 기본) · 'cooling'(temp, 뜨거운 물이 식음) · 'distance'(dist cm, 빗면 수레가 빨라지며 멀어짐) · 'voltage'(v 전압·i 전류 mA·nm LED 빛깔, 전압을 올리며 켜지는 순간) · 'light'(dist cm·light, 멀수록 어두움) · 'force'(force N·len cm, 용수철). 맞는 종류가 없으면 app.ble.practice((t) => 'ph:' + (7 - t / 30).toFixed(2)) 처럼 t(초)를 받아 진짜 장치와 같은 모양의 한 줄을 돌려주는 함수를 주세요. 코드에서 바로 띄우기: app.ble.simulate(3) 또는 app.ble.simulate(1, { kind: 'distance' }). 받은 값의 키 이름(temp·dist·v …)은 진짜 장치가 보낼 이름과 같게 쓰고, 다른 값으로 대신 계산하지 마세요. 오류는 try/catch 로 받아 e.message(쉬운 말)를 보여 주세요. e.cancelled(장치를 고르지 않고 창을 닫음 — 장치가 목록에 안 보였을 때도 이렇게 옴)이면 빨간 오류 대신 e.message 의 '해 볼 것' 안내를 가볍게 보여 주세요(아무 말 없이 넘기지 말 것).",
+  guide: "- 📶 블루투스 장치: navigator.bluetooth·navigator.serial 을 직접 쓰지 말고 app.ble 을 쓰세요. 장치 목록 화면은 app.ble.mount('#칸') 한 줄이면 됩니다(＋ 장치 추가 → 블루투스 BLE·시리얼(HC-06·USB)·연습용 가짜 장치 고르기, 여러 대 동시에(최대 7), 이름 바꾸기, 끌어서 순서 바꾸기, 끊기면 자동 다시 연결, 안 되는 브라우저 안내까지 들어 있음). 장치가 보내는 줄은 app.on('ble:data', d => …) 로 받습니다: d = { id, label(장치 이름), color, line(받은 글 한 줄), values('temp:23.5,hum:40' → { temp: 23.5, hum: 40 }, '1,2,3' → [1, 2, 3], 숫자가 아니면 null), value(첫 숫자), at(ms) }. 장치 목록: app.ble.list() 또는 공유 상태 'ble' (app.on('state:ble', list => …)) — 각 항목 { id, label, status('connected'|'connecting'|'reconnecting'|'lost'|'off'), statusText, color, last, count }. 장치마다 다른 color 를 그래프 선·표 색으로 쓰세요. 연결·끊김을 알릴 때: app.on('ble:connected', e => …) 의 e = { id, label, again } — again 이 true 일 때만 '다시 연결됐어요'(처음 연결은 '연결됐어요'), app.on('ble:disconnected', e => …) 의 e.willRetry 가 true 면 '저절로 다시 연결해 보는 중'. 그래프용 숫자: app.ble.series(id, 'temp') → [{ t, v }]. 장치로 보내기: app.ble.sendLine(id, 'LED ON') (줄바꿈 붙임) / app.ble.send(id, 글) / app.ble.sendAll(글, { line: true }). 장치 연결은 사용자가 버튼을 누른 순간에만 열 수 있으므로(브라우저 규칙) 앱이 시작할 때 app.ble.add() 를 부르지 말고, 따로 버튼을 만들 때는 그 click 처리 안에서 곧바로 await app.ble.add() 하세요. app.ble.mount 를 쓰는 화면에는 따로 '장치 찾기·연결' 버튼을 또 만들지 마세요(목록 안 ＋ 장치 추가와 겹쳐 사용자가 헷갈립니다). 장치 없이 시험: 연습 장치가 **이 실험이 재는 값**을 보내게 꼭 맞추세요 — 앱 시작 때 app.ble.practice('종류') 한 줄(목록의 🧪 연습용 가짜 장치가 그 값을 보냄). 종류: 'basic'(temp:23.5,light:410 — 기본) · 'cooling'(temp, 뜨거운 물이 식음) · 'distance'(dist cm, 빗면 수레가 빨라지며 멀어짐) · 'voltage'(v 전압·i 전류 mA·nm LED 빛깔, 전압을 올리며 켜지는 순간) · 'light'(dist cm·light, 멀수록 어두움) · 'force'(force N·len cm, 용수철). 맞는 종류가 없으면 app.ble.practice((t) => 'ph:' + (7 - t / 30).toFixed(2)) 처럼 t(초)를 받아 진짜 장치와 같은 모양의 한 줄을 돌려주는 함수를 주세요. 코드에서 바로 띄우기: app.ble.simulate(3) 또는 app.ble.simulate(1, { kind: 'distance' }). 받은 값의 키 이름(temp·dist·v …)은 진짜 장치가 보낼 이름과 같게 쓰고, 다른 값으로 대신 계산하지 마세요. 오류는 try/catch 로 받아 e.message(쉬운 말)를 보여 주세요. e.cancelled(장치를 고르지 않고 창을 닫음 — 장치가 목록에 안 보였을 때도 이렇게 옴)이면 빨간 오류 대신 e.message 의 '해 볼 것' 안내를 가볍게 보여 주세요(아무 말 없이 넘기지 말 것).",
 };

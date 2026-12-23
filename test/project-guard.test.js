@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
-import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, STOP_HEADER, STOP_ID_RE, newStopId, projectMismatch, encodeProjectName, decodeProjectName, createProjectGuard, installProjectGuard } from '../public/project-guard.js';
+import { PROJECT_HEADER, PROJECT_SWITCHED, PROJECT_CHANGED, STOP_HEADER, STOP_ID_RE, newStopId, projectMismatch, encodeProjectName, decodeProjectName, createProjectGuard, installProjectGuard, guardNames } from '../public/project-guard.js';
 import { Project } from '../lib/project.js';
 import { freePortPair } from './fixtures/free-port.js';
 
@@ -193,6 +193,12 @@ test('newStopId: 이름표는 서버가 받는 모양이고 매번 다르다 (ht
   assert.equal(STOP_ID_RE.test('short'), false);
 });
 
+test('guardNames: 팝업에는 앱 제목을 보여 주고, 제목이 없으면 폴더 이름을, 두 제목이 같으면 폴더 이름을 붙여 가른다', () => {
+  assert.deepEqual(guardNames({ mine: 'my-app', current: 'cooling', mineTitle: '진자의 주기 실험', currentTitle: '식는 물 온도 실험' }), { mine: '진자의 주기 실험', current: '식는 물 온도 실험' });
+  assert.deepEqual(guardNames({ mine: 'my-app', current: 'cooling' }), { mine: 'my-app', current: 'cooling' });
+  assert.deepEqual(guardNames({ mine: 'my-app', current: 'my-app-2', mineTitle: '진자', currentTitle: '진자' }), { mine: '진자 (my-app)', current: '진자 (my-app-2)' });
+});
+
 test('installProjectGuard: 브라우저 창이 없는 곳(node)에서는 아무것도 하지 않는다', () => {
   assert.equal(installProjectGuard(), null);
 });
@@ -252,7 +258,7 @@ test('서버: 다른 프로젝트를 보는 창의 저장은 들어가지 않고
     // 둘째 창: "beta" 를 만들어 연다 → 서버가 아는 프로젝트는 beta
     assert.equal((await tabB.fetch('/api/projects', post({ name: 'beta' }))).status, 200);
     assert.equal(tabB.project, 'beta');
-    const layoutB = { ...(await (await tabB.fetch('/api/layout')).json()), regions: [region('bb')] };
+    const layoutB = { ...(await (await tabB.fetch('/api/layout')).json()), name: '진자의 주기 실험', regions: [region('bb')] };
     assert.equal((await tabB.fetch('/api/layout', put(layoutB))).status, 200);
 
     // 첫 창이 (아직 "과학 실험" 을 보면서) 저장한다 → 예전에는 beta 의 배치가 바뀌고 bb 칸이 휴지통으로 갔다
@@ -265,7 +271,11 @@ test('서버: 다른 프로젝트를 보는 창의 저장은 들어가지 않고
     const pending = tabA.fetch('/api/layout', put(layoutA)); // 팝업에서 "보러 가기" → 새로 고침
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(reloads, 1);
-    assert.deepEqual(answers[0], { mine: '과학 실험', current: 'beta' });
+    // 팝업은 폴더 이름("beta")이 아니라 선생님이 지은 앱 제목을 보여 준다
+    assert.deepEqual(answers[0], { mine: '과학 실험', current: 'beta', mineTitle: '과학 실험', currentTitle: '진자의 주기 실험' });
+    assert.equal(refused.currentTitle, '진자의 주기 실험');
+    assert.match(refused.error, /"진자의 주기 실험" 프로젝트가 열려 있어서/);
+    assert.deepEqual(guardNames(answers[0]), { mine: '과학 실험', current: '진자의 주기 실험' });
     assert.deepEqual((await onDisk('beta')).regions.map((r) => r.id), ['bb'], 'beta 의 배치는 그대로');
     assert.equal(await fs.readdir(path.join(tmp, 'projects', 'beta', '.trash')).catch(() => null), null, 'beta 의 칸이 휴지통으로 가지 않았다');
     void pending;

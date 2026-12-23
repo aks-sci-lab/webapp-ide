@@ -434,7 +434,7 @@ function doGet(e) {
 export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
   const A = window.__ideApp;
   const CFG = ${JSON.stringify({ readUrl: cfg.sheetsUrl || '', writeUrl: cfg.sheetsScript || '' }).replace(/</g, '\\u003c')};
-  const KEY = '__ideSheets:' + (document.title || 'app').trim();
+  const KEY = '__ideSheets:' + String(window.__ideAppKey || document.title || 'app').trim();
   const ls = (() => { try { return window.localStorage; } catch { return null; } })();
   const load = () => { try { return JSON.parse((ls && ls.getItem(KEY)) || '{}'); } catch { return {}; } };
   const saveCfg = (v) => { try { ls && ls.setItem(KEY, JSON.stringify(v)); } catch {} };
@@ -544,16 +544,23 @@ export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
         const c = conf();
         const d = document.createElement('dialog');
         d.className = 'ide-sheets-dlg';
+        // 여기서 넣은 주소는 이 기기에만 저장된다 — 학생 기기까지 가게 하려면 제작기에서 넣어 다시 나눠 줘야 한다는 것을 알린다
         d.innerHTML = '<form method="dialog"><h3>🟩 구글 시트 연결</h3>' +
+          '<p class="ide-sheets-note">여기에 넣은 주소는 <b>이 기기에만</b> 저장돼요. 학생 기기에서도 되게 하려면 웹앱제작기의 💾 저장·내보내기 창에서 주소를 넣고 앱을 다시 나눠 주세요.</p>' +
           '<label>불러올 시트 주소 (공유: 링크가 있는 모든 사용자)<input name="readUrl" placeholder="https://docs.google.com/spreadsheets/d/…"></label>' +
           '<label>저장할 Apps Script 웹 앱 주소 (선택)<input name="writeUrl" placeholder="https://script.google.com/macros/s/…/exec"></label>' +
-          '<details><summary>Apps Script 코드 보기</summary><textarea readonly rows="8"></textarea><button type="button" data-copy>코드 복사</button></details>' +
+          '<details><summary>저장할 주소는 어떻게 만드나요?</summary><ol class="ide-sheets-steps">' +
+          '<li>구글 시트를 새로 만들어요 (수업용으로 따로 하나).</li>' +
+          '<li>시트 메뉴 <b>확장 프로그램 → Apps Script</b> 를 열고, 들어 있던 글을 지운 뒤 아래 코드를 붙여 넣고 저장해요.</li>' +
+          '<li>오른쪽 위 <b>배포 → 새 배포</b> → 유형 <b>웹 앱</b> · 실행 <b>나</b> · 액세스 권한 <b>모든 사용자</b> → 배포.</li>' +
+          '<li>나온 <b>웹 앱 URL</b>(…/exec)을 복사해 위 칸에 붙여 넣어요.</li></ol>' +
+          '<textarea readonly rows="6"></textarea><button type="button" data-copy>코드 복사</button> <span data-copied></span></details>' +
           '<menu><button value="cancel">취소</button><button value="ok">저장</button></menu></form>';
         document.body.appendChild(d);
         d.querySelector('[name=readUrl]').value = c.readUrl || '';
         d.querySelector('[name=writeUrl]').value = c.writeUrl || '';
         d.querySelector('textarea').value = S.scriptCode();
-        d.querySelector('[data-copy]').onclick = () => { try { navigator.clipboard.writeText(S.scriptCode()); } catch {} };
+        d.querySelector('[data-copy]').onclick = () => { try { navigator.clipboard.writeText(S.scriptCode()); d.querySelector('[data-copied]').textContent = '복사했어요'; } catch {} };
         d.addEventListener('close', () => {
           if (d.returnValue === 'ok') S.config({ readUrl: d.querySelector('[name=readUrl]').value.trim(), writeUrl: d.querySelector('[name=writeUrl]').value.trim() });
           d.remove();
@@ -587,7 +594,10 @@ export const SHEETS_RUNTIME = (cfg) => String.raw`(() => {
 export const SHEETS_CSS = `.ide-sheets-dlg { max-width: 520px; width: calc(100% - 32px); border: 1px solid #ccd; border-radius: 10px; padding: 16px; }
 .ide-sheets-dlg label { display: block; margin: 10px 0; font-size: 14px; }
 .ide-sheets-dlg input, .ide-sheets-dlg textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 6px; font: 13px ui-monospace, monospace; }
-.ide-sheets-dlg menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 12px 0 0; }`;
+.ide-sheets-dlg menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 12px 0 0; }
+.ide-sheets-dlg { max-height: calc(100dvh - 32px); overflow: auto; }
+.ide-sheets-note { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: #fff6e0; font-size: 13px; line-height: 1.5; color: #222; }
+.ide-sheets-steps { margin: 8px 0; padding-left: 20px; font-size: 13px; line-height: 1.6; }`;
 
 // ── 🔳 QR 코드: app.qr (바이트 모드, 버전 1~40, 오류 정정 L/M/Q/H) ──
 export const QR_RUNTIME = String.raw`(() => {

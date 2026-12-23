@@ -4,7 +4,7 @@
 //  - 계획 카드가 실행됐는지·취소됐는지 기억
 //  - 만들다가 멈춘 앱: 미리보기 자리의 안내 카드 → "나중에" 를 누르면 얇은 띠로
 import { $, esc } from './ui-core.js';
-import { checkLine, interruptedBuild, mergeFocus } from './chatflow.js';
+import { checkLine, interruptedBuild, mergeFocus, planCutInfo } from './chatflow.js';
 
 let hooks = {};
 const projectKey = () => $('#projectSel')?.value || 'my-app';
@@ -49,6 +49,40 @@ export function markPlan(uid, st) {
   const keys = Object.keys(all);
   for (const k of keys.slice(0, Math.max(0, keys.length - 40))) delete all[k];
   write(doneKey(), all);
+}
+
+// ───────────── 계획을 어디까지 실행했는지 기억 (도중에 창·제작기가 닫혔을 때 "남은 곳 이어서 고치기") ─────────────
+// 계획은 화면이 한 칸씩 시키므로, 창을 닫으면 남은 칸은 시작되지 않는다. 단계마다 이 기기에 적어 두었다가 다시 열면 알려 준다.
+const runKey = () => `ide-plan-run:${projectKey()}`;
+export function planRunStart(uid, { request = '', steps = [] } = {}) {
+  if (!uid) return;
+  const all = read(runKey(), {});
+  all[uid] = { request: String(request || '').slice(0, 4000), at: Date.now(), done: {}, steps: steps.slice(0, 30).map((s) => ({ target: String(s.target || ''), title: String(s.title || ''), prompt: String(s.prompt || '').slice(0, 6000) })) };
+  const keys = Object.keys(all);
+  for (const k of keys.slice(0, Math.max(0, keys.length - 3))) delete all[k]; // 최근 3개만 (지시 글이 길다)
+  write(runKey(), all);
+}
+export function planRunStep(uid, target, ok) {
+  const all = read(runKey(), {});
+  if (!uid || !all[uid]) return;
+  all[uid].done[String(target)] = ok ? 'ok' : 'fail';
+  write(runKey(), all);
+}
+export const planRun = (uid) => read(runKey(), {})[uid] || null;
+// 도중에 멈춘 계획에서 남은 칸 이름들 (다시 열었을 때 그 칸의 "고치는 중" 줄을 "끝났어요"라고 하지 않으려고)
+export function cutPlanTitles() {
+  const done = planDone();
+  return Object.entries(read(runKey(), {})).filter(([uid]) => done[uid] === 'running')
+    .flatMap(([, run]) => (planCutInfo(run)?.left || []).map((s) => s.title || s.target));
+}
+// 도중에 멈춘 계획 카드 아래에 붙는 글과 단추 (대화칸의 계획 카드 안에 — 새 창을 띄우지 않는다)
+export function planCutHtml(uid) {
+  const info = planCutInfo(planRun(uid));
+  if (!info) return '<div class="pl-plan-cut"><span>고치기 전으로 돌아가려면 ↩ 되돌리기를, 남은 것은 아래 입력창에 다시 적어 주세요.</span></div>';
+  return `<div class="pl-plan-cut"><span>${esc(info.text)}${info.left.length ? ' 하던 칸은 창이 닫힌 뒤에 마저 끝났을 수도 있어요.' : ''}</span>
+    <div class="pl-plan-cut-btns">${info.left.length ? `<button type="button" class="cf-btn primary" data-cf-plan="resume" data-uid="${esc(uid)}">▶ 남은 ${info.left.length}곳 이어서 고치기</button>` : ''}
+    <button type="button" class="cf-btn" data-cf-plan="leave" data-uid="${esc(uid)}">그대로 두기</button></div>
+    <small>고치기 전으로 돌아가려면 ↩ 되돌리기에서 "계획 실행 전"을 고르면 돼요.</small></div>`;
 }
 
 // ───────────── 고친 뒤 점검 (조용히, 한 번만) ─────────────
@@ -164,4 +198,17 @@ export function initChatflow(h = {}) {
     document.head.appendChild(link);
   }
   renderAutoRunChip();
+  // 도중에 멈춘 계획 카드의 단추 (대화칸 어디에 그려지든 한 곳에서 받는다)
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest?.('[data-cf-plan]');
+    if (!b) return;
+    const uid = b.dataset.uid;
+    if (b.dataset.cfPlan === 'leave') { markPlan(uid, 'left'); hooks.redraw?.(); return; }
+    const run = planRun(uid);
+    const left = planCutInfo(run)?.left || [];
+    if (!left.length) { markPlan(uid, 'left'); hooks.redraw?.(); return; }
+    // 이어서 고치기가 시작됐을 때만 표시를 바꾼다 (다른 고치기가 도는 중이면 그대로 두어 다시 누를 수 있게)
+    if (hooks.resumePlan?.({ uid, request: run.request, steps: left }) !== false) markPlan(uid, 'resumed');
+    hooks.redraw?.();
+  });
 }
