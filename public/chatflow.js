@@ -135,6 +135,40 @@ export const PLAN_STATE_TEXT = {
   old: '지난 계획이에요. 다시 하려면 아래 입력창에 새로 적어 주세요.',
 };
 
+// ───────────── 지난 선택 단추 ─────────────
+// 배치 제안 카드("✨ 이 배치로 앱 만들기"·"🔄 배치 다시 잡기")는 그 뒤에 만들기를 시작했거나 새 배치가 나오면 누르지 못한다.
+// 예전에는 다 만든 뒤에도, 새로 고친 뒤에도 그대로 눌려 앱을 통째로 다시 만들거나 만든 앱의 배치를 새로 잡았다 (2026-12-22 진짜 AI 검증).
+// 대화 기록만 보고 정하므로 새로 고쳐도 같은 답이 나온다.
+export const BUILD_START_MARK = '🚀 이 배치로 앱을 만드는 중';
+const LAYOUT_ACTIONS = ['build-app', 'relayout'];
+export const isLayoutOption = (o) => LAYOUT_ACTIONS.includes(o?.action);
+// 돌려주는 것: '' (배치 카드가 아니거나 아직 누를 수 있음) | 'built' (이 배치로 만들기를 시작함) | 'old' (아래에 새 배치가 있음)
+export function layoutCardState(activities, idx) {
+  const list = Array.isArray(activities) ? activities : [];
+  if (!(list[idx]?.options || []).some(isLayoutOption)) return '';
+  let state = '';
+  for (let i = idx + 1; i < list.length; i++) {
+    if ((list[i]?.options || []).some((o) => o?.action === 'build-app')) return 'old';
+    if (String(list[i]?.text || '').startsWith(BUILD_START_MARK)) state = 'built';
+  }
+  return state;
+}
+export const LAYOUT_CARD_TEXT = {
+  built: '✓ 이 배치로 앱 만들기를 시작했어요. 고치고 싶은 것은 아래 입력창에 적어 주세요.',
+  old: '지난 배치예요. 가장 아래의 새 배치에서 골라 주세요.',
+};
+// 그 밖의 선택지: 그 뒤에 대화가 이어졌으면(사람이 새로 말했거나 AI 가 새로 답함) 지난 선택지 — 흐리게 보이고, 누르면 한 번 묻는다.
+// 보기만 하거나 창을 여는 것(점검 창·내보내기·휴대폰 배치 보기·그대로 두기)은 언제 눌러도 되므로 뺀다.
+const HARMLESS_ACTIONS = ['verify', 'export', 'show-phone', 'noop', 'focus-input'];
+// 계획 카드(실행·취소·지난 계획은 planCardState 가 따로 정함)와 배치 카드(위)도 뺀다.
+export function oldOption(activities, idx, option) {
+  if (!option || HARMLESS_ACTIONS.includes(option.action) || isLayoutOption(option)) return false;
+  const list = Array.isArray(activities) ? activities : [];
+  if (planUidOf(list[idx]?.options) || (list[idx]?.options || []).some((o) => o?.action === 'run-plan')) return false;
+  for (let i = idx + 1; i < list.length; i++) if (list[i]?.kind === 'user' || list[i]?.kind === 'ai') return true;
+  return false;
+}
+
 // ───────────── 고친 뒤 점검 한 줄 ─────────────
 // counts: countVerifyIssues(report) 가 준 것 · where: 점검한 곳 이름들 · quick: 눌러 보지 않고 빠르게만 봤는지
 // notPressed: 눌러 보려 했지만 실제 브라우저 검사를 못 했는지 (브라우저 없는 컴퓨터·웹 버전) — "문제없어요"만 보이면 눌러 본 줄 안다

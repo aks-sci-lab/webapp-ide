@@ -38,3 +38,7 @@
 #plStateBadge.waiting { animation: cf-wait-pulse 1.6s ease-in-out infinite; }
 @keyframes cf-wait-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent); } }
 @media (prefers-reduced-motion: reduce) { #plStateBadge.waiting { animation: none; } }
+/* 지난 선택지: 흐리게 (누르면 한 번 묻고 실행) */
+.pl-opt-btn.old { opacity: .6; border-style: dashed; background: var(--panel); }
+.pl-opt-btn.old:hover { opacity: 1; transform: none; }
+.pl-plan-state.old { font-weight: 600; }

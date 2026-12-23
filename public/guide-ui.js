@@ -1367,6 +1367,19 @@ function finishPopOnly() {
   sheet.classList.remove('pop-only');
   if (!sheet.classList.contains('on')) sheet.hidden = true;
 }
+// 고르기 팝업만 띄우기 (길잡이 창은 열지 않음). 고른 차례(0부터)를 돌려주고, 취소하면 -1.
+// 대화칸이 "어느 쪽으로 보낼까요?"를 물을 때 쓴다 — 새 창을 만들지 않고 이 팝업 한 벌을 함께 쓴다.
+export async function popChoice({ title, sub = '', options = [] }) {
+  ensureSheet();
+  sheet.hidden = false;
+  sheet.classList.add('pop-only');
+  try {
+    const r = await pop({ title, sub, options });
+    return r && r.index !== undefined ? r.index : -1;
+  } finally {
+    finishPopOnly();
+  }
+}
 
 export function initGuide(h = {}) {
   hooks = h;
