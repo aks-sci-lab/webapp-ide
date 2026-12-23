@@ -1,11 +1,11 @@
 // 직관적 레이아웃 편집 엔진: 자리 바꾸기(Swap) · 경계선 드래그(Splitter) · 원클릭 프리셋
 
 export const LAYOUT_PRESETS = [
-  { id: 'top-main', label: '상단+본문', title: '상단 헤더 + 아래 메인' },
-  { id: 'sidebar-main', label: '사이드+본문', title: '상단 헤더 + 좌측 사이드바 + 메인' },
-  { id: 'three-col', label: '3단 분할', title: '상단 헤더 + 좌/중/우 3단' },
-  { id: 'top-main-bottom', label: '상·중·하', title: '상단 + 메인 + 하단 패널' },
-  { id: 'grid-2x2', label: '2×2 격자', title: '균등 카드 격자 배치' },
+  { id: 'top-main', label: '머리글 + 내용', title: '맨 위에 머리글 한 줄, 그 아래 내용' },
+  { id: 'sidebar-main', label: '왼쪽 메뉴 + 내용', title: '맨 위 머리글 + 왼쪽 메뉴 + 오른쪽 내용' },
+  { id: 'three-col', label: '세 칸 나란히', title: '맨 위 머리글 + 왼쪽·가운데·오른쪽 세 칸' },
+  { id: 'top-main-bottom', label: '위·가운데·아래', title: '위 머리글 + 가운데 내용 + 아래 한 줄' },
+  { id: 'grid-2x2', label: '바둑판', title: '같은 크기 카드를 바둑판처럼' },
 ];
 
 // 현재 화면의 기존 영역들을 하나도 잃지 않고 선택한 프리셋 골격으로 재배치

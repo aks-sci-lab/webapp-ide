@@ -55,10 +55,11 @@ export function detectStyleKit(headHtml) {
   return m ? m[1] : 'builtin';
 }
 
+// 이름은 🎨 디자인 창의 '분위기'와 같은 말투로 (예전: 인디고 모던·에메랄드 클린·웜 선셋·미니멀 슬레이트 — 무슨 색인지 알기 어려웠음)
 export const THEME_PRESETS = [
   {
     id: 'indigo',
-    name: '인디고 모던',
+    name: '차분한 보라',
     swatches: ['#5b5bd6', '#f6f7fb', '#171923'],
     light: {
       '--bg': '#f6f7fb',
@@ -81,7 +82,7 @@ export const THEME_PRESETS = [
   },
   {
     id: 'emerald',
-    name: '에메랄드 클린',
+    name: '산뜻한 청록',
     swatches: ['#0d9488', '#f4faf8', '#132a27'],
     light: {
       '--bg': '#f4faf8',
@@ -104,7 +105,7 @@ export const THEME_PRESETS = [
   },
   {
     id: 'sunset',
-    name: '웜 선셋',
+    name: '따뜻한 주황',
     swatches: ['#ea580c', '#fdf8f4', '#291c14'],
     light: {
       '--bg': '#fdf8f4',
@@ -127,7 +128,7 @@ export const THEME_PRESETS = [
   },
   {
     id: 'slate',
-    name: '미니멀 슬레이트',
+    name: '또렷한 파랑',
     swatches: ['#2563eb', '#f8fafc', '#0f172a'],
     light: {
       '--bg': '#f8fafc',

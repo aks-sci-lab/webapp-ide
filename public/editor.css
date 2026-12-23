@@ -203,6 +203,8 @@ kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-si
 .region.selected { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 35%, transparent); z-index: 2; }
 .region .r-title { font-weight: 700; color: var(--c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .region .r-id { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); }
+body:not(.pro-mode) .region .r-id { font-family: inherit; }
+body:not(.pro-mode) .region .r-id .r-code { display: none; } /* 칸 ID(#measure-table)는 전문가 모드에서만 */
 .region .r-prompt { font-size: 11px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .region .r-size { position: absolute; left: 8px; bottom: 4px; font-size: 10px; color: var(--muted); }
 .region .handle {
@@ -358,6 +360,8 @@ dialog.wide { width: min(860px, 96vw); }
 /* ── 대화상자 / 토스트 ── */
 dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--panel); color: var(--text); width: min(640px, 92vw); }
 dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+/* [닫기]만 있는 창: [취소]는 같은 일이라 숨김 (public/ui-core.js dialog) */
+#dlg.only-close .dlg-actions button[value="cancel"] { display: none; }
 /* 다른 창 위에 하나 더 뜨는 작은 확인·입력 창 (public/ui-core.js 의 subDialog) — 취소하면 아래 창이 그대로 남음 */
 dialog.dlg-sub { width: min(460px, 92vw); box-shadow: 0 20px 60px rgba(0, 0, 0, .3); }
 .dlg-body { padding: 18px; display: grid; gap: 12px; }
@@ -697,6 +701,12 @@ textarea.drop-active { outline: 2px dashed var(--accent); outline-offset: -2px; 
   border: 0; background: transparent; cursor: pointer;
   padding: 1px 5px; font-size: 11.5px; border-radius: 4px; line-height: 1.4;
 }
+.r-toolbar .r-lbl { display: none; }
+/* 쉬운 모드: 그림 옆에 이름도 (줄이 넘치면 두 줄로). 칸이 화면 왼쪽에 있으면 왼쪽 끝에서 시작 */
+body:not(.pro-mode) .r-toolbar { flex-wrap: wrap; justify-content: flex-end; max-width: min(420px, 86vw); width: max-content; }
+body:not(.pro-mode) .r-toolbar.from-left { right: auto; left: 4px; justify-content: flex-start; }
+body:not(.pro-mode) .r-toolbar button { padding: 3px 7px; font-size: 12px; white-space: nowrap; }
+body:not(.pro-mode) .r-toolbar .r-lbl { display: inline; }
 .r-toolbar button:hover { background: var(--accent-soft); color: var(--accent); }
 .r-toolbar button.del:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .gutter { position: absolute; z-index: 5; background: transparent; transition: background .12s; }
@@ -723,6 +733,10 @@ body:not(.pro-mode) .pro-only,
 body:not(.pro-mode) .inspector,
 body:not(.pro-mode) .canvas-ai-bar,
 body:not(.pro-mode) #btnCollapseLayout { display: none !important; }
+body.pro-mode .easy-only { display: none !important; } /* 쉬운 모드에서만 보이는 안내 */
+/* 📐 배치 화면의 위 줄: 쉬운 모드에서는 칸 수·간격 숫자를 접어 한 줄로 (⚙ 세밀하게를 누르면 펼침 — #stageBar.fine) */
+body:not(.pro-mode) #stageBar:not(.fine) :is(#btnDenseGrid, #gridCtrl) { display: none; }
+#btnFineGrid[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 body:not(.pro-mode) .workspace[data-mode="design"] { grid-template-columns: 200px minmax(0, 1fr); }
 body:not(.pro-mode) .workspace[data-mode="design"] .preview-wrap { display: none !important; }
 body:not(.pro-mode) .workspace[data-mode="preview"] { grid-template-columns: minmax(0, 1fr); }
@@ -730,14 +744,26 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 .preview-main {
   flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(260px, 26vw, 340px);
 }
+/* 옆에 붙는 창(🧭 길잡이의 확인 목록·만드는 중, 🎨 디자인)이 열려 있는 동안, 노트북 너비에서는 앱 옆에 그 창만 둔다.
+   대화 칸까지 세 칸이 되면 1366px 에서 앱이 600px 로 좁아졌다 (초보 선생님 흐름 검증 2026-12-22).
+   창을 끌어 다른 곳으로 옮겼으면(fw-moved) 대화 칸을 그대로 두고, 그 사이 아래 입력창으로 대화를 보내거나
+   대화에서 시작한 고치기가 돌고 있으면 대화 칸을 다시 보여 준다 (body.dock-chat — editor.js syncDockChat) */
+@media (min-width: 900px) and (max-width: 1599px) {
+  body.gd-docked:not(.dock-chat):not(:has(.gd-root.dock .gd-sheet.fw-moved)) .preview-main,
+  body.ds-docked:not(.dock-chat):not(:has(.ds-sheet.fw-moved)) .preview-main { grid-template-columns: minmax(0, 1fr); }
+  body.gd-docked:not(.dock-chat):not(:has(.gd-root.dock .gd-sheet.fw-moved)) .preview-main > .preview-live-panel,
+  body.ds-docked:not(.dock-chat):not(:has(.ds-sheet.fw-moved)) .preview-main > .preview-live-panel { display: none; }
+}
 .preview-iframe-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .preview-iframe-col iframe { flex: 1; width: 100%; border: 0; background: #fff; }
 .preview-live-panel {
   border-left: 1px solid var(--line); background: var(--panel);
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
 }
+#btnChatStop { white-space: nowrap; }
+#btnChatStop[hidden] { display: none; }
 .pl-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
   padding: 7px 10px; border-bottom: 1px solid var(--line); font-size: 12.5px; flex: none;
 }
 .pl-target {
@@ -985,6 +1011,10 @@ body:not(.pro-mode) .workspace[data-mode="preview"] .sidebar { display: none; }
 .skill-icon { font-size: 22px; line-height: 1; }
 .skill-text { flex: 1; line-height: 1.5; }
 .skill-text .btn { margin-top: 6px; }
+/* 긴 설명은 [자세히] 안에 (쉬운 한 줄만 먼저 보임) */
+.skill-more { margin-top: 2px; font-size: 12px; }
+.skill-more > summary { cursor: pointer; color: var(--accent); display: inline-block; }
+.skill-more > span { display: block; margin-top: 4px; }
 .dlg-body .skill-opt { display: inline-flex; gap: 6px; align-items: center; margin-top: 4px; font-size: 12px; }
 .dlg-body .skill-opt.skill-opt-col { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin-top: 8px; }
 .dlg-body .skill-opt-col input[type="url"] { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; padding: 4px 6px; }

@@ -497,6 +497,9 @@ test('브라우저: 계획 카드는 실행한 뒤 "✓ 실행했어요"로 바�
     assert.ok(frame.x + frame.width <= sheet.x + 1, `미리보기(${Math.round(frame.x + frame.width)})가 확인 목록(${Math.round(sheet.x)}) 왼쪽에서 끝난다`);
     assert.ok(frame.width > 400, '미리보기가 쓸 만한 너비');
     assert.ok(!(await page.locator('#previewScreenBar').isVisible()), '앱에 탭이 있어 제작기의 화면 줄은 숨김');
+    // 옆에 붙은 창이 열려 있는 동안에는 대화 칸을 접어 앱과 창 두 칸만 보여 준다 (1366px 에서 앱·대화·확인 목록 세 칸으로 쪼개지던 것 — 초보 선생님 흐름 검증 3차)
+    assert.ok(!(await page.locator('#previewLivePanel').isVisible()), '확인 목록이 옆에 붙어 있는 동안 대화 칸은 접힌다');
+    assert.ok(frame.width > 800, `앱 미리보기가 넓게 보인다 (${Math.round(frame.width)})`);
     // 손잡이를 끌면 닫히거나 접히지 않고 창이 따라 옮겨진다 (주인 말 2026-12-16 "가운데 띄우고 움직일 수 있게").
     // 옮겨 두면 편집 화면이 다시 넓어지고, 제목을 두 번 누르면 오른쪽 제자리로 돌아온다
     const grab = await page.locator('.gd-grab').boundingBox();
@@ -507,15 +510,22 @@ test('브라우저: 계획 카드는 실행한 뒤 "✓ 실행했어요"로 바�
     await page.mouse.move(gx - 300, gy + 80, { steps: 6 });
     await page.mouse.up();
     const moved = await page.locator('.gd-sheet').boundingBox();
-    assert.ok(Math.abs(moved.x - (sheet.x - 300)) <= 2 && Math.abs(moved.y - (sheet.y + 80)) <= 2, `창이 손을 따라 옮겨진다 (${Math.round(moved.x)},${Math.round(moved.y)})`);
+    // 아래로는 창이 화면 안에 남을 만큼만 내려간다 (화면보다 작은 창은 통째로 화면 안에서만 움직임 — 아래 단추가 화면 밖으로 사라지지 않게, public/float-win.js)
+    const downTo = Math.min(sheet.y + 80, page.viewportSize().height - sheet.height);
+    assert.ok(Math.abs(moved.x - (sheet.x - 300)) <= 2 && Math.abs(moved.y - downTo) <= 2, `창이 손을 따라 옮겨진다 (${Math.round(moved.x)},${Math.round(moved.y)})`);
     assert.ok(await page.locator('.gd-root.dock.on:not(.mini)').count(), '끌어도 닫히거나 접히지 않는다');
     await page.waitForTimeout(300);
+    // 옮겨 두면 창 자리를 비워 두지 않는다: 작업 화면이 다시 끝까지 넓어지고, 접어 둔 대화 칸이 돌아온다
     const wide = await page.locator('#preview').boundingBox();
-    assert.ok(wide.width > frame.width + 200, `옮겨 두면 미리보기가 다시 넓어진다 (${Math.round(frame.width)} → ${Math.round(wide.width)})`);
+    const ws = await page.locator('#workspace').boundingBox();
+    assert.ok(wide.width > frame.width, `옮겨 두면 미리보기가 다시 넓어진다 (${Math.round(frame.width)} → ${Math.round(wide.width)})`);
+    assert.ok(ws.x + ws.width >= page.viewportSize().width - 2, `옮겨 두면 작업 화면이 화면 끝까지 (${Math.round(ws.x + ws.width)})`);
+    assert.ok(await page.locator('#previewLivePanel').isVisible(), '옮겨 두면 대화 칸이 돌아온다');
     await page.dblclick('.gd-head .gd-title');
     await page.waitForTimeout(300);
     const back = await page.locator('.gd-sheet').boundingBox();
     assert.ok(Math.abs(back.x - sheet.x) <= 2 && Math.abs(back.y - sheet.y) <= 2, '제목을 두 번 누르면 제자리');
+    assert.ok(!(await page.locator('#previewLivePanel').isVisible()), '제자리로 돌아오면 다시 앱과 창 두 칸');
     // 접기는 머리의 단추로 → 다시 펼침
     await page.click('[data-gd="mini"]');
     await page.waitForSelector('.gd-root.dock.mini');
@@ -529,6 +539,9 @@ test('브라우저: 계획 카드는 실행한 뒤 "✓ 실행했어요"로 바�
     assert.ok(small.height < 90, '접으면 작은 띠');
     const send = await page.locator('#btnPreviewPromptRun').boundingBox();
     assert.ok(small.y + small.height <= send.y, '접은 띠가 보내기 버튼을 가리지 않는다');
+    // 접은 띠는 대화 칸 너비 안에 놓인다 (앱 미리보기의 💾 단추를 가리지 않게)
+    const chatCol = await page.locator('#previewLivePanel').boundingBox();
+    assert.ok(chatCol && small.x >= chatCol.x - 1, `접은 띠가 대화 칸 안에 (${Math.round(small.x)} ≥ ${Math.round(chatCol?.x)})`);
     await page.click('.gd-icon-btn[data-gd="close"]');
     await page.waitForTimeout(400);
     assert.ok(await page.locator('#previewScreenBar').isVisible(), '닫으면 화면 줄이 돌아온다');

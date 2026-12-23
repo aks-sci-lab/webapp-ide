@@ -85,7 +85,8 @@ function openSheet() {
   requestAnimationFrame(() => { if (seq === sheetSeq) sheet.classList.add('on'); });
   render();
   hooks.onSheet?.();
-  paintResume(document.querySelector('.gd-start[data-variant="blank"]')); // 창이 열리면 시작 카드의 "이어서 하기" 줄은 숨긴다
+  // 창이 열리면 뒤의 시작 카드는 고르는 단추를 치운다 (멈춘 창 옆에 "어떤 앱을 만들까요?" 카드가 그대로 남아 어디를 눌러야 할지 헷갈렸다)
+  updateStartCard();
 }
 
 export function closeSheet() {
@@ -95,7 +96,7 @@ export function closeSheet() {
   closePop();
   // 시작 카드는 시트가 정말 숨은 뒤에 다시 그린다 (바로 부르면 아직 시트가 보이는 줄 알고 카드를 숨겨, ✕ 뒤에 빈 화면이 남았다 — 2026-12-15 앱 5개 시뮬)
   setTimeout(() => { if (!sheet.classList.contains('on')) sheet.hidden = true; updateStartCard(); }, 220);
-  document.body.classList.remove('gd-docked');
+  document.body.classList.remove('gd-docked', 'gd-folded');
   setTimeout(() => hooks.onSheet?.(), 240);
 }
 
@@ -143,19 +144,23 @@ let popResolve = null;
 // read: 확인을 누를 때 팝업 안 고르기 칸의 값을 읽는 함수 (팝업을 닫기 전에 부름) → 결과의 value
 function pop({ title, sub = '', html = '', options = [], input = null, okLabel = '', cancelLabel = '취소', read = null }) {
   ensureSheet();
+  // input.first: 입력칸을 고르기 단추보다 위에 둔다 — 단추를 누르면 바로 닫히는 창에서, 적은 말이 함께 전해지게
+  // (👎 "어떻게 달라요?" 창은 이유를 누르면 바로 닫혀, 아래에 있던 한 줄 칸에는 적을 틈이 없었다 — 초보 선생님 흐름 검증 2026-12-22)
+  const optsHtml = options.length ? `<div class="gd-pop-opts">${options.map((o, i) => `<button type="button" class="gd-pop-opt ${o.danger ? 'danger' : ''}" data-pop="${i}">${o.icon ? `<span class="gd-ic">${esc(o.icon)}</span>` : ''}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ''}</span></button>`).join('')}</div>` : '';
+  const inputHtml = input ? (input.long
+    ? `<textarea class="gd-pop-input long" rows="4" placeholder="${esc(input.placeholder || '')}" maxlength="${ITEM_MAX}">${esc(input.value || '')}</textarea><small class="gd-pop-count"></small>`
+    : `<input type="text" class="gd-pop-input" value="${esc(input.value || '')}" placeholder="${esc(input.placeholder || '')}" maxlength="200">`) : '';
   const box = sheet.querySelector('.gd-pop');
   box.innerHTML = `<div class="gd-pop-card">
       <b class="gd-pop-title">${esc(title)}</b>${sub ? `<p class="gd-pop-sub">${esc(sub)}</p>` : ''}${html}
-      ${options.length ? `<div class="gd-pop-opts">${options.map((o, i) => `<button type="button" class="gd-pop-opt ${o.danger ? 'danger' : ''}" data-pop="${i}">${o.icon ? `<span class="gd-ic">${esc(o.icon)}</span>` : ''}<span>${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ''}</span></button>`).join('')}</div>` : ''}
-      ${input ? (input.long
-        ? `<textarea class="gd-pop-input long" rows="4" placeholder="${esc(input.placeholder || '')}" maxlength="${ITEM_MAX}">${esc(input.value || '')}</textarea><small class="gd-pop-count"></small>`
-        : `<input type="text" class="gd-pop-input" value="${esc(input.value || '')}" placeholder="${esc(input.placeholder || '')}" maxlength="200">`) : ''}
+      ${input?.first ? `${inputHtml}${input.firstNote ? `<p class="gd-pop-sub">${esc(input.firstNote)}</p>` : ''}${optsHtml}` : `${optsHtml}${inputHtml}`}
       <div class="gd-pop-foot"><button type="button" class="gd-btn ghost" data-pop="cancel">${esc(cancelLabel)}</button>${okLabel ? `<button type="button" class="gd-btn primary" data-pop="ok">${esc(okLabel)}</button>` : ''}</div>
     </div>`;
   box.hidden = false;
   const inp = box.querySelector('.gd-pop-input');
   if (inp) {
-    setTimeout(() => { inp.focus(); if (input?.long) inp.setSelectionRange(inp.value.length, inp.value.length); }, 30);
+    // 위에 둔 입력칸은 저절로 고르지 않는다 (휴대폰에서 자판이 올라와 아래 단추를 가리지 않게)
+    if (!input?.first) setTimeout(() => { inp.focus(); if (input?.long) inp.setSelectionRange(inp.value.length, inp.value.length); }, 30);
     // 긴 글 칸은 Shift+Enter 로 줄 바꿈, Enter 로 바로 확인 (한 줄 칸과 같게)
     inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); box.querySelector('[data-pop="ok"]')?.click(); } });
     const count = box.querySelector('.gd-pop-count');
@@ -210,6 +215,7 @@ function render() {
   sheet.classList.toggle('mini', Boolean(G.mini));
   // 넓은 화면: 확인 목록이 미리보기를 덮지 않게 편집 화면을 그만큼 좁힌다 (guide.css body.gd-docked)
   document.body.classList.toggle('gd-docked', docked() && !G.mini);
+  document.body.classList.toggle('gd-folded', docked() && Boolean(G.mini)); // 접은 띠가 대화의 마지막 줄을 가리지 않게 (guide.css)
   const canBack = !G.building && !['kind', 'check'].includes(G.step) && !(G.designOnly && G.step === 'design');
   const titles = { kind: '무엇을 만들까요?', tpl: '어떤 실험인가요?', tplv: '이 실험으로 시작할까요?', q: '골라 주세요', modules: '이런 기능도 넣을까요?', design: G.designOnly ? '디자인 바꾸기' : '어떤 모습이 좋아요?', spec: '이렇게 만들까요?', build: G.buildErr ? '잠깐 멈췄어요' : '만드는 중', check: '원하는 대로 됐나요?' };
   // 접은 만드는 중 띠: 칸 몇 개 · 지금 만드는 칸 · 지난 시간
@@ -560,6 +566,8 @@ function renderCheck() {
   }
   if (!s) return { body: '<p class="gd-lead">아직 요청서가 없어요.</p>', foot: '<button type="button" class="gd-btn primary wide" data-gd="restart">🧭 처음부터 만들기</button>' };
   const down = s.screens.flatMap((sc) => sc.items).filter((it) => it.vote === 'down');
+  const allItems = s.screens.flatMap((sc) => sc.items);
+  const allUp = allItems.length > 0 && allItems.every((it) => it.vote === 'up');
   return {
     body: `${G.qualityHtml || ''}<p class="gd-lead">미리보기에서 직접 눌러 보고, <b>다른 것만 👎 달라요</b> 를 눌러 주세요. 👎 는 이유를 고르면 고치기 지시로 바꿔 드려요. 나머지는 누르지 않아도 돼요.</p>
       ${s.screens.flatMap((sc) => sc.items).some((it) => !it.vote) ? '<button type="button" class="gd-btn wide gd-allok" data-gd="allOk">👍 나머지는 전부 됐어요</button>' : ''}
@@ -576,9 +584,14 @@ function renderCheck() {
         <button type="button" class="gd-tool" data-gd="polish"><span>✨</span>한 번 더 다듬기</button>
         <button type="button" class="gd-tool" data-gd="restart"><span>🔄</span>처음부터</button>
       </div>`,
+    // 모두 👍 이면 다음 할 일을 알려 준다 (예전에는 👍 로 바뀔 뿐 내보내기·나눠 주기 안내가 없었다 — 초보 선생님 흐름 검증 2026-12-22)
     foot: down.length
       ? `<button type="button" class="gd-btn primary wide" data-gd="sendFixes">🛠 달라요 ${down.length}개 고치기</button>`
-      : '<span class="gd-foot-note">👎 를 누른 항목이 있으면 한 번에 고쳐요</span>',
+      : allUp
+        ? `<span class="gd-foot-note gd-next-note">🎉 모두 됐어요. 이제 학생에게 줄 차례예요.</span>
+          <button type="button" class="gd-btn primary" data-gd="goExport">💾 파일로 내보내기</button>
+          <button type="button" class="gd-btn" data-gd="goShare">📲 학생에게 나눠 주기</button>`
+        : '<span class="gd-foot-note">👎 를 누른 항목이 있으면 한 번에 고쳐요</span>',
   };
 }
 
@@ -1010,7 +1023,7 @@ async function onClick(ev) {
     } else {
       if (f.it.vote === 'down') { f.it.vote = undefined; delete f.it.fix; delete f.it.reason; delete f.it.note; }
       else {
-        const r = await pop({ title: '어떻게 달라요?', sub: `“${f.it.text}”`, options: FIX_REASONS.map((x) => ({ icon: x.icon, label: x.label })), input: { placeholder: '한 줄 더 적어도 돼요 (안 적어도 돼요)' } });
+        const r = await pop({ title: '어떻게 달라요?', sub: `“${f.it.text}”`, options: FIX_REASONS.map((x) => ({ icon: x.icon, label: x.label })), input: { placeholder: '무엇이 다른지 한 줄로 적어도 돼요 (안 적어도 돼요)', first: true, firstNote: '아래에서 가장 가까운 이유를 누르면, 위에 적은 말과 함께 고치기 지시로 바꿔요.' } });
         if (!r || r.index === undefined) return;
         const reason = FIX_REASONS[r.index];
         f.it.vote = 'down';
@@ -1139,6 +1152,9 @@ async function onClick(ev) {
     return render();
   }
   if (a === 'addFeature') return addFeatureAfterBuild();
+  // 모두 👍 뒤의 다음 할 일: 위 막대의 같은 창을 대신 열어 준다 (새 입구를 만들지 않음)
+  if (a === 'goExport') { closeSheet(); return $('#btnExport')?.click(); }
+  if (a === 'goShare') { closeSheet(); return $('#btnShare')?.click(); }
   if (a === 'pointFix') { closeSheet(); hooks.startInspect?.(); return toast('🎯 미리보기에서 고칠 곳을 누른 뒤, 아래 입력창에 어떻게 바꿀지 적어 주세요'); }
   // 요청서 없는 앱에서 길잡이로 새로 만들기: 고르는 첫 화면으로 (지금 앱은 새 요청서로 만들 때 백업한 뒤 바뀐다)
   if (a === 'newGuide') {
@@ -1335,7 +1351,10 @@ export function updateStartCard() {
   // 칸 모양만 있고 아직 하나도 만들지 않은 앱(＋ 새 앱에서 처음 화면 모양을 고른 것): 빈 미리보기만 보여 다음에 할 일을 몰랐다 (2026-12-15 MCP 전체 검사)
   const shapeOnly = !sheetOpen && hooks.hasRegions?.() && hooks.hasAnyCode && !hooks.hasAnyCode()
     && !G.building && !hooks.interrupted?.() && !hooks.busy?.();
-  const show = (!hooks.hasRegions?.() && !sheetOpen) || shapeOnly;
+  // 길잡이 창이 열려 있는 동안(빈 앱): 카드는 남기되 고르는 단추 대신 "길잡이 창에서 이어서 하고 있어요" 한 줄만 보인다.
+  // 예전에는 멈춘 창("잠깐 멈췄어요") 옆에 "어떤 앱을 만들까요?" 카드가 그대로 남아 시작하는 곳이 둘로 보였다 (초보 선생님 흐름 검증 2026-12-22)
+  const waiting = sheetOpen && !hooks.hasRegions?.();
+  const show = !hooks.hasRegions?.() || shapeOnly;
   if (!show) { if (card) card.hidden = true; return; }
   if (card && card.dataset.variant !== (shapeOnly ? 'shape' : 'blank')) { card.remove(); card = null; }
   if (!card && shapeOnly) {
@@ -1372,6 +1391,7 @@ export function updateStartCard() {
         <div class="gd-kinds">${APP_KINDS.map((x) => `<button type="button" class="gd-kind" data-start-kind="${x.id}"><span class="gd-kind-ic">${x.icon}</span><b>${esc(x.title)}</b></button>`).join('')}</div>
         <div class="gd-ideas gd-start-ideas"><span>학교 밖 앱도 돼요</span>${IDEA_EXAMPLES.slice(0, 4).map((x, i) => `<button type="button" class="gd-idea" data-start-idea="${i}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>
         <p class="gd-start-tip">💬 아래 입력창에 만들고 싶은 앱을 한 줄로 적어도 돼요. AI 가 화면과 칸 배치부터 잡아 드려요.</p>
+        <p class="gd-start-waitnote">길잡이 창에서 이어서 하고 있어요.<br>창에 있는 단추를 눌러 주세요.</p>
       </div>`;
     card.addEventListener('click', (ev) => {
       if (ev.target.closest('[data-start-resume]')) return resumeSaved();
@@ -1384,7 +1404,7 @@ export function updateStartCard() {
     col.style.position = 'relative';
     col.appendChild(card);
   }
-  if (card.dataset.variant === 'blank') paintResume(card);
+  if (card.dataset.variant === 'blank') { card.classList.toggle('gd-start-wait', waiting); paintResume(card); }
   card.hidden = false;
 }
 

@@ -95,6 +95,8 @@ export function dialog(title, html, okLabel = '저장') {
   $('#dlgTitle').textContent = title;
   $('#dlgContent').innerHTML = html;
   $('#dlgOk').textContent = okLabel;
+  // 단추가 [닫기] 하나뿐인 창에는 [취소]를 두지 않는다 (둘 다 닫기만 해서, [취소]를 누르면 켠 것이 되돌아가는 줄 알았다)
+  dlg.classList.toggle('only-close', okLabel === '닫기');
   dlg.showModal();
   dlg.returnValue = '';
   // 버튼 제출(submit)로 바로 알고, 그 밖의 닫힘(Esc 등)은 close 이벤트로 안다.

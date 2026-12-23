@@ -58,11 +58,11 @@ import { createTraining } from './lib/training.js'; // [연수 모드] 연수 �
 import { Updater } from './lib/updater.js';
 import { makeBackup, restoreApps, backupFileName, uniqueAppName } from './lib/backup.js';
 import { createAiActivity } from './lib/ai-activity.js';
-import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource } from './public/skills.js';
+import { SKILLS, recommendSkills, skillsPromptSection, skillsRuntime, skillsProvides, skillGuide, skillSource, SKILL_EASY } from './public/skills.js';
 import { runModuleEdit } from './lib/module-edit.js';
 import { buildFeatureMap, relatedRegions, regionLinksText, linkShapesText, mapText } from './lib/feature-map.js';
 import { buildProjectAgentsMd, writeAgentFiles } from './lib/agents-md.js';
-import { SKELETON_SYSTEM, parsePartsResponse, guessPartsFromText, normalizeParts } from './public/skeleton.js';
+import { SKELETON_SYSTEM, parsePartsResponse, guessPartsFromText, normalizeParts, dropAutoParts } from './public/skeleton.js';
 import { designPromptSection } from './public/design-tokens.js';
 import { ensureSemanticTokens } from './public/tokens.js';
 import { componentRefSection } from './lib/component-ref.js';
@@ -907,7 +907,7 @@ async function projectSummary(name) {
       checklistTotal: (wf.checklist || []).length,
       checklistVerified: (wf.checklist || []).filter((f) => f.verified).length,
       deployReady: Boolean(wf.deployReady),
-      // 마지막 점검이 글로 하는 검사만이었으면 false (🗂 프로젝트 카드가 "검증 통과" 대신 "코드만 점검"이라고 쓴다). 예전 프로젝트는 true
+      // 마지막 점검이 글로 하는 검사만이었으면 false (🗂 모든 앱 보기의 카드가 "✅ 점검 통과" 대신 "🟡 글로만 점검"이라고 쓴다). 예전 프로젝트는 true
       verifyPressed: wf.lastVerifyPressed !== false,
       updatedAt: wf.updatedAt || stat?.mtime?.toISOString() || null,
     };
@@ -924,7 +924,7 @@ app.get('/api/projects', wrap(async (req, res) => {
 
 app.post('/api/projects', wrap(async (req, res) => {
   const name = String(req.body.name || '').trim();
-  if ((await listProjects()).includes(name)) throw new Error('이미 있는 프로젝트입니다');
+  if ((await listProjects()).includes(name)) throw new Error('같은 이름의 앱이 이미 있어요. 다른 이름을 적어 주세요');
   const tpl = req.body.template;
   if (tpl && typeof tpl === 'object') {
     const baseLayout = { ...(tpl.layout || {}), name };
@@ -947,7 +947,7 @@ app.post('/api/projects', wrap(async (req, res) => {
 
 app.post('/api/projects/open', wrap(async (req, res) => {
   const name = String(req.body.name || '');
-  if (!(await listProjects()).includes(name)) throw new Error('없는 프로젝트입니다');
+  if (!(await listProjects()).includes(name)) throw new Error('그 앱을 찾지 못했어요. 🗂 모든 앱 보기에서 다시 골라 주세요');
   await openProject(name);
   res.json({ ok: true });
 }));
@@ -962,7 +962,7 @@ app.post('/api/projects/rename', wrap(async (req, res) => {
   const moveFolder = Boolean(newName) && newName !== oldName;
   if (!moveFolder && !title) throw new Error('새 이름을 적어 주세요');
   if (moveFolder) {
-    if ((await listProjects()).includes(newName)) throw new Error('이미 같은 이름의 앱이 있어요');
+    if ((await listProjects()).includes(newName)) throw new Error('같은 이름의 앱이 이미 있어요. 다른 이름을 적어 주세요');
     const dest = projectPath(newName);
     await fs.rename(project.root, dest);
     await openProject(newName);
@@ -1593,7 +1593,7 @@ app.post('/api/workflow/verify-features', wrap(async (req, res) => {
 // 기존 단일 HTML 앱 가져오기 → 새 프로젝트
 app.post('/api/import', wrap(async (req, res) => {
   const name = String(req.body.name || '').trim();
-  if ((await listProjects()).includes(name)) throw new Error('같은 이름의 프로젝트가 이미 있습니다');
+  if ((await listProjects()).includes(name)) throw new Error('같은 이름의 앱이 이미 있어요. 다른 이름을 적어 주세요');
   const result = importHtml(String(req.body.html || ''));
   if (!result.regions.length) throw new Error('<body> 안에서 가져올 내용을 찾지 못했습니다');
   const colors = ['#5b5bd6', '#e5484d', '#12a594', '#f76b15', '#8e4ec6', '#0090ff', '#d6409f', '#46a758'];
@@ -2106,7 +2106,7 @@ async function skillsState() {
   const wf = await workflowStore().read().catch(() => ({}));
   const layout = await project.getLayout();
   return {
-    catalog: SKILLS.map(({ id, icon, title, desc }) => ({ id, icon, title, desc })),
+    catalog: SKILLS.map(({ id, icon, title, desc }) => ({ id, icon, title, desc, easy: SKILL_EASY[id] || '' })),
     ...(await project.readSkills()),
     recommended: recommendSkills(`${wf.workload || ''}\n${layout.appPrompt || ''}`),
   };
@@ -2194,7 +2194,7 @@ app.post('/api/project/decisions/add', wrap(async (req, res) => {
 // 프로젝트 요청 → 영역별 작업 계획 (실행은 편집기가 단계마다 영역 생성 API 를 호출)
 app.post('/api/project/plan', wrap(async (req, res) => {
   const request = String(req.body.request || '').trim();
-  if (!request) throw new Error('프로젝트 요청을 입력하세요');
+  if (!request) throw new Error('무엇을 고칠지 적어 주세요');
   const layout = await project.getLayout();
   const regions = {};
   const overlays = await overlayIds(layout);
@@ -3563,6 +3563,8 @@ app.post('/api/guide/retheme', wrap(async (req, res) => {
   await workflowStore().write({ workload: sheetOk ? specToWorkload(spec) : appPrompt, deployReady: false });
   const layout = await project.getLayout();
   layout.appPrompt = appPrompt;
+  // 🦴 AI 가 옛 주제로 채운 뼈대(예시 글자)는 버린다 — 사람이 직접 넣은 부품이 든 칸은 그대로 (public/skeleton.js dropAutoParts)
+  const skeletonsDropped = dropAutoParts(flatten(layout).map((e) => e.region));
   await project.saveLayout(layout);
   // 옛 실험 틀의 안내 줄은 빼고, 남은 [실험 틀] 줄(계획이 새 주제로 적은 것)은 이름표를 바꿔 둔다
   // — 길잡이에서 디자인만 바꿔도 [실험 틀] 줄을 모두 지우고 고른 틀의 줄로 채우므로, 그대로 두면 새 주제의 규칙이 사라진다
@@ -3576,7 +3578,7 @@ app.post('/api/guide/retheme', wrap(async (req, res) => {
   await resetAppKey(project.root).catch(() => {}); // 주제가 통째로 바뀐 앱은 다른 앱: 옛 주제로 나눠 준 앱의 학생 기록 이름을 물려받지 않는다 (lib/app-key.js)
   const quality = await readProjectJson(QUALITY_FILE, null);
   if (quality?.brief || quality?.reviews?.length) await writeProjectJson(QUALITY_FILE, { ...quality, brief: null, reviews: [] });
-  logger.event('guide-retheme', { sheet: hasSheet, sheetOk, rewritten, error: sheetError || undefined });
+  logger.event('guide-retheme', { sheet: hasSheet, sheetOk, rewritten, skeletonsDropped, error: sheetError || undefined });
   res.json({ appPrompt, spec, decisions, sheet: hasSheet, sheetOk, rewritten, sheetError });
 }));
 
@@ -4115,7 +4117,7 @@ previewApp.get('/preview', wrap(async (req, res) => {
   const targetName = String(req.query.project || '').trim();
   let targetProject = project;
   if (targetName && targetName !== path.basename(project.root)) {
-    if (!(await listProjects()).includes(targetName)) throw new Error('없는 프로젝트입니다');
+    if (!(await listProjects()).includes(targetName)) throw new Error('그 앱을 찾지 못했어요. 🗂 모든 앱 보기에서 다시 골라 주세요');
     targetProject = new Project(projectPath(targetName));
   }
   const overrides = {};

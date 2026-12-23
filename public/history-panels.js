@@ -4,20 +4,20 @@ import { $, api, esc, toast, dialog, confirmBox } from './ui-core.js';
 export function initHistoryPanels() {
   // ───────────── 스냅샷 ─────────────
   $('#btnSnapshots').addEventListener('click', async () => {
-    const pending = dialog('🕘 스냅샷 — 프로젝트 전체 저장·되돌리기', `<div id="snapBody"></div>`, '닫기');
+    const pending = dialog('🕘 백업 · 복원 목록 — 앱 전체를 저장하고 되돌리기', `<div id="snapBody"></div>`, '닫기');
     $('#dlg').classList.add('wide');
     const draw = async () => {
       const { list } = await api('GET', '/api/snapshots');
       $('#snapBody').innerHTML = `
-        <p class="muted small-note">레이아웃·모든 영역 파일·공통 파일·프로젝트 프롬프트를 통째로 저장합니다. 계획 실행·나누기·합치기·배치 변경 전에는 자동으로 저장됩니다(최근 40개).
-          되돌릴 때는 지금 상태도 먼저 자동 저장되므로 되돌리기를 다시 되돌릴 수 있습니다.</p>
+        <p class="muted small-note">칸 배치·모든 칸의 내용·앱 설명을 통째로 저장해요. AI 가 고치기 전·칸을 나누거나 합치기 전·배치를 바꾸기 전에는 저절로 저장돼요(최근 40개).
+          되돌릴 때는 지금 모습도 먼저 저장해 두니, 되돌린 것을 다시 되돌릴 수 있어요.</p>
         <div class="place-ctrl"><input id="snapLabel" placeholder="이름 (예: 발표 전 안정 버전)" style="flex:1"><button type="button" class="btn primary small" id="snapSave">지금 저장</button></div>
         <div class="log-list">${list.map((m) => `<div class="log-row snap-row">
             <span class="mono muted">${esc(new Date(m.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span>
             <span class="log-type">${m.auto ? '자동' : '직접'}</span>
-            <span class="log-text">${esc(m.label)} <span class="muted">· 영역 ${m.regions}개</span></span>
-            <span class="snap-actions"><button type="button" class="btn small" data-snap-restore="${m.id}">되돌리기</button>${m.auto ? '' : `<button type="button" class="btn small danger" data-snap-del="${m.id}">삭제</button>`}</span>
-          </div>`).join('') || '<p class="muted" style="padding:8px">아직 스냅샷이 없습니다.</p>'}</div>`;
+            <span class="log-text">${esc(m.label)} <span class="muted">· 칸 ${m.regions}개</span></span>
+            <span class="snap-actions"><button type="button" class="btn small" data-snap-restore="${m.id}">되돌리기</button>${m.auto ? '' : `<button type="button" class="btn small danger" data-snap-del="${m.id}">지우기</button>`}</span>
+          </div>`).join('') || '<p class="muted" style="padding:8px">아직 저장해 둔 것이 없어요.</p>'}</div>`;
     };
     $('#snapBody').addEventListener('click', async (ev) => {
       const b = ev.target.closest('button');
@@ -25,7 +25,7 @@ export function initHistoryPanels() {
       try {
         if (b.id === 'snapSave') {
           await api('POST', '/api/snapshots', { label: $('#snapLabel').value || '직접 저장' });
-          toast('스냅샷을 저장했습니다');
+          toast('지금 모습을 저장했어요');
           return draw();
         }
         if (b.dataset.snapDel) {
@@ -33,8 +33,9 @@ export function initHistoryPanels() {
           return draw();
         }
         if (b.dataset.snapRestore) {
+          // 작은 창을 위에 하나 더 띄운다 — [취소]하면 이 목록으로 돌아옴
+          if (!(await confirmBox('이때의 모습으로 앱 전체를 되돌릴까요?\n지금 모습은 먼저 저절로 저장해 둬요.', '되돌리기'))) return;
           $('#dlg').close();
-          if (!(await confirmBox('이 스냅샷으로 프로젝트 전체를 되돌릴까요?\n지금 상태는 먼저 자동 저장됩니다.', '되돌리기'))) return;
           const res = await api('POST', `/api/snapshots/${b.dataset.snapRestore}/restore`);
           toast(`"${res.restored.label}" 상태로 되돌렸습니다`);
           setTimeout(() => location.reload(), 700);
@@ -73,7 +74,7 @@ export function initHistoryPanels() {
             e.screens?.added?.length && `화면 추가 ${e.screens.added.join(', ')}`, e.screens?.removed?.length && `화면 삭제 ${e.screens.removed.join(', ')}`, e.screens?.changed?.length && `화면 이름·기기 바뀜 ${e.screens.changed.join(', ')}`]
             .filter(Boolean).join(' · ');
         }
-        if (e.kind === 'region-trash') return `영역 삭제 ${e.region} → ${e.to}`;
+        if (e.kind === 'region-trash') return `칸 지움 ${e.region} → ${e.to}`;
         if (e.kind === 'region-rename') return `이름 변경 ${e.from} → ${e.to}`;
         if (e.kind === 'region-restore') return `되돌리기 ${e.region} ← ${e.version}`;
         if (e.kind === 'layout-undo') return `레이아웃 되돌리기 ← ${e.backup}`;

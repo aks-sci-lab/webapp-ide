@@ -79,7 +79,7 @@ function render() {
     </div>
     <div class="ds-foot">
       <button type="button" class="ds-btn" data-ds="reset" ${S.css === S.original ? 'disabled' : ''}>↩ 처음대로</button>
-      <button type="button" class="ds-btn" data-ds="unify" ${loose ? '' : 'disabled'} title="영역 코드에 직접 적힌 색 중 여기 색과 같거나 아주 비슷한 것을 토큰으로 바꿉니다">🧲 색 모으기</button>
+      <button type="button" class="ds-btn" data-ds="unify" ${loose ? '' : 'disabled'} title="칸마다 따로 적힌 색 가운데 여기 색과 같거나 아주 비슷한 것을 여기 색으로 이어 줘요 (그 뒤로는 여기서 색을 바꾸면 함께 바뀜)">🧲 색 모으기</button>
       <span class="ds-sp"></span>
       <button type="button" class="ds-btn primary" data-ds="close">다 됐어요</button>
     </div>`;
@@ -139,7 +139,7 @@ async function unify() {
   }
   const total = plan.reduce((s, p) => s + p.count, 0);
   if (!total) return H.toast('여기 색과 같거나 비슷한 색이 코드에 없어요. 다른 색은 그대로 둘게요');
-  if (!(await H.confirm(`영역 ${plan.length}곳에서 색 ${total}개를 🎨 디자인 색으로 바꿀게요.\n바꾼 뒤에는 여기서 색을 고르면 그 부분도 함께 바뀝니다.\n(이전 코드는 자동 백업 · ↩ 되돌리기 가능)`, '🧲 색 모으기'))) return;
+  if (!(await H.confirm(`칸 ${plan.length}곳에서 색 ${total}개를 🎨 디자인 색으로 바꿀게요.\n바꾼 뒤에는 여기서 색을 고르면 그 부분도 함께 바뀝니다.\n(이전 코드는 자동 백업 · ↩ 되돌리기 가능)`, '🧲 색 모으기'))) return;
   for (const p of plan) await H.saveRegionCss(p.id, p.css);
   S.loose = await countLoose();
   render();
@@ -149,6 +149,7 @@ async function unify() {
 
 function close() {
   root?.classList.remove('on');
+  document.body.classList.remove('ds-docked');
   setTimeout(() => { if (root && !root.classList.contains('on')) root.hidden = true; }, 220);
 }
 
@@ -160,6 +161,8 @@ export async function openDesign() {
   S.openValues = { ...S.values };
   if (root.hidden) recenter(root.querySelector('.ds-sheet'));
   root.hidden = false;
+  // 넓은 화면: 창이 앱을 덮지 않게 편집 화면을 그만큼 좁힌다 (design.css body.ds-docked)
+  document.body.classList.add('ds-docked');
   render();
   requestAnimationFrame(() => root.classList.add('on'));
   countLoose().then((n) => { S.loose = n; if (root.classList.contains('on')) render(); });

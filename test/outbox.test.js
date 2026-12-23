@@ -108,7 +108,13 @@ test('끊겼을 때 보관 → 새로고침해도 남음 → 연결되면 들어
     await page.mouse.move(h.x - 30, h.y + h.height / 2 + 60, { steps: 5 });
     await page.mouse.up();
     const c1 = await card.boundingBox();
-    assert.ok(Math.abs(c1.x - (c0.x - 40)) <= 2 && Math.abs(c1.y - (c0.y + 60)) <= 2, `제목을 끌면 창이 따라온다 (${Math.round(c1.x - c0.x)}, ${Math.round(c1.y - c0.y)})`);
+    // 화면보다 작은 창은 끌어도 통째로 화면 안에 남는다 (public/float-win.js fit — 2026-12-23: 아래로 끌면 단추가 화면 밖으로 나가던 것)
+    // 이 휴대폰 화면에서는 창이 화면 너비를 거의 다 써서 옆으로는 화면 끝까지만, 아래로는 그대로 따라온다
+    const wantX = Math.max(0, c0.x - 40);
+    const wantY = Math.min(c0.y + 60, vp.height - c0.height);
+    assert.ok(Math.abs(c1.x - wantX) <= 2 && Math.abs(c1.y - wantY) <= 2, `제목을 끌면 창이 따라온다 (${Math.round(c1.x - c0.x)}, ${Math.round(c1.y - c0.y)})`);
+    assert.ok(c1.y > c0.y + 20, '아래로는 실제로 움직였다');
+    assert.ok(c1.x >= -1 && c1.x + c1.width <= vp.width + 1 && c1.y + c1.height <= vp.height + 1, '끌어도 창이 화면 밖으로 나가지 않는다');
     assert.ok(await sheet.isVisible(), '끌어도 닫히지 않는다');
     await page.keyboard.press('Escape');
     await sheet.waitFor({ state: 'detached' });

@@ -93,6 +93,28 @@ export const SKILLS = [
 ];
 const moduleOf = (id) => MODULES.find((m) => m.id === id);
 
+// 🧩 기능 넣고 빼기 창에 보이는 쉬운 한 줄. 긴 설명(desc)은 [자세히]를 눌러야 보입니다.
+// (초보 선생님 흐름 검증 2026-12-22: 창이 긴 글 17덩이였고 Ctrl+P · CSV(EUC-KR) · Apps Script · HM-10 · dB·Hz·lx 같은 말이 그대로 보였음)
+// 새 기능을 더하면 여기에도 한 줄 (없으면 긴 설명이 그대로 보임 — test/novice-flow-fixes-3.test.js 가 빠진 것을 잡음)
+export const SKILL_EASY = {
+  print: '종이에 찍을 때 단추는 빼고, 내용이 잘리지 않게 찍어요',
+  backup: '적은 내용을 이 기기에 저절로 남기고, 파일로 받아 두거나 다시 불러와요',
+  roster: '엑셀 파일이나 붙여 넣은 표에서 학생 명단을 가져와요',
+  formScan: '학교 양식(엑셀)을 읽어, 같은 칸 차례로 채워 내보내요',
+  grades: '점수로 합계·평균·석차·등급을 내요',
+  groups: '명단으로 모둠을 나누고 자리표를 만들어요',
+  timer: '수업·발표·실험에 쓰는 큰 타이머와 초시계예요',
+  sheets: '구글 시트의 표를 불러오고, 결과를 시트에 한 줄씩 모아요',
+  qr: '주소나 글을 QR 코드 그림으로 만들어요',
+  bluetooth: '블루투스 센서 장치(마이크로비트·아두이노 등)의 값을 받아요',
+  aiChat: '앱 안에 AI 와 묻고 답하는 창을 넣어요',
+  labGraph: '측정값으로 그래프와 추세선을 그리고, 평균·오차를 계산해요',
+  cameraPulse: '휴대폰 카메라에 손가락을 대면 맥박을 재요',
+  phoneMotion: '휴대폰 센서로 기울기·흔들림·움직임을 재요',
+  micSound: '마이크로 소리의 크기와 높낮이를 재요',
+  lightMeter: '휴대폰으로 빛의 밝기를 재요',
+  classBoard: '모둠이 낸 결과를 전자칠판 화면에 모아요',
+};
 export const SKILL_IDS = SKILLS.map((s) => s.id);
 export const DEFAULT_SKILLS = { enabled: SKILLS.filter((s) => s.default).map((s) => s.id), options: { backupButton: true } };
 

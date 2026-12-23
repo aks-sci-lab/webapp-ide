@@ -27,7 +27,7 @@ import { mountSheetsNote, sheetsLinkedLine } from './sheets-link-ui.js';
 import { initClassMode, refreshClassChip } from './class-relay-ui.js';
 import { initAgent } from './agent-ui.js';
 import { answerHtml, appHasOwnTabs, planWhyLine, planAskReason, nowRunsPlan, planCardState, planUidOf, PLAN_STATE_TEXT, isCheckLine, isConnectionError, cutRunLineKind, RUN_LINE_END, BUILD_START_MARK, isLayoutOption, layoutCardState, LAYOUT_CARD_TEXT, oldOption } from './chatflow.js';
-import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo, planRunStart, planRunStep, planCutHtml, cutPlanTitles } from './chatflow-ui.js';
+import { initChatflow, autoRunOn, setAutoRun, planDone, markPlan, scheduleAfterEditCheck, postCheckLine, setBuildMarker, updateResumeCard, noteInterruption, interruptedInfo, planRunStart, planRunStep, planRunReopen, planCutHtml, cutPlanTitles } from './chatflow-ui.js';
 import { initTraining, openTraining } from './training-ui.js'; // [연수 모드]
 import { initUpdate, openUpdate } from './update-ui.js';
 import { mountBridgeLink } from './bridge-link-ui.js';
@@ -35,8 +35,8 @@ import { mountAiTransfer, resumeAiReceive } from './ai-transfer-ui.js';
 import { screenIcon, setTeacherPin, pinButtonHtml } from './teacher-ui.js';
 import { screenWhoButtonHtml, editScreenWho } from './screen-devices-ui.js'; // 📱💻 화면마다 누가·어떤 기기
 import { devicesOf, devicesText, wantsBreakpoint } from './screen-devices.js';
-import { normalizeComponents } from './skeleton.js';
-import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace } from './skeleton-ui.js';
+import { normalizeComponents, dropAutoParts } from './skeleton.js';
+import { initSkeletonUi, skelView, regionSkeletonHtml, markOverflow, screenShotHtml, proposalShotHtml, effectiveParts, captureLive, skelDrawerSpace, refreshSkelDrawer } from './skeleton-ui.js';
 import { installProjectGuard } from './project-guard.js';
 import { initPreviewSize, previewSizeActive, reapplyPreviewSize, markPreviewSizes } from './preview-size.js';
 import { buildLive, initBuildLive, noteManualScreen } from './build-live-ui.js';
@@ -313,7 +313,7 @@ function enter(id) {
   const r = region(id);
   if (!r) return;
   if (!isContainer(r) && hasCode(id)) {
-    return toast('이미 구현된 영역입니다. 인스펙터의 "안쪽으로 나누기"로 내용을 보존하며 나누세요', true);
+    return toast(document.body.classList.contains('pro-mode') ? '이미 내용이 있는 칸이에요. 오른쪽 칸 설정의 "안쪽으로 나누기"로 내용을 지키며 나눠 주세요' : '이미 내용이 있는 칸이라 여기서는 나눌 수 없어요. 아래 대화에 "이 칸을 둘로 나눠 줘"처럼 적어 주세요', true);
   }
   r.grid ||= { ...DEFAULT_INNER_GRID };
   r.regions ||= [];
@@ -388,9 +388,9 @@ function renderCrumbs() {
   $('#crumbs').innerHTML = names
     .map((n, i) => (i === names.length - 1 ? `<b>${esc(n)}</b>` : `<a href="#" data-depth="${i}">${esc(n)}</a>`))
     .join(' <span class="muted">›</span> ') +
-    (atRoot() ? '' : ` <span class="muted">· 안쪽 레이아웃 ${cur().grid.cols}×${cur().grid.rows}</span>`) +
+    (atRoot() ? '' : ` <span class="muted pro-only">· 안쪽 레이아웃 ${cur().grid.cols}×${cur().grid.rows}</span><span class="muted easy-only">· 이 칸 안쪽을 보고 있어요 (앞의 이름을 누르면 돌아가요)</span>`) +
     (bpActive() ? ` <span class="badge-soft">${DEVICES[state.device].title}</span> ${cur().saved ? '<a href="#" data-bp-reset>기본값으로</a>' : '<span class="muted">(기본값 — 옮기면 저장)</span>'}` : '') +
-    `<span class="spacer"></span><span class="muted">${touchFirst() ? '두 번 톡: 안쪽 레이아웃 · 꾹 누르기: 여러 칸 고르기' : '더블클릭: 안쪽 레이아웃 · Shift+클릭(또는 꾹 누르기): 여러 개 선택'}</span>`;
+    `<span class="spacer"></span><span class="muted pro-only">${touchFirst() ? '두 번 톡: 안쪽 레이아웃 · 꾹 누르기: 여러 칸 고르기' : '더블클릭: 안쪽 레이아웃 · Shift+클릭(또는 꾹 누르기): 여러 개 선택'}</span><span class="muted easy-only">칸을 누르면 나누기·지우기 단추가 나와요</span>`;
 }
 // 손가락으로 쓰는 화면인지 (휴대폰·태블릿): 안내 글을 "Shift+클릭" 대신 "꾹 누르기"로 (2026-12-15 MCP 전체 검사)
 function touchFirst() {
@@ -419,19 +419,24 @@ function renderCanvas() {
     const prompt = state.files[r.id]?.prompt || '';
     const container = isContainer(r);
     const sel = state.selected === r.id ? ' selected' : state.multi.has(r.id) ? ' multi' : '';
+    // 쉬운 모드에서는 그림 옆에 이름을 함께 보여 준다 (.r-lbl — 손가락으로는 마우스를 올려 이름을 볼 수 없다).
+    // 이름이 붙어 막대가 길어지므로, 칸이 화면 왼쪽에 있으면 칸의 왼쪽 끝에서 시작해 화면 밖으로 나가지 않게 한다
+    const barLeft = (live.x + live.w) * 2 <= (cur().grid?.cols || 12);
     const toolbar = state.selected === r.id && !d && !bpActive() && state.layout.mode !== 'flow' ? `
-      <div class="r-toolbar" data-rbar="${r.id}">
-        ${container ? '' : `<button type="button" data-rcmd="split-h" title="좌우로 2등분">⫴</button><button type="button" data-rcmd="split-v" title="상하로 2등분">☰</button>`}
-        ${multiScreens && atRoot() ? `<button type="button" data-rcmd="move-screen" title="다른 화면(페이지)으로 이동">↗</button>` : ''}
-        <button type="button" class="del" data-rcmd="delete" title="영역 삭제">🗑</button>
+      <div class="r-toolbar${barLeft ? ' from-left' : ''}" data-rbar="${r.id}">
+        ${container ? '' : `<button type="button" data-rcmd="split-h" title="이 칸을 왼쪽·오른쪽 둘로 나눠요">⫴<span class="r-lbl"> 좌우로 나누기</span></button><button type="button" data-rcmd="split-v" title="이 칸을 위·아래 둘로 나눠요">☰<span class="r-lbl"> 위아래로 나누기</span></button>`}
+        ${multiScreens && atRoot() ? `<button type="button" data-rcmd="move-screen" title="이 칸을 다른 화면으로 옮겨요">↗<span class="r-lbl"> 다른 화면으로</span></button>` : ''}
+        <button type="button" class="del" data-rcmd="delete" title="이 칸 지우기">🗑<span class="r-lbl"> 지우기</span></button>
       </div>` : '';
     const skel = !container && skelView() === 'skel';
+    // ▭ 상자 보기의 둘째 줄. 칸 ID(#measure-table)는 전문가 모드에서만 보인다 (.r-code — 쉬운 모드에서는 코드 이름을 보이지 않는다)
+    const idBits = [container ? `▦ 안쪽 ${r.regions.length}개` : hasCode(r.id) ? '✓ 만들었어요' : '', isSwapTarget ? '🔄 놓으면 자리 바꿈' : ''].filter(Boolean);
     return `<div class="region${sel}${skel ? ' skel' : ''}${isSwapTarget ? ' swap-target' : ''}${container ? ' container' : ''}${invalid ? ' invalid' : ''}${state.busy.has(r.id) ? ' busy' : ''}"
         data-id="${r.id}" style="--c:${r.color};${placeStyle(live)}">
       ${toolbar}
       ${state.busy.has(r.id) ? '<span class="busy-pill r-busy-tag">⚡ 작업 중</span>' : ''}
       <div class="r-title" data-rtitle="${r.id}" title="더블클릭해 이름 변경">${esc(r.title || r.id)}</div>
-      <div class="r-id">#${esc(r.id)}${container ? ` · ▦ 안쪽 ${r.regions.length}개` : hasCode(r.id) ? ' · ✓ 구현됨' : ''}${isSwapTarget ? ' · 🔄 놓으면 자리 바꿈' : ''}</div>
+      <div class="r-id"><span class="r-code">#${esc(r.id)}${idBits.length ? ' · ' : ''}</span>${idBits.join(' · ')}</div>
       ${container ? miniature(r) : skel ? regionSkeletonHtml(r, state.files[r.id]?.html || '') : featureChips(r.id) || `<div class="r-prompt">${esc(prompt)}</div>`}
       <div class="r-size">${live.w}×${live.h}</div>
       <div class="handle" data-handle="1"></div>
@@ -445,7 +450,7 @@ function renderCanvas() {
     const style = sp.axis === 'v'
       ? `left:${(sp.line / cols) * 100}%;top:${(sp.start / rows) * 100}%;height:${((sp.end - sp.start) / rows) * 100}%`
       : `top:${(sp.line / rows) * 100}%;left:${(sp.start / cols) * 100}%;width:${((sp.end - sp.start) / cols) * 100}%`;
-    return `<div class="gutter gutter-${sp.axis}${active}" data-splitter="${idx}" style="${style}" title="드래그해서 양쪽 영역 크기 동시 조절"></div>`;
+    return `<div class="gutter gutter-${sp.axis}${active}" data-splitter="${idx}" style="${style}" title="끌어서 양쪽 칸의 크기를 함께 바꿔요"></div>`;
   }).join('');
 
   let ghost = '';
@@ -458,6 +463,23 @@ function renderCanvas() {
   markOverflow(canvas);
   renderCrumbs();
   renderMultiBar();
+  placeRegionBar();
+}
+
+// 칸 도구 줄이 편집 화면 밖으로 나가지 않게 옆으로 밀어 둔다
+// (쉬운 모드에서는 단추에 이름이 붙어 줄이 길다 — 좁은 칸이나 휴대폰에서는 줄의 앞쪽 단추가 화면 왼쪽 밖으로 나갔다)
+function placeRegionBar() {
+  const bar = canvas.querySelector('.r-toolbar');
+  const wrap = $('#canvasWrap');
+  if (!bar || !wrap) return;
+  bar.style.translate = '';
+  const box = wrap.getBoundingClientRect();
+  const lo = Math.max(box.left, 0) + 4;
+  const hi = Math.min(box.right, window.innerWidth) - 4;
+  const r = bar.getBoundingClientRect();
+  if (!r.width) return;
+  const dx = r.left < lo ? lo - r.left : r.right > hi ? Math.max(lo - r.left, hi - r.right) : 0;
+  if (Math.abs(dx) >= 1) bar.style.translate = `${Math.round(dx)}px 0`;
 }
 
 // 칸을 2개 넘게 골랐을 때 캔버스 아래에 뜨는 막대: ⧉ 하나로 합치기 · 선택 해제.
@@ -518,7 +540,7 @@ canvas.addEventListener('dblclick', async (ev) => {
     ev.stopPropagation();
     const r = region(titleEl.dataset.rtitle);
     if (!r) return;
-    const next = await promptBox('영역 이름 변경', r.title || r.id);
+    const next = await promptBox('칸 이름 바꾸기', r.title || r.id);
     if (!next?.trim() || next.trim() === r.title) return;
     r.title = next.trim();
     saveLayout();
@@ -528,17 +550,23 @@ canvas.addEventListener('dblclick', async (ev) => {
   if (el) enter(el.dataset.id);
 });
 
+// 칸 도구 단추는 그 단추에서 시작한 누름만 받는다. 손가락으로 칸을 톡 눌러 고르면 손을 뗄 때 도구 줄이 바로 그 자리에 나타나,
+// 같은 누름의 click 이 막 나타난 단추에 떨어졌다 (칸을 고르기만 했는데 "다른 화면으로" 창이 뜨거나 칸이 둘로 나뉨 — 초보 선생님 흐름 검증 3차, 태블릿 크기에서 확인)
+let barPress = false;
+canvas.addEventListener('pointerdown', (ev) => { barPress = Boolean(ev.target.closest('[data-rcmd]')); }, true);
 canvas.addEventListener('click', async (ev) => {
   const cmdBtn = ev.target.closest('[data-rcmd]');
   if (!cmdBtn) return;
   ev.stopPropagation();
+  if (ev.detail !== 0 && !barPress) return; // (detail 0 = 자판으로 누른 것 — 그대로 받는다)
+  barPress = false;
   const id = cmdBtn.closest('[data-rbar]')?.dataset.rbar;
   if (!id) return;
   const cmd = cmdBtn.dataset.rcmd;
   if (cmd === 'delete') return deleteRegion(id);
   if (cmd === 'split-h' || cmd === 'split-v') {
     const dir = cmd === 'split-h' ? 'h' : 'v';
-    return layoutOp('POST', `/api/regions/${id}/split`, { dir, count: 2, inner: false }, `${dir === 'h' ? '좌우' : '상하'}로 나누었습니다`);
+    return layoutOp('POST', `/api/regions/${id}/split`, { dir, count: 2, inner: false }, `${dir === 'h' ? '왼쪽·오른쪽' : '위·아래'} 둘로 나눴어요`);
   }
   if (cmd === 'move-screen') {
     const scrs = getScreens(state.layout);
@@ -580,7 +608,7 @@ canvas.addEventListener('click', async (ev) => {
     state.selected = null;
     saveLayout(true);
     renderAll();
-    toast(`${movedAll.length > 1 ? `칸 ${movedAll.length}개를` : `"${movedAll[0].title || movedAll[0].id}" 영역을`} "${dstScr.title}" 화면으로 옮겼습니다`);
+    toast(`${movedAll.length > 1 ? `칸 ${movedAll.length}개를` : `"${movedAll[0].title || movedAll[0].id}" 칸을`} "${dstScr.title}" 화면으로 옮겼어요`);
   }
 });
 
@@ -614,7 +642,7 @@ canvas.addEventListener('pointerdown', (ev) => {
   if (!el) {
     if (bpActive()) {
       select(null);
-      return toast('영역 추가·나누기는 🖥 데스크톱에서 합니다. 여기서는 위치·크기만 바꿉니다');
+      return toast('칸을 더하거나 나누는 것은 🖥 컴퓨터 배치에서 해요. 여기서는 자리와 크기만 바꿔요');
     }
     state.drag = { mode: 'draw', start: cell, rect: null }; // 움직여야 그려짐 (단순 클릭은 선택 해제)
   } else {
@@ -701,7 +729,7 @@ canvas.addEventListener('pointerup', () => {
     if (d.rect && isValid(d.rect)) {
       const id = nextId();
       const list = cur().regions;
-      const parentTitle = atRoot() ? '영역' : `${region(state.path.at(-1)).title || state.path.at(-1)} -`;
+      const parentTitle = atRoot() ? '칸' : `${region(state.path.at(-1)).title || state.path.at(-1)} -`;
       list.push({
         id,
         title: `${parentTitle} ${list.length + 1}`,
@@ -715,14 +743,15 @@ canvas.addEventListener('pointerup', () => {
       return;
     }
     if (!d.rect) return select(null);
-    toast('다른 영역과 겹칩니다', true);
+    toast('다른 칸과 겹쳐요', true);
   } else if (d.mode === 'move' && d.swapId) {
     const a = geoOf(d.id);
     const b = geoOf(d.swapId);
     if (a && b) {
+      const resized = a.w !== b.w || a.h !== b.h; // 자리를 바꾸면 크기도 서로 바뀐다 — 말없이 바뀌어 놀라지 않게 알린다
       swapRegionGeometry(a, b);
       saveLayout();
-      toast(`"${a.title || a.id}" ↔ "${b.title || b.id}" 자리를 바꿨습니다`);
+      toast(`"${a.title || a.id}" ↔ "${b.title || b.id}" 자리를 바꿨어요${resized ? ' (크기도 서로 바뀌었어요)' : ''}`);
     }
   } else if (stackResize(d)) {
     // 📱 휴대폰 쌓는 배치: 높이만 바꾸면 아래 칸들이 함께 밀리거나 당겨진다 (resizeInStack)
@@ -733,7 +762,7 @@ canvas.addEventListener('pointerup', () => {
     Object.assign(r, d.rect);
     if (changed) saveLayout();
   } else if (d.rect) {
-    toast('다른 영역과 겹치거나 그리드를 벗어납니다', true);
+    toast('다른 칸과 겹치거나 화면 밖으로 나가요', true);
   }
   renderAll();
   // 📱 쌓는 배치는 줄 수가 바뀔 수 있다(빈 줄 없애기·아래 칸 밀기) → 캔버스 높이도 바로 맞춘다
@@ -743,13 +772,13 @@ canvas.addEventListener('pointerup', () => {
 // 원클릭 배치 프리셋 바
 const presetBar = $('#layoutPresetBar');
 if (presetBar) {
-  presetBar.innerHTML = `<span class="muted">⚡ 빠른 배치:</span>` +
+  presetBar.innerHTML = `<span class="muted" title="한 번 눌러 이 화면의 칸 배치를 통째로 바꿔요 (칸 안의 내용은 그대로)">⚡ 배치 한 번에 바꾸기:</span>` +
     LAYOUT_PRESETS.map((p) => `<button type="button" class="btn ghost small" data-layout-preset="${p.id}" title="${esc(p.title)}">${esc(p.label)}</button>`).join('');
   presetBar.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-layout-preset]');
     if (!b) return;
     const container = cur();
-    if (!container.regions?.length) return toast('먼저 영역을 추가해 주세요', true);
+    if (!container.regions?.length) return toast('먼저 칸을 하나 넣어 주세요', true);
     const { cols, rows } = container.grid;
     const arranged = applyLayoutPreset(container.regions, b.dataset.layoutPreset, cols, rows);
     container.regions.forEach((r, i) => Object.assign(r, { x: arranged[i].x, y: arranged[i].y, w: arranged[i].w, h: arranged[i].h }));
@@ -837,7 +866,7 @@ $('#deviceSeg').addEventListener('click', (ev) => {
   renderAll();
   fitCanvas();
   if (state.device !== 'desktop' && !bpHost().breakpoints?.[state.device]) {
-    toast(`${DEVICES[state.device].title} 배치를 처음 엽니다. 영역을 옮기면 이 화면용으로 저장됩니다`);
+    toast(`${DEVICES[state.device].title} 배치를 처음 열었어요. 칸을 옮기면 이 크기의 화면용으로 따로 저장돼요`);
   }
 });
 
@@ -892,6 +921,7 @@ function fitCanvas() {
     canvas.style.width = `${W}px`;
     canvas.style.height = `${Math.max(h, grid.rows * 24)}px`;
   }
+  placeRegionBar(); // 캔버스 크기가 바뀌면 칸 도구 줄 자리도 다시 잡는다
 }
 
 // ───────────── 화면(페이지) & 영역 목록 ─────────────
@@ -1077,6 +1107,23 @@ $('#previewScreenBar')?.addEventListener('click', (ev) => {
 });
 
 // 12×12 ↔ 24×24 격자 밀도 원클릭 전환 (기존 영역 좌표 자동 스케일링)
+// ⚙ 세밀하게 (쉬운 모드): 칸 수·간격·24×24 를 위 줄에 펼치거나 접는다. 고른 것은 이 기기에 기억
+{
+  const fineBtn = $('#btnFineGrid');
+  const setFine = (on) => {
+    $('#stageBar')?.classList.toggle('fine', on);
+    fineBtn?.setAttribute('aria-pressed', on ? 'true' : 'false');
+  };
+  let fineOn = false;
+  try { fineOn = localStorage.getItem('ide-fine-grid') === '1'; } catch {}
+  setFine(fineOn);
+  fineBtn?.addEventListener('click', () => {
+    fineOn = !fineOn;
+    try { localStorage.setItem('ide-fine-grid', fineOn ? '1' : '0'); } catch {}
+    setFine(fineOn);
+    fitCanvas(); // 위 줄 높이가 바뀌면 캔버스 크기도 다시 맞춘다
+  });
+}
 $('#btnDenseGrid')?.addEventListener('click', () => {
   const c = cur();
   if (!c?.grid) return;
@@ -1140,7 +1187,7 @@ $('#screenBar')?.addEventListener('click', async (ev) => {
     const screens = ensureScreensArray();
     if (screens.length <= 1) return;
     const target = screens.find((s) => s.id === id);
-    if (!(await confirmBox(`"${target?.title || id}" 화면을 삭제할까요?\n화면 안의 영역은 안전하게 백업됩니다.`, '삭제'))) return;
+    if (!(await confirmBox(`"${target?.title || id}" 화면을 지울까요?\n잘못 지웠으면 ⋯ 더 보기의 ↩ 되돌리기로 다시 살릴 수 있어요.`, '지우기'))) return;
     for (const s of screens) if (s.parentScreen === id) delete s.parentScreen;
     state.layout.screens = screens.filter((s) => s.id !== id);
     if (state.activeScreenId === id) state.activeScreenId = state.layout.screens[0].id;
@@ -1318,7 +1365,7 @@ function renderList() {
       ${busy ? '<span class="busy-pill">⚡ 작업 중</span>' : hasCode(r.id) ? '<span class="badge">✓</span>' : ''}
     </li>`;
     })
-    .join('') || '<li class="muted">아직 영역이 없습니다</li>';
+    .join('') || '<li class="muted">아직 칸이 없어요</li>';
 }
 $('#regionList').addEventListener('click', (ev) => {
   const li = ev.target.closest('li[data-id]');
@@ -1327,7 +1374,7 @@ $('#regionList').addEventListener('click', (ev) => {
   // 그 영역이 들어 있는 레벨로 캔버스를 옮긴다
   const path = ancestors(state.layout, id);
   if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
-    if (path.join('/') !== state.path.join('/')) return toast('같은 레이아웃 안의 영역끼리만 함께 고를 수 있습니다', true);
+    if (path.join('/') !== state.path.join('/')) return toast('같은 화면에 나란히 있는 칸끼리만 함께 고를 수 있어요', true);
     return toggleMulti(id);
   }
   state.multi.clear();
@@ -1411,16 +1458,17 @@ async function switchSessionMode(mode) {
   renderAll();
 }
 
-async function runVerifySession({ focus = null, quick = false } = {}) {
+// signal: ⏹ 그만 고치기 (서버가 떠 있는 점검 브라우저까지 끝낸다). 멈춘 것은 오류가 아니라 알림을 띄우지 않는다
+async function runVerifySession({ focus = null, quick = false, signal } = {}) {
   if (state.verify.running) return state.verify.report;
   state.verify.running = true;
   renderInspector();
   try {
-    state.verify.report = await api('POST', '/api/verify', { runBrowser: !quick, ...(focus ? { focus } : {}) }); state.verify.at = Date.now();
+    state.verify.report = await api('POST', '/api/verify', { runBrowser: !quick, ...(focus ? { focus } : {}) }, signal); state.verify.at = Date.now();
     const s = await api('GET', '/api/sessions/verify').catch(() => ({ entries: [] }));
     state.verify.history = s.entries || [];
   } catch (e) {
-    toast(e.message, true);
+    if (e?.name !== 'AbortError') toast(e.message, true);
   }
   state.verify.running = false;
   renderInspector();
@@ -1821,7 +1869,7 @@ async function applyLayoutStep(lp) {
 }
 
 async function undoLayout() {
-  if (!(await confirmBox('레이아웃(영역 배치)을 바꾸기 전 상태로 되돌릴까요?\n영역 코드는 그대로이고 배치만 되돌아갑니다.', '되돌리기'))) return;
+  if (!(await confirmBox('칸 배치를 바꾸기 전으로 되돌릴까요?\n칸 안의 내용은 그대로이고 자리만 되돌아가요.', '되돌리기'))) return;
   try {
     const res = await api('POST', '/api/layout/undo');
     state.layout = res.layout;
@@ -2039,7 +2087,9 @@ function oneEditLine(res, rid, what, again) {
   const name = region(rid)?.title || rid;
   const opts = { session: `region:${rid}`, region: rid };
   if (res.ok && res.same) return pushLiveActivity('err', `＝ "${name}" 칸${what ? '의 찍은 곳이' : '이'} 그대로예요. ${UNCHANGED_NOTE}`, { ...opts, retry: async () => { const r = await again(); oneEditLine(r, rid, what, again); if (r.ok && !r.same) reloadPreview(); } });
-  if (res.ok) return pushLiveActivity('ok', `✓ "${name}" 칸${what ? `의 ${what}` : '을'} 고쳤어요. (${what ? '한 곳' : '한 칸'}만 바꾸는 일이라 묻지 않고 바로 고쳤어요)`, opts);
+  if (res.ok) return pushLiveActivity('ok', `✓ "${name}" 칸${what ? `의 ${what}` : '을'} 고쳤어요. (${what ? '한 곳' : '한 칸'}만 바꾸는 일이라 묻지 않고 바로 고쳤어요)`, { ...opts, undo: true });
+  // ⏹ 그만 고치기로 멈춘 것은 못 고친 것이 아니다 (서버가 저장하지 않아 칸은 그대로)
+  if (res.stopped) return pushLiveActivity('info', `⏹ "${name}" 칸 고치기를 멈췄어요. 이 칸은 바뀌지 않았어요.`, { ...opts, retry: async () => { const r = await again(); oneEditLine(r, rid, what, again); if (r.ok && !r.same) reloadPreview(); } });
   return pushLiveActivity('err', `✗ "${name}" 칸을 못 고쳤어요: ${res.error}`, { ...opts, retry: async () => { const r = await again(); oneEditLine(r, rid, what, again); if (r.ok && !r.same) reloadPreview(); } });
 }
 
@@ -2048,6 +2098,9 @@ async function runPlan({ afterBackup } = {}) {
   const plan = proj.plan;
   const projectRequest = plan.request || proj.request;
   proj.running = true;
+  // ⏹ 그만 고치기: 누르면 지금 고치던 칸의 요청을 끊고 남은 단계는 시작하지 않는다 (아래 stopped() 를 단계마다 본다)
+  const stopCtrl = beginChatStop();
+  const stopped = () => stopCtrl.signal.aborted;
   proj.status = {};
   proj.runLog = '';
   renderInspector();
@@ -2063,6 +2116,7 @@ async function runPlan({ afterBackup } = {}) {
   } catch (e) {
     projLog(`<span class="err">✗ 스냅샷 저장 실패: ${esc(e.message)} — 실행을 멈춥니다</span>\n`);
     proj.running = false;
+    endChatStop(stopCtrl);
     renderInspector();
     return { ok: 0, verify: null, total: 1, failed: [{ title: '고치기 전 백업', error: e.message }] };
   }
@@ -2074,7 +2128,8 @@ async function runPlan({ afterBackup } = {}) {
     deleteRegions: (plan.deleteRegions || []).filter((r) => r.enabled && r.valid).map((r) => r.id),
     layout: plan.layout?.enabled && plan.layout.valid ? plan.layout : null,
   };
-  if (reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.deleteRegions.length || reorg.layout) {
+  const reorganized = Boolean(reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.deleteRegions.length || reorg.layout);
+  if (reorganized && !stopped()) {
     proj.status.layout = 'running';
     projLog('⏳ 🧩 화면 재구성 (AI 없이 코드 이동) …\n');
     try {
@@ -2107,10 +2162,11 @@ async function runPlan({ afterBackup } = {}) {
   const regionSteps = activeSteps.filter(({ s }) => s.target !== 'shared:css' && !String(s.target).startsWith('module:'));
   // 모듈 단계: 모듈 자체를 이 프로젝트용으로 고친다 (영역보다 먼저 — 영역이 새 옵션을 쓸 수 있게)
   for (const { s, i } of moduleSteps) {
+    if (stopped()) break;
     proj.status[i] = 'running';
     projLog(`⏳ ${esc(stepTarget(s))} …\n`);
     const res = await editModule(s.target.slice(7), s.prompt, { quietFail: true });
-    planRunStep(plan.uid, s.target, res.ok);
+    planRunStep(plan.baseUid || plan.uid, s.target, res.ok);
     proj.status[i] = res.ok ? 'done' : 'error';
     if (res.ok) ok++;
     else failStep(s, res.error);
@@ -2118,16 +2174,18 @@ async function runPlan({ afterBackup } = {}) {
   }
 
   for (const { s, i } of cssSteps) {
+    if (stopped()) break;
     proj.status[i] = 'running';
     projLog(`⏳ ${esc(stepTarget(s))} …\n`);
     let res;
     try {
-      await api('POST', '/api/shared/css/generate', { request: s.prompt, projectRequest });
+      await api('POST', '/api/shared/css/generate', { request: s.prompt, projectRequest }, stopCtrl.signal);
       res = { ok: true };
     } catch (e) {
       res = { ok: false, error: e.message };
     }
-    planRunStep(plan.uid, s.target, res.ok);
+    if (!res.ok && stopped()) { delete proj.status[i]; break; } // 하던 중에 멈춤: 못 한 것이 아니라 남은 것
+    planRunStep(plan.baseUid || plan.uid, s.target, res.ok);
     proj.status[i] = res.ok ? 'done' : 'error';
     if (res.ok) ok++;
     else failStep(s, res.error);
@@ -2138,6 +2196,7 @@ async function runPlan({ afterBackup } = {}) {
   // 대화창에서 승인한 사람이 지금 몇 번째를 고치는지 알 수 있게 단계마다 현황에 한 줄씩 남긴다
   let stepNo = 0;
   const runOneRegionStep = async ({ s, i }) => {
+    if (stopped()) return; // ⏹ 멈춘 뒤에는 남은 칸을 시작하지 않는다
     if (!region(s.target)) {
       failed.push({ title: stepTarget(s), error: '고칠 칸을 찾지 못했어요' });
       projLog(`<span class="err">✗ ${esc(stepTarget(s))}: 영역이 없어 건너뜀</span>\n`);
@@ -2151,9 +2210,16 @@ async function runPlan({ afterBackup } = {}) {
     projLog(`⏳ [영역 세션] ${esc(stepTarget(s))} …\n`);
     // why: 🔭 진행판 카드에 "고칠 점: …" 으로만 보임 (서버로 가지 않음)
     const res = await generateRegion(s.target, s.prompt, projectRequest, { why: liveStepWhy(s) });
+    // 고치던 중에 멈췄으면 못 고친 것이 아니라 남은 것이다 (서버가 저장하지 않았다 — 이어서 고치기에서 다시 한다)
+    if (!res.ok && stopped()) {
+      delete proj.status[i];
+      pushLiveActivity('info', `⏹ "${where}" 칸은 고치던 중에 멈췄어요 (이 칸은 바뀌지 않았어요)`, { session: 'integrated', region: s.target });
+      projLog(`⏹ [영역 세션] ${esc(stepTarget(s))}: 멈춤\n`);
+      return;
+    }
     // AI 가 코드를 그대로 돌려줬으면 고친 것으로 세지 않는다 (앱 5개 시뮬레이션: "✓ 계획대로 고쳤어요"인데 분석 칸 0줄 바뀜)
     const same = res.ok && res.same && !res.pending;
-    planRunStep(plan.uid, s.target, res.ok && !same); // 어디까지 했는지 이 기기에 적어 둔다 (도중에 창이 닫히면 남은 곳을 알려 주려고)
+    planRunStep(plan.baseUid || plan.uid, s.target, res.ok && !same); // 어디까지 했는지 이 기기에 적어 둔다 (도중에 창이 닫히면 남은 곳을 알려 주려고)
     proj.status[i] = res.ok && !same ? 'done' : 'error';
     if (res.ok && !same) ok++;
     else if (same) failStep(s, UNCHANGED_NOTE, { same: true });
@@ -2172,9 +2238,20 @@ async function runPlan({ afterBackup } = {}) {
     parallel: state.parallelMode,
     layout: plan.layout?.enabled ? proj.status.layout : 'skipped',
     steps: plan.steps.map((s, i) => ({ target: s.target, result: proj.status[i] || 'skipped' })),
+    ...(stopped() ? { stopped: true } : {}),
   });
+  // ⏹ 도중에 멈췄으면 여기서 끝낸다: 몇 분 걸리는 고친 뒤 점검도 하지 않는다. 남은 단계는 돌려줘 "이어서 고치기"에 쓴다
+  if (stopped()) {
+    endChatStop(stopCtrl);
+    const left = activeSteps.filter(({ i }) => proj.status[i] !== 'done' && proj.status[i] !== 'error').map(({ s }) => s);
+    projLog(`\n⏹ 멈췄어요. ${ok}단계까지 했어요.\n`);
+    setLiveState('대기 중', false);
+    if (ok) reloadPreview();
+    renderAll();
+    // restart: 화면 짜임 바꾸기(새 칸·옮기기·배치)가 든 계획인데 그것도 시작하기 전에 멈춤 → 남은 단계만으로는 이어 갈 수 없어 계획을 다시 연다
+    return { ok, verify: null, failed, total: activeSteps.length + (reorganized ? 1 : 0), stopped: true, left, restart: reorganized && !proj.status.layout };
+  }
   // 🗺 화면 구조가 그대로면 고친 곳과 이어진 곳만 다시 점검한다 (기능 지도)
-  const reorganized = Boolean(reorg.newRegions.length || reorg.featureMoves.length || reorg.removeRegions.length || reorg.deleteRegions.length || reorg.layout);
   const changed = { regions: [...new Set(regionSteps.map(({ s }) => s.target))], modules: moduleSteps.map(({ s }) => s.target.slice(7)) };
   const focus = !reorganized && !cssSteps.length && (changed.regions.length || changed.modules.length) ? changed : null;
   projLog(focus
@@ -2184,8 +2261,11 @@ async function runPlan({ afterBackup } = {}) {
   // 🌐 웹 버전은 눌러 보는 검사를 못 하므로 "눌러 보며"라고 하지 않는다
   pushLiveActivity('run', `🔎 ${ok ? `${ok}곳 고쳤어요. ` : ''}${window.__WEB_STANDALONE__ ? '고친 것을 글로 점검하는 중… (웹 버전에서는 눌러 보는 검사를 못 해요)' : '고친 것이 잘 되는지 직접 눌러 보며 확인하는 중… (앱이 크면 몇 분 걸려요)'}`, { session: 'integrated' });
   let vr = null;
+  let verifyStopped = false;
   try {
-    vr = await runVerifySession({ focus });
+    vr = await runVerifySession({ focus, signal: stopCtrl.signal });
+    // ⏹ 확인하던 중에 멈췄으면 옛 점검 결과를 이번 결과처럼 쓰지 않는다 (고친 것은 그대로 남아 있다)
+    if (stopped()) { vr = null; verifyStopped = true; pushLiveActivity('info', '⏹ 확인은 멈췄어요. 고친 것은 그대로 남아 있어요. (위 막대의 ✅ 점검으로 언제든 다시 볼 수 있어요)', { session: 'integrated' }); }
     if (vr?.focus) projLog(`🗺 점검한 곳 ${vr.focus.regions.length}/${vr.focus.total}개: ${vr.focus.regions.map((id) => esc(region(id)?.title || id)).join(', ')}\n`);
     const vc = vr ? countVerifyIssues(vr) : null;
     if (vc && vc.totalErrors === 0) {
@@ -2194,10 +2274,11 @@ async function runPlan({ afterBackup } = {}) {
       projLog(`<span class="err">⚠ 검증 세션에서 문제 ${vc.totalErrors}건 발견 — 상단 "🧪 검증 세션"에서 🩺 자동 수정을 실행할 수 있습니다</span>\n`);
     }
   } catch {}
+  endChatStop(stopCtrl);
   setLiveState('대기 중', false);
   reloadPreview();
   renderAll();
-  return { ok, verify: vr, failed, total: activeSteps.length + (reorganized ? 1 : 0) };
+  return { ok, verify: vr, failed, total: activeSteps.length + (reorganized ? 1 : 0), verifyStopped };
 }
 
 let wfProgTimer = null;
@@ -2875,7 +2956,7 @@ inspector.addEventListener('click', async (ev) => {
     return renderInspector();
   }
   if (t.id === 'btnWfAddReg' && proj.wf.proposed) {
-    const title = await promptBox('추가할 영역 이름', '새 영역');
+    const title = await promptBox('넣을 칸 이름', '새 칸');
     if (!title?.trim()) return;
     const taken = new Set((proj.wf.proposed.regions || []).map((r) => r.id));
     let n = taken.size + 1;
@@ -3577,7 +3658,7 @@ inspector.addEventListener('change', async (ev) => {
     const g = geoOf(r.id);
     const rect = { x: g.x, y: g.y, w: g.w, h: g.h, [key]: val };
     if (!isValid(rect, r.id)) {
-      toast('다른 영역과 겹치거나 그리드를 벗어납니다', true);
+      toast('다른 칸과 겹치거나 화면 밖으로 나가요', true);
       return renderInspector();
     }
     Object.assign(g, rect);
@@ -3722,8 +3803,8 @@ async function layoutOp(method, url, body, okMsg) {
 
 async function deleteRegion(id) {
   const { region: r, parent } = find(state.layout, id);
-  const inner = isContainer(r) ? `\n안쪽 영역 ${flatten(r).length}개도 함께 삭제됩니다.` : '';
-  if (!(await confirmBox(`'${r.title || id}' 영역을 삭제할까요?${inner}\n파일은 프로젝트의 .trash 폴더로 옮겨집니다.`, '삭제'))) return;
+  const inner = isContainer(r) ? `\n안쪽 칸 ${flatten(r).length}개도 함께 지워져요.` : '';
+  if (!(await confirmBox(`'${r.title || id}' 칸을 지울까요?${inner}\n잘못 지웠으면 ⋯ 더 보기의 ↩ 되돌리기로 다시 살릴 수 있어요.`, '지우기'))) return;
   parent.regions = parent.regions.filter((x) => x.id !== id);
   state.selected = null;
   saveLayout(true);
@@ -3823,7 +3904,7 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ request, projectRequest, sessionKey: opts.sessionKey || (state.selected === id && state.activeSessionKey) || `region:${id}`, review: Boolean(opts.review), runtimeError: opts.runtimeError || '', fromPending: Boolean(opts.fromPending), measured: measured.text, cell: measured.cell, images: opts.images || [] }),
-      signal: proj.wfAbortCtrl?.signal, // ⏹ 작업 중단·그만 만들기를 누르면 만들던 칸의 요청도 끊는다 (서버가 AI 호출을 멈추고 저장하지 않음)
+      signal: (proj.wfAbortCtrl || chatStopCtrl)?.signal, // ⏹ 작업 중단·그만 만들기·그만 고치기를 누르면 만들던 칸의 요청도 끊는다 (서버가 AI 호출을 멈추고 저장하지 않음)
     });
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -3879,7 +3960,7 @@ async function generateRegion(id, request, projectRequest = '', opts = {}) {
     const msg = e.name === 'AbortError' ? '멈췄어요. 이 칸은 저장하지 않았습니다' : e.message;
     aborted = e.name === 'AbortError';
     appendLog(`\n<span class="err">✗ ${esc(msg)}</span>`);
-    result = { ok: false, error: msg };
+    result = { ok: false, error: msg, ...(aborted ? { stopped: true } : {}) };
   } finally {
     state.busy.delete(id);
     refreshQuotaBadge();
@@ -4227,8 +4308,8 @@ window.addEventListener('message', async (ev) => {
     // 칸 밖의 것(앱 공통 단추 🔒·💾 등)을 찍음: 눌리지 않게 막았고(lib/build.js), 찍을 수 있는 곳을 알려 준다. 찍기는 계속
     const what = String(ev.data.text || '').trim();
     toast(ev.data.button
-      ? `🎯 ${what ? `"${what}" 단추는` : '이 단추는'} 칸 안에 있지 않은 앱 공통 단추라 찍어서 고를 수 없어요. 칸 안의 글·단추를 눌러 주세요 (공통 단추는 아래 입력칸에 말로 적으면 바꿀 수 있어요)`
-      : '🎯 여기는 칸 밖이에요. 칸 안의 글·단추를 눌러 주세요', true);
+      ? `🎯 ${what ? `"${what}" 단추는` : '이 단추는'} 찍어서 고를 수 없어요. 바꾸려면 아래에 말로 적어 주세요`
+      : '🎯 여기는 찍을 수 없어요. 칸 안의 글·단추를 눌러 주세요', true);
   } else if (ev.data?.type === 'inspect-cancel') {
     setInspectMode(false);
   } else if (ev.data?.type === 'screen-changed' && ev.source === preview.contentWindow && typeof ev.data.screen === 'string') {
@@ -4374,7 +4455,7 @@ for (const [sel, key] of [['#gridCols', 'cols'], ['#gridRows', 'rows'], ['#gridG
     const next = { ...c.grid, [key]: v };
     const outside = c.regions.filter((r) => r.x + r.w > next.cols || r.y + r.h > next.rows);
     if (outside.length) {
-      toast(`그리드 밖으로 나가는 영역이 있습니다: ${outside.map((r) => r.title || r.id).join(', ')}`, true);
+      toast(`화면 밖으로 나가는 칸이 있어요: ${outside.map((r) => r.title || r.id).join(', ')}`, true);
       return renderTopbar();
     }
     c.grid = next;
@@ -5380,7 +5461,7 @@ $('#importFile').addEventListener('change', async (ev) => {
     const html = await file.text();
     const { regions, security } = await api('POST', '/api/import', { name: name.trim(), fileName: file.name, html });
     try { localStorage.setItem('ide-view', 'preview'); } catch {}
-    toast(`${regions}개 영역으로 가져왔습니다`);
+    toast(`칸 ${regions}개로 가져왔어요`);
     // 가져온 앱에 보안 문제가 있으면 새로고침 전에 먼저 알려 준다
     if (security && !security.error && security.status !== 'ok') await showSecurityDialog(security, `🛡 가져온 앱 보안 점검 · ${file.name}`);
     setTimeout(() => location.reload(), 600);
@@ -5791,7 +5872,7 @@ $('#btnSettings').addEventListener('click', async () => {
       <input type="number" id="setHistory" min="0" max="20" value="${s.historyCount ?? 8}" style="width:60px"><span class="muted">개까지 함께 보냄 (0 = 안 보냄)</span></label>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="setLogging" ${s.logging !== false ? 'checked' : ''}>
       작업·AI 로그 남기기 <span class="muted">(📜 로그, 보관</span><input type="number" id="setLogDays" min="1" max="365" value="${s.logKeepDays || 30}" style="width:60px"><span class="muted">일)</span></label>
-    <p class="muted">${window.__WEB_STANDALONE__ ? '키는 이 브라우저의 저장 공간에만 저장됩니다. 다른 기기·다른 브라우저로는 맨 위 📱 휴대폰으로 보내기로 옮길 수 있어요 (QR, 서버를 거치지 않음).' : `키는 이 컴퓨터의 설정 파일(<span class="mono">${esc(s.settingsPath || 'settings.json')}</span>)에만 저장되고 로그에는 남지 않습니다.`}<br>${window.__WEB_STANDALONE__ ? '만든 앱은 이 브라우저 저장 공간에 있어요. 브라우저 기록을 지우면 함께 지워지니 가끔 🗂 프로젝트 → "💾 모두 파일로 저장"으로 백업해 두세요.' : `프로젝트 폴더: <span class="mono">${esc(s.projectDir)}</span>`}</p>`);
+    <p class="muted">${window.__WEB_STANDALONE__ ? '키는 이 브라우저의 저장 공간에만 저장됩니다. 다른 기기·다른 브라우저로는 맨 위 📱 휴대폰으로 보내기로 옮길 수 있어요 (QR, 서버를 거치지 않음).' : `키는 이 컴퓨터의 설정 파일(<span class="mono">${esc(s.settingsPath || 'settings.json')}</span>)에만 저장되고 로그에는 남지 않습니다.`}<br>${window.__WEB_STANDALONE__ ? '만든 앱은 이 브라우저 저장 공간에 있어요. 브라우저 기록을 지우면 함께 지워지니 가끔 🗂 모든 앱 보기 → "💾 모두 파일로 저장"으로 백업해 두세요.' : `지금 앱이 저장된 폴더: <span class="mono">${esc(s.projectDir)}</span>`}</p>`);
 
   const showSection = () => {
     const p = $('#setProvider').value;
@@ -6393,6 +6474,59 @@ async function loadChatMemory() {
     applyChatMemory(mem);
   } catch {}
 }
+// ───────────── ⏹ 그만 고치기 (대화에서 시작한 고치기를 멈춤) ─────────────
+// 대화칸 머리의 "고치는 중 3/11" 옆에 단추 하나 (#btnChatStop). 누르면 지금 고치던 칸의 요청을 끊고(서버가 AI 를 멈추고 저장하지 않음)
+// 남은 칸은 시작하지 않는다. 예전에는 대화에서 시작한 여러 칸 고치기를 멈출 길이 없어, 칸마다 1~3분씩 끝까지 기다려야 했다
+// (초보 선생님 흐름·수업 현장 검증 2026-12-22~23). 만들기 흐름(길잡이·자동 제작·✅ 점검)의 멈춤은 그쪽 창에 따로 있다.
+// 칸 고치기(generateRegion)가 proj.wfAbortCtrl 의 신호를 함께 쓰므로 그 자리에 건다 (대화 고치기와 만들기 흐름은 함께 돌지 않는다)
+// 고치기가 겹쳐 돌면(계획이 도는 동안 다른 줄의 ↻ 다시 하기) 같은 멈춤 신호를 함께 쓴다 — 단추 하나로 모두 멈춘다
+let chatStopCtrl = null;
+let chatStopUsers = 0;
+// 옆에 붙는 창(🧭 길잡이의 확인 목록·만드는 중, 🎨 디자인)이 열려 있는 동안 노트북 너비에서는 대화 칸을 접어 둔다 (editor.css — 앱·대화·창 세 칸이 되지 않게).
+// 그 사이에 아래 입력창으로 대화를 보내거나(show) 대화에서 시작한 고치기가 돌고 있으면(⏹ 그만 고치기가 대화 칸 머리에 있다) 대화 칸을 다시 보여 준다.
+// 창이 닫히면 표시를 지워, 다음에 창을 열 때는 다시 접힌 채로 시작한다
+// (classList 는 같은 값을 다시 넣거나 없는 값을 빼도 "바뀜"으로 알리므로, 정말 달라질 때만 고친다 — 안 그러면 아래 지켜보기가 끝없이 돈다)
+function syncDockChat(show = false) {
+  const b = document.body.classList;
+  const on = b.contains('dock-chat');
+  if (!b.contains('gd-docked') && !b.contains('ds-docked')) { if (on) b.remove('dock-chat'); return; }
+  if (!on && (show || (chatStopCtrl && !chatStopCtrl.signal.aborted))) b.add('dock-chat');
+}
+new MutationObserver(() => syncDockChat()).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+function beginChatStop() {
+  if (!chatStopCtrl || chatStopCtrl.signal.aborted) { chatStopCtrl = new AbortController(); chatStopUsers = 0; }
+  chatStopUsers++;
+  proj.wfAbortCtrl = chatStopCtrl;
+  showChatStop();
+  syncDockChat();
+  return chatStopCtrl;
+}
+function endChatStop(ctrl) {
+  if (ctrl !== chatStopCtrl) return; // 멈춘 뒤 새로 시작한 고치기가 있으면 그쪽 것을 건드리지 않는다
+  if (--chatStopUsers > 0) return;
+  if (proj.wfAbortCtrl === ctrl) proj.wfAbortCtrl = null;
+  chatStopCtrl = null;
+  showChatStop();
+}
+function showChatStop() {
+  const b = $('#btnChatStop');
+  if (b) b.hidden = !chatStopCtrl || chatStopCtrl.signal.aborted;
+}
+// 한 가지 일(한 칸 고치기·계획 세우기)을 멈출 수 있게 감싼다. fn 은 멈춤 신호를 받는다
+async function withChatStop(fn) {
+  const ctrl = beginChatStop();
+  try {
+    return await fn(ctrl.signal);
+  } finally {
+    endChatStop(ctrl);
+  }
+}
+$('#btnChatStop')?.addEventListener('click', () => {
+  if (!chatStopCtrl || chatStopCtrl.signal.aborted) return;
+  try { chatStopCtrl.abort(); } catch {}
+  showChatStop();
+  setLiveState('멈추는 중…', true);
+});
 // liveBusy: 지금 무언가 하고 있는지. 끝난 뒤에는 "… 하는 중…" 줄을 끝난 줄로 보여 준다 (끝난 뒤에도 "확인하는 중 (1~3분)" 이 남아
 // 아직 도는 줄 알았다, 2026-12-14 시뮬레이션)
 let liveBusy = false;
@@ -6433,6 +6567,8 @@ function renderLivePanel() {
   const actionLabel = { edit: '✨ 수정', layout: '📐 배치', verify: '🤖 검증', export: '📦 내보내기', ask: '💬 질문', 'run-plan': '✅ 계획 실행', 'cancel-plan': '✕ 취소', 'focus-input': '💬 의견 입력', 'autorun-on': '⚡ 설정', 'add-memo': '📌 기억', noop: '👌 그대로', 'module-apply': '🔧 칸 고치기', 'module-reset': '↩ 되돌리기', open: '📍 열기' };
   const planDoneMap = planDone();
   const latestPlanUid = liveActivities.reduce((u, a) => planUidOf(a.options) || u, '');
+  // ↩ 되돌리기 단추를 붙일 줄: 방금 고친 결과 줄 가운데 가장 아래 것
+  const lastUndoIdx = liveActivities.reduce((last, a, i) => (a.kind === 'ok' && a.undo ? i : last), -1);
   const prHtml = prSummaries.map((pr) => `
     <details class="pl-pr-card">
       <summary><span>📌 ${esc(String(pr.title || "").replace(/^PR #(\d+)/, "지난 대화 묶음 $1"))}</span><span class="spacer"></span><span class="muted">${pr.itemCount || 0}건</span></summary>
@@ -6440,14 +6576,17 @@ function renderLivePanel() {
       <div class="pl-pr-meta">
         ${(pr.regions || []).slice(0, 4).map((r) => `<span class="badge-soft">${esc(region(r)?.title || r)}</span>`).join('')}
         <span class="spacer"></span>
-        <button type="button" class="btn tiny ghost" data-pr-archive="${esc(pr.id)}">📜 원본 로그 보기</button>
+        <button type="button" class="btn tiny ghost" data-pr-archive="${esc(pr.id)}">📜 줄이기 전 대화 보기</button>
       </div>
     </details>`).join('');
   const pro = document.body.classList.contains('pro-mode');
   const cutTitles = cutPlanTitles(); // 도중에 멈춘 계획에서 남은 칸 (그 칸의 진행 줄을 "끝났어요"라고 하지 않는다)
   const parts = liveActivities.map((a, idx) => {
     if (!pro && /^↻ 파일 변경 감지/.test(String(a.text || ''))) return null;
-    const work = !['user', 'ai', 'err'].includes(a.kind) && !isCheckLine(a.text); // 점검 결과 줄은 작업 기록에 접지 않는다
+    // 점검 결과 줄은 작업 기록에 접지 않는다. 멈춘 결과 줄(⏹)과 다시 하기 단추가 붙은 줄도 — 접힌 줄 안에서는 "이어서 고치기" 단추가 보이지 않는다
+    // (칸마다 남는 "고치던 중에 멈췄어요" 줄은 작업 기록에 접는다 — 어느 칸이 남았는지는 계획 카드가 알려 준다)
+    const stopLine = /^⏹/.test(String(a.text || '')) && !/칸은 고치던 중에 멈췄어요/.test(String(a.text || ''));
+    const work = !['user', 'ai', 'err'].includes(a.kind) && !isCheckLine(a.text) && typeof a.retry !== 'function' && !stopLine;
     const html = (() => {
     if (a.kind === 'ai') {
       // 계획 카드: 실행했거나 취소했거나 지난 계획이면 누르는 단추 대신 상태만 보여 준다
@@ -6458,7 +6597,7 @@ function renderLivePanel() {
         <div><time>${esc(fmtTime(a.ts))}</time><b>🧭 고칠 계획</b></div>
         <div class="pl-ai-text">${answerHtml(a.text)}</div>
         <div class="pl-plan-state ${pState}">${esc(PLAN_STATE_TEXT[pState])}</div>
-        ${pState === 'cut' ? planCutHtml(pUid) : ''}
+        ${pState === 'cut' || pState === 'stopped' ? planCutHtml(pUid, { stopped: pState === 'stopped' }) : ''}
       </div>`;
       }
       // 배치 제안 카드: 이 배치로 만들기를 시작했거나 아래에 새 배치가 있으면 "만들기·다시 잡기" 단추를 치우고 상태만 (다 만든 뒤에도 눌려 앱을 통째로 다시 만들던 것)
@@ -6476,7 +6615,7 @@ function renderLivePanel() {
         </button>`;
       }).join('');
       const lStateHtml = lState ? `<div class="pl-plan-state ${lState === 'built' ? 'ran' : 'old'}">${esc(LAYOUT_CARD_TEXT[lState])}</div>` : '';
-      const aiHead = a.replyType === 'clarify' ? '🤔 AI가 의견을 묻습니다' : a.replyType === 'plan' ? '🧭 고칠 계획' : a.replyType === 'execute' ? '⚡ 바로 할게요' : '🤖 AI 응답';
+      const aiHead = a.replyType === 'clarify' ? '🤔 AI가 의견을 묻습니다' : a.replyType === 'plan' ? '🧭 고칠 계획' : a.replyType === 'execute' ? '✏️ 이렇게 고칠게요' : '🤖 AI 응답';
       return `<div class="pl-item ai ${a.replyType === 'clarify' || a.replyType === 'plan' ? 'clarify' : ''}">
         <div><time>${esc(fmtTime(a.ts))}</time><b>${aiHead}</b></div>
         <div class="pl-ai-text">${answerHtml(a.text)}</div>
@@ -6491,12 +6630,14 @@ function renderLivePanel() {
     // 고친 뒤 점검 한 줄: 자세한 것은 이미 있는 ✅ 점검 창에서
     if (isCheckLine(a.text)) return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-check>결과 보기</button></div>`;
     // 실패 줄: 같은 일을 한 번 더 하는 단추 (시간 초과·끊김 뒤에 대화로 다시 부탁하지 않아도 되게)
-    if (a.kind === 'err' && typeof a.retry === 'function') return `<div class="pl-item err"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-retry="${idx}">${esc(a.retryLabel || '↻ 다시 하기')}</button></div>`;
+    if ((a.kind === 'err' || a.kind === 'info') && typeof a.retry === 'function') return `<div class="pl-item ${a.kind}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-retry="${idx}">${esc(a.retryLabel || '↻ 다시 하기')}</button></div>`;
     // 진행 줄(…하는 중): 일이 끝났거나 뒤에 다른 진행 줄이 왔으면 끝난 줄로 (시간 어림 "(1~3분)" 도 뺀다)
     if (a.kind === 'run' && (!liveBusy || liveActivities.slice(idx + 1).some((x) => x.kind === 'run'))) {
       const doneText = `${String(a.text || '').replace(/\s*\((?:한 곳에 )?[0-9~]+분(?:쯤 걸려요)?\)\s*$/, '').replace(/\s*…\s*$/, '')}${/중$/.test(String(a.text || '').replace(/\s*\([^)]*\)\s*$/, '').replace(/\s*…\s*$/, '')) ? RUN_LINE_END[liveBusy ? '' : cutRunLineKind(liveActivities, idx, PAGE_OPENED_AT, cutTitles)] : ''}`;
       return `<div class="pl-item run done"><time>${esc(fmtTime(a.ts))}</time>${esc(doneText)}</div>`;
     }
+    // 방금 고친 결과 줄에는 ↩ 되돌리기 단추를 바로 붙인다 (쉬운 모드에서는 ⋯ 더 보기 안이라 두 번 눌러야 했음). 가장 최근 것 하나에만
+    if (a.kind === 'ok' && a.undo && idx === lastUndoIdx) return `<div class="pl-item ok"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)} <button type="button" class="pl-check-btn" data-pl-undo title="마음에 들지 않으면 고치기 전으로 돌아가요 (어느 때로 갈지 고를 수 있어요)">↩ 되돌리기</button></div>`;
     return `<div class="pl-item ${esc(a.kind)}"><time>${esc(fmtTime(a.ts))}</time>${esc(a.text)}</div>`;
     })();
     return { idx, work, html };
@@ -6683,6 +6824,8 @@ document.addEventListener('click', async (ev) => {
   }
   // 고친 뒤 점검 줄의 "결과 보기": 이미 있는 ✅ 점검 창을 연다 (지난 점검 결과가 그대로 보임)
   if (ev.target.closest?.('[data-pl-check]')) return $('#btnAiQaBot')?.click();
+  // 고친 결과 줄의 ↩ 되돌리기: 이미 있는 되돌리기 창을 연다 (어느 때로 돌아갈지 고르고, 달라지는 것을 먼저 봄)
+  if (ev.target.closest?.('[data-pl-undo]')) return $('#btnQuickUndo')?.click();
   // ↻ 다시 하기: 한 번만 (두 번 눌러 같은 일이 두 번 돌지 않게)
   const retryBtn = ev.target.closest?.('[data-pl-retry]');
   if (retryBtn) {
@@ -6698,7 +6841,7 @@ document.addEventListener('click', async (ev) => {
     const prId = prArcBtn.dataset.prArchive;
     api('GET', `/api/chat/memory/archive?pr=${encodeURIComponent(prId)}`).then(({ entries }) => {
       const body = (entries || []).map((e) => `<div class="pl-item ${esc(e.kind || 'ok')}"><time>${esc(fmtTime(e.ts))}</time><b>[${esc(e.session || 'chat')}${e.region ? '/' + esc(e.region) : ''}]</b> <span style="white-space:pre-wrap">${esc(e.text || '')}</span></div>`).join('') || '<p class="muted">저장된 원본 로그가 없습니다.</p>';
-      const p = dialog(`📜 ${prId} 원본 아카이브 (${entries?.length || 0}건)`, `<div style="display:flex;flex-direction:column;gap:6px;max-height:60vh;overflow:auto">${body}</div>`, '닫기');
+      const p = dialog(`📜 지난 대화 묶음 ${String(prId).replace(/\D+/g, '')} — 줄이기 전 대화 (${entries?.length || 0}줄)`, `<div style="display:flex;flex-direction:column;gap:6px;max-height:60vh;overflow:auto">${body}</div>`, '닫기');
       $('#dlg').classList.add('wide');
       p.then(() => $('#dlg').classList.remove('wide'));
     }).catch((e) => toast(e.message, true));
@@ -6728,14 +6871,43 @@ function startPlanRun(startText) {
   const pl = proj.plan;
   if (!pl || pl.ran) return;
   pl.ran = true;
-  markPlan(pl.uid, 'running');
-  planRunStart(pl.uid, { request: pl.request || proj.request || '', steps: (pl.steps || []).filter((s) => s.enabled && s.valid).map((s) => ({ target: s.target, title: region(s.target)?.title || stepTarget(s), prompt: s.prompt })) });
+  // 계획 카드의 번호: 이어서·다시 고치는 계획(retryPlanSteps)은 처음 계획 카드에 적는다
+  const cardUid = pl.baseUid || pl.uid;
+  // 도중에 멈췄던 계획을 이어서 하는 것인지 (다 돈 계획의 "못 고친 것 다시 하기"는 끝나면 다시 "실행했어요")
+  const wasCut = Boolean(pl.baseUid) && planDone()[cardUid] !== 'ran';
+  const endState = wasCut ? 'resumed' : 'ran';
+  markPlan(cardUid, 'running');
+  if (pl.baseUid) planRunReopen(cardUid, (pl.steps || []).map((s) => s.target)); // 다시 고칠 칸을 "아직 안 한 곳"으로 (또 멈추면 남은 곳으로 보이게)
+  else planRunStart(pl.uid, { request: pl.request || proj.request || '', steps: (pl.steps || []).filter((s) => s.enabled && s.valid).map((s) => ({ target: s.target, title: region(s.target)?.title || stepTarget(s), prompt: s.prompt })) });
   setLiveState('계획 실행 중…', true);
   pushLiveActivity('run', startText, { session: 'integrated' });
   // 규칙 메모는 "고치기 전 백업"을 남긴 뒤에 적는다: ↩ 되돌리기로 이 고치기를 취소하면 함께 적은 규칙도 없던 일이 되게
   // 앱의 주제가 통째로 바뀌는 계획이면 앱 설명·요청서도 이때 새 주제로 (칸 AI 가 옛 앱 설명을 읽지 않게, 되돌리면 함께 돌아가게)
   return runPlan({ afterBackup: async () => { await applyPlanMemo(pl); await applyPlanRetheme(pl); } }).then((out) => {
-    markPlan(pl.uid, 'ran');
+    // ⏹ 그만 고치기로 멈춘 계획: "실행했어요"가 아니라 멈춘 계획으로 남기고, 남은 곳을 이어서 고칠 수 있게 한다
+    if (out?.stopped) {
+      const left = out.left || [];
+      if (out.restart) {
+        // 아직 아무 칸도 바꾸기 전: 계획 카드를 다시 누를 수 있게 되돌린다
+        pl.ran = false;
+        markPlan(cardUid, '');
+        pushLiveActivity('info', '⏹ 고치기를 시작하기 전에 멈췄어요. 아직 아무 칸도 바뀌지 않았어요. 다시 하려면 위 계획 카드의 "이 계획대로 실행"을 눌러 주세요.', { session: 'integrated' });
+      } else {
+        markPlan(cardUid, left.length ? 'stopped' : endState);
+        // 남은 곳 이어서 고치기는 계획 카드 한 곳에서 (같은 단추를 두 군데 두지 않는다). 대화가 길어 카드가 목록에서 밀려났을 때만 이 줄에 단추를 붙인다
+        const cardShown = liveActivities.some((a) => planUidOf(a.options) === cardUid);
+        const counts = `${out.ok ? `${out.ok}곳은 고쳤고, ` : ''}${left.length ? `${left.length}곳이 남았어요.` : '남은 곳은 없어요.'}`;
+        pushLiveActivity('info', `⏹ 고치기를 멈췄어요. ${counts}${left.length && cardShown ? ' 위 계획 카드의 "이어서 고치기"를 누르면 남은 곳을 마저 고쳐요.' : ''}${out.ok ? ' 고친 것이 마음에 들지 않으면 ⋯ 더 보기의 ↩ 되돌리기에서 "계획 실행 전"으로 돌아갈 수 있어요.' : ''}`, {
+          session: 'integrated',
+          retry: left.length && !cardShown ? () => { retryPlanSteps(pl, left.map((st) => ({ s: st })), `▶ 남은 ${left.length}곳을 이어서 고치는 중…`); } : null,
+          retryLabel: `▶ 남은 ${left.length}곳 이어서 고치기`,
+        });
+      }
+      if (out.ok) reloadPreview();
+      renderAll();
+      return;
+    }
+    markPlan(cardUid, endState);
     const failed = out?.failed || [];
     if (failed.length) {
       // 한 곳이라도 못 고쳤으면 "계획대로 고쳤어요" 라고 하지 않는다 (빠진 것을 모르고 지나가지 않게)
@@ -6752,15 +6924,29 @@ function startPlanRun(startText) {
         retry: steps.length ? () => retryPlanSteps(pl, steps) : null,
         retryLabel: steps.length ? `↻ 못 고친 ${steps.length}가지 다시 하기` : '',
       });
-    } else pushLiveActivity('ok', '✓ 계획대로 고쳤어요. 미리보기에서 확인해 보세요.', { session: 'integrated' });
-    postCheckLine(out?.verify || null);
+    } else pushLiveActivity('ok', '✓ 계획대로 고쳤어요. 미리보기에서 확인해 보세요.', { session: 'integrated', undo: true });
+    if (!out?.verifyStopped) postCheckLine(out?.verify || null); // 확인을 멈췄으면 "점검을 하지 못했어요"라고 하지 않는다 (멈췄다는 줄이 이미 있음)
     reloadPreview();
     renderAll();
   }).catch((e) => {
-    markPlan(pl.uid, 'ran');
+    markPlan(cardUid, endState);
     pushLiveActivity('err', `✗ 계획 실행 오류: ${e.message}`, { retry: () => retryPlanSteps(pl, (pl.steps || []).filter((s) => s.enabled && s.valid).map((s) => ({ s }))) });
     toast(e.message, true);
   }).finally(() => { idleLiveState(); renderLivePanel(); });
+}
+// 계획 카드의 "1. [칸] 할 일" 줄. 여러 칸에 같은 일을 하는 계획(기기 맞춤 등)은 같은 문장을 칸마다 되풀이하지 않고
+// 칸 이름을 한 줄에 모은다 — "1. [머리글 · 측정값 표 · 그래프] 휴대폰에 맞게…" (초보 선생님 흐름 검증 2026-12-22: 칸마다 같은 문장)
+function planStepLines(items) {
+  const groups = [];
+  for (const it of items) {
+    const g = groups.find((x) => x.desc === it.desc);
+    if (g) g.labels.push(it.label);
+    else groups.push({ desc: it.desc, labels: [it.label] });
+  }
+  return groups.map((g, i) => {
+    const names = g.labels.length > 6 ? `${g.labels.slice(0, 5).join(' · ')} 외 ${g.labels.length - 5}칸` : g.labels.join(' · ');
+    return `${i + 1}. [${names}] ${g.desc}`;
+  });
 }
 // 대화가 길어져 앞부분을 묶었다는 알림 (예전: "대화가 상한선을 넘어 PR #2로 요약·아카이브되었습니다")
 function compactedToast(pr) {
@@ -6811,7 +6997,10 @@ async function applyPlanRetheme(pl) {
   try {
     const r = await api('POST', '/api/guide/retheme', { about: pl.appAbout, request: pl.request || proj.request || '' }, proj.wfAbortCtrl?.signal);
     // 화면이 들고 있는 값도 함께 바꾼다 (안 그러면 다음 배치 저장이 옛 앱 설명을 도로 덮어씀)
-    if (state.layout) state.layout.appPrompt = r.appPrompt;
+    if (state.layout) {
+      state.layout.appPrompt = r.appPrompt;
+      dropAutoParts(flatten(state.layout).map((e) => e.region)); // 서버와 같게: AI 가 옛 주제로 채운 🦴 뼈대는 버린다
+    }
     proj.appPrompt = r.appPrompt;
     if (r.decisions != null) proj.decisions = r.decisions;
     guideSpecChanged(r.spec);
@@ -6831,7 +7020,8 @@ function retryPlanSteps(pl, failedSteps, startText = '') {
   // 지난번에 코드가 그대로였던 칸은 그 사실을 알려 주고 다시 시킨다 (같은 답이 또 오지 않게)
   const steps = failedSteps.map((f) => ({ ...f.s, enabled: true, valid: true, ...(f.same ? { prompt: `${f.s.prompt}\n\n[다시 하기] 지난번에 이 칸의 코드가 하나도 바뀌지 않았고, 사용자는 아직 화면에서 바뀐 것을 보지 못했습니다. 위 요청이 화면에 보이도록 코드를 실제로 고쳐 주세요.` } : {}) }));
   if (!steps.length) return toast('다시 할 단계가 없어요', true);
-  proj.plan = { ...pl, uid: `${pl.uid || 'plan'}-r${Date.now().toString(36)}`, steps, newRegions: [], featureMoves: [], removeRegions: [], deleteRegions: [], layout: null, memo: null, appAbout: '', ran: false };
+  // baseUid: 처음 계획 카드의 번호. 이어서·다시 고치는 계획은 카드가 따로 없으므로, 어디까지 했는지를 처음 카드에 적는다 (또 멈춰도 그 카드에서 이어서 고칠 수 있게)
+  proj.plan = { ...pl, uid: `${pl.uid || 'plan'}-r${Date.now().toString(36)}`, baseUid: pl.baseUid || pl.uid || '', steps, newRegions: [], featureMoves: [], removeRegions: [], deleteRegions: [], layout: null, memo: null, appAbout: '', ran: false };
   return startPlanRun(startText || `↻ 못 고친 ${steps.length}가지를 다시 고치는 중…`);
 }
 
@@ -7107,6 +7297,7 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
   const btn = $('#btnPreviewPromptRun');
   let text = (overrideText || inp?.value || '').trim();
   if (!text) return toast('질문하거나 수정할 내용을 아래 입력창에 적어 주세요', true);
+  syncDockChat(true); // 옆에 붙은 창 때문에 접어 둔 대화 칸을 다시 보여 준다 (답이 안 보이는 칸으로 가지 않게)
   // 눌러 둔 보내기 방식과 적은 글이 어긋나면 보내기 전에 한 번 묻는다 ("질문만"인 줄 모르고 "만들어 줘"를 보내면 아무것도 바뀌지 않던 것)
   if (!overrideText && !overrideMode) {
     const miss = modeMismatch(text, previewPromptMode);
@@ -7187,8 +7378,8 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const rid = state.inspected.region;
       const fullReq = buildElementPrompt(state.inspected, execText);
       await undoPoint(`칸 고치기 전: ${region(rid)?.title || rid} — ${execText}`);
-      const res = await generateRegion(rid, fullReq, '', { review: false });
-      oneEditLine(res, rid, '찍은 곳을', () => generateRegion(rid, `${fullReq}\n\n[다시 하기] 지난번에 코드가 바뀌지 않았습니다. 요청이 화면에 보이도록 실제로 고쳐 주세요.`, '', { review: false }));
+      const res = await withChatStop(() => generateRegion(rid, fullReq, '', { review: false }));
+      oneEditLine(res, rid, '찍은 곳을', () => withChatStop(() => generateRegion(rid, res.stopped ? fullReq : `${fullReq}\n\n[다시 하기] 지난번에 코드가 바뀌지 않았습니다. 요청이 화면에 보이도록 실제로 고쳐 주세요.`, '', { review: false })));
       if (res.ok && !res.same) scheduleAfterEditCheck({ focus: { regions: [rid], modules: [] }, quick: ONE_EDIT_QUICK });
       state.inspected = null;
       renderPreviewTarget();
@@ -7207,8 +7398,8 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const rid = targets[0];
       pushLiveActivity('run', `✨ ${region(rid)?.title || rid} 고치는 중…`, { session: `region:${rid}`, region: rid });
       await undoPoint(`칸 고치기 전: ${region(rid)?.title || rid} — ${execText}`);
-      const res = await generateRegion(rid, execText, '', { review: false });
-      oneEditLine(res, rid, '', () => generateRegion(rid, `${execText}\n\n[다시 하기] 지난번에 코드가 바뀌지 않았습니다. 요청이 화면에 보이도록 실제로 고쳐 주세요.`, '', { review: false }));
+      const res = await withChatStop(() => generateRegion(rid, execText, '', { review: false }));
+      oneEditLine(res, rid, '', () => withChatStop(() => generateRegion(rid, res.stopped ? execText : `${execText}\n\n[다시 하기] 지난번에 코드가 바뀌지 않았습니다. 요청이 화면에 보이도록 실제로 고쳐 주세요.`, '', { review: false })));
       if (res.ok && !res.same) scheduleAfterEditCheck({ focus: { regions: [rid], modules: [] }, quick: ONE_EDIT_QUICK });
     } else {
       proj.request = execText;
@@ -7216,7 +7407,12 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const focus = { regions: targets.filter((t) => region(t)), modules: [] };
       if (focus.regions.length) pushLiveActivity('run', `🗺 기능 지도: ${josa(focus.regions.map((t) => region(t)?.title || t).join(', '), '과/와')} 이어진 곳만 보고 계획합니다`, { session: 'integrated' });
       // 대화가 정한 칸이 둘 이상이면 direct: 모양만 고치는 일은 서버가 계획 AI 를 다시 부르지 않고 칸마다 같은 지시로 나눈다
-      proj.plan = await api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}), ...(focus.regions.length >= 2 ? { direct: true } : {}) });
+      // 계획 세우기도 ⏹ 그만 고치기로 멈출 수 있다 (서버가 계획 AI 를 멈춘다)
+      let planStopped = false;
+      const newPlan = await withChatStop((signal) => api('POST', '/api/project/plan', { request: execText, images: toPayloadImages(proj.images), ...(focus.regions.length ? { focus } : {}), ...(focus.regions.length >= 2 ? { direct: true } : {}) }, signal)
+        .catch((e) => { if (e?.name !== 'AbortError') throw e; planStopped = true; return null; }));
+      if (planStopped) { pushLiveActivity('info', '⏹ 계획 세우기를 멈췄어요. 아직 아무것도 바뀌지 않았어요.', { session: 'integrated' }); return; }
+      proj.plan = newPlan;
       if (proj.plan) { proj.plan.uid = `p${Date.now().toString(36)}`; proj.plan.request = proj.plan.request || execText; }
       const steps = proj.plan?.steps || [];
       const pl = proj.plan || {};
@@ -7246,11 +7442,11 @@ async function runPreviewPrompt({ overrideText = '', overrideMode = '' } = {}) {
       const lines = [
         ...(nWork ? [planWhyLine(pl, { autoRun, now: Boolean(opts.now) })] : []),
         proj.plan?.summary ? `요약: ${easyLine(proj.plan.summary)}` : '다음 순서로 고칠게요:',
-        ...steps.map((st, i) => {
+        ...planStepLines(steps.map((st) => {
           const rid = st.target || st.region || st.id || st.regionId || '';
-          const label = rid === 'shared:css' ? '공통 스타일' : String(rid).startsWith('module:') ? `🧩 ${rid.slice(7)} 모듈` : rid ? (region(rid)?.title || rid) : '전체 화면';
-          return `${i + 1}. [${label}] ${cleanDesc(st)}`;
-        }),
+          const label = rid === 'shared:css' ? '모든 화면의 색·글씨' : String(rid).startsWith('module:') ? `🧩 ${skillTitle(rid.slice(7))} 기능` : rid ? (region(rid)?.title || rid) : '전체 화면';
+          return { label, desc: cleanDesc(st) };
+        })),
       ];
       if (pl.modulesTurnedOn?.length) lines.push(`🧩 계획이 쓰는 기능을 켰습니다: ${pl.modulesTurnedOn.join(', ')}`);
       if (pl.sheetsLinked) lines.push(sheetsLinkedLine(pl.sheetsLinked));
@@ -7397,6 +7593,7 @@ function setProMode(on) {
   $('#btnProMode')?.classList.toggle('on', flag);
   try { localStorage.setItem('ide-pro-mode', flag ? '1' : '0'); } catch {}
   if (!flag && !['design', 'preview'].includes($('#workspace')?.dataset.mode)) setView('preview');
+  refreshSkelDrawer(); // 🧰 부품 서랍의 처음 값이 모드를 따른다 (쉬운 모드: 누를 때만 열림)
   fitCanvas();
 }
 $('#btnProMode')?.addEventListener('click', () => setProMode(!document.body.classList.contains('pro-mode')));
@@ -7489,7 +7686,7 @@ async function boot() {
     // 만들다가 멈춘 앱: 몇 칸 만들었는지 · 멈춘 곳부터 이어서 만들기
     interrupted: () => interruptedInfo(),
     resume: () => resumeBuild(),
-    onSheet: () => { updateResumeCard(); renderScreenBar(); },
+    onSheet: () => { updateResumeCard(); renderScreenBar(); scrollChatEnd(); }, // (창을 접으면 띠가 대화 칸 아래에 놓인다 → 마지막 대화 줄이 띠 위로 보이게 끝까지 내린다)
     // 다 만든 뒤에도 고친 곳 확인이 이어지는지 ("다 만들었어요"와 "확인하는 중"이 함께 보여 헷갈리던 것)
     checking: () => Boolean(state.verify.running || proj.running || state.busy.size > 0),
   });

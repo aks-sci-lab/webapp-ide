@@ -234,6 +234,21 @@ export function skeletonBrief(parts, components = [], max = 260) {
   return out;
 }
 
+// 앱의 주제가 통째로 바뀌었을 때(용수철 실험 → 옴의 법칙 실험): AI 가 옛 주제로 채운 뼈대는 버린다.
+// 그대로 두면 📐 배치에 옛 주제 예시 글자("추 무게(g)")가 남고, 칸 AI 에게도 옛 뼈대가 "화면 뼈대"로 간다.
+// 사람이 직접 넣거나 고친 부품(src 'me')·⭐ 공통 부품이 든 칸은 그대로 둔다. 버린 칸은 새로 만든 코드에서 모양을 읽어 보여 준다.
+// regions: 칸 객체들 (그 자리에서 고침). 버린 칸 수를 돌려준다
+export function dropAutoParts(regions = []) {
+  let dropped = 0;
+  for (const r of regions) {
+    if (!r || !Array.isArray(r.parts) || !r.parts.length) continue;
+    if (r.parts.some((p) => p?.src === 'me' || p?.t === 'use')) continue;
+    delete r.parts;
+    dropped++;
+  }
+  return dropped;
+}
+
 // AI 프롬프트에 붙일 절 (부품이 없으면 빈 문자열). components: layout.components (공통 부품 원본)
 export function skeletonPromptSection(region, components = []) {
   const parts = normalizeParts(region?.parts);
