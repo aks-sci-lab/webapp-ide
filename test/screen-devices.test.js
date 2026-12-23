@@ -21,6 +21,7 @@ import { teacherCss } from '../lib/teacher-runtime.js';
 import { buildFeatureMap, mapText } from '../lib/feature-map.js';
 import { buildProjectAgentsMd } from '../lib/agents-md.js';
 import { checkViewports, viewportJobs, pickShots, VIEWPORTS } from '../lib/viewport-check.js';
+import { findBrowser } from '../lib/shot.js';
 import { findChromium } from './fixtures/browser.js';
 import { freePortPair } from './fixtures/free-port.js';
 
@@ -278,7 +279,10 @@ test('화면 크기 점검: 화면마다 고른 기기 크기에서만 재고 �
     // 휴대폰·태블릿에서는 넘치는 넓은 표 — 이 화면은 노트북·전자칠판에서만 쓰므로 잡지 않아야 한다
     await p.writeRegion('board-main', { html: '<h1>오늘의 실험</h1><div style="width:1200px;height:40px;background:#def">넓은 칠판 표</div>', css: box }, { backup: false });
     await p.writeRegion('board-tabs', { html: tabs, js: tabsJs, css: box }, { backup: false });
-    const r = await checkViewports(p, process.env.IDE_BROWSER, { shotsDir: path.join(dir, 'shots') });
+    // IDE_BROWSER 를 주지 않은 컴퓨터에서도 돌게: 제작기가 찾는 브라우저 → 없으면 playwright 의 크로미움
+    // (예전에는 process.env.IDE_BROWSER 를 그대로 넘겨, 값이 없으면 실행 파일 이름이 비어 시험이 실패했다)
+    const browserPath = (await findBrowser()) || chromium.executablePath();
+    const r = await checkViewports(p, browserPath, { shotsDir: path.join(dir, 'shots') });
     assert.equal(r.error, undefined);
     assert.deepEqual(r.sizes.map((v) => v.id).sort(), ['desktop', 'laptop', 'phone']);
     const shots = (name) => r.shots.filter((s) => s.screen === name).map((s) => s.viewport).sort();
