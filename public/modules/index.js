@@ -17,6 +17,7 @@ import lightMeter from './light-meter.js';
 import classBoard from './class-board.js';
 import studyCards from './study-cards.js';
 import mathLab from './math-lab.js';
+import speechPractice from './speech-practice.js';
 // sensor-kit.js 는 모듈이 아니라 위 센서 모듈 셋이, study-kit.js 는 과목 모듈들이 함께 쓰는 바탕 코드
 
-export const MODULES = [bluetooth, aiChat, labGraph, cameraPulse, phoneMotion, micSound, lightMeter, classBoard, studyCards, mathLab];
+export const MODULES = [bluetooth, aiChat, labGraph, cameraPulse, phoneMotion, micSound, lightMeter, classBoard, studyCards, mathLab, speechPractice];

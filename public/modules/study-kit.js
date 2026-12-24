@@ -3,6 +3,7 @@
 // - box(칸): '#칸' 이나 요소 → 요소 (없으면 쉬운 오류)
 // - saved(모듈, 이름): 이 기기 저장 공간. 이름은 AGENTS.md 의 약속대로 __ideAppKey 로 시작 (💾 백업에도 함께 담김)
 // - popup(제목, 내용, 단추들): <dialog> 라 가운데 뜨고 제목 줄로 끌어 옮겨진다 (lib/build.js 의 MOVABLE_RUNTIME)
+// - diff(앞, 뒤): 같은 것·빠진 것·더 있는 것 (받아쓰기 채점, 고쳐 쓴 글 비교)
 // - dragger(칸, …): 손가락·마우스로 끌어 놓기. 살짝 누른 것은 끌기로 보지 않아 click 이 그대로 온다
 export const STUDY_KIT = String.raw`
   const h = (tag, props, ...kids) => {
@@ -34,6 +35,21 @@ export const STUDY_KIT = String.raw`
     return n;
   };
   const shuffle = (list) => { const a = list.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; };
+  // 두 줄(배열)을 견줘 같은 것·빠진 것·더 있는 것: [{ s: '=' | '-' | '+', v }]. 앞뒤 같은 곳은 먼저 떼어 긴 글도 빠르게
+  const diff = (a, b, same) => {
+    const eq = same || ((x, y) => x === y); let p = 0, q = 0;
+    while (p < a.length && p < b.length && eq(a[p], b[p])) p++;
+    while (q < a.length - p && q < b.length - p && eq(a[a.length - 1 - q], b[b.length - 1 - q])) q++;
+    const A2 = a.slice(p, a.length - q), B2 = b.slice(p, b.length - q), n = A2.length, m = B2.length, out = b.slice(0, p).map((v) => ({ s: '=', v }));
+    if (n * m > 4e6) { A2.forEach((v) => out.push({ s: '-', v })); B2.forEach((v) => out.push({ s: '+', v })); } // 아주 긴 글이 통째로 다르면 견주지 않는다
+    else {
+      const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+      for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = eq(A2[i], B2[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+      let i = 0, j = 0;
+      while (i < n || j < m) { if (i < n && j < m && eq(A2[i], B2[j])) { out.push({ s: '=', v: B2[j] }); i++; j++; } else if (j >= m || (i < n && L[i + 1][j] >= L[i][j + 1])) out.push({ s: '-', v: A2[i++] }); else out.push({ s: '+', v: B2[j++] }); }
+    }
+    return out.concat(b.slice(b.length - q).map((v) => ({ s: '=', v })));
+  };
   const memory = {};
   const saved = (mod, key) => {
     const name = '__ide' + mod + ':' + String(window.__ideAppKey || document.title || 'app').trim() + ':' + key;
@@ -107,7 +123,7 @@ export const STUDY_CSS = String.raw`.ide-study { display: block; min-width: 0; c
 .ide-study .st-btn[aria-pressed="true"], .ide-study .st-btn[aria-selected="true"] { border-color: var(--st-main); box-shadow: inset 0 0 0 1px var(--st-main); color: var(--st-main); }
 .ide-study .st-btn:disabled { opacity: .45; cursor: default; }
 .ide-study .st-btn:focus-visible, .ide-study input:focus-visible, .ide-study textarea:focus-visible { outline: 3px solid color-mix(in srgb, var(--st-main) 45%, transparent); outline-offset: 1px; }
-.ide-study .st-tabs { display: flex; gap: 6px; overflow-x: auto; margin: 8px 0; }
+.ide-study .st-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .ide-study .st-tabs .st-btn { white-space: nowrap; flex: 0 0 auto; padding: 6px 10px; }
 .ide-study input[type="text"], .ide-study input[type="number"], .ide-study textarea, .ide-study select { min-height: 44px; padding: 8px 10px; border: 1px solid var(--st-line); border-radius: var(--radius, 10px); background: var(--st-face); color: inherit; font: inherit; max-width: 100%; }
 .ide-study textarea { width: 100%; resize: vertical; line-height: 1.6; }

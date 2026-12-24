@@ -32,7 +32,7 @@ async function open(ids, body, js, fn, opts = {}) {
   } finally { await browser.close(); web.close(); }
 }
 
-const STUDY = { studyCards: 'cards', mathLab: 'math' };
+const STUDY = { studyCards: 'cards', mathLab: 'math', speechPractice: 'speak' };
 
 test('과목 모듈: 목록·쉬운 한 줄·사용법·길잡이 기능 줄·고치기 하네스에 모두 이어져 있다', () => {
   for (const [id, ns] of Object.entries(STUDY)) {
@@ -52,6 +52,7 @@ test('과목 모듈 추천: 그 활동을 말할 때만 켜진다', () => {
   const rec = (t) => recommendSkills(t).filter((id) => id in STUDY);
   assert.deepEqual(rec('영어 단어장 앱. 단어를 외우고 짝 맞추기도'), ['studyCards']);
   assert.deepEqual(rec('이차함수 그래프를 움직여 보는 앱. 주사위를 많이 던져 확률 확인'), ['mathLab']);
+  assert.deepEqual(rec('영어 문장을 듣고 따라 말하기, 받아쓰기도 하는 앱'), ['speechPractice']);
   for (const t of ['모둠마다 키를 재서 적고 그래프로 비교', '우리 반 출석 체크', '수행평가 점수 합계와 등급', '실험 보고서 쓰기', '학급 회의 투표']) assert.deepEqual(rec(t), [], t);
 });
 
@@ -127,3 +128,29 @@ test('🧮 수학(진짜 브라우저): 막대를 밀면 그래프가 바뀌고,
     await page.click('text=자료 넣기'); await page.fill('dialog textarea', '3학년 1반 : 10 20 30\n40\t50'); await page.click('dialog .main');
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('__ideMath:과목 모듈 시험:data')).map((g) => [g.label, g.values.length])), [['3학년 1반', 3], ['자료 2', 2]]);
   }));
+
+// 머리 없는 크로미움에는 목소리가 없으므로 가짜 목소리를 끼운다
+const VOICE = `(() => { const said = window.said = []; class U { constructor(t) { this.text = t; } } window.SpeechSynthesisUtterance = U;
+  Object.defineProperty(window, 'speechSynthesis', { value: { speaking: false, getVoices: () => [{ name: 'Net', lang: 'en-US', localService: false }, { name: 'Brit', lang: 'en_GB', localService: true }, { name: '유나', lang: 'ko-KR', localService: true }], speak(u) { said.push([u.text, u.voice.name, u.rate]); setTimeout(() => { u.onstart(); setTimeout(() => u.onend(), 20); }, 5); }, cancel() {} } }); })();`;
+
+test('🗣 듣고 말하기(진짜 브라우저): 기기 안 목소리로 읽고, 받아쓰기를 낱말마다 채점하고, 끌어서 차례를 맞추고, 녹음을 다시 듣는다', { skip }, () => open(['speechPractice'], '<div id="a"></div><script>' + VOICE + '</script>',
+  "window.v = app.speak.mount('#a', { key: 'l1', sentences: [{ text: \"I don't like rainy days.\", ko: '비 오는 날은 싫어요.' }, 'See you'] }); window.ev = []; app.on('speak:answer', (e) => ev.push(e)); app.on('speak:recorded', (e) => ev.push(e));", async (page) => {
+    await page.click('.sp-line >> nth=0');
+    await page.waitForFunction(() => said.length === 1);
+    assert.deepEqual(await page.evaluate(() => said[0]), ["I don't like rainy days.", 'Brit', 0.9], '인터넷이 필요한 목소리보다 기기 안 목소리를 먼저');
+    assert.match((await page.evaluate(() => app.speak.say('こんにちは', { lang: 'ja-JP' }))).message, /목소리가 없어요/);
+    const c = await page.evaluate(() => [app.speak.compare('i don’t like rainy days', "I don't like rainy days."), app.speak.compare('I like rany days', "I don't like rainy days.")]);
+    assert.equal(c[0].ok, true); assert.deepEqual([c[1].right, c[1].total], [3, 5]);
+    await page.click('text=받아쓰기'); await page.fill('textarea', 'I like rainy days'); await page.keyboard.press('Enter');
+    assert.match(await page.textContent('.sp-res'), /5개 가운데 4개/);
+    await page.click('text=차례 맞추기');
+    for (const w of ['like', 'rainy', 'days.']) await page.click(`.sp-pool >> text=${w}`);
+    await dragTo(page, await mid(page.locator('.sp-pool .sp-chip', { hasText: "don't" })), await (async () => { const r = await page.locator('.sp-slot .sp-chip').first().boundingBox(); return [r.x + 3, r.y + 20]; })());
+    await dragTo(page, await mid(page.locator('.sp-pool .sp-chip', { hasText: /^I$/ })), await (async () => { const r = await page.locator('.sp-slot .sp-chip').first().boundingBox(); return [r.x + 3, r.y + 20]; })());
+    assert.match(await page.textContent('.sp-stage'), /맞았어요/);
+    assert.deepEqual(await page.evaluate(() => ev.map((e) => [e.mode, e.ok])), [['dictation', false], ['order', true]]);
+    await page.click('text=따라 말하기'); await page.click('text=따라 말하고 녹음'); await page.waitForTimeout(400); await page.click('text=녹음 끝내기');
+    await page.waitForSelector('text=내 소리 듣기');
+    assert.equal(await page.evaluate(() => ev.length), 3);
+    await page.click('text=내 소리 듣기'); assert.equal(await page.locator('.sp-msg').isVisible(), false);
+  }, { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], context: { permissions: ['microphone'] } }));
