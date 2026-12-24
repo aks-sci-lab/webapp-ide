@@ -32,7 +32,7 @@ async function open(ids, body, js, fn, opts = {}) {
   } finally { await browser.close(); web.close(); }
 }
 
-const STUDY = { studyCards: 'cards', mathLab: 'math', speechPractice: 'speak', textWork: 'text', socialMap: 'geo', musicBox: 'music' };
+const STUDY = { studyCards: 'cards', mathLab: 'math', speechPractice: 'speak', textWork: 'text', socialMap: 'geo', musicBox: 'music', artStudio: 'art', codeLab: 'code' };
 
 test('과목 모듈: 목록·쉬운 한 줄·사용법·길잡이 기능 줄·고치기 하네스에 모두 이어져 있다', () => {
   for (const [id, ns] of Object.entries(STUDY)) {
@@ -56,6 +56,9 @@ test('과목 모듈 추천: 그 활동을 말할 때만 켜진다', () => {
   assert.deepEqual(rec('국어 지문에 밑줄 긋고 메모, 글을 고쳐 쓰고 비교'), ['textWork']);
   assert.deepEqual(rec('시도별 인구를 지도에 색칠하고 조선 시대 연표도 만들기'), ['socialMap']);
   assert.deepEqual(rec('장단을 익히고 메트로놈에 맞춰 연주하기'), ['musicBox']);
+  assert.deepEqual(rec('색상환으로 보색을 찾고 그림판에 그리기'), ['artStudio']);
+  assert.deepEqual(rec('블록 코딩으로 반복을 배우고 이진수 카드도 해 보기'), ['codeLab']);
+  assert.deepEqual(rec('로봇이 미로를 빠져나가게 명령 블록 놓기'), ['codeLab']);
   for (const t of ['모둠마다 키를 재서 적고 그래프로 비교', '우리 반 출석 체크', '수행평가 점수 합계와 등급', '실험 보고서 쓰기', '학급 회의 투표']) assert.deepEqual(rec(t), [], t);
 });
 
@@ -257,4 +260,68 @@ test('🎵 리듬·메트로놈(진짜 브라우저): 박이 소리 시계에 �
     assert.ok(g2.length >= 1 && g2.every((g) => Math.abs(g - 0.6) < 1e-6), String(g2));
     await page.selectOption('[aria-label="리듬 고르기"]', 'jajinmori'); await page.click('dialog .main');
     assert.deepEqual(await page.evaluate(() => r.pattern()), { 덩: [1], 쿵: [4, 7, 10], 덕: [9], 기덕: [], 더러러러: [] });
+  }));
+
+test('🎨 그림판·작품 벽(진짜 브라우저): 채우기·대칭·되돌리기·저장, 끌어 자리 바꾸기', { skip }, () => open(['artStudio'], '<div id="a"></div><div id="c"></div>',
+  "window.d = app.art.draw('#a'); window.g = app.art.gallery('#c'); window.dot = (x, y) => [...d.canvas().getContext('2d').getImageData(x, y, 1, 1).data].slice(0, 3).join();", async (page) => {
+    const at = async (x, y) => { const b = await page.locator('.ar-paper canvas').last().boundingBox(); return [b.x + x * b.width / 1000, b.y + y * b.height / 750]; };
+    const line = async (...p) => { await page.mouse.move(...await at(...p[0])); await page.mouse.down(); for (const q of p.slice(1)) await page.mouse.move(...await at(...q)); await page.mouse.up(); };
+    await line([200, 200], [400, 200], [400, 400], [200, 400], [200, 200]);
+    await page.click('text=🪣 채우기'); await page.click('[data-c="#e03131"]'); await page.mouse.click(...await at(300, 300));
+    assert.equal(await page.evaluate(() => dot(300, 300)), '224,49,49'); assert.equal(await page.evaluate(() => dot(100, 100)), '255,255,255', '선 밖으로 새지 않는다');
+    await page.click('[aria-label="되돌리기"]'); assert.equal(await page.evaluate(() => dot(300, 300)), '255,255,255');
+    await page.click('[aria-label="다시 하기"]');
+    await page.selectOption('[aria-label="대칭 그리기"]', 'lr'); await page.click('text=✏️ 펜'); await line([100, 600], [150, 600]);
+    assert.equal(await page.evaluate(() => dot(870, 600)), '224,49,49', '반대쪽에도 그려진다');
+    await page.click('text=🖼 작품 걸기'); await page.fill('[aria-label="작품 제목"]', '하나'); await page.click('dialog .main');
+    await page.waitForSelector('.ar-card'); await page.evaluate(async () => { await g.add({ image: d.canvas(), title: '둘' }); await g.add({ image: d.canvas(), title: '셋' }); });
+    const mid2 = async (i) => { const b = await page.locator('.ar-card').nth(i).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+    await page.locator('.ar-card').first().scrollIntoViewIfNeeded(); await dragTo(page, await mid2(0), await mid2(1));
+    assert.deepEqual(await page.evaluate(() => g.items().map((x) => x.title)), ['둘', '하나', '셋']);
+    await page.locator('.ar-card').first().click(); await page.keyboard.press('ArrowRight'); assert.equal(await page.textContent('dialog h3'), '하나'); await page.click('dialog .main');
+    const kept = await page.evaluate(() => { dispatchEvent(new Event('pagehide')); return Object.keys(localStorage).filter((k) => /^__ideArt:/.test(k)).length; }); assert.equal(kept, 2);
+  }));
+
+test('🎨 색(진짜 브라우저): 물감·빛 색상환의 보색, 색 이름, 사진의 대표 색', { skip }, () => open(['artStudio'], '<div id="b"></div>', "window.c = app.art.color('#b');", async (page) => {
+  const r = await page.evaluate(() => {
+    const name = (c) => app.art.nameOf(c), h = (c, m, w) => app.art.harmony(c, m, w).map(name);
+    const x = document.createElement('canvas'); x.width = 200; x.height = 100; const g = x.getContext('2d'); g.fillStyle = '#ff0000'; g.fillRect(0, 0, 150, 100); g.fillStyle = '#0000ff'; g.fillRect(150, 0, 50, 100); c.photo(x);
+    return { paint: ['#ff0000', '#ffff00', '#ff8000'].map((k) => h(k, 'comp', 'paint')[1]), light: h('#ff0000', 'comp', 'light')[1], names: ['#000', '#fff', '#808080', '#8b4513', '#ffc0cb'].map(name), pal: c.palette() };
+  });
+  assert.deepEqual(r.paint, ['초록', '보라', '파랑']); assert.equal(r.light, '청록');
+  assert.deepEqual(r.names, ['검정', '하양', '회색', '갈색', '분홍']);
+  assert.deepEqual(r.pal.map((p) => [p.name, Math.round(p.percent / 5) * 5]), [['빨강', 75], ['파랑', 25]]);
+}));
+
+test('🤖 블록 로봇(진짜 브라우저): 준비된 여섯 단계가 모두 풀리고, 끌어 넣기·끝없는 반복·내 지도', { skip }, () => open(['codeLab'], '<div id="a"></div>',
+  "window.r = app.code.robot('#a'); window.ev = []; app.on('code:run', (e) => ev.push([e.level, e.ok, e.why]));", async (page) => {
+    const turnR = { if: 'right', do: ['right'] };
+    const solve = [['go', 'go', 'go'], ['go', 'go', 'right', 'go', 'go', 'left', 'go'], [{ until: true, do: ['go'] }], [{ repeat: 3, do: ['go', 'right', 'go', 'left'] }, 'go'], [{ until: true, do: ['go', { if: 'blocked', do: ['right'] }] }], [{ until: true, do: ['go', { if: 'left', do: ['left'] }, turnR] }]];
+    const got = await page.evaluate((s) => s.map((p, i) => { r.open(i + 1); return [r.check(p).ok, r.set(p).el.textContent.match(/블록 (\d+)개/)[1]]; }), solve);
+    assert.deepEqual(got, [[true, '3'], [true, '7'], [true, '2'], [true, '6'], [true, '4'], [true, '6']]);
+    assert.deepEqual(await page.evaluate(() => { r.open(3); return [r.check([{ until: true, do: ['left'] }]).why, r.check([{ until: true, do: [] }]).why, r.check(['left', 'go', 'go']).why, r.check(['go']).why]; }), ['loop', 'loop', 'crash', 'short']);
+    await page.evaluate(() => { r.open(1).set([{ repeat: 2, do: [] }, 'left']); });
+    const c = async (s) => { const b = await page.locator(s).first().boundingBox(); return [b.x + Math.min(60, b.width / 2), b.y + b.height / 2]; };
+    await dragTo(page, await c('.cl-pal.t-go'), await c('.cl-block .cl-list'));
+    assert.deepEqual(await page.evaluate(() => r.program()), [{ repeat: 2, do: ['go'] }, 'left']);
+    const top = await c('.cl-prog > .cl-list > .t-repeat'); await dragTo(page, await c('.cl-prog > .cl-list > .t-left'), [top[0], (await page.locator('.cl-prog > .cl-list > .t-repeat').boundingBox()).y + 1]);
+    assert.deepEqual(await page.evaluate(() => r.program()), ['left', { repeat: 2, do: ['go'] }]);
+    await page.click('[aria-label*="왼쪽으로 돌기 빼기"]'); await page.fill('[aria-label="반복 횟수"]', '3'); await page.keyboard.press('Tab');
+    await page.click('text=▶ 실행'); await page.waitForFunction(() => ev.length);
+    assert.deepEqual(await page.evaluate(() => ev), [[1, true, 'win']]);
+    await page.click('text=🧱 지도 만들기'); await page.click('dialog >> text=🚩 깃발'); await page.click('[aria-label="1째 줄 1째 칸"]'); await page.click('dialog >> text=이 지도로 하기');
+    assert.equal(await page.evaluate(() => r.level()), 7); assert.equal(await page.evaluate(() => r.check(['left', 'go', { if: 'front', do: ['go'] }]).why), 'win');
+  }));
+
+test('🤖 정렬·이진수(진짜 브라우저): 네 방법의 끝이 차례대로, 횟수, 이진수 답', { skip }, () => open(['codeLab'], '<div id="b"></div><div id="c"></div>',
+  "window.s = app.code.sort('#b', { values: [5, 1, 4, 2, 8, 2] }); window.b = app.code.binary('#c'); window.ev = []; app.on('code:binary', (e) => ev.push(e.ok));", async (page) => {
+    for (const [k, t] of [['bubble', '버블'], ['select', '선택'], ['insert', '삽입'], ['quick', '퀵']]) {
+      await page.click(`text=${t} 정렬`); const next = page.locator('text=다음 단계 ▶'); while (await next.isEnabled()) await next.evaluate((n) => n.click());
+      assert.deepEqual(await page.evaluate(() => s.values()), [1, 2, 2, 4, 5, 8], k);
+    }
+    assert.deepEqual(await page.evaluate(() => [s.counts('select').compares, app.code.sort('#b').set([1, 2, 3, 4]).counts('bubble'), s.counts('insert')]), [15, { compares: 3, moves: 0 }, { compares: 3, moves: 0 }]);
+    await page.evaluate(() => b.set(13)); assert.equal(await page.evaluate(() => b.bits()), '01101'); assert.match(await page.textContent('.cl-sum'), /8 \+ 4 \+ 1 = 13/);
+    await page.click('text=수 만들기'); const goal = +(await page.textContent('.cl-ask b'));
+    await page.click('#c >> text=맞춰 보기'); for (let i = 0; i < 5; i++) if (goal & (16 >> i)) await page.click(`.cl-card[data-i="${i}"]`);
+    await page.click('#c >> text=맞춰 보기'); assert.deepEqual(await page.evaluate(() => ev), [false, true]);
   }));

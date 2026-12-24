@@ -21,6 +21,8 @@ import speechPractice from './speech-practice.js';
 import textWork from './text-work.js';
 import socialMap from './social-map.js';
 import musicBox from './music-box.js';
+import artStudio from './art-studio.js';
+import codeLab from './code-lab.js';
 // sensor-kit.js 는 모듈이 아니라 위 센서 모듈 셋이, study-kit.js 는 과목 모듈들이 함께 쓰는 바탕 코드
 
-export const MODULES = [bluetooth, aiChat, labGraph, cameraPulse, phoneMotion, micSound, lightMeter, classBoard, studyCards, mathLab, speechPractice, textWork, socialMap, musicBox];
+export const MODULES = [bluetooth, aiChat, labGraph, cameraPulse, phoneMotion, micSound, lightMeter, classBoard, studyCards, mathLab, speechPractice, textWork, socialMap, musicBox, artStudio, codeLab];
