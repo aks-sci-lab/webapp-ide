@@ -547,6 +547,8 @@
         "public/modules/mic-sound.js",
         "public/modules/light-meter.js",
         "public/modules/class-board.js",
+        "public/modules/study-kit.js",
+        "public/modules/study-cards.js",
         "public/sheets-link.js",
         "public/sheets-link-ui.js"
       ],

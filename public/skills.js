@@ -114,6 +114,7 @@ export const SKILL_EASY = {
   micSound: '마이크로 소리의 크기와 높낮이를 재요',
   lightMeter: '휴대폰으로 빛의 밝기를 재요',
   classBoard: '모둠이 낸 결과를 전자칠판 화면에 모아요',
+  studyCards: '표를 붙여 넣으면 낱말 카드·퀴즈·짝 맞추기가 돼요',
 };
 export const SKILL_IDS = SKILLS.map((s) => s.id);
 export const DEFAULT_SKILLS = { enabled: SKILLS.filter((s) => s.default).map((s) => s.id), options: { backupButton: true } };
@@ -126,6 +127,7 @@ export const SKILL_NAMESPACES = {
   print: ['print'], backup: ['store', 'persist', 'backup'], roster: ['roster'], formScan: ['form'], grades: ['grades'],
   groups: ['groups'], timer: ['timer'], sheets: ['sheets'], qr: ['qr'], bluetooth: ['ble'], aiChat: ['ai'],
   labGraph: ['lab'], cameraPulse: ['pulse'], phoneMotion: ['motion'], micSound: ['sound'], lightMeter: ['light'], classBoard: ['board'],
+  studyCards: ['cards'],
 };
 export const skillApiName = (id) => (SKILL_NAMESPACES[id] || [id])[0];
 // 칸 코드(html·js)가 그 기능을 부르는지 (주석은 빼고 본다). 칸에 기능을 넣었다고 알리기 전에 확인한다

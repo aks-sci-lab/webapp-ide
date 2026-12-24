@@ -1191,6 +1191,7 @@ export const SKILL_API = {
   micSound: /\bapp\.sound\.(?:start|mount|measure|stop|pipe|spectrum|calibrate|supported)\b/,
   lightMeter: /\bapp\.light\.(?:start|mount|measure|stop|pipe|supported)\b/,
   classBoard: /\bapp\.board\b/,
+  studyCards: /\bapp\.cards\b/,
 };
 
 // 앱 종류마다 먼저 추천하는 것
@@ -1220,6 +1221,7 @@ export const MODULE_FEATURES = {
   micSound: '🎤 마이크로 소리 크기·높이 재기',
   lightMeter: '💡 빛 세기 재기',
   classBoard: '📋 모둠 결과를 칠판에 바로 모으기 (학생은 내기 버튼, 선생님 화면은 모인 결과 표)',
+  studyCards: '🃏 낱말 카드·짝 맞추기로 외우기 (틀린 것만 다시)',
 };
 
 const SENSOR_MODULES = new Set(['bluetooth', 'cameraPulse', 'phoneMotion', 'micSound', 'lightMeter']);
@@ -1248,7 +1250,7 @@ export function recommendModules({ kind = 'custom', answers = {}, questions = nu
 }
 
 // 모듈 기능 줄이 들어갈 화면: 💬 AI 채팅은 보고서·결과 화면, 센서는 측정 화면, 🎲 모둠 나누기·⏱ 타이머는 선생님 수업 화면(있을 때), 없으면 칠판 수업 화면이 아닌 첫 화면
-const MODULE_HOME = { aiChat: ['report'], timer: ['board'], groups: ['board'], bluetooth: ['measure'], cameraPulse: ['measure'], phoneMotion: ['measure'], micSound: ['measure'], lightMeter: ['measure'] };
+const MODULE_HOME = { aiChat: ['report'], timer: ['board'], groups: ['board'], bluetooth: ['measure'], cameraPulse: ['measure'], phoneMotion: ['measure'], micSound: ['measure'], lightMeter: ['measure'], studyCards: ['play'] };
 function moduleHome(spec, id) {
   for (const sid of MODULE_HOME[id] || []) { const sc = spec.screens.find((x) => x.id === sid); if (sc) return sc; }
   return spec.screens.find((x) => !EXTRA_SCREENS[x.id]) || spec.screens[0];
