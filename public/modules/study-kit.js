@@ -55,12 +55,12 @@ export const STUDY_KIT = String.raw`
     return { el: d, close };
   };
   const dragger = (root, o) => {
-    let g = null, block = 0;
+    let g = null, block = null;
     const end = (e, drop) => {
       if (!g || (e && e.pointerId !== g.id)) return;
       const cur = g; g = null;
       window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel);
-      if (cur.ghost) { cur.ghost.remove(); cur.item.classList.remove('st-dragging'); block = Date.now(); }
+      if (cur.ghost) { cur.ghost.remove(); cur.item.classList.remove('st-dragging'); block = e ? { t: Date.now(), x: e.clientX, y: e.clientY } : null; }
       if (o.over) o.over(null, cur.item);
       if (cur.ghost && drop) o.drop(cur.item, document.elementFromPoint(e.clientX, e.clientY), e);
     };
@@ -88,7 +88,7 @@ export const STUDY_KIT = String.raw`
       window.addEventListener('pointermove', move, { passive: false }); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', cancel);
     });
     // 끌어 놓은 손을 뗄 때 오는 click 한 번은 버린다 (놓은 자리의 단추가 눌리지 않게)
-    root.addEventListener('click', (e) => { if (Date.now() - block < 60) { e.stopPropagation(); e.preventDefault(); block = 0; } }, true);
+    root.addEventListener('click', (e) => { const b = block; block = null; if (b && Date.now() - b.t < 80 && Math.hypot(e.clientX - b.x, e.clientY - b.y) < 3) { e.stopPropagation(); e.preventDefault(); } }, true);
   };
 `;
 

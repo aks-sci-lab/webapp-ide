@@ -22,6 +22,7 @@ async function open(ids, body, js, fn, opts = {}) {
   try {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, ...(opts.context || {}) });
     const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`http://127.0.0.1:${web.address().port}/`);
