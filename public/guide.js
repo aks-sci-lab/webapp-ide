@@ -1194,6 +1194,7 @@ export const SKILL_API = {
   studyCards: /\bapp\.cards\b/,
   mathLab: /\bapp\.math\b/,
   speechPractice: /\bapp\.speak\b/,
+  textWork: /\bapp\.text\b/,
 };
 
 // 앱 종류마다 먼저 추천하는 것
@@ -1226,6 +1227,7 @@ export const MODULE_FEATURES = {
   studyCards: '🃏 낱말 카드·짝 맞추기로 외우기 (틀린 것만 다시)',
   mathLab: '🧮 함수 그래프·자료 정리·확률 실험',
   speechPractice: '🗣 문장 듣고 따라 말하기·받아쓰기',
+  textWork: '📝 지문에 표시하기·글 고쳐 쓰기',
 };
 
 const SENSOR_MODULES = new Set(['bluetooth', 'cameraPulse', 'phoneMotion', 'micSound', 'lightMeter']);

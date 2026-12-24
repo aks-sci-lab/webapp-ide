@@ -32,7 +32,7 @@ async function open(ids, body, js, fn, opts = {}) {
   } finally { await browser.close(); web.close(); }
 }
 
-const STUDY = { studyCards: 'cards', mathLab: 'math', speechPractice: 'speak' };
+const STUDY = { studyCards: 'cards', mathLab: 'math', speechPractice: 'speak', textWork: 'text' };
 
 test('과목 모듈: 목록·쉬운 한 줄·사용법·길잡이 기능 줄·고치기 하네스에 모두 이어져 있다', () => {
   for (const [id, ns] of Object.entries(STUDY)) {
@@ -53,6 +53,7 @@ test('과목 모듈 추천: 그 활동을 말할 때만 켜진다', () => {
   assert.deepEqual(rec('영어 단어장 앱. 단어를 외우고 짝 맞추기도'), ['studyCards']);
   assert.deepEqual(rec('이차함수 그래프를 움직여 보는 앱. 주사위를 많이 던져 확률 확인'), ['mathLab']);
   assert.deepEqual(rec('영어 문장을 듣고 따라 말하기, 받아쓰기도 하는 앱'), ['speechPractice']);
+  assert.deepEqual(rec('국어 지문에 밑줄 긋고 메모, 글을 고쳐 쓰고 비교'), ['textWork']);
   for (const t of ['모둠마다 키를 재서 적고 그래프로 비교', '우리 반 출석 체크', '수행평가 점수 합계와 등급', '실험 보고서 쓰기', '학급 회의 투표']) assert.deepEqual(rec(t), [], t);
 });
 
@@ -154,3 +155,32 @@ test('🗣 듣고 말하기(진짜 브라우저): 기기 안 목소리로 읽고
     assert.equal(await page.evaluate(() => ev.length), 3);
     await page.click('text=내 소리 듣기'); assert.equal(await page.locator('.sp-msg').isVisible(), false);
   }, { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], context: { permissions: ['microphone'] } }));
+
+test('📝 글(진짜 브라우저): 그어서·눌러서 표시하고 메모를 달고, 겹치면 나누고, 새로 고쳐도 남는다', { skip }, () => open(['textWork'], '<div id="a"></div>',
+  "window.r = app.text.annotate('#a', { key: 't', text: '하나 둘 셋 넷 다섯\\n\\n여섯 <b>일곱</b> 여덟' });", async (page) => {
+    const w = (i) => page.locator(`.tx-w[data-i="${i}"]`);
+    await dragTo(page, await mid(w(1)), await mid(w(4)));
+    assert.deepEqual(await page.evaluate(() => r.marks()), [{ pen: '중심 내용', text: '둘 셋 넷 다섯', memo: '' }]);
+    await page.click('.tx-pens >> text=모르는 낱말');
+    await w(5).tap(); await w(6).tap(); // 첫 낱말 → 끝 낱말
+    await dragTo(page, await mid(w(2)), await mid(w(3)));
+    assert.deepEqual(await page.evaluate(() => r.marks().map((m) => m.text)), ['둘', '셋 넷', '다섯', '여섯 <b>일곱</b>']);
+    await w(1).tap(); await page.fill('dialog textarea', '까닭'); await page.click('dialog .main');
+    await page.reload();
+    assert.deepEqual(await page.evaluate(() => r.marks()[0]), { pen: '중심 내용', text: '둘', memo: '까닭' });
+    await page.click('.tx-pens >> text=지우개'); await w(1).tap();
+    assert.equal(await page.evaluate(() => r.marks().length), 3);
+  }));
+
+test('📝 고쳐쓰기(진짜 브라우저): 처음 글은 남고, 더한 말·뺀 말을 보여 주고, 글자 수를 센다', { skip }, () => open(['textWork'], '<div id="a"></div>',
+  "window.w = app.text.writer('#a', { key: 'e', min: 10 }); window.done = []; app.on('text:done', (e) => done.push(e));", async (page) => {
+    await page.fill('textarea', '나는 봄이 좋다. 왜냐하면 꽃이 핀다.');
+    await page.click('text=다 썼어요'); await page.fill('textarea', '나는 봄이 좋다. 왜냐하면 꽃이 피기 때문이다.');
+    await page.click('text=다 고쳤어요');
+    assert.deepEqual(await page.locator('.tx-diff ins').allTextContents(), ['피기', '때문이다.']);
+    assert.deepEqual(await page.locator('.tx-diff del').allTextContents(), ['핀다.']);
+    assert.equal(await page.evaluate(() => done.length === 1 && done[0].first), '나는 봄이 좋다. 왜냐하면 꽃이 핀다.');
+    await page.reload(); assert.match(await page.textContent('.tx-diff'), /때문이다/);
+    const c = await page.evaluate(() => app.text.count('안녕! 3.5초 걸렸다.\n끝'));
+    assert.deepEqual([c.chars, c.noSpace, c.sentences, c.paragraphs], [14, 12, 3, 2]);
+  }));

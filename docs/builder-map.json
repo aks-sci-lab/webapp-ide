@@ -551,6 +551,7 @@
         "public/modules/study-cards.js",
         "public/modules/math-lab.js",
         "public/modules/speech-practice.js",
+        "public/modules/text-work.js",
         "public/sheets-link.js",
         "public/sheets-link-ui.js"
       ],
