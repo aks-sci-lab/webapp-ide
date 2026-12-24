@@ -3446,6 +3446,7 @@ app.delete('/api/modules/:id/override', wrap(async (req, res) => {
 // ── 🧭 초보 길잡이: 눌러서 고르는 질문 → 요청서 → 만들기 (.sessions/guide.json) ──
 const GUIDE_FILE = '.sessions/guide.json';
 const readGuide = async () => {
+  await guideLines.get(project.root)?.catch(() => {}); // 쓰는 도중에 읽으면 빈 파일이라 요청서가 없는 것으로 보인다 → 다 쓴 뒤에 읽기
   const g = await readProjectJson(GUIDE_FILE, null);
   return g && typeof g === 'object' ? { ...g, spec: g.spec ? normalizeSpec(g.spec) : null } : { spec: null };
 };

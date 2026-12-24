@@ -50,7 +50,7 @@ const RUNTIME = String.raw`(() => {
     const wrap = h('div', { class: 'ide-study ide-geo' }); root.append(wrap);
     const unit = () => z.unit != null ? z.unit : o.unit;
     function svgMap(fill, show, tap) {
-      const list = ids(), [vx, vy, vw, vh] = ZOOM[zoom][1], W = Math.max(240, Math.min(620, wrap.clientWidth || 360)), k = vw / W;
+      const list = ids(), [vx, vy, vw, vh] = ZOOM[zoom][1], W = Math.max(240, Math.min(620, wrap.clientWidth || 360, innerHeight * 0.78 * vw / vh)), k = vw / W;
       const v = s('svg', { viewBox: [vx, vy, vw, vh].join(' '), class: 'geo-map', role: 'group', 'aria-label': '우리나라 시·도 지도' });
       const marks = [];
       for (const id of list.filter((x) => x !== pick).concat(list.filter((x) => x === pick))) { // 고른 곳의 테두리가 이웃에 가리지 않게 맨 나중에
