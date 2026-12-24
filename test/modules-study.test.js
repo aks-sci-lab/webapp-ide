@@ -32,7 +32,7 @@ async function open(ids, body, js, fn, opts = {}) {
   } finally { await browser.close(); web.close(); }
 }
 
-const STUDY = { studyCards: 'cards', mathLab: 'math', speechPractice: 'speak', textWork: 'text', socialMap: 'geo' };
+const STUDY = { studyCards: 'cards', mathLab: 'math', speechPractice: 'speak', textWork: 'text', socialMap: 'geo', musicBox: 'music' };
 
 test('과목 모듈: 목록·쉬운 한 줄·사용법·길잡이 기능 줄·고치기 하네스에 모두 이어져 있다', () => {
   for (const [id, ns] of Object.entries(STUDY)) {
@@ -55,6 +55,7 @@ test('과목 모듈 추천: 그 활동을 말할 때만 켜진다', () => {
   assert.deepEqual(rec('영어 문장을 듣고 따라 말하기, 받아쓰기도 하는 앱'), ['speechPractice']);
   assert.deepEqual(rec('국어 지문에 밑줄 긋고 메모, 글을 고쳐 쓰고 비교'), ['textWork']);
   assert.deepEqual(rec('시도별 인구를 지도에 색칠하고 조선 시대 연표도 만들기'), ['socialMap']);
+  assert.deepEqual(rec('장단을 익히고 메트로놈에 맞춰 연주하기'), ['musicBox']);
   for (const t of ['모둠마다 키를 재서 적고 그래프로 비교', '우리 반 출석 체크', '수행평가 점수 합계와 등급', '실험 보고서 쓰기', '학급 회의 투표']) assert.deepEqual(rec(t), [], t);
 });
 
@@ -218,4 +219,42 @@ test('🗺 연표(진짜 브라우저): 기원전·날짜를 차례로, 카드�
     assert.deepEqual(await page.evaluate(() => ev), [{ key: 'timeline', ok: true, right: 3, total: 3 }]);
     await page.click('text=연표 고치기'); await page.fill('dialog textarea', '1392 | 조선 건국 | 설명\n기원전 37년 고구려 건국\n1950년 6월 25일 6·25 전쟁\n글만 있는 줄');
     assert.match(await page.textContent('dialog'), /사건 3개 · 해를 못 읽은 줄: 글만/);
+  }));
+
+test('🎵 건반(진짜 브라우저): 계이름 읽기·화음·따라 치기·녹음', { skip }, () => open(['musicBox'], '<div id="a"></div>',
+  "window.k = app.music.keys('#a', { song: \"도 미 솔'\" }); window.ev = []; app.on('music:note', (e) => ev.push([e.pitch, e.ok])); app.on('music:song', (e) => ev.push(e.miss));", async (page) => {
+    assert.deepEqual(await page.evaluate(() => app.music.notes("도 파# 시b 도' 라, A4").map((n) => n.pitch)), ['C4', 'F#4', 'A#4', 'C5', 'A3', 'A4']);
+    assert.equal(await page.evaluate(() => app.music.notes('A4')[0].hz), 440);
+    const hit = async (m) => { const b = await page.locator(`[data-midi="${m}"]`).boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height - 12); await page.mouse.down(); await page.waitForTimeout(40); await page.mouse.up(); };
+    await page.click('text=🔴 녹음');
+    await hit(60); await hit(62); await hit(64);
+    assert.equal(await page.locator('.next').getAttribute('data-midi'), '79', '한 옥타브 위로 저절로 옮겨 간다');
+    await hit(79);
+    await page.click('text=녹음 끝');
+    assert.deepEqual(await page.evaluate(() => ev), [['C4', true], ['D4', false], ['E4', true], ['G5', true], 1]);
+    assert.deepEqual(await page.evaluate(() => k.recording().map((n) => n.note)), ['도', '레', '미', '솔']);
+    assert.ok(await page.evaluate(() => k.recording().every((n, i, a) => n.length > 0.02 && (!i || n.time > a[i - 1].time))));
+    await page.click('text=🎼 따라 치기'); await page.fill('dialog textarea', '도 뽀'); await page.click('dialog .main');
+    assert.match(await page.textContent('dialog'), /못 읽은 글: 뽀/);
+  }));
+
+test('🎵 리듬·메트로놈(진짜 브라우저): 박이 소리 시계에 고르게 예약되고, 하나를 켜면 다른 것은 멈춘다', { skip }, () => open(['musicBox'],
+  "<script>window.at = []; { const s = AudioBufferSourceNode.prototype.start, o = OscillatorNode.prototype.start; AudioBufferSourceNode.prototype.start = function (t) { at.push(['n', t]); return s.apply(this, arguments); }; OscillatorNode.prototype.start = function (t) { at.push(['o', t]); return o.apply(this, arguments); }; }</script><div id=\"b\"></div><div id=\"c\"></div>",
+  "window.r = app.music.rhythm('#b', { preset: 'empty4', bpm: 200 }); window.m = app.music.metronome('#c', { bpm: 200, beats: 3 }); window.ev = []; app.on('music:beat', (e) => ev.push(e.beat));", async (page) => {
+    const c = async (i) => { const b = await page.locator(`[data-row="심벌"][data-i="${i}"]`).boundingBox(); return [b.x + b.width / 2, b.y + 20]; };
+    await dragTo(page, await c(0), await c(4)); // 쓸어서 다섯 칸
+    assert.deepEqual(await page.evaluate(() => r.pattern().심벌), [1, 2, 3, 4, 5]);
+    await page.click('text=모두 지우기'); await page.click('dialog .main');
+    await page.locator('[data-row="큰북"][data-i="0"]').click(); await page.locator('[data-row="큰북"][data-i="8"]').click();
+    await page.click('text=▶ 시작'); await page.waitForFunction(() => ev.length >= 5);
+    assert.deepEqual(await page.evaluate(() => ev.slice(0, 5)), [1, 2, 3, 1, 2]);
+    await page.evaluate(() => { at.length = 0; }); await page.waitForTimeout(700);
+    const gaps = await page.evaluate(() => at.slice(1).map((x, i) => x[1] - at[i][1]));
+    assert.ok(gaps.length >= 1 && gaps.every((g) => Math.abs(g - 0.3) < 1e-6), String(gaps));
+    await page.click('text=들어 보기'); assert.match(await page.textContent('#c'), /▶ 시작/);
+    await page.evaluate(() => { at.length = 0; }); await page.waitForTimeout(1400);
+    const g2 = await page.evaluate(() => at.slice(1).map((x, i) => x[1] - at[i][1]));
+    assert.ok(g2.length >= 1 && g2.every((g) => Math.abs(g - 0.6) < 1e-6), String(g2));
+    await page.selectOption('[aria-label="리듬 고르기"]', 'jajinmori'); await page.click('dialog .main');
+    assert.deepEqual(await page.evaluate(() => r.pattern()), { 덩: [1], 쿵: [4, 7, 10], 덕: [9], 기덕: [], 더러러러: [] });
   }));

@@ -119,6 +119,7 @@ export const SKILL_EASY = {
   speechPractice: '영어 문장을 읽어 주고, 따라 녹음하고, 받아쓰기를 채점해요',
   textWork: '지문에 형광펜과 메모를 남기고, 고친 글을 처음 글과 견줘 봐요',
   socialMap: '우리나라 지도에 통계를 색칠하고, 연표를 만들어 차례를 맞춰요',
+  musicBox: '건반을 치고 리듬을 만들고 메트로놈으로 박을 맞춰요',
 };
 export const SKILL_IDS = SKILLS.map((s) => s.id);
 export const DEFAULT_SKILLS = { enabled: SKILLS.filter((s) => s.default).map((s) => s.id), options: { backupButton: true } };
@@ -131,7 +132,7 @@ export const SKILL_NAMESPACES = {
   print: ['print'], backup: ['store', 'persist', 'backup'], roster: ['roster'], formScan: ['form'], grades: ['grades'],
   groups: ['groups'], timer: ['timer'], sheets: ['sheets'], qr: ['qr'], bluetooth: ['ble'], aiChat: ['ai'],
   labGraph: ['lab'], cameraPulse: ['pulse'], phoneMotion: ['motion'], micSound: ['sound'], lightMeter: ['light'], classBoard: ['board'],
-  studyCards: ['cards'], mathLab: ['math'], speechPractice: ['speak'], textWork: ['text'], socialMap: ['geo'],
+  studyCards: ['cards'], mathLab: ['math'], speechPractice: ['speak'], textWork: ['text'], socialMap: ['geo'], musicBox: ['music'],
 };
 export const skillApiName = (id) => (SKILL_NAMESPACES[id] || [id])[0];
 // 칸 코드(html·js)가 그 기능을 부르는지 (주석은 빼고 본다). 칸에 기능을 넣었다고 알리기 전에 확인한다

@@ -553,6 +553,7 @@
         "public/modules/speech-practice.js",
         "public/modules/text-work.js",
         "public/modules/social-map.js",
+        "public/modules/music-box.js",
         "public/modules/korea-map-data.js",
         "public/sheets-link.js",
         "public/sheets-link-ui.js"
