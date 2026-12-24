@@ -32,7 +32,7 @@ async function open(ids, body, js, fn, opts = {}) {
   } finally { await browser.close(); web.close(); }
 }
 
-const STUDY = { studyCards: 'cards', mathLab: 'math', speechPractice: 'speak', textWork: 'text' };
+const STUDY = { studyCards: 'cards', mathLab: 'math', speechPractice: 'speak', textWork: 'text', socialMap: 'geo' };
 
 test('과목 모듈: 목록·쉬운 한 줄·사용법·길잡이 기능 줄·고치기 하네스에 모두 이어져 있다', () => {
   for (const [id, ns] of Object.entries(STUDY)) {
@@ -54,6 +54,7 @@ test('과목 모듈 추천: 그 활동을 말할 때만 켜진다', () => {
   assert.deepEqual(rec('이차함수 그래프를 움직여 보는 앱. 주사위를 많이 던져 확률 확인'), ['mathLab']);
   assert.deepEqual(rec('영어 문장을 듣고 따라 말하기, 받아쓰기도 하는 앱'), ['speechPractice']);
   assert.deepEqual(rec('국어 지문에 밑줄 긋고 메모, 글을 고쳐 쓰고 비교'), ['textWork']);
+  assert.deepEqual(rec('시도별 인구를 지도에 색칠하고 조선 시대 연표도 만들기'), ['socialMap']);
   for (const t of ['모둠마다 키를 재서 적고 그래프로 비교', '우리 반 출석 체크', '수행평가 점수 합계와 등급', '실험 보고서 쓰기', '학급 회의 투표']) assert.deepEqual(rec(t), [], t);
 });
 
@@ -183,4 +184,38 @@ test('📝 고쳐쓰기(진짜 브라우저): 처음 글은 남고, 더한 말·
     await page.reload(); assert.match(await page.textContent('.tx-diff'), /때문이다/);
     const c = await page.evaluate(() => app.text.count('안녕! 3.5초 걸렸다.\n끝'));
     assert.deepEqual([c.chars, c.noSpace, c.sentences, c.paragraphs], [14, 12, 3, 2]);
+  }));
+
+test('🗺 지도(진짜 브라우저): 옛 이름·합계 줄을 알아듣고, 광주·전남이 따로면 17곳으로, 이름 맞히기·출처 줄', { skip }, () => open(['socialMap'], '<div id="a"></div>',
+  "window.m = app.geo.map('#a', { key: 'k', unit: '명' }); window.ev = []; app.on('geo:answer', (e) => ev.push(e));", async (page) => {
+    assert.equal(await page.locator('.geo-r').count(), 16);
+    assert.equal(await page.evaluate(() => app.geo.regions().length), 16);
+    await page.click('text=자료 넣기');
+    await page.fill('dialog textarea', '행정구역(시도)별\t인구\n전국\t51,000\n서울특별시\t9,300\n강원도\t1500\n전라북도\t1700\n광주\t1400\n전남\t1,800명\n화성\t3');
+    assert.match(await page.textContent('dialog'), /5곳을 읽었어요\. 못 읽은 줄: 화성/);
+    await page.click('dialog .main');
+    assert.equal(await page.locator('.geo-r').count(), 17);
+    assert.deepEqual(await page.evaluate(() => m.data()), { 서울: 9300, 강원: 1500, 전북: 1700, 광주: 1400, 전남: 1800 });
+    await page.locator('[data-id="JN"] path').last().dispatchEvent('click');
+    assert.match(await page.textContent('.geo-info'), /전라남도 1,800명 · 5곳 가운데 2번째/);
+    assert.match(await page.textContent('.geo-src'), /SGIS.*CC BY 4\.0/);
+    await page.click('text=이름 맞히기');
+    assert.equal(await page.locator('.geo-r').count(), 16, '맞히기는 지금의 16곳으로');
+    for (let i = 0; i < 16; i++) { const full = await page.textContent('.geo-ask b'); const id = await page.evaluate((f) => ({ 서울특별시: '11', 부산광역시: '26', 대구광역시: '27', 인천광역시: '28', 대전광역시: '30', 울산광역시: '31', 세종특별자치시: '36', 경기도: '41', 강원특별자치도: '51', 충청북도: '43', 충청남도: '44', 전북특별자치도: '52', 경상북도: '47', 경상남도: '48', 제주특별자치도: '50', 전남광주통합특별시: '12' })[f], full); if (!i) await page.locator(`[data-id="${id === '11' ? '26' : '11'}"]`).dispatchEvent('click'); await page.locator(`[data-id="${id}"]`).dispatchEvent('click'); }
+    assert.match(await page.textContent('.geo-done'), /15 \/ 16/);
+    assert.equal(await page.evaluate(() => ev.length), 17);
+  }));
+
+test('🗺 연표(진짜 브라우저): 기원전·날짜를 차례로, 카드를 끌어 맞추기', { skip }, () => open(['socialMap'], '<div id="a"></div>',
+  "window.t = app.geo.timeline('#a', { events: [['1945.8.15', '광복'], ['기원전 57', '신라 건국'], ['1919-03-01', '3·1 운동'], ['1919', '1919년의 일'], ['언젠가', '모름']], count: 3 }); window.ev = []; app.on('geo:order', (e) => ev.push(e));", async (page) => {
+    assert.deepEqual(await page.evaluate(() => t.events().map((e) => e.title)), ['신라 건국', '1919년의 일', '3·1 운동', '광복']);
+    await page.evaluate(() => t.set([['1392', '가'], ['1443', '나'], ['1592', '다']])); await page.click('text=차례 맞추기');
+    for (const n of ['다', '나', '가']) { // 하나씩 맨 위로
+      const c = await page.locator('.tl-card', { hasText: n }).boundingBox(), first = await page.locator('.tl-card').first().boundingBox();
+      await dragTo(page, [c.x + 40, c.y + c.height / 2], [first.x + 40, first.y + 2]);
+    }
+    await page.click('text=맞춰 보기');
+    assert.deepEqual(await page.evaluate(() => ev), [{ key: 'timeline', ok: true, right: 3, total: 3 }]);
+    await page.click('text=연표 고치기'); await page.fill('dialog textarea', '1392 | 조선 건국 | 설명\n기원전 37년 고구려 건국\n1950년 6월 25일 6·25 전쟁\n글만 있는 줄');
+    assert.match(await page.textContent('dialog'), /사건 3개 · 해를 못 읽은 줄: 글만/);
   }));

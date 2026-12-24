@@ -1195,6 +1195,7 @@ export const SKILL_API = {
   mathLab: /\bapp\.math\b/,
   speechPractice: /\bapp\.speak\b/,
   textWork: /\bapp\.text\b/,
+  socialMap: /\bapp\.geo\b/,
 };
 
 // 앱 종류마다 먼저 추천하는 것
@@ -1228,6 +1229,7 @@ export const MODULE_FEATURES = {
   mathLab: '🧮 함수 그래프·자료 정리·확률 실험',
   speechPractice: '🗣 문장 듣고 따라 말하기·받아쓰기',
   textWork: '📝 지문에 표시하기·글 고쳐 쓰기',
+  socialMap: '🗺 통계 지도·지역 이름 맞히기·연표',
 };
 
 const SENSOR_MODULES = new Set(['bluetooth', 'cameraPulse', 'phoneMotion', 'micSound', 'lightMeter']);
