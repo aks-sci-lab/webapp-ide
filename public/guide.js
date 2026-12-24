@@ -1192,6 +1192,7 @@ export const SKILL_API = {
   lightMeter: /\bapp\.light\.(?:start|mount|measure|stop|pipe|supported)\b/,
   classBoard: /\bapp\.board\b/,
   studyCards: /\bapp\.cards\b/,
+  mathLab: /\bapp\.math\b/,
 };
 
 // 앱 종류마다 먼저 추천하는 것
@@ -1222,6 +1223,7 @@ export const MODULE_FEATURES = {
   lightMeter: '💡 빛 세기 재기',
   classBoard: '📋 모둠 결과를 칠판에 바로 모으기 (학생은 내기 버튼, 선생님 화면은 모인 결과 표)',
   studyCards: '🃏 낱말 카드·짝 맞추기로 외우기 (틀린 것만 다시)',
+  mathLab: '🧮 함수 그래프·자료 정리·확률 실험',
 };
 
 const SENSOR_MODULES = new Set(['bluetooth', 'cameraPulse', 'phoneMotion', 'micSound', 'lightMeter']);

@@ -32,7 +32,7 @@ async function open(ids, body, js, fn, opts = {}) {
   } finally { await browser.close(); web.close(); }
 }
 
-const STUDY = { studyCards: 'cards' };
+const STUDY = { studyCards: 'cards', mathLab: 'math' };
 
 test('과목 모듈: 목록·쉬운 한 줄·사용법·길잡이 기능 줄·고치기 하네스에 모두 이어져 있다', () => {
   for (const [id, ns] of Object.entries(STUDY)) {
@@ -51,6 +51,7 @@ test('과목 모듈: 목록·쉬운 한 줄·사용법·길잡이 기능 줄·�
 test('과목 모듈 추천: 그 활동을 말할 때만 켜진다', () => {
   const rec = (t) => recommendSkills(t).filter((id) => id in STUDY);
   assert.deepEqual(rec('영어 단어장 앱. 단어를 외우고 짝 맞추기도'), ['studyCards']);
+  assert.deepEqual(rec('이차함수 그래프를 움직여 보는 앱. 주사위를 많이 던져 확률 확인'), ['mathLab']);
   for (const t of ['모둠마다 키를 재서 적고 그래프로 비교', '우리 반 출석 체크', '수행평가 점수 합계와 등급', '실험 보고서 쓰기', '학급 회의 투표']) assert.deepEqual(rec(t), [], t);
 });
 
@@ -85,4 +86,44 @@ test('🃏 카드(진짜 브라우저): 끌어서 짝 맞추기, 적기는 엔�
     assert.equal(await page.evaluate(() => c.cards().length), 2);
     await page.click('.cd-card');
     assert.equal(await page.evaluate(() => window.bad), undefined, '붙여 넣은 글은 글로만');
+  }));
+
+test('🧮 수학: 식 읽기(eval 없이)·끊긴 곳·교과서 사분위수·이상 미만', { skip }, () => open(['mathLab'], '', '', async (page) => {
+  const r = await page.evaluate(() => {
+    const f = (t, x, p) => { try { return +app.math.parse(t).at(x, p || {}).toFixed(4); } catch (e) { return 'E:' + e.message; } };
+    const sm = app.math.summary([3, 5, 7, 8, 12, 15, 4, 9]);
+    return {
+      v: [f('-x^2', 3), f('2x(x+1)', 2), f('||x|-2|', 1), f('2|x-1|', -1), f('x^(1/3)', -8), f('√x+1', 9), f('ab+x', 1, { a: 2, b: 3 }), f('3x²−1', 2), f('x^2^3', 2), f('sin^2 x+cos^2 x', 1.3), f('y=2/3x', 3)],
+      e: [f('x+', 1), f('(x+1', 1), f('alert(1)', 1), f('constructor', 1), f('', 1), f('x@2', 1)],
+      double: app.math.special((x) => (x - 1) ** 2, -10, 10).zeros, inv: app.math.special((x) => 1 / x, -10, 10).zeros, two: app.math.special((x) => x * x - 4, -10, 10).zeros,
+      sm: [sm.q1, sm.median, sm.q3, sm.mode.length, +sm.sd.toFixed(2)], odd: (({ q1, q3 }) => [q1, q3])(app.math.summary([6, 6, 7, 9, 10, 11, 20])),
+      bins: app.math.classes([10, 19.9, 20, 30], 10).bins.map((b) => b.count), dec: app.math.classes([0.1, 0.2, 0.3], 0.1).bins.map((b) => b.count),
+    };
+  });
+  assert.deepEqual(r.v, [-9, 12, 1, 4, -2, 4, 7, 11, 256, 1, 2]);
+  for (const k of [0, 1, 4, 5]) assert.match(r.e[k], /^E:.*(요|어요)\.$/);
+  assert.ok(!Number.isFinite(r.e[3]) || r.e[3] == null, '모르는 낱말은 문자들의 곱일 뿐 코드가 아님');
+  assert.deepEqual([r.double, r.inv, r.two], [[1], [], [-2, 2]]);
+  assert.deepEqual(r.sm, [4.5, 7.5, 10.5, 0, 3.82]);
+  assert.deepEqual(r.odd, [6, 11]);
+  assert.deepEqual([r.bins, r.dec], [[2, 1, 1], [1, 1, 1]]);
+}));
+
+test('🧮 수학(진짜 브라우저): 막대를 밀면 그래프가 바뀌고, 식을 고치면 새 문자의 막대가 생기고, 끌면 옮겨진다', { skip }, () => open(['mathLab'],
+  '<div id="a"></div><div id="b"></div><div id="c"></div>', "window.p = app.math.plot('#a', { functions: ['a(x-p)^2'] }); app.math.stats('#b', { groups: [{ label: '1반', values: [1, 2, 3, 4] }] }); window.c = app.math.chance('#c', { kind: 'coin' }); app.on('math:view', (e) => { window.view = e; });", async (page) => {
+    const d = () => page.getAttribute('#a path[stroke="#1c7ed6"]', 'd');
+    const before = await d();
+    await page.locator('#a input[type=range]').first().fill('2.5');
+    assert.equal(await page.evaluate(() => p.params().a), 2.5);
+    assert.notEqual(await d(), before);
+    await page.fill('#a input[type=text]', 'kx+'); assert.match(await page.textContent('#a .mt-err'), /끝까지/);
+    await page.fill('#a input[type=text]', 'kx+m'); assert.equal(await page.locator('#a input[type=range]').count(), 2);
+    const [x, y] = await mid(page.locator('#a .mt-plot'));
+    await dragTo(page, [x, y], [x + 80, y]);
+    assert.ok(await page.evaluate(() => view.x[0] < -11));
+    await page.click('#c button:has-text("1000번")');
+    const cs = await page.evaluate(() => c.counts());
+    assert.equal(cs[0].count + cs[1].count, 1000); assert.ok(Math.abs(cs[0].ratio - 0.5) < 0.1);
+    await page.click('text=자료 넣기'); await page.fill('dialog textarea', '3학년 1반 : 10 20 30\n40\t50'); await page.click('dialog .main');
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('__ideMath:과목 모듈 시험:data')).map((g) => [g.label, g.values.length])), [['3학년 1반', 3], ['자료 2', 2]]);
   }));
